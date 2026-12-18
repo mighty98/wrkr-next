@@ -11,7 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HELP, COMMANDS } from './wrkr.js';
 import { makeRun, saveRun, listRuns } from './runs.js';
-import { validateReport } from '@thewrkr/config/report';
+import { validateReport } from '#config/report.js';
 
 const CLI = fileURLToPath(new URL('./wrkr.js', import.meta.url));
 const tmp = (p = 'wrkr-cli-') => mkdtempSync(join(tmpdir(), p));

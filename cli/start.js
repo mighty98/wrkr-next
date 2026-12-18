@@ -7,7 +7,7 @@ import { ciFileFor } from './ci-templates.js';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { join, dirname, delimiter, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { loadConfig } from '@thewrkr/config';
+import { loadConfig } from '#config';
 import { ensureWrkrIgnore } from './trust.js';
 
 // .wrkr.yml through @thewrkr/config (a real YAML parser: indentation counts, so a section's

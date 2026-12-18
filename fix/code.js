@@ -330,7 +330,7 @@ export async function modelFor(ai, { cwd, log = () => {} } = {}) {
   const { createRequire } = await import('node:module');
   const require = createRequire(import.meta.url);
   let dir;
-  try { dir = path.dirname(require.resolve('@thewrkr/review/package.json')); } catch { throw new Error('wrkr fix needs @thewrkr/review (it comes with the wrkr; reinstall it)'); }
+  try { dir = path.dirname(require.resolve('#review/package.json')); } catch { throw new Error('wrkr fix needs @thewrkr/review (it comes with the wrkr; reinstall it)'); }
   const mod = (f) => import(pathToFileURL(path.join(dir, 'src', f)).href);
   const { extractJSON, schemaErrors } = await mod('acp.js');
   if (ai?.source === 'agent') {

@@ -39,7 +39,7 @@ export function defaultDeps({ root = process.cwd(), env = process.env, where = '
     // Every result is kept as a run (.wrkr/runs, wrkr.report/v1) and synced when logged in.
     record: async (check, raw, ai = { source: 'none' }, { pr, noAi } = {}) => {
       const { makeRun, saveRun } = await import('./runs.js');
-      const { loadConfig, failOn } = await import('@thewrkr/config');
+      const { loadConfig, failOn } = await import('#config');
       const eff = loadConfig(root).effective;
       const run = saveRun(root, makeRun({ root, check, raw, ai, where: env.CI ? 'ci' : where, failOn: failOn(eff, check), pr, noAi }), raw);
       const c = cloud();
@@ -138,7 +138,7 @@ const gitSync = (bin, args, cwd) => spawnSync(bin, args, { cwd, encoding: 'utf8'
 // A path to the Rust `wrkr` itself is called with the area as its subcommand (`wrkr review`).
 // The review tool also ships as an npm package (@thewrkr/review): installed next to the wrkr,
 // it runs on this same Node, no PATH needed.
-const PACKAGES = { review: '@thewrkr/review', security: '@thewrkr/security' };
+const PACKAGES = { review: '#review', security: '#security' };
 export function packageBin(area) {
   const name = PACKAGES[area];
   if (!name) return null;

@@ -11,7 +11,7 @@ import { ProviderError } from './providers.js';
 async function reviewModule(file) {
   const require = createRequire(import.meta.url);
   let dir;
-  try { dir = dirname(require.resolve('@thewrkr/review/package.json')); } catch { throw new ProviderError('the fix agent on a coding agent needs @thewrkr/review (it comes with the wrkr; reinstall it)', { kind: 'invalid', provider: 'agent' }); }
+  try { dir = dirname(require.resolve('#review/package.json')); } catch { throw new ProviderError('the fix agent on a coding agent needs @thewrkr/review (it comes with the wrkr; reinstall it)', { kind: 'invalid', provider: 'agent' }); }
   const p = join(dir, 'src', file);
   if (!existsSync(p)) throw new ProviderError(`@thewrkr/review has no src/${file}; update it`, { kind: 'invalid', provider: 'agent' });
   return import(pathToFileURL(p).href);

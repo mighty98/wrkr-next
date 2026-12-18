@@ -1,6 +1,8 @@
 // Run by `npm publish` (prepublishOnly). Refuses a publish that would ship something broken:
-// a README placeholder, or a dependency on a local file (@thewrkr/review, @thewrkr/security and @thewrkr/config are
-// file: dependencies until they are published; switch them to their registry versions first).
+// a README placeholder, or a dependency on a local file. thewrkr is one self-contained package
+// (the config, review and security engines are folded in and resolved through the "imports" map),
+// so it must carry no file:/link: dependency; the optional @thewrkr/security-<platform> binary
+// packages are pinned to their registry version, not a local path.
 // `npm publish --dry-run` only warns, so the package contents can be checked any time.
 import { readFileSync } from 'node:fs';
 

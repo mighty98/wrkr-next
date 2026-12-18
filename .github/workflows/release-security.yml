@@ -1,5 +1,8 @@
 # Build the wrkr security engine for every prebuilt platform, test the npm packages on each,
-# and publish @thewrkr/security + its five platform packages with npm provenance.
+# and publish ONLY the five @thewrkr/security-<platform> binary packages with npm provenance.
+# The security engine's JavaScript is folded into the one `thewrkr` package (published separately,
+# from the repo root); these platform packages carry just the prebuilt native binary that `thewrkr`
+# pulls in through its optionalDependencies. There is no standalone @thewrkr/security package.
 #
 # Runs only when started by hand (Actions → Release security → Run workflow) or by a
 # `security-v*` tag. Standard GitHub-hosted runners only (no larger/paid runners).
@@ -148,7 +151,7 @@ jobs:
           for k in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
             node engine/security/scripts/stage.mjs $k dl/wrkr-security-$k/$(ls dl/wrkr-security-$k)
           done
-      - name: Publish platform packages, then @thewrkr/security
+      - name: Publish the five platform binary packages
         shell: bash
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -156,6 +159,6 @@ jobs:
         run: |
           flags="--access public"
           if [ "$PUBLISH" = "true" ]; then flags="$flags --provenance"; else flags="$flags --dry-run"; fi
-          for d in engine/security/platforms/security-*/ engine/security/; do
+          for d in engine/security/platforms/security-*/; do
             (cd "$d" && npm publish $flags)
           done
