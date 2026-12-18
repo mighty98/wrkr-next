@@ -99,7 +99,7 @@ async function legacy(argv) {
   const m = await import('./accessibility.js');
   m.hooks.onReport = async (check, report) => {
     const { makeRun, saveRun } = await import('./runs.js');
-    const { loadConfig, failOn } = await import('@thewrkr/config');
+    const { loadConfig, failOn } = await import('#config');
     const root = process.cwd();
     const eff = loadConfig(root).effective;
     const run = saveRun(root, makeRun({ root, check, raw: { report }, failOn: failOn(eff, check) }));
@@ -161,7 +161,7 @@ async function status(opts) {
 // One row per check: what is ready, or what it needs.
 async function readinessRows(f, ai, opts) {
   const { packageBin } = await import('./mcp-tools.js');
-  const { loadConfig } = await import('@thewrkr/config');
+  const { loadConfig } = await import('#config');
   let eff = {};
   try { eff = loadConfig(process.cwd()).effective; } catch { /* doctor says so */ }
   let browser;
@@ -182,7 +182,7 @@ async function skippedRun(check, note, status = 'skipped') {
 const isLocal = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(u);
 
 async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
-  const { loadConfig } = await import('@thewrkr/config');
+  const { loadConfig } = await import('#config');
   const eff = loadConfig(process.cwd()).effective;
   const before = runs.length;
   let r;
@@ -218,7 +218,7 @@ async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
   }
   // Ran without recording (the Cloud): record what came back.
   const { makeRun, saveRun } = await import('./runs.js');
-  const { failOn } = await import('@thewrkr/config');
+  const { failOn } = await import('#config');
   return saveRun(process.cwd(), makeRun({ root: process.cwd(), check, raw: dataOf(r), failOn: failOn(eff, check) }));
 }
 
@@ -351,7 +351,7 @@ async function checkCommand(checks, opts) {
   // One problem, one finding: flows broken by one line, and one line found by several checks (cli/root-cause.js).
   (await import('./root-cause.js')).mergeRootCauses(rs);
   printRuns(rs, opts, ai);
-  const { loadConfig: lc } = await import('@thewrkr/config');
+  const { loadConfig: lc } = await import('#config');
   const effC = lc(process.cwd()).effective;
   const exitOpts = { named: opts.checks ? checks.map((c) => c.replace(/_/g, '-')) : [], failOn: Object.fromEntries(['review', 'security', 'accessibility', 'agent-readiness', 'verify'].map((k) => [k, effC[k.replace('-', '_')]?.fail_on ?? 'high'])) };
   process.exitCode = exitFor(rs, exitOpts);
@@ -363,14 +363,14 @@ async function checkCommand(checks, opts) {
   }
   if (opts.post) {
     const { postSurface } = await import('./pr-surface.js');
-    const { loadConfig } = await import('@thewrkr/config');
+    const { loadConfig } = await import('#config');
     try { await postSurface(rs, { pr: opts.pr, config: loadConfig(process.cwd()).effective }, { log: err }); }
     catch (e) { err(`wrkr: could not post to the pull request: ${e.message}`); }
   }
 }
 
 async function enabledChecks() {
-  const { loadConfig } = await import('@thewrkr/config');
+  const { loadConfig } = await import('#config');
   const c = loadConfig(process.cwd());
   for (const w of c.warnings) err(`.wrkr.yml${w.line ? `:${w.line}` : ''}: ${w.message}`);
   for (const e of c.errors) err(`.wrkr.yml${e.line ? `:${e.line}` : ''}: ${e.message}`);
@@ -543,7 +543,7 @@ async function syncCommand(opts) {
 
 // ---- config ----
 async function configCommand(rest, opts) {
-  const { findConfigFile, parseConfig, migrate } = await import('@thewrkr/config');
+  const { findConfigFile, parseConfig, migrate } = await import('#config');
   const file = findConfigFile(process.cwd());
   if (!file) { out('No .wrkr.yml here: every setting is the default (`wrkr init` writes one).'); return; }
   const text = readFileSync(file, 'utf8');
@@ -582,7 +582,7 @@ async function doctor(opts) {
   const { packageBin } = await import('./mcp-tools.js');
   for (const a of ['review', 'security']) { const b = packageBin(a); add(`@thewrkr/${a}`, !!b, b ?? 'not installed (npm i thewrkr installs it)'); }
   try { const { resolveBrowser } = await import('../engine/browser.js'); const b = resolveBrowser(); add('Browser (accessibility, agent readiness)', b.ok, b.ok ? (b.path ?? b.executablePath ?? 'found') : b.reason); } catch (e) { add('Browser', false, e.message); }
-  const { loadConfig } = await import('@thewrkr/config');
+  const { loadConfig } = await import('#config');
   let c;
   try { c = loadConfig(process.cwd()); } catch (e) { c = { file: null, errors: [{ message: e.message }], warnings: [], failed: e.message }; }
   const at = c.ref ? ` (from ${c.ref.replace(/^refs\/remotes\/[^/]+\//, '')})` : '';

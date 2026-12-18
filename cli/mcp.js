@@ -44,7 +44,7 @@ export function createServer(deps = { ...defaultDeps(), handToCaller: true }) {
     return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(latest, null, 1) }] };
   });
   server.registerResource('config', 'wrkr://config', { title: 'Effective config', description: 'The .wrkr.yml of this project with the defaults, and any problems in it', mimeType: 'application/json' }, async (uri) => {
-    const { loadConfig } = await import('@thewrkr/config');
+    const { loadConfig } = await import('#config');
     const c = loadConfig(deps.root);
     return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ file: c.file, dialect: c.dialect, effective: c.effective, warnings: c.warnings, errors: c.errors }, null, 1) }] };
   });

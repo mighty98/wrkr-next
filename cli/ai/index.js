@@ -3,7 +3,7 @@
 import { detectAgents, defaultDetectDeps, detectKeys } from './detect.js';
 import { resolveAi, childEnv, parseAiFlag, AiError, ORDER_TEXT } from './resolve.js';
 import { getPolicy, effectivePolicy, describeSources } from './policy.js';
-import { loadConfig, aiPolicy } from '@thewrkr/config';
+import { loadConfig, aiPolicy } from '#config';
 import { Cloud, cloudConfig } from '../cloud.js';
 
 export { AiError, parseAiFlag, ORDER_TEXT, describeSources };
