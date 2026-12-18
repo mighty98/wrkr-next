@@ -1,0 +1,160 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "main.go",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "go-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-81f2f7dca8bb4521263ec061a9b08b29",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "example.com/shop/pay",
+        "exportName": "Gateway"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 23,
+          "endLine": 23,
+          "sourceDigest": "sha256:d0cf40f23adf0370e3c64c90dbd698b0c507b6fc5c7c64885eee94fd23b487b6"
+        }
+      ],
+      "operations": [
+        "Refund"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-8c91a90d4f6b5637f74a673b3b3fcedc",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "audit.go",
+        "specifier": "example.com/shop/pay",
+        "exportName": "Lookup"
+      },
+      "anchors": [
+        {
+          "path": "audit.go",
+          "startLine": 6,
+          "endLine": 6,
+          "sourceDigest": "sha256:5c6137978dcd86c58e29df6dd39df805dc12930b0fbd4c5422882cebdeb4197a"
+        },
+        {
+          "path": "audit.go",
+          "startLine": 9,
+          "endLine": 9,
+          "sourceDigest": "sha256:5c6137978dcd86c58e29df6dd39df805dc12930b0fbd4c5422882cebdeb4197a"
+        }
+      ],
+      "operations": [
+        "Lookup"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "go-function-value",
+          "detail": "pay.Lookup is used as a value, so calls through that value are not proven call sites."
+        }
+      ]
+    },
+    {
+      "id": "BND-b9bdc60bd4e0356443f47b9bbf47153d",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "example.com/shop/pay",
+        "exportName": "NewGateway"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 34,
+          "endLine": 34,
+          "sourceDigest": "sha256:d0cf40f23adf0370e3c64c90dbd698b0c507b6fc5c7c64885eee94fd23b487b6"
+        }
+      ],
+      "operations": [
+        "NewGateway"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-fbcfc10e58ca76755ad4345f41f36c73",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "example.com/shop/pay",
+        "exportName": "Charge"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 16,
+          "endLine": 16,
+          "sourceDigest": "sha256:d0cf40f23adf0370e3c64c90dbd698b0c507b6fc5c7c64885eee94fd23b487b6"
+        }
+      ],
+      "operations": [
+        "Charge"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "external-code-unscanned",
+      "detail": "Standard-library and third-party code outside the repository is not scanned; calls it makes to a cut symbol are not redirected.",
+      "anchors": []
+    },
+    {
+      "code": "go-unseen-call-sites",
+      "detail": "Calls discovery cannot see lexically (through interfaces of the program's own types, embedded fields, closures returned by other packages) are not inventoried; the installer counts any other call of a cut symbol in an importer it rewrites as an escape.",
+      "anchors": []
+    }
+  ],
+  "digest": "sha256:4aede4956f914df0d15c1d7ed0d1a460d86548243cf6568f0c46f865e979e2b6"
+}

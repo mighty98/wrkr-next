@@ -1,0 +1,29 @@
+# The wrkr on every pull request: code review, security, accessibility, agent readiness.
+# Written by `npx thewrkr init`. Azure Repos: add this pipeline as Build validation in the branch policy.
+# Repository security: "<Project> Build Service" needs "Contribute to pull requests".
+# Pipeline variables (secrets marked secret):
+#   WRKR_URL           the preview URL for accessibility and agent readiness (optional)
+#   ANTHROPIC_API_KEY  your own model key for code review; or WRKR_AI_URL (an OpenAI-compatible endpoint);
+#                      or WRKR_API_KEY (the wrkr credits). Without any, review runs the checks that need no AI.
+#   WRKR_UPLOAD        true: upload the results to your org's history in the wrkr Cloud (needs WRKR_API_KEY)
+trigger: none
+jobs:
+  - job: the_wrkr
+    displayName: the wrkr
+    pool:
+      vmImage: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.64.1-noble
+    steps:
+      - checkout: self
+        fetchDepth: 0
+      - script: npx -y thewrkr check --post --out wrkr-out
+        displayName: the wrkr
+        env:
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+          WRKR_PREVIEW_URL: $(WRKR_URL)
+          ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+          WRKR_API_KEY: $(WRKR_API_KEY)
+          WRKR_UPLOAD: $(WRKR_UPLOAD)
+      - publish: wrkr-out
+        artifact: wrkr-out
+        condition: always()

@@ -1,0 +1,22 @@
+"""The public schema of the Shop GraphQL API."""
+schema {
+  query: Query
+}
+
+type Query {
+  "A product by its id."
+  product(id: ID!): Product
+  "Products, newest first."
+  products(first: Int = 20, after: String): ProductConnection!
+}
+
+type Product {
+  id: ID!
+  name: String!
+  price: Int!
+}
+
+type ProductConnection {
+  nodes: [Product!]!
+  endCursor: String
+}

@@ -1,0 +1,1699 @@
+{
+ "kind": "WorldsNetworkDiscoveryVectors",
+ "version": 1,
+ "vectors": [
+  {
+   "name": "polyglot-service",
+   "files": {
+    "go/main.go": "package main\n\nimport (\n\t\"net/http\"\n\t\"os\"\n\n\t\"google.golang.org/grpc\"\n)\n\nfunc main() {\n\tresp, _ := http.Get(\"https://api.rates.example.com/v1/rates?base=EUR\")\n\tconn, _ := grpc.NewClient(\"ledger.example.com:443\", options...)\n\tbase := os.Getenv(\"PAYMENTS_URL\")\n\t// http.Get(\"https://commented.example.com/x\")\n\t_, _, _ = resp, conn, base\n}\n",
+    "go/main_test.go": "package main\n\nconst fixture = \"https://test-only.example.com/v1\"\n",
+    "proto/ledger.proto": "syntax = \"proto3\";\npackage ledger.v1;\n\n// A double-entry ledger.\nservice Ledger {\n  rpc Post (PostRequest) returns (PostReply);\n  rpc Balance (BalanceRequest) returns (BalanceReply);\n}\n",
+    "python/app.py": "import requests\n\n\ndef convert(host, amount):\n    requests.post(\"https://api.rates.example.com/v1/convert\", json={\"amount\": amount})\n    return requests.get(f\"https://{host}/v1/other\")\n",
+    "python/tests/test_app.py": "URL = 'https://test-only.example.com/v2'\n",
+    "java/src/main/java/App.java": "import java.net.URI;\n\npublic class App {\n  static final String SCHEMA = \"http://www.w3.org/2001/XMLSchema\";\n  public static void main(String[] args) {\n    var uri = URI.create(\"https://api.weather.example.org/forecast\");\n  }\n}\n",
+    "rust/src/main.rs": "fn main() {\n    let body = reqwest::blocking::get(\"https://api.weather.example.org/forecast/daily\");\n    let endpoint = std::env::var(\"WEATHER_ENDPOINT\");\n}\n",
+    "node/index.mjs": "export async function notify(host) {\n  await fetch('https://hooks.chat.example.net/');\n  await fetch(`https://${host}/x`);\n  await fetch(\"http://10.0.0.4:8080/x\");\n}\n",
+    "ruby/app.rb": "require 'net/http'\nNet::HTTP.get(URI(\"https://api.rates.example.com/v1/rates\"))\n",
+    "php/index.php": "<?php\n$status = file_get_contents('http://legacy.example.net:8080/status/');\n",
+    "csharp/Program.cs": "var client = new HttpClient { BaseAddress = new Uri(\"https://api.weather.example.org/forecast\") };\n",
+    "README.md": "See https://docs.example.com/guide\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "grpc",
+      "authority": "ledger.example.com:443",
+      "operations": [
+       "/ledger.v1.Ledger/Balance",
+       "/ledger.v1.Ledger/Post"
+      ],
+      "anchors": [
+       {
+        "path": "go/main.go",
+        "line": 12
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "http",
+      "authority": "10.0.0.4:8080",
+      "operations": [
+       "/x"
+      ],
+      "anchors": [
+       {
+        "path": "node/index.mjs",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "http",
+      "authority": "legacy.example.net:8080",
+      "operations": [
+       "/status"
+      ],
+      "anchors": [
+       {
+        "path": "php/index.php",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rates.example.com:443",
+      "operations": [
+       "/v1/convert",
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "go/main.go",
+        "line": 11
+       },
+       {
+        "path": "python/app.py",
+        "line": 5
+       },
+       {
+        "path": "ruby/app.rb",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.weather.example.org:443",
+      "operations": [
+       "/forecast",
+       "/forecast/daily"
+      ],
+      "anchors": [
+       {
+        "path": "csharp/Program.cs",
+        "line": 1
+       },
+       {
+        "path": "java/src/main/java/App.java",
+        "line": 6
+       },
+       {
+        "path": "rust/src/main.rs",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "hooks.chat.example.net:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "node/index.mjs",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-dynamic",
+      "anchor": {
+       "path": "node/index.mjs",
+       "line": 3
+      }
+     },
+     {
+      "code": "network-authority-dynamic",
+      "anchor": {
+       "path": "python/app.py",
+       "line": 6
+      }
+     },
+     {
+      "code": "network-authority-from-environment",
+      "anchor": {
+       "path": "go/main.go",
+       "line": 13
+      }
+     },
+     {
+      "code": "network-authority-from-environment",
+      "anchor": {
+       "path": "rust/src/main.rs",
+       "line": 3
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "go-aliased-imports",
+   "files": {
+    "main.go": "package main\n\nimport (\n\t\"context\"\n\th \"net/http\"\n\n\tg \"google.golang.org/grpc\"\n\t. \"google.golang.org/grpc/credentials/insecure\"\n)\n\nfunc main() {\n\tresp, _ := h.Get(\"https://api.alias.example.com/v1/items\")\n\tconn, _ := g.NewClient(\"ledger.alias.example.com:443\", g.WithTransportCredentials(NewCredentials()))\n\taudit, _ := g.DialContext(context.Background(), \"audit.alias.example.com:8443\")\n\t_, _, _ = resp, conn, audit\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "grpc",
+      "authority": "audit.alias.example.com:8443",
+      "operations": [
+       "*"
+      ],
+      "anchors": [
+       {
+        "path": "main.go",
+        "line": 14
+       }
+      ],
+      "completeness": "open"
+     },
+     {
+      "protocol": "grpc",
+      "authority": "ledger.alias.example.com:443",
+      "operations": [
+       "*"
+      ],
+      "anchors": [
+       {
+        "path": "main.go",
+        "line": 13
+       }
+      ],
+      "completeness": "open"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.alias.example.com:443",
+      "operations": [
+       "/v1/items"
+      ],
+      "anchors": [
+       {
+        "path": "main.go",
+        "line": 12
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "interpolated-paths",
+   "files": {
+    "node/users.mjs": "export async function user(id) {\n  await fetch(\"https://api.users.example.com/v1/health\");\n  return fetch(`https://api.users.example.com/v1/users/${id}`);\n}\n",
+    "python/orders.py": "import requests\n\ndef order(order_id):\n    return requests.get(f\"https://api.orders.example.com/v1/orders/{order_id}?expand=lines\")\n",
+    "ruby/app.rb": "require 'net/http'\nNet::HTTP.get(URI(\"https://api.ruby.example.com/v1/items/#{id}\"))\n",
+    "php/index.php": "<?php\n$item = file_get_contents(\"https://api.php.example.com/v1/items/$id\");\n",
+    "go/main.go": "package main\n\nimport \"net/http\"\n\nfunc main() { http.Get(\"https://api.query.example.com/v1/rates?base=\" + base) }\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.orders.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "python/orders.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.php.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "php/index.php",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.query.example.com:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "go/main.go",
+        "line": 5
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.ruby.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "ruby/app.rb",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.users.example.com:443",
+      "operations": [
+       "/*",
+       "/v1/health"
+      ],
+      "anchors": [
+       {
+        "path": "node/users.mjs",
+        "line": 2
+       },
+       {
+        "path": "node/users.mjs",
+        "line": 3
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "concatenated-paths",
+   "files": {
+    "node/client.mjs": "export async function user(id, region) {\n  await fetch(\"https://api.concat.example.com/v1/users/\" + id);\n  await fetch('https://api.concat.example.com/v1/health');\n  await fetch(\"https://api.concat.example.com/v1/files/a%20b\");\n  return fetch(\"https://api.\" + region + \".example.com/v1\");\n}\n",
+    "go/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n)\n\nfunc main() {\n\thttp.Get(fmt.Sprintf(\"https://api.sprintf.example.com/v1/users/%s\", id))\n\thttp.Get(\"https://api.sprintf.example.com/v1/rates?base=\" + base)\n}\n",
+    "python/app.py": "import requests\n\ndef get(oid, i):\n    requests.get(\"https://api.pyconcat.example.com/v1/orders/%s\" % oid)\n    return requests.get(\"https://api.pyconcat.example.com/v1/items/{}\".format(i))\n",
+    "java/src/main/java/App.java": "public class App {\n  static String a(long id) { return String.format(\"https://api.java.example.com/v1/accounts/%d\", id); }\n  static String b(String id) { return \"https://api.java.example.com/v1/x/\" + id; }\n}\n",
+    "rust/src/main.rs": "fn main() {\n    let a = format!(\"https://api.rust.example.com/v1/users/{}\", id);\n    let b = format!(\"https://api.rust.example.com/v1/users/{id}\");\n}\n",
+    "ruby/app.rb": "a = \"https://api.rbconcat.example.com/v1/items/\" + id.to_s\nb = \"https://api.rbconcat.example.com/v1/other/\" << id\n",
+    "php/index.php": "<?php\n$item = file_get_contents(\"https://api.phpconcat.example.com/v1/items/\" . $id);\n",
+    "csharp/Client.cs": "class Client {\n  string A(int id) => \"https://api.cs.example.com/v1/items/\" + id;\n  string B(int id) => string.Format(\"https://api.cs.example.com/v1/x/{0}\", id);\n  string C(int id) => $\"https://api.cs.example.com/v1/y/{id}\";\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.concat.example.com:443",
+      "operations": [
+       "/*",
+       "/v1/files/a%20b",
+       "/v1/health"
+      ],
+      "anchors": [
+       {
+        "path": "node/client.mjs",
+        "line": 2
+       },
+       {
+        "path": "node/client.mjs",
+        "line": 3
+       },
+       {
+        "path": "node/client.mjs",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.cs.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "csharp/Client.cs",
+        "line": 2
+       },
+       {
+        "path": "csharp/Client.cs",
+        "line": 3
+       },
+       {
+        "path": "csharp/Client.cs",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.java.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "java/src/main/java/App.java",
+        "line": 2
+       },
+       {
+        "path": "java/src/main/java/App.java",
+        "line": 3
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.phpconcat.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "php/index.php",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.pyconcat.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "python/app.py",
+        "line": 4
+       },
+       {
+        "path": "python/app.py",
+        "line": 5
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rbconcat.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "ruby/app.rb",
+        "line": 1
+       },
+       {
+        "path": "ruby/app.rb",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rust.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "rust/src/main.rs",
+        "line": 2
+       },
+       {
+        "path": "rust/src/main.rs",
+        "line": 3
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.sprintf.example.com:443",
+      "operations": [
+       "/*",
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "go/main.go",
+        "line": 9
+       },
+       {
+        "path": "go/main.go",
+        "line": 10
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-dynamic",
+      "anchor": {
+       "path": "node/client.mjs",
+       "line": 5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "template-quoted-interpolations",
+   "files": {
+    "node/search.mjs": "export async function search(cfg, q) {\n  await fetch(`https://api.tpl.example.com/v1/search/${encodeURIComponent(\"a b\")}`);\n  await fetch(`https://${cfg[\"host\"]}/v1/x`);\n  await fetch(`https://api.tpl.example.com/v1/q?term=${q.replace(\"'\", \"\")}`);\n  return `${await fetch(\"https://inner.tpl.example.com/v1/a\")}`;\n}\n",
+    "python/app.py": "import requests\n\ndef get(d):\n    return requests.get(f\"https://api.fstr.example.com/v1/{d['k']}\")\n",
+    "ruby/app.rb": "Net::HTTP.get(URI(\"https://api.rbtpl.example.com/v1/#{h[\"id\"]}\"))\n",
+    "kotlin/App.kt": "fun url(m: Map<String, String>) = \"https://api.kt.example.com/v1/${m[\"id\"]}\"\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.fstr.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "python/app.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.kt.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "kotlin/App.kt",
+        "line": 1
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rbtpl.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "ruby/app.rb",
+        "line": 1
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "api.tpl.example.com:443",
+      "operations": [
+       "/*",
+       "/v1/q"
+      ],
+      "anchors": [
+       {
+        "path": "node/search.mjs",
+        "line": 2
+       },
+       {
+        "path": "node/search.mjs",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "https",
+      "authority": "inner.tpl.example.com:443",
+      "operations": [
+       "/v1/a"
+      ],
+      "anchors": [
+       {
+        "path": "node/search.mjs",
+        "line": 5
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-dynamic",
+      "anchor": {
+       "path": "node/search.mjs",
+       "line": 3
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "tls-wrapped-protocols",
+   "files": {
+    "worker/queue.mjs": "import { connect } from 'node:tls';\nconst queue = new URL('tls://queue.example.com:443');\nconst socket = connect({ host: queue.hostname, port: Number(queue.port), servername: queue.hostname });\n",
+    "worker/cache.py": "import redis\n\ncache = redis.from_url(\"rediss://cache.example.com/0\")\nbroker = \"amqps://broker.example.com/orders\"\nlegacy = \"tls://portless.example.com\"\n",
+    "worker/telemetry.go": "package worker\n\nconst telemetry = \"mqtts://telemetry.example.io:8884\"\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "tls",
+      "authority": "broker.example.com:5671",
+      "operations": [
+       "*"
+      ],
+      "anchors": [
+       {
+        "path": "worker/cache.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "tls",
+      "authority": "cache.example.com:6379",
+      "operations": [
+       "*"
+      ],
+      "anchors": [
+       {
+        "path": "worker/cache.py",
+        "line": 3
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "tls",
+      "authority": "queue.example.com:443",
+      "operations": [
+       "*"
+      ],
+      "anchors": [
+       {
+        "path": "worker/queue.mjs",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     },
+     {
+      "protocol": "tls",
+      "authority": "telemetry.example.io:8884",
+      "operations": [
+       "*"
+      ],
+      "anchors": [
+       {
+        "path": "worker/telemetry.go",
+        "line": 3
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "config-go",
+   "files": {
+    "go.mod": "module example.com/pay\n\ngo 1.22\n",
+    "cmd/pay/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"net/http\"\n\t\"os\"\n\n\t\"github.com/spf13/viper\"\n\t\"google.golang.org/grpc\"\n)\n\ntype Config struct {\n\tPaymentsURL string `env:\"PAYMENTS_URL\" envDefault:\"https://api.pay.example.com/v1\"`\n\tTimeout     int    `env:\"TIMEOUT\"`\n}\n\nfunc main() {\n\tviper.SetEnvPrefix(\"pay\")\n\tviper.SetEnvKeyReplacer(strings.NewReplacer(\".\", \"_\"))\n\tviper.AutomaticEnv()\n\tvar cfg Config\n\tclient := NewClient(cfg.PaymentsURL)\n\tclient.Charge()\n\trates := os.Getenv(\"RATES_URL\")\n\thttp.Get(rates + \"/v1/rates\")\n\thttp.Get(fmt.Sprintf(\"https://%s/forecast\", os.Getenv(\"WEATHER_HOST\")))\n\tconn, _ := grpc.NewClient(os.Getenv(\"LEDGER_ADDR\"))\n\treq, _ := http.NewRequest(\"GET\", viper.GetString(\"fx.url\")+\"/latest\", nil)\n\t_, _ = conn, req\n}\n",
+    "cmd/pay/client.go": "package main\n\nimport \"net/http\"\n\ntype Client struct{ base string }\n\nfunc NewClient(baseURL string) *Client { return &Client{base: baseURL} }\n\nfunc (c *Client) Charge() { http.Post(c.base+\"/charges\", \"application/json\", nil) }\n",
+    "proto/ledger.proto": "syntax = \"proto3\";\npackage ledger.v1;\nservice Ledger {\n  rpc Post (PostRequest) returns (PostReply);\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "grpc",
+      "authority": "ledger-addr.env.worlds.invalid:443",
+      "operations": [
+       "/ledger.v1.Ledger/Post"
+      ],
+      "anchors": [
+       {
+        "path": "cmd/pay/main.go",
+        "line": 27
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_ADDR=ledger-addr.env.worlds.invalid:443"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.pay.example.com:443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "cmd/pay/client.go",
+        "line": 9
+       },
+       {
+        "path": "cmd/pay/main.go",
+        "line": 13
+       },
+       {
+        "path": "cmd/pay/main.go",
+        "line": 22
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://api.pay.example.com/v1"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "pay-fx-url.env.worlds.invalid:443",
+      "operations": [
+       "/latest"
+      ],
+      "anchors": [
+       {
+        "path": "cmd/pay/main.go",
+        "line": 28
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAY_FX_URL=https://pay-fx-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "rates-url.env.worlds.invalid:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "cmd/pay/main.go",
+        "line": 24
+       },
+       {
+        "path": "cmd/pay/main.go",
+        "line": 25
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "RATES_URL=https://rates-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "weather-host.env.worlds.invalid:443",
+      "operations": [
+       "/forecast"
+      ],
+      "anchors": [
+       {
+        "path": "cmd/pay/main.go",
+        "line": 26
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "WEATHER_HOST=weather-host.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "config-python",
+   "files": {
+    "app/settings.py": "import os\n\nPAYMENTS_URL = os.environ[\"PAYMENTS_URL\"]\nRATES_URL = os.environ.get(\"RATES_URL\", \"https://api.rates.example.com\")\n",
+    "app/pay.py": "import http.client\nimport requests\nfrom django.conf import settings\n\n\nclass Payments:\n    def __init__(self, base_url):\n        self.base_url = base_url.rstrip(\"/\")\n\n    def charge(self):\n        return requests.post(f\"{self.base_url}/v1/charges\", json={})\n\n\ndef run():\n    Payments(settings.PAYMENTS_URL).charge()\n    requests.get(settings.RATES_URL + \"/v1/rates\")\n    conn = http.client.HTTPSConnection(os.environ[\"WEATHER_HOST\"])\n",
+    "app/conf.py": "from pydantic_settings import BaseSettings\n\n\nclass Settings(BaseSettings):\n    ledger_url: str = \"https://ledger.example.com\"\n    debug: bool = False\n\n\nsettings = Settings()\n",
+    "app/ledger.py": "import httpx\nfrom .conf import settings\n\n\ndef client():\n    return httpx.Client(base_url=settings.ledger_url)\n",
+    "app/flags.py": "import ldclient\nimport requests\n\n\ndef fetch(context):\n    url = ldclient.get().variation(\"fx-url\", context, \"\")\n    return requests.get(url)\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.rates.example.com:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "app/pay.py",
+        "line": 16
+       },
+       {
+        "path": "app/settings.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "RATES_URL=https://api.rates.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "ledger.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "app/conf.py",
+        "line": 5
+       },
+       {
+        "path": "app/ledger.py",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_URL=https://ledger.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "payments-url.env.worlds.invalid:443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "app/pay.py",
+        "line": 11
+       },
+       {
+        "path": "app/pay.py",
+        "line": 15
+       },
+       {
+        "path": "app/settings.py",
+        "line": 3
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://payments-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "weather-host.env.worlds.invalid:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "app/pay.py",
+        "line": 17
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "WEATHER_HOST=weather-host.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-from-remote-config",
+      "anchor": {
+       "path": "app/flags.py",
+       "line": 7
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "config-node",
+   "files": {
+    ".env": "PAYMENTS_URL=https://api.pay.example.com\nLEDGER_URL=http://localhost:4000\n",
+    "src/config.ts": "export const config = {\n  paymentsUrl: process.env.PAYMENTS_URL,\n  ratesUrl: process.env.RATES_URL ?? 'https://api.rates.example.com',\n};\n",
+    "src/client.ts": "import axios from 'axios';\nimport { config } from './config';\n\nconst payments = axios.create({ baseURL: config.paymentsUrl });\n\nexport async function run() {\n  await payments.post('/v1/charges', {});\n  await fetch(`${config.ratesUrl}/v1/rates`);\n  const { LEDGER_URL } = process.env;\n  await fetch(LEDGER_URL + '/entries', { method: 'POST' });\n}\n",
+    "src/fx.service.ts": "import { Injectable } from '@nestjs/common';\nimport { ConfigService } from '@nestjs/config';\n\n@Injectable()\nexport class FxService {\n  constructor(private readonly config: ConfigService) {}\n  latest() { return fetch(`${this.config.get('FX_URL')}/latest`); }\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "http",
+      "authority": "ledger-url.env.worlds.invalid:80",
+      "operations": [
+       "/entries"
+      ],
+      "anchors": [
+       {
+        "path": ".env",
+        "line": 2
+       },
+       {
+        "path": "src/client.ts",
+        "line": 9
+       },
+       {
+        "path": "src/client.ts",
+        "line": 10
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_URL=http://ledger-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.pay.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": ".env",
+        "line": 1
+       },
+       {
+        "path": "src/client.ts",
+        "line": 4
+       },
+       {
+        "path": "src/config.ts",
+        "line": 2
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://api.pay.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rates.example.com:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "src/client.ts",
+        "line": 8
+       },
+       {
+        "path": "src/config.ts",
+        "line": 3
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "RATES_URL=https://api.rates.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "fx-url.env.worlds.invalid:443",
+      "operations": [
+       "/latest"
+      ],
+      "anchors": [
+       {
+        "path": "src/fx.service.ts",
+        "line": 7
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "FX_URL=https://fx-url.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "config-spring",
+   "files": {
+    "pom.xml": "<project><parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId></parent></project>\n",
+    "src/main/resources/application.yml": "payments:\n  base-url: ${PAYMENTS_URL:https://api.pay.example.com}\nledger:\n  url: https://ledger.example.com\nfx:\n  url: http://localhost:9000\n",
+    "src/main/java/com/acme/PaymentsConfig.java": "package com.acme;\n\n@Configuration\npublic class PaymentsConfig {\n  @Bean\n  WebClient payments(@Value(\"${payments.base-url}\") String baseUrl) {\n    return WebClient.builder().baseUrl(baseUrl).build();\n  }\n}\n",
+    "src/main/java/com/acme/LedgerProperties.java": "package com.acme;\n\n@ConfigurationProperties(prefix = \"ledger\")\npublic record LedgerProperties(String url) {}\n",
+    "src/main/java/com/acme/LedgerClient.java": "package com.acme;\n\n@Service\npublic class LedgerClient {\n  private final RestClient rest;\n  @Value(\"${rates.url:https://api.rates.example.com}\")\n  private String ratesUrl;\n\n  public LedgerClient(LedgerProperties props) {\n    this.rest = RestClient.builder().baseUrl(props.url()).build();\n  }\n\n  String rates() { return new RestTemplate().getForObject(ratesUrl + \"/v1/rates\", String.class); }\n}\n",
+    "src/main/java/com/acme/FxClient.java": "package com.acme;\n\n@FeignClient(name = \"fx\", url = \"${fx.url}\")\npublic interface FxClient {}\n",
+    "src/main/kotlin/com/acme/Weather.kt": "package com.acme\n\nclass Weather(@Value(\"\\${weather.url}\") private val weatherUrl: String) {\n  private val client = WebClient.create(\"$weatherUrl/v1\")\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "http",
+      "authority": "fx-url.env.worlds.invalid:80",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "src/main/java/com/acme/FxClient.java",
+        "line": 3
+       },
+       {
+        "path": "src/main/resources/application.yml",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "FX_URL=http://fx-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.pay.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "src/main/java/com/acme/PaymentsConfig.java",
+        "line": 6
+       },
+       {
+        "path": "src/main/java/com/acme/PaymentsConfig.java",
+        "line": 7
+       },
+       {
+        "path": "src/main/resources/application.yml",
+        "line": 2
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://api.pay.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rates.example.com:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "src/main/java/com/acme/LedgerClient.java",
+        "line": 6
+       },
+       {
+        "path": "src/main/java/com/acme/LedgerClient.java",
+        "line": 13
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "RATES_URL=https://api.rates.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "ledger.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "src/main/java/com/acme/LedgerClient.java",
+        "line": 10
+       },
+       {
+        "path": "src/main/java/com/acme/LedgerProperties.java",
+        "line": 3
+       },
+       {
+        "path": "src/main/java/com/acme/LedgerProperties.java",
+        "line": 4
+       },
+       {
+        "path": "src/main/resources/application.yml",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_URL=https://ledger.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "weather-url.env.worlds.invalid:443",
+      "operations": [
+       "/v1"
+      ],
+      "anchors": [
+       {
+        "path": "src/main/kotlin/com/acme/Weather.kt",
+        "line": 3
+       },
+       {
+        "path": "src/main/kotlin/com/acme/Weather.kt",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "WEATHER_URL=https://weather-url.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "config-dotnet",
+   "files": {
+    "Program.cs": "var builder = WebApplication.CreateBuilder(args);\nbuilder.Services.Configure<PaymentsOptions>(builder.Configuration.GetSection(\"Payments\"));\nbuilder.Services.AddHttpClient(\"ledger\", c => c.BaseAddress = new Uri(builder.Configuration[\"Ledger:BaseUrl\"]!));\nvar rates = Environment.GetEnvironmentVariable(\"RATES_URL\") ?? \"https://api.rates.example.com\";\nvar http = new HttpClient();\nawait http.GetAsync($\"{rates}/v1/rates\");\n",
+    "PaymentsOptions.cs": "public class PaymentsOptions\n{\n    public string BaseUrl { get; set; } = \"\";\n}\n",
+    "PaymentsClient.cs": "public class PaymentsClient(HttpClient http, IOptions<PaymentsOptions> options)\n{\n    public Task Charge() => http.PostAsync(options.Value.BaseUrl + \"/v1/charges\", null);\n}\n",
+    "appsettings.json": "{\n  \"Payments\": {\n    \"BaseUrl\": \"https://api.pay.example.com\"\n  },\n  \"Ledger\": {\n    \"BaseUrl\": \"https://ledger.example.com/api\"\n  }\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.pay.example.com:443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "PaymentsClient.cs",
+        "line": 3
+       },
+       {
+        "path": "PaymentsOptions.cs",
+        "line": 3
+       },
+       {
+        "path": "Program.cs",
+        "line": 2
+       },
+       {
+        "path": "appsettings.json",
+        "line": 3
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "Payments__BaseUrl=https://api.pay.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.rates.example.com:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "Program.cs",
+        "line": 4
+       },
+       {
+        "path": "Program.cs",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "RATES_URL=https://api.rates.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "ledger.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "Program.cs",
+        "line": 3
+       },
+       {
+        "path": "appsettings.json",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "Ledger__BaseUrl=https://ledger.example.com/api"
+      ]
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "config-ruby",
+   "files": {
+    "app/services/payments.rb": "require \"faraday\"\n\nclass Payments\n  def initialize(base_url = ENV.fetch(\"PAYMENTS_URL\", \"https://api.pay.example.com\"))\n    @conn = Faraday.new(url: base_url)\n    @ledger = ENV[\"LEDGER_URL\"]\n  end\n\n  def post\n    Net::HTTP.post(URI(\"#{@ledger}/entries\"), \"{}\")\n    HTTParty.get(\"https://#{ENV.fetch(\"WEATHER_HOST\")}/forecast\")\n  end\n\n  def fx\n    HTTParty.get(Rails.application.credentials.fx_url)\n  end\nend\n",
+    "config/deploy.yml": "production:\n  ledger_url: <%= ENV.fetch(\"LEDGER_URL\", \"https://ledger.example.com\") %>\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.pay.example.com:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "app/services/payments.rb",
+        "line": 4
+       },
+       {
+        "path": "app/services/payments.rb",
+        "line": 5
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://api.pay.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "ledger.example.com:443",
+      "operations": [
+       "/entries"
+      ],
+      "anchors": [
+       {
+        "path": "app/services/payments.rb",
+        "line": 6
+       },
+       {
+        "path": "app/services/payments.rb",
+        "line": 10
+       },
+       {
+        "path": "config/deploy.yml",
+        "line": 2
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_URL=https://ledger.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "weather-host.env.worlds.invalid:443",
+      "operations": [
+       "/forecast"
+      ],
+      "anchors": [
+       {
+        "path": "app/services/payments.rb",
+        "line": 11
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "WEATHER_HOST=weather-host.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-from-remote-config",
+      "anchor": {
+       "path": "app/services/payments.rb",
+       "line": 15
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "config-php",
+   "files": {
+    "config/services.php": "<?php\nreturn [\n    'payments' => [\n        'url' => env('PAYMENTS_URL', 'https://api.pay.example.com'),\n    ],\n];\n",
+    "app/Payments.php": "<?php\nuse Illuminate\\Support\\Facades\\Http;\n\nclass Payments\n{\n    public function charge()\n    {\n        Http::post(config('services.payments.url') . '/v1/charges');\n        $client = new \\GuzzleHttp\\Client(['base_uri' => getenv('LEDGER_URL')]);\n        $ch = curl_init($_ENV['RATES_URL'] . \"/v1/rates\");\n    }\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "api.pay.example.com:443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "app/Payments.php",
+        "line": 8
+       },
+       {
+        "path": "config/services.php",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://api.pay.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "ledger-url.env.worlds.invalid:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "app/Payments.php",
+        "line": 9
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_URL=https://ledger-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "rates-url.env.worlds.invalid:443",
+      "operations": [
+       "/v1/rates"
+      ],
+      "anchors": [
+       {
+        "path": "app/Payments.php",
+        "line": 10
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "RATES_URL=https://rates-url.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "config-rust",
+   "files": {
+    "Cargo.toml": "[package]\nname = \"pay\"\nversion = \"0.1.0\"\n",
+    "src/main.rs": "use std::env;\n\n#[derive(Parser)]\nstruct Args {\n    #[arg(long, env = \"LEDGER_URL\", default_value = \"https://ledger.example.com\")]\n    ledger_url: String,\n}\n\nfn main() {\n    let base = env::var(\"PAYMENTS_URL\").expect(\"payments\");\n    let client = reqwest::blocking::Client::new();\n    client.post(format!(\"{}/v1/charges\", base)).send();\n    let args = Args::parse();\n    reqwest::blocking::get(format!(\"{}/entries\", args.ledger_url));\n    let channel = tonic::transport::Channel::from_shared(env::var(\"FX_ENDPOINT\").unwrap());\n    let compiled = env!(\"BUILD_API_URL\");\n    reqwest::blocking::get(compiled);\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "fx-endpoint.env.worlds.invalid:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "src/main.rs",
+        "line": 15
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "FX_ENDPOINT=https://fx-endpoint.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "ledger.example.com:443",
+      "operations": [
+       "/entries"
+      ],
+      "anchors": [
+       {
+        "path": "src/main.rs",
+        "line": 5
+       },
+       {
+        "path": "src/main.rs",
+        "line": 14
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "LEDGER_URL=https://ledger.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "payments-url.env.worlds.invalid:443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "src/main.rs",
+        "line": 10
+       },
+       {
+        "path": "src/main.rs",
+        "line": 12
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "PAYMENTS_URL=https://payments-url.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-binding-unbindable",
+      "anchor": {
+       "path": "src/main.rs",
+       "line": 17
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "deployment-config",
+   "files": {
+    "Dockerfile": "FROM python:3.12\nENV ORDERS_URL=https://api.orders.example.com/v2\n",
+    "docker-compose.yml": "services:\n  app:\n    environment:\n      - NOTIFY_URL=https://hooks.notify.example.net\n      INVOICE_URL: http://10.1.2.3:8080\n",
+    "deploy/app.yaml": "apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          env:\n            - name: SEARCH_URL\n              value: https://search.example.com\n            - name: SHIPPING_URL\n              value: https://ship-eu.example.com\n",
+    "infra/main.tf": "resource \"aws_lambda_function\" \"app\" {\n  environment {\n    variables = {\n      SHIPPING_URL = \"https://ship-us.example.com\"\n    }\n  }\n}\n",
+    "config/settings.yaml": "tracking:\n  url: https://track.example.org/api\n  retries: 3\n",
+    "app.py": "import os\nimport requests\n\nrequests.get(os.environ[\"ORDERS_URL\"] + \"/orders\")\nrequests.post(os.environ[\"NOTIFY_URL\"])\nrequests.get(os.environ[\"INVOICE_URL\"] + \"/invoices\")\nrequests.get(os.getenv(\"SEARCH_URL\") + \"/q\")\nrequests.get(os.environ[\"SHIPPING_URL\"] + \"/rates\")\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "http",
+      "authority": "invoice-url.env.worlds.invalid:80",
+      "operations": [
+       "/invoices"
+      ],
+      "anchors": [
+       {
+        "path": "app.py",
+        "line": 6
+       },
+       {
+        "path": "docker-compose.yml",
+        "line": 5
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "INVOICE_URL=http://invoice-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "api.orders.example.com:443",
+      "operations": [
+       "/v2/orders"
+      ],
+      "anchors": [
+       {
+        "path": "Dockerfile",
+        "line": 2
+       },
+       {
+        "path": "app.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "ORDERS_URL=https://api.orders.example.com/v2"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "hooks.notify.example.net:443",
+      "operations": [
+       "/*"
+      ],
+      "anchors": [
+       {
+        "path": "app.py",
+        "line": 5
+       },
+       {
+        "path": "docker-compose.yml",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "NOTIFY_URL=https://hooks.notify.example.net"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "search.example.com:443",
+      "operations": [
+       "/q"
+      ],
+      "anchors": [
+       {
+        "path": "app.py",
+        "line": 7
+       },
+       {
+        "path": "deploy/app.yaml",
+        "line": 10
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "SEARCH_URL=https://search.example.com"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "shipping-url.env.worlds.invalid:443",
+      "operations": [
+       "/rates"
+      ],
+      "anchors": [
+       {
+        "path": "app.py",
+        "line": 8
+       },
+       {
+        "path": "deploy/app.yaml",
+        "line": 12
+       },
+       {
+        "path": "infra/main.tf",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "SHIPPING_URL=https://shipping-url.env.worlds.invalid"
+      ]
+     },
+     {
+      "protocol": "https",
+      "authority": "track.example.org:443",
+      "operations": [
+       "/api"
+      ],
+      "anchors": [
+       {
+        "path": "config/settings.yaml",
+        "line": 2
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": []
+   }
+  },
+  {
+   "name": "address-literals",
+   "files": {
+    "client.go": "package main\n\nimport (\n\t\"net/http\"\n\t\"google.golang.org/grpc\"\n)\n\nconst inventory = \"http://10.0.0.7:8080\"\n\nfunc main() {\n\thttp.Get(inventory + \"/v1/items\")\n\thttp.Get(\"https://192.168.4.20/status\")\n\tgrpc.NewClient(\"10.0.0.9:50051\")\n\thttp.Get(\"http://127.0.0.1:8080/health\")\n\thttp.Get(\"http://[2001:db8::1]:8080/x\")\n}\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "http",
+      "authority": "10.0.0.7:8080",
+      "operations": [
+       "/*",
+       "/v1/items"
+      ],
+      "anchors": [
+       {
+        "path": "client.go",
+        "line": 8
+       },
+       {
+        "path": "client.go",
+        "line": 11
+       }
+      ],
+      "completeness": "exact"
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-ip-literal",
+      "anchor": {
+       "path": "client.go",
+       "line": 12
+      }
+     },
+     {
+      "code": "network-authority-ip-literal",
+      "anchor": {
+       "path": "client.go",
+       "line": 13
+      }
+     },
+     {
+      "code": "network-authority-ip-literal",
+      "anchor": {
+       "path": "client.go",
+       "line": 15
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "host-templates",
+   "files": {
+    "src/main/java/com/example/billing/Billing.java": "package com.example.billing;\n\npublic class Billing {\n  void charge() {\n    URI.create(\"https://\" + System.getenv(\"BILLING_HOST\") + \":8443/v1/charges\");\n    URI.create(\"https://\" + System.getenv(\"TENANT\") + \".tenants.example.com/v1/x\");\n  }\n}\n",
+    "examples/demo.py": "requests.get(\"https://demo.example.com/x\")\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "billing-host.env.worlds.invalid:8443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "src/main/java/com/example/billing/Billing.java",
+        "line": 5
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "BILLING_HOST=billing-host.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-dynamic",
+      "anchor": {
+       "path": "src/main/java/com/example/billing/Billing.java",
+       "line": 6
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "datastore-keys-left-to-storage",
+   "files": {
+    "app.py": "import os, boto3, redis, requests\ns3 = boto3.client(\"s3\", endpoint_url=os.environ[\"S3_ENDPOINT\"])\ncache = redis.from_url(os.environ[\"REDIS_URL\"])\nrequests.get(os.environ[\"SEARCH_DB_URL\"] + \"/_search\")\nrequests.get(os.getenv(\"EVENTS_URL\", \"amqp://broker:5672\") + \"/x\")\nrequests.get(os.environ[\"BILLING_URL\"] + \"/v1/charges\")\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "protocol": "https",
+      "authority": "billing-url.env.worlds.invalid:443",
+      "operations": [
+       "/v1/charges"
+      ],
+      "anchors": [
+       {
+        "path": "app.py",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "bindings": [
+       "BILLING_URL=https://billing-url.env.worlds.invalid"
+      ]
+     }
+    ],
+    "gaps": [
+     {
+      "code": "network-authority-from-environment",
+      "anchor": {
+       "path": "app.py",
+       "line": 2
+      }
+     },
+     {
+      "code": "network-authority-from-environment",
+      "anchor": {
+       "path": "app.py",
+       "line": 3
+      }
+     },
+     {
+      "code": "network-authority-from-environment",
+      "anchor": {
+       "path": "app.py",
+       "line": 4
+      }
+     },
+     {
+      "code": "network-authority-from-environment",
+      "anchor": {
+       "path": "app.py",
+       "line": 5
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

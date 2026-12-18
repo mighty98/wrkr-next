@@ -1,0 +1,240 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "value-isolation",
+  "description": "Values handed to the product are copies. Changing a returned value changes neither stored state nor the audit.",
+  "covers": [
+    "value-isolation"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "store",
+        "kind": "state",
+        "operations": {
+          "put": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "put",
+                "key": "k",
+                "value": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              }
+            ]
+          },
+          "get": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": "k",
+                "ticks": 0
+              },
+              {
+                "kind": "state",
+                "action": "get",
+                "key": "k",
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "store"
+      },
+      "as": "store",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "put"
+      ],
+      "arguments": [
+        {
+          "items": [
+            1
+          ]
+        }
+      ],
+      "as": "stored",
+      "expect": {
+        "returns": {
+          "items": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "op": "mutate",
+      "target": "stored",
+      "path": [
+        "items"
+      ],
+      "value": [
+        7
+      ]
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "get"
+      ],
+      "arguments": [],
+      "as": "read",
+      "expect": {
+        "returns": {
+          "items": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "op": "mutate",
+      "target": "read",
+      "path": [
+        "items"
+      ],
+      "value": [
+        9
+      ]
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "get"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": {
+          "items": [
+            1
+          ]
+        }
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "put",
+        "attempt": 1,
+        "argumentDigest": "5c0dd61df49e5a3377e6b958bffbec97ab6e742a9bccd39bed9b975dd3d30aba",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "items",
+                  "shape": {
+                    "type": "array",
+                    "length": 1,
+                    "items": [
+                      "number"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "items": [
+            1
+          ]
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "get",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "items": [
+            1
+          ]
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "get",
+        "attempt": 2,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "items": [
+            1
+          ]
+        },
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

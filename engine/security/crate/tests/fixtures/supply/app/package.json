@@ -1,0 +1,17 @@
+{
+  "name": "shop",
+  "version": "1.0.0",
+  "dependencies": {
+    "lodash": "4.17.15",
+    "minimist": "1.2.5",
+    "lodahs": "1.0.0",
+    "flatmap-stream": "0.1.1",
+    "sharelib": "2.0.0",
+    "lgpl-ui": "1.1.0",
+    "uuid": "8.3.2"
+  },
+  "devDependencies": {
+    "jest": "29.7.0",
+    "gpl-devtool": "1.0.0"
+  }
+}

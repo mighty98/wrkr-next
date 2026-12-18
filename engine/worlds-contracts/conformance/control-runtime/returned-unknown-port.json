@@ -1,0 +1,163 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "returned-unknown-port",
+  "description": "Runtime-only: a returned marker for an undeclared port cannot be applied. The event is completed, the call fails, and an unexpected 'controlled outcome could not be applied' entry is recorded without an argument shape.",
+  "covers": [
+    "outcome-not-applied"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "svc",
+        "kind": "boundary",
+        "operations": {
+          "open": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": {
+                  "$control": "ghost"
+                },
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          },
+          "openLater": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": {
+                  "$control": "ghost"
+                },
+                "committed": false,
+                "ticks": 1
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "svc"
+      },
+      "as": "svc",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "open"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "openLater"
+      ],
+      "arguments": [],
+      "expect": {
+        "rejects": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "open",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "$control": "ghost"
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "openLater",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "$control": "ghost"
+        },
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "open",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "error": "controlled outcome could not be applied"
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "openLater",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "error": "controlled outcome could not be applied"
+      }
+    ],
+    "pending": []
+  }
+}

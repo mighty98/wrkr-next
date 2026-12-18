@@ -1,0 +1,214 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "deferred-gate",
+  "description": "With the owned temporal runtime, a defer outcome waits for its gate to be released, then its inner outcome's ticks, then completes. The event records deferredGate. An unreleased gate stays pending.",
+  "covers": [
+    "deferred-gate",
+    "deferred-event-gate",
+    "deferred-pending"
+  ],
+  "now": null,
+  "temporal": true,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "timer",
+        "kind": "clock",
+        "operations": {
+          "sleep": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "defer",
+                "gate": "g1",
+                "outcome": {
+                  "kind": "return",
+                  "value": "woke",
+                  "committed": true,
+                  "ticks": 2
+                }
+              },
+              {
+                "kind": "defer",
+                "gate": "g2",
+                "outcome": {
+                  "kind": "throw",
+                  "error": "cancelled",
+                  "ambiguity": "clear-failure",
+                  "ticks": 0
+                }
+              }
+            ]
+          },
+          "mark": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "m",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "timer"
+      },
+      "as": "timer",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "sleep"
+      ],
+      "arguments": [
+        1000
+      ],
+      "handle": "first",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "sleep"
+      ],
+      "arguments": [
+        5000
+      ],
+      "handle": "second",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "turns",
+      "count": 3
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "mark"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": "m"
+      }
+    },
+    {
+      "op": "release",
+      "gate": "g1"
+    },
+    {
+      "op": "await",
+      "handle": "first",
+      "expect": {
+        "resolves": "woke"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 4,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "timer",
+        "kind": "clock",
+        "operation": "sleep",
+        "attempt": 1,
+        "argumentDigest": "7cd0293cbae2e0b1605df002902aa71db533aed523261212b4a6d8536c5cea2f",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": "woke",
+        "error": null,
+        "calibration": null,
+        "deferredGate": "g1"
+      },
+      {
+        "callSequence": 1,
+        "completionSequence": null,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "timer",
+        "kind": "clock",
+        "operation": "sleep",
+        "attempt": 2,
+        "argumentDigest": "a7c7b3cc2c1ad3f4b5ef137fadadf61340bdef8503664dea5a63fd0f9e6eb519",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "outcome": "throw",
+        "ambiguity": "clear-failure",
+        "committed": false,
+        "value": null,
+        "error": "cancelled",
+        "calibration": null,
+        "deferredGate": "g2"
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "timer",
+        "kind": "clock",
+        "operation": "mark",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "m",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": [
+      {
+        "controlId": "timer",
+        "operation": "sleep",
+        "attempt": 2,
+        "stageId": "execute",
+        "callSequence": 1
+      }
+    ]
+  }
+}

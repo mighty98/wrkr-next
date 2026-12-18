@@ -1,0 +1,204 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "main.go",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "go-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-0420c1001655930479872c5036e8f31a",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "example.com/storefront/billing",
+        "exportName": "Price"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 18,
+          "endLine": 18,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        }
+      ],
+      "operations": [
+        "Price"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-32f313941e24e4df9f07da25d7d0cea3",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "github.com/gin-gonic/gin",
+        "exportName": "Context"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 17,
+          "endLine": 17,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        },
+        {
+          "path": "main.go",
+          "startLine": 18,
+          "endLine": 18,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        },
+        {
+          "path": "main.go",
+          "startLine": 20,
+          "endLine": 20,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        },
+        {
+          "path": "main.go",
+          "startLine": 25,
+          "endLine": 25,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        },
+        {
+          "path": "main.go",
+          "startLine": 28,
+          "endLine": 28,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        }
+      ],
+      "operations": [
+        "DefaultQuery",
+        "JSON",
+        "Param"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-5299c4059f318266fb7b41a85112e486",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "example.com/storefront/billing",
+        "exportName": "Processor"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 23,
+          "endLine": 23,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        }
+      ],
+      "operations": [
+        "Charge"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-6e2959d5005574759d5c7d540cbe4a5a",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "github.com/gin-gonic/gin",
+        "exportName": "New"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 33,
+          "endLine": 33,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        }
+      ],
+      "operations": [
+        "New"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-d18f3b05607efad90a99e6b247dc3826",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "go",
+        "importer": "main.go",
+        "specifier": "github.com/gin-gonic/gin",
+        "exportName": "SetMode"
+      },
+      "anchors": [
+        {
+          "path": "main.go",
+          "startLine": 32,
+          "endLine": 32,
+          "sourceDigest": "sha256:cafc5241ca9017600be56f50d013e7692af1e5a1d8ee861fa8459667212b7b1b"
+        }
+      ],
+      "operations": [
+        "SetMode"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "external-code-unscanned",
+      "detail": "Standard-library and third-party code outside the repository is not scanned; calls it makes to a cut symbol are not redirected.",
+      "anchors": []
+    },
+    {
+      "code": "go-unseen-call-sites",
+      "detail": "Calls discovery cannot see lexically (through interfaces of the program's own types, embedded fields, closures returned by other packages) are not inventoried; the installer counts any other call of a cut symbol in an importer it rewrites as an escape.",
+      "anchors": []
+    }
+  ],
+  "digest": "sha256:9cc3efcc0856d0129fe77c90c80820e4e157ef35414436d8e340502240ccdb81"
+}

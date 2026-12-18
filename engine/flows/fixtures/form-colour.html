@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><head><title>Form colour only</title><style>.err{border:2px solid #d00;background:#fee} input{border:2px solid #777}</style></head>
+<body><main><h1>Sign up</h1><form id="f" novalidate><p><label for="email">Email</label> <input id="email" type="email" name="email"></p><p><button>Sign up</button></p></form></main>
+<script>document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); const i = document.getElementById('email'); i.classList.toggle('err', !/^[^@]+@[^@]+$/.test(i.value)); });</script></body></html>

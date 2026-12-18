@@ -1,0 +1,29 @@
+The wrkr
+Copyright 2026 The wrkr Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+EXCEPT the worlds packages described below.
+
+The worlds packages (packages/worlds and packages/worlds-*) are the Worlds
+sealed-world execution engine. They are licensed under the Elastic License 2.0
+(Elastic-2.0; see each package's own LICENSE), NOT Apache-2.0: the source is
+available and you may self-host, use, and modify it, but you may not provide it to
+third parties as a hosted or managed service that exposes a substantial set of its
+features. The hosted parts (isolation on managed VMs, signed receipts and their
+verification, calibration against real providers, hosted runs) are not included here.
+
+See LICENSING.md for the full open-core split.
+
+---
+
+This product includes data derived from the Web Content Accessibility
+Guidelines (WCAG) 2.2, published by the World Wide Web Consortium (W3C).
+The file report/wcag.json contains success-criterion identifiers, titles and
+links from WCAG 2.2, used under the W3C Document License
+(https://www.w3.org/copyright/document-license/). WCAG 2.2 is a W3C
+Recommendation: https://www.w3.org/TR/WCAG22/. That material remains the
+copyright of W3C and its contributors and is not relicensed under Apache-2.0.
+
+The wrkr depends on third-party open-source packages (including axe-core, MPL-2.0;
+Playwright, Apache-2.0; pngjs, MIT; franc-min, MIT) that are installed from npm
+and carry their own licenses. They are not vendored in this repository.

@@ -1,0 +1,141 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "src/main.rs",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "rust-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-1490e96a53d3ea270e21085cc3cb84d8",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/main.rs",
+        "specifier": "payments",
+        "exportName": "PaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 35,
+          "endLine": 35,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        }
+      ],
+      "operations": [
+        "charge"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-da8aac9e555634ddcc877815f932ec29",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/main.rs",
+        "specifier": "payments",
+        "exportName": "quote"
+      },
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 31,
+          "endLine": 31,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        }
+      ],
+      "operations": [
+        "quote"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "rust-external-crate",
+      "detail": "Calls into the crate axum are not module candidates: its source is not part of the repository, so no signature can be proven and no cut installed.",
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 33,
+          "endLine": 33,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 36,
+          "endLine": 36,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 37,
+          "endLine": 37,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 42,
+          "endLine": 42,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 52,
+          "endLine": 52,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 55,
+          "endLine": 55,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 61,
+          "endLine": 61,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        }
+      ]
+    },
+    {
+      "code": "rust-external-crate",
+      "detail": "Calls into the crate tokio are not module candidates: its source is not part of the repository, so no signature can be proven and no cut installed.",
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 60,
+          "endLine": 60,
+          "sourceDigest": "sha256:d177b0d893782c1cdeed59a002da8cec4a82a54c376aff3e99200e525b316777"
+        }
+      ]
+    }
+  ],
+  "digest": "sha256:6e51f1564a4eefb2ed35b927a42f9916cd1d0d18b7970eec2a6a2fc011357596"
+}

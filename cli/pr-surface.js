@@ -1,0 +1,138 @@
+// The one PR surface (flows.md 4.3) for `wrkr check --post`, the Action and the CI templates:
+// exactly one status named "the wrkr", one summary comment edited in place, and inline comments
+// across checks (highest severity first, at most pr.max_inline, never the same finding twice).
+// Works on every git host through cli/githost (the host's own token; nothing goes to the wrkr).
+import { spawnSync } from 'node:child_process';
+import { createHost, detectHost, describeHost } from './githost/index.js';
+import { walkthroughMarkdown, assessmentLine } from './walkthrough.js';
+
+const MARK = 'wrkr:state';
+const STATE_RE = /<!-- wrkr:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr:state (\{.*?\})\)/s;
+const FINDING_RE = /wrkr:finding ([A-Za-z0-9._:-]+)/g;
+const MAX = 60000;
+const ORDER = ['critical', 'high', 'medium', 'low', 'info'];
+const LABEL = { review: 'Review', security: 'Security', accessibility: 'Accessibility', 'agent-readiness': 'Agent readiness', agent_readiness: 'Agent readiness', verify: 'Test & verify' };
+const norm = (c) => (c === 'agent-readiness' ? 'agent_readiness' : c);
+const esc = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+
+/** The status of "the wrkr": failure when a check in block_on blocks; neutral when one of them could not run. */
+export function conclusion(runs, blockOn = ['review', 'security']) {
+  const gated = runs.filter((r) => blockOn.includes(norm(r.check)));
+  const failing = gated.filter((r) => r.summary.blocking > 0);
+  if (failing.length) return { conclusion: 'failure', why: failing.map((r) => `${LABEL[r.check]}: ${r.summary.blocking} blocking`).join('; ') };
+  const notRun = gated.filter((r) => r.summary.status === 'error' || r.summary.status === 'skipped');
+  if (notRun.length) return { conclusion: 'neutral', why: notRun.map((r) => `${LABEL[r.check]} did not run: ${r.summary.note ?? r.summary.status}`).join('; ') };
+  return { conclusion: 'success', why: 'nothing blocks' };
+}
+
+/** Findings that can go on a line: in a changed file, sorted by severity, capped. */
+export function inlineCandidates(runs, { changed = null, max = 10 } = {}) {
+  const all = runs.flatMap((r) => r.findings.filter((f) => f.file && f.line && !f.dismissed && !f.merged_into && (!changed || changed.has(f.file))));
+  all.sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
+  return all.slice(0, max);
+}
+
+export function inlineBody(f, { html = true } = {}) {
+  const L = [`**${LABEL[f.check] ?? f.check}** (${f.severity}): ${f.title}`];
+  if (f.message) L.push('', f.message);
+  if (f.related?.length) L.push('', 'Same cause:', ...f.related.map((x) => `- ${LABEL[x.check] ?? x.check}: ${x.title}${x.url ? ` (${x.url})` : ''}`));
+  if (f.fix?.patch) L.push('', 'Fix:', '```diff', f.fix.patch.trim(), '```');
+  else if (f.fix?.description) L.push('', `Fix: ${f.fix.description}`);
+  L.push('', html ? `<sub>${f.how_checked ?? ''}</sub> <!-- wrkr:finding ${f.id} -->` : `[//]: # (wrkr:finding ${f.id})`);
+  return L.join('\n');
+}
+
+export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['review', 'security'], inlined = new Set(), state = { v: 1 } } = {}) {
+  const c = conclusion(runs, blockOn);
+  const head = c.conclusion === 'failure' ? 'Blocking problems found' : c.conclusion === 'neutral' ? 'Some checks did not run' : 'Nothing blocks this change';
+  const L = ['## the wrkr', '', `**${head}.** ${c.why}.`, ''];
+  // The walkthrough from the code review's own model call: what the change does, file by file, risk areas.
+  const walk = runs.find((r) => norm(r.check) === 'review' && r.walkthrough)?.walkthrough;
+  const assess = runs.find((r) => norm(r.check) === 'review' && r.assessment)?.assessment;
+  if (assess) L.push(assessmentLine(assess), '');
+  if (walk) L.push(...walkthroughMarkdown(walk, { html }), '', '### Checks', '');
+  L.push('| Check | Result | Problems | How checked | AI | Cost |', '|---|---|---|---|---|---|');
+  for (const r of runs) {
+    const s = r.summary;
+    const result = s.status === 'skipped' ? `not run: ${esc(s.note)}` : s.status === 'error' ? `error: ${esc(s.note)}` : s.blocking ? `fails (${s.blocking} at ${s.fail_on} or worse)` : 'passes';
+    const how = [...new Set(r.findings.map((f) => f.how_checked).filter(Boolean))].join(', ') || '-';
+    L.push(`| ${LABEL[r.check] ?? r.check}${blockOn.includes(norm(r.check)) ? '' : ' (informational)'} | ${result} | ${s.findings} | ${esc(how)} | ${esc(r.ai?.label ?? 'no AI')} | ${r.cost?.usd ? `$${r.cost.usd.toFixed(2)}` : '$0'} |`);
+  }
+  const rest = runs.flatMap((r) => r.findings).filter((f) => !inlined.has(f.id) && !f.dismissed && !f.merged_into).sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
+  if (rest.length) {
+    L.push('', ...(html ? [`<details><summary><b>${rest.length} more problem${rest.length === 1 ? '' : 's'}</b> (not on a changed line, or over the inline limit)</summary>`, ''] : [`### ${rest.length} more problems`, '']));
+    L.push('| Severity | Check | Problem | Where |', '|---|---|---|---|');
+    for (const f of rest.slice(0, 100)) L.push(`| ${f.severity} | ${LABEL[f.check] ?? f.check} | ${esc(f.title)} | ${f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\`` : esc(f.url ?? '')} |`);
+    if (rest.length > 100) L.push('', `…and ${rest.length - 100} more in this build's report.`);
+    if (html) L.push('', '</details>');
+  }
+  const learned = runs.flatMap((r) => r.findings).filter((f) => f.learned).length;
+  if (learned) L.push('', `${learned} finding${learned === 1 ? ' is' : 's are'} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (\`wrkr learnings\`, .wrkr/learnings.json).`);
+  L.push('', `${html ? '<sub>' : '*'}One comment, updated on every push.${runUrl ? ` [Build](${runUrl}).` : ''} Settings: .wrkr.yml (pr.block_on, pr.max_inline).${html ? '</sub>' : '*'}`);
+  L.push(html ? `<!-- ${MARK} ${JSON.stringify(state)} -->` : `[//]: # (${MARK} ${JSON.stringify(state)})`);
+  let md = L.join('\n');
+  if (md.length > MAX) md = md.slice(0, MAX - 400) + '\n\n…cut to fit the comment limit.\n' + L[L.length - 1];
+  return md;
+}
+
+function buildUrl(env) {
+  if (env.GITHUB_RUN_ID && env.GITHUB_SERVER_URL) return `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`;
+  if (env.CI_JOB_URL) return env.CI_JOB_URL;
+  if (env.BITBUCKET_BUILD_NUMBER && env.BITBUCKET_GIT_HTTP_ORIGIN) return `${env.BITBUCKET_GIT_HTTP_ORIGIN}/pipelines/results/${env.BITBUCKET_BUILD_NUMBER}`;
+  if (env.SYSTEM_COLLECTIONURI && env.BUILD_BUILDID) return `${env.SYSTEM_COLLECTIONURI}${encodeURIComponent(env.SYSTEM_TEAMPROJECT || '')}/_build/results?buildId=${env.BUILD_BUILDID}`;
+  return '';
+}
+
+/**
+ * Put the runs on the pull request. opts: { pr, host (kind), config (effective .wrkr.yml) };
+ * deps: { env, remoteUrl, log, host (adapter, for tests) }. Returns { posted, conclusion, inline }.
+ */
+export async function postSurface(runs, opts = {}, deps = {}) {
+  const env = deps.env ?? process.env;
+  const log = deps.log ?? ((m) => console.error(m));
+  const pr = opts.config?.pr ?? {};
+  const mode = pr.comments ?? 'inline', max = pr.max_inline ?? 10, blockOn = pr.block_on ?? ['review', 'security'];
+  const c = conclusion(runs, blockOn);
+  let host = deps.host, number = opts.pr ? Number(opts.pr) : null;
+  if (!host) {
+    let remoteUrl = deps.remoteUrl;
+    if (remoteUrl === undefined) { const r = spawnSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }); remoteUrl = r.status === 0 ? r.stdout.trim() : null; }
+    const d = detectHost(opts.host ? { ...env, WRKR_GIT_HOST: opts.host } : env, { remoteUrl, pr: opts.pr });
+    log(`wrkr: ${describeHost(d)}`);
+    if (!d?.number) { log('wrkr: not a pull request build (no PR number); nothing posted'); return { posted: false, conclusion: c.conclusion, inline: 0 }; }
+    host = createHost(d); number = d.number;
+  }
+  const info = await host.getPr(number);
+  const html = host.flavor?.html !== false;
+  let inlined = new Set(), postedInline = 0;
+  if (mode === 'inline' && max > 0) {
+    let changed = null;
+    try { changed = new Set((await host.changedFiles(number)).map((f) => (typeof f === 'string' ? f : f.path))); } catch (e) { log(`wrkr: could not list changed files (${e.message}); inline comments skipped`); }
+    if (changed) {
+      const picks = inlineCandidates(runs, { changed, max });
+      inlined = new Set(picks.map((f) => f.id));
+      const already = new Set();
+      for (const b of await host.inlineBodies(number)) for (const m of String(b).matchAll(FINDING_RE)) already.add(m[1]);
+      const fresh = picks.filter((f) => !already.has(f.id));
+      if (fresh.length) {
+        const r = await host.postInline(number, info, fresh.map((f) => ({ path: f.file, line: f.line, body: inlineBody(f, { html }) })), '');
+        postedInline = r?.posted ?? fresh.length;
+      }
+    }
+  }
+  const md = surfaceSummary(runs, { html, runUrl: buildUrl(env), blockOn, inlined, state: { v: 1, sha: info.headSha } });
+  if (mode !== 'off') {
+    const existing = (await host.summaryComments(number)).find((x) => STATE_RE.test(x.body || ''));
+    if (existing) await host.updateSummary(number, existing.id, md, existing);
+    else await host.createSummary(number, md);
+  }
+  const total = runs.reduce((s, r) => s + r.summary.findings, 0);
+  await host.setStatus(number, info, {
+    name: 'the wrkr', key: 'the-wrkr', conclusion: c.conclusion,
+    title: `${total} problem${total === 1 ? '' : 's'}; ${c.why}`,
+    summary: md,
+    annotations: inlineCandidates(runs, { max: 50 }).map((f) => ({ path: f.file, startLine: f.line, endLine: f.line, level: f.severity === 'high' || f.severity === 'critical' ? 'high' : 'medium', title: `${LABEL[f.check] ?? f.check}: ${f.title}`, message: f.message || f.title })),
+  });
+  log(`wrkr: posted to #${number}: the wrkr ${c.conclusion}, ${postedInline} new inline comment${postedInline === 1 ? '' : 's'}`);
+  return { posted: true, conclusion: c.conclusion, inline: postedInline };
+}

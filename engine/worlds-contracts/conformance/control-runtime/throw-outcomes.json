@@ -1,0 +1,140 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "throw-outcomes",
+  "description": "A throw outcome fails with exactly its configured message: thrown for sync, rejected for async. commit-with-response-lost records committed true. No unexpected entry is recorded.",
+  "covers": [
+    "throw-sync",
+    "throw-async",
+    "throw-ambiguity"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "pay",
+        "kind": "boundary",
+        "operations": {
+          "charge": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "throw",
+                "error": "card declined",
+                "ambiguity": "clear-failure",
+                "ticks": 0
+              }
+            ]
+          },
+          "refund": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "throw",
+                "error": "gateway timeout",
+                "ambiguity": "commit-with-response-lost",
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "pay"
+      },
+      "as": "pay",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "pay",
+      "path": [
+        "charge"
+      ],
+      "arguments": [
+        5
+      ],
+      "expect": {
+        "throws": "card declined"
+      }
+    },
+    {
+      "op": "call",
+      "target": "pay",
+      "path": [
+        "refund"
+      ],
+      "arguments": [
+        5
+      ],
+      "expect": {
+        "rejects": "gateway timeout"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "pay",
+        "kind": "boundary",
+        "operation": "charge",
+        "attempt": 1,
+        "argumentDigest": "1ae3592f8248c3f879b56afe3f2ce6aad45ba898434796d35c565684397fb3e6",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "outcome": "throw",
+        "ambiguity": "clear-failure",
+        "committed": false,
+        "value": null,
+        "error": "card declined",
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "pay",
+        "kind": "boundary",
+        "operation": "refund",
+        "attempt": 1,
+        "argumentDigest": "1ae3592f8248c3f879b56afe3f2ce6aad45ba898434796d35c565684397fb3e6",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "outcome": "throw",
+        "ambiguity": "commit-with-response-lost",
+        "committed": true,
+        "value": null,
+        "error": "gateway timeout",
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

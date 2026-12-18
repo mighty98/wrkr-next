@@ -1,0 +1,129 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "exhausted-async",
+  "description": "An async call past the last outcome returns a rejected promise rather than throwing.",
+  "covers": [
+    "exhausted-async"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "cache",
+        "kind": "boundary",
+        "operations": {
+          "get": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "hit",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "cache"
+      },
+      "as": "cache",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "cache",
+      "path": [
+        "get"
+      ],
+      "arguments": [
+        "k"
+      ],
+      "expect": {
+        "resolves": "hit"
+      }
+    },
+    {
+      "op": "call",
+      "target": "cache",
+      "path": [
+        "get"
+      ],
+      "arguments": [
+        "k"
+      ],
+      "expect": {
+        "rejects": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "cache",
+        "kind": "boundary",
+        "operation": "get",
+        "attempt": 1,
+        "argumentDigest": "33e16bc480019ee4a86b6fb0c02650dad76f1f880c37c0f56aed865a18a7fcca",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "hit",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "cache",
+        "kind": "boundary",
+        "operation": "get",
+        "attempt": 2,
+        "argumentDigest": "33e16bc480019ee4a86b6fb0c02650dad76f1f880c37c0f56aed865a18a7fcca",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "error": "control plan exhausted"
+      }
+    ],
+    "pending": []
+  }
+}

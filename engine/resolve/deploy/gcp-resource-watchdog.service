@@ -1,0 +1,27 @@
+[Unit]
+Description=Resolve GCP VM and disk reclaim watchdog
+Documentation=file:///opt/resolve/PHYSICAL_COST_CONTROLS.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=resolve-operator
+Group=resolve-operator
+WorkingDirectory=/opt/resolve
+StateDirectory=resolve-gcp-fence
+StateDirectoryMode=0700
+Environment=CLOUDSDK_CONFIG=/var/lib/resolve-gcp-fence/gcloud
+ExecStart=/usr/bin/node /opt/resolve/scripts/gcp-resource-watchdog.mjs /var/lib/resolve-gcp-fence
+Restart=always
+RestartSec=2s
+TimeoutStopSec=10s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/resolve-gcp-fence
+
+[Install]
+WantedBy=multi-user.target

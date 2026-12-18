@@ -1,0 +1,210 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "stage-context",
+  "description": "A reference records the stage and causes current when it was hydrated, not when it is called. Before any enter the stage is 'execute' with no causes.",
+  "covers": [
+    "stage-default",
+    "stage-bound-at-hydration",
+    "enter-sets-context"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "api",
+        "kind": "boundary",
+        "operations": {
+          "ping": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 1,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 2,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 3,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "api"
+      },
+      "as": "initial",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "enter",
+      "stageId": "setup",
+      "causes": [
+        "seed"
+      ]
+    },
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "api"
+      },
+      "as": "early",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "enter",
+      "stageId": "act",
+      "causes": [
+        "seed",
+        "click"
+      ]
+    },
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "api"
+      },
+      "as": "late",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "early",
+      "path": [
+        "ping"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 1
+      }
+    },
+    {
+      "op": "call",
+      "target": "late",
+      "path": [
+        "ping"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 2
+      }
+    },
+    {
+      "op": "call",
+      "target": "initial",
+      "path": [
+        "ping"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 3
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "setup",
+        "causes": [
+          "seed"
+        ],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "ping",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 1,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "act",
+        "causes": [
+          "seed",
+          "click"
+        ],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "ping",
+        "attempt": 2,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 2,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "ping",
+        "attempt": 3,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 3,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

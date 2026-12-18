@@ -1,0 +1,111 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "queue-channel-invalid",
+  "description": "A channel whose argument path is missing cannot be applied.",
+  "covers": [
+    "queue-invalid-channel"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "bus",
+        "kind": "queue",
+        "operations": {
+          "consume": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "queue",
+                "action": "consume",
+                "channel": {
+                  "$arg": 0,
+                  "path": [
+                    "topic"
+                  ]
+                },
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "bus"
+      },
+      "as": "bus",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "consume"
+      ],
+      "arguments": [
+        {}
+      ],
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 1,
+        "argumentDigest": "e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": []
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": null,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 1,
+        "argumentDigest": "e10808d43975dc400731053386849f864f297e6c4f7519c380f3dbaf7067a840",
+        "error": "controlled outcome could not be applied"
+      }
+    ],
+    "pending": []
+  }
+}

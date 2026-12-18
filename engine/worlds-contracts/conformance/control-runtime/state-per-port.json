@@ -1,0 +1,194 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "state-per-port",
+  "description": "Operations of one state port share its map; different state ports never share keys.",
+  "covers": [
+    "state-per-port",
+    "state-shared-across-operations"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "left",
+        "kind": "state",
+        "operations": {
+          "set": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "put",
+                "key": "k",
+                "value": "L",
+                "ticks": 0
+              }
+            ]
+          },
+          "fetch": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": "k",
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "right",
+        "kind": "state",
+        "operations": {
+          "fetch": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": "k",
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "left"
+      },
+      "as": "left",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "right"
+      },
+      "as": "right",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "left",
+      "path": [
+        "set"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": "L"
+      }
+    },
+    {
+      "op": "call",
+      "target": "left",
+      "path": [
+        "fetch"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": "L"
+      }
+    },
+    {
+      "op": "call",
+      "target": "right",
+      "path": [
+        "fetch"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "left",
+        "kind": "state",
+        "operation": "set",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": "L",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "left",
+        "kind": "state",
+        "operation": "fetch",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": "L",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "right",
+        "kind": "state",
+        "operation": "fetch",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": null,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

@@ -1,0 +1,1 @@
+{"name":"groceries","description":"Read and change the shared shopping list.","endpoint":"/mcp","transport":"streamable-http"}

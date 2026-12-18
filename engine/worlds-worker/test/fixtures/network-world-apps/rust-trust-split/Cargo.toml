@@ -1,0 +1,3 @@
+[workspace]
+members = ["rates", "rates-tls", "rates-fetch"]
+resolver = "2"

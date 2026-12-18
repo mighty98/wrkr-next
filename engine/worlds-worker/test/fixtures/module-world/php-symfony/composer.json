@@ -1,0 +1,12 @@
+{
+  "name": "example/billing",
+  "require": {
+    "symfony/http-foundation": "^7.3"
+  },
+  "autoload": {
+    "psr-4": { "App\\": "src/" }
+  },
+  "scripts": {
+    "start": "php billing.php"
+  }
+}

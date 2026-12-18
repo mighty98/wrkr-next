@@ -1,0 +1,131 @@
+// wrkr verify on this computer: route mapping, repro tests, the MCP tool's local path, and the
+// shop fixture end to end (base and head run side by side, signed in; the AI is a fake here:
+// the acceptance run uses a real coding agent).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { routeOfFile, matches, touchedRoutes } from './routes.js';
+import { urlsIn } from './apps.js';
+import { writeRepro, readRepro } from './repro.js';
+import { makeShop } from './fixtures/shop-repo.mjs';
+import { changes } from './git.js';
+
+test('routes: file-based routing, patterns and importers', () => {
+  assert.equal(routeOfFile('app/page.tsx'), '/');
+  assert.equal(routeOfFile('src/app/(shop)/cart/page.tsx'), '/cart');
+  assert.equal(routeOfFile('pages/items/[id].tsx'), '/items/[id]');
+  assert.equal(routeOfFile('src/routes/about/+page.svelte'), '/about');
+  assert.equal(routeOfFile('public/cart.html'), '/cart.html');
+  assert.equal(routeOfFile('src/lib/price.ts'), null);
+  assert.equal(routeOfFile('pages/_app.tsx'), null);
+  assert.ok(matches('/items/[id]', '/items/42'));
+  assert.ok(!matches('/items/[id]', '/items'));
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-verify-'));
+  try {
+    makeShop(dir);
+    const ch = changes(dir, 'main');
+    assert.deepEqual(ch.files.map((f) => f.path), ['public/format.js']);
+    assert.match(ch.diff, /toLocaleString/);
+    assert.equal(ch.message.split('\n')[0], 'Show prices with thousands separators');
+    const t = touchedRoutes(dir, ch.files);
+    assert.deepEqual(t.routes.map((r) => r.route).sort(), ['/', '/cart.html']);
+    assert.deepEqual(t.unmapped, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('apps: the address a dev server prints', () => {
+  assert.deepEqual(urlsIn('\x1b[32m  ➜  Local:   http://localhost:5173/\x1b[0m\n  ➜  Network: use --host'), ['http://localhost:5173/']);
+  assert.deepEqual(urlsIn('ready - started server on 0.0.0.0:3000, url: http://0.0.0.0:3000.'), ['http://localhost:3000']);
+});
+
+test('repro: steps as JSON and as a Playwright test', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-repro-'));
+  try {
+    const r = writeRepro(dir, { name: 'add the mug to the cart', route: '/', steps: [{ do: 'goto', path: '/' }, { do: 'click', text: 'Add Mug to cart' }, { do: 'expect', text: 'Cart (1) · $12.50' }, { do: 'expect_no_errors' }], expected: 'worked' });
+    assert.equal(r.file, '.wrkr/verify/add-the-mug-to-the-cart.json');
+    assert.equal(readRepro(join(dir, r.file)).steps.length, 4);
+    const spec = readFileSync(join(dir, r.spec), 'utf8');
+    assert.match(spec, /import \{ test, expect \} from '@playwright\/test'/);
+    assert.match(spec, /getByText\("Cart \(1\) · \$12\.50"\)/);
+    assert.match(r.command, /^wrkr verify --repro \.wrkr\/verify\/add-the-mug-to-the-cart\.json --url/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('verify_change: local by default, the Cloud only when asked', async () => {
+  const { makeTools } = await import('../mcp-tools.js');
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-vtool-'));
+  try {
+    makeShop(dir);
+    const calls = [];
+    const deps = {
+      root: dir, env: {}, log: () => {}, hasCloud: () => false,
+      resolveAi: async () => ({ source: 'none', label: 'no AI' }),
+      verify: async (o) => { calls.push(o); return { target: { base: 'main' }, compared: true, screens: ['/'], flows: [{ name: 'x' }], findings: [{ id: 'abc123def456', severity: 'high', title: 'Broken: add to cart', message: 'm', file: 'public/format.js' }], notes: [] }; },
+      browser: async () => ({ ok: true }),
+      record: async () => {},
+    };
+    const t = makeTools(deps).find((x) => x.name === 'verify_change');
+    const none = await t.run({});
+    assert.ok(none.isError);
+    assert.match(none.content[0].text, /Give start/);
+    const r = await t.run({ start: 'node server.js', goal: 'prices with separators' });
+    assert.ok(!r.isError, r.content[0].text);
+    assert.equal(calls[0].start, 'node server.js');
+    assert.equal(calls[0].goal, 'prices with separators');
+    assert.match(r.content[0].text, /id: verify:abc123def456/);
+    const cloud = await t.run({ where: 'cloud' });
+    assert.ok(cloud.isError);
+    assert.match(cloud.content[0].text, /wrkr Cloud/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// End to end, in a browser: the planted regression is found, judged, and its repro test fails on
+// head and passes on base. Set WRKR_SKIP_BROWSER=1 to skip.
+test('verify: the shop branch that loses cents is caught, signed in, with a repro test', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 600_000 }, async () => {
+  const { verifyLocal, rerun } = await import('./index.js');
+  const { startApp } = await import('./apps.js');
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-shop-'));
+  const asked = [];
+  // A fake AI with the shapes a real one answers (plan: screens and flows; judge: verdicts).
+  const provider = {
+    name: 'fake', calls: 0,
+    async call(req) {
+      this.calls++;
+      asked.push(req.user);
+      if (req.schema.required.includes('flows')) return { data: { routes: [{ path: '/', why: 'prices are shown here' }], flows: [{ name: 'add the mug and see its price in the cart link', why: 'formatPrice shows every price', file: 'public/format.js', steps: [{ do: 'goto', path: '/' }, { do: 'click', text: 'Add Mug to cart' }, { do: 'expect', text: 'Cart (1) · $12.50' }, { do: 'expect_no_errors' }] }] } };
+      const ids = [...req.user.matchAll(/- id (\w+):/g)].map((m) => m[1]);
+      return { data: { verdicts: ids.map((id) => ({ id, verdict: 'broken', why: 'Prices lose their cents: $12.50 shows as $13.00.', file: 'public/format.js', line: 2 })) } };
+    },
+  };
+  try {
+    makeShop(dir);
+    const r = await verifyLocal({ root: dir, start: 'node server.js', login: { path: '/login.html', user: 'demo', password: 'demo-pass' }, provider, plan: true, maxTasks: 6 });
+    assert.ok(r.compared, 'base and head both ran');
+    assert.ok(r.screens.includes('/') && r.screens.includes('/cart.html'), r.screens.join(' '));
+    assert.ok(provider.calls >= 1);
+    assert.match(asked[0], /Show prices with thousands separators/);
+    const broken = r.findings.filter((f) => f.severity === 'high');
+    assert.ok(broken.length >= 1, JSON.stringify(r.findings, null, 1));
+    const ai = broken.find((f) => /cart link/.test(f.title));
+    assert.ok(ai, 'the AI flow is reported broken');
+    assert.equal(ai.file, 'public/format.js');
+    assert.equal(ai.line, 2);
+    assert.match(ai.message, /\$13\.00|failed/);
+    assert.ok(existsSync(join(dir, ai.repro.file)) && existsSync(join(dir, ai.repro.spec)));
+    // The repro test: fails on head, passes on base.
+    const head = await startApp({ cmd: 'node server.js', cwd: dir, name: 'head' });
+    try {
+      const again = await rerun({ file: join(dir, ai.repro.file), url: head.url });
+      assert.equal(again.ok, false);
+    } finally { head.stop(); }
+    const { spawnSync } = await import('node:child_process');
+    spawnSync('git', ['checkout', '-q', 'main'], { cwd: dir });
+    const base = await startApp({ cmd: 'node server.js', cwd: dir, name: 'base' });
+    try {
+      const ok = await rerun({ file: join(dir, ai.repro.file), url: base.url });
+      assert.equal(ok.ok, true, ok.outcome);
+    } finally { base.stop(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

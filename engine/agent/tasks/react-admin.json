@@ -1,0 +1,122 @@
+{
+ "title": "react-admin",
+ "heldOut": false,
+ "serve": {
+  "dist": "gate/apps/react-admin/dist"
+ },
+ "ownServiceWorker": true,
+ "tasks": [
+  {
+   "id": "edit-email",
+   "goal": "Change this customer's email to new.address@example.test and save it.",
+   "state": "016",
+   "steps": [
+    {
+     "type": {
+      "field": "Email",
+      "text": "new.address@example.test"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "url": "#/customers$"
+   }
+  },
+  {
+   "id": "create-customer",
+   "goal": "Create a new customer: first name Ada, last name Lovelace, email ada@example.test.",
+   "state": "005",
+   "steps": [
+    {
+     "click": "Create"
+    },
+    {
+     "type": {
+      "field": "First name",
+      "text": "Ada"
+     }
+    },
+    {
+     "type": {
+      "field": "Last name",
+      "text": "Lovelace"
+     }
+    },
+    {
+     "type": {
+      "field": "Email",
+      "text": "ada@example.test"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "url": "customers/\\d+$"
+   }
+  },
+  {
+   "id": "sort-customers",
+   "goal": "Sort the customer list by total spent.",
+   "state": "005",
+   "steps": [
+    {
+     "click": "Sort by total spent ascending"
+    }
+   ],
+   "expect": {
+    "url": "sort=total_spent"
+   }
+  },
+  {
+   "id": "delete-customer",
+   "goal": "Delete this customer.",
+   "state": "016",
+   "steps": [
+    {
+     "click": "Delete"
+    }
+   ],
+   "expect": {
+    "url": "#/customers$"
+   }
+  },
+  {
+   "id": "open-category",
+   "goal": "Open the poster category 'Animals'.",
+   "state": "004",
+   "steps": [
+    {
+     "click": "Animals"
+    }
+   ],
+   "expect": {
+    "url": "categories/\\d+",
+    "text": "Animals"
+   }
+  },
+  {
+   "id": "customer-orders",
+   "goal": "Go to the Orders page and show only the orders that were delivered.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "menuitem",
+      "name": "Orders"
+     }
+    },
+    {
+     "click": "Delivered"
+    }
+   ],
+   "expect": {
+    "url": "delivered"
+   }
+  }
+ ]
+}

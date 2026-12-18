@@ -1,0 +1,4 @@
+test/**
+.vscode-test/**
+*.vsix
+package-lock.json

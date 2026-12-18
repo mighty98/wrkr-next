@@ -1,0 +1,194 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "ticks-ordering",
+  "description": "An async outcome with ticks t completes on the t-th scheduler turn after its call. Completions with equal ticks keep call order.",
+  "covers": [
+    "ticks-ordering",
+    "equal-ticks-call-order"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "svc",
+        "kind": "boundary",
+        "operations": {
+          "slow": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "slow",
+                "committed": false,
+                "ticks": 3
+              }
+            ]
+          },
+          "fast": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "fast-1",
+                "committed": false,
+                "ticks": 1
+              },
+              {
+                "kind": "return",
+                "value": "fast-2",
+                "committed": false,
+                "ticks": 1
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "svc"
+      },
+      "as": "svc",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "slow"
+      ],
+      "arguments": [],
+      "handle": "slow",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "fast"
+      ],
+      "arguments": [],
+      "handle": "fast1",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "fast"
+      ],
+      "arguments": [],
+      "handle": "fast2",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "await",
+      "handle": "slow",
+      "expect": {
+        "resolves": "slow"
+      }
+    },
+    {
+      "op": "await",
+      "handle": "fast1",
+      "expect": {
+        "resolves": "fast-1"
+      }
+    },
+    {
+      "op": "await",
+      "handle": "fast2",
+      "expect": {
+        "resolves": "fast-2"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "slow",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "slow",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 1,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "fast",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "fast-1",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 4,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "fast",
+        "attempt": 2,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "fast-2",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

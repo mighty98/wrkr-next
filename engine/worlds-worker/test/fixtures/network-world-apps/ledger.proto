@@ -1,0 +1,9 @@
+syntax = "proto3";
+package ledger.v1;
+
+service Ledger {
+  rpc Post (PostRequest) returns (PostReply);
+}
+
+message PostRequest { string amount = 1; }
+message PostReply { string posted = 1; }

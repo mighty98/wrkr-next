@@ -1,0 +1,17 @@
+{
+  "format": "worlds-process-control-vector/v1",
+  "name": "clock-frozen",
+  "description": "A zero step freezes the wall clock at the plan start for every read.",
+  "kind": "clock",
+  "clock": {
+    "start": "2024-02-29T12:00:00.000Z",
+    "stepMs": 0
+  },
+  "reads": 4,
+  "expectedWallNs": [
+    "1709208000000000000",
+    "1709208000000000000",
+    "1709208000000000000",
+    "1709208000000000000"
+  ]
+}

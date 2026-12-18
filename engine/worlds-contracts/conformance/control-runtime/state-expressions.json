@@ -1,0 +1,331 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "state-expressions",
+  "description": "Keys and values are expressions over the call arguments: {\"$arg\": n} selects argument n, with an optional path, and expressions nest inside objects and arrays. {\"$arg\": n} with any other key is a literal object.",
+  "covers": [
+    "state-arg-path",
+    "state-nested-expression",
+    "state-literal-key"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "users",
+        "kind": "state",
+        "operations": {
+          "save": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "put",
+                "key": {
+                  "$arg": 0,
+                  "path": [
+                    "user",
+                    "id"
+                  ]
+                },
+                "value": {
+                  "name": {
+                    "$arg": 1
+                  },
+                  "tags": [
+                    {
+                      "$arg": 0,
+                      "path": [
+                        "user",
+                        "role"
+                      ]
+                    },
+                    "fixed"
+                  ]
+                },
+                "ticks": 0
+              }
+            ]
+          },
+          "load": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              }
+            ]
+          },
+          "config": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "put",
+                "key": "config",
+                "value": {
+                  "$arg": 0,
+                  "extra": 1
+                },
+                "ticks": 0
+              }
+            ]
+          },
+          "readConfig": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": "config",
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "users"
+      },
+      "as": "users",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "users",
+      "path": [
+        "save"
+      ],
+      "arguments": [
+        {
+          "user": {
+            "id": 42,
+            "role": "admin"
+          }
+        },
+        "Ada"
+      ],
+      "expect": {
+        "returns": {
+          "name": "Ada",
+          "tags": [
+            "admin",
+            "fixed"
+          ]
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "users",
+      "path": [
+        "load"
+      ],
+      "arguments": [
+        42
+      ],
+      "expect": {
+        "returns": {
+          "name": "Ada",
+          "tags": [
+            "admin",
+            "fixed"
+          ]
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "users",
+      "path": [
+        "config"
+      ],
+      "arguments": [
+        "ignored"
+      ],
+      "expect": {
+        "returns": {
+          "$arg": 0,
+          "extra": 1
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "users",
+      "path": [
+        "readConfig"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": {
+          "$arg": 0,
+          "extra": 1
+        }
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "users",
+        "kind": "state",
+        "operation": "save",
+        "attempt": 1,
+        "argumentDigest": "fb234a0e73f37dee5cd25baaee7fbf81e869956e94e20cd0b6938fc63d5bbfce",
+        "argumentShape": {
+          "type": "array",
+          "length": 2,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "user",
+                  "shape": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "name": "id",
+                        "shape": "number"
+                      },
+                      {
+                        "name": "role",
+                        "shape": {
+                          "type": "string",
+                          "length": 5
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "string",
+              "length": 3
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "name": "Ada",
+          "tags": [
+            "admin",
+            "fixed"
+          ]
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "users",
+        "kind": "state",
+        "operation": "load",
+        "attempt": 1,
+        "argumentDigest": "b86b1ea11b28136fe5224b9d1e3017b7efb68d4fae0b90c4940e0c0f89b3907a",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "name": "Ada",
+          "tags": [
+            "admin",
+            "fixed"
+          ]
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "users",
+        "kind": "state",
+        "operation": "config",
+        "attempt": 1,
+        "argumentDigest": "8755b0e843aa1374c02ead0481664a3022c5fea15950444ee0aa5c2b27737cce",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 7
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "$arg": 0,
+          "extra": 1
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "users",
+        "kind": "state",
+        "operation": "readConfig",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "$arg": 0,
+          "extra": 1
+        },
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

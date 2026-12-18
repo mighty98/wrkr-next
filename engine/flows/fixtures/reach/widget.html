@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Widget keys</title>
+<style>
+  .item { cursor: pointer; padding: 2px 6px; }
+  [hidden] { display: none; }
+</style></head>
+<body>
+<main>
+  <h1>Widget keys</h1>
+  <!-- A menu whose keys belong to the menu (any item: ArrowDown shows where the
+       focus moved), one item ("Shortcuts") whose click opens a dialog and whose
+       ArrowRight opens a submenu only it has. -->
+  <button id="account" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">Account</button>
+  <div id="menu" role="menu" hidden>
+    <div class="item" role="menuitem" tabindex="0">Profile</div>
+    <div class="item" role="menuitem" tabindex="0">Preferences</div>
+    <div class="item" role="menuitem" tabindex="0">Language</div>
+    <div class="item" role="menuitem" tabindex="0">Theme</div>
+    <div class="item" role="menuitem" tabindex="0" id="shortcuts">Shortcuts</div>
+    <div class="item" role="menuitem" tabindex="0">Help</div>
+  </div>
+  <div id="moved" role="status" hidden>Focus moved</div>
+  <div id="sub" role="menu" aria-label="Shortcut sets" hidden><div role="menuitem" tabindex="0">Default</div><div role="menuitem" tabindex="0">Vim</div></div>
+  <div id="dlg" role="dialog" aria-label="Shortcuts" hidden><p>Keyboard shortcuts</p></div>
+
+  <!-- A filter list: fifteen items of one template; their keys do nothing. -->
+  <h2>Filters</h2>
+  <ul id="filters"></ul>
+
+  <!-- Tags: each item's click filters the results to a list of another length
+       (a new structure each time, of one kind: revealed content), as react-admin's
+       category filters do. Their keys are pressed on the first tag only. -->
+  <h2>Tags</h2>
+  <ul id="tags"></ul>
+  <ul id="results" hidden></ul>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $('account').onclick = () => { const open = $('menu').hidden; $('menu').hidden = !open; $('account').setAttribute('aria-expanded', String(open)); };
+  $('menu').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') $('moved').hidden = false;
+    if (e.key === 'ArrowRight' && e.target.id === 'shortcuts') $('sub').hidden = false;
+  });
+  $('shortcuts').onclick = () => { $('dlg').hidden = false; };
+  for (let i = 1; i <= 15; i++) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="item filter" tabindex="0">Category ${i}</span>`;
+    li.firstChild.onclick = () => li.firstChild.classList.toggle('on');
+    $('filters').append(li);
+  }
+  for (let i = 1; i <= 6; i++) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="item tag" role="button" tabindex="0">Tag ${i}</span>`;
+    li.firstChild.onclick = () => { $('results').innerHTML = '<li>Result</li>'.repeat(i); $('results').hidden = false; };
+    $('tags').append(li);
+  }
+</script>
+</body>
+</html>

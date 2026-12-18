@@ -1,0 +1,521 @@
+{
+ "title": "Shlink",
+ "heldOut": true,
+ "serve": {
+  "dist": "${HELDOUT}/shlink/dist/shlink-web-client_4.9.1_dist"
+ },
+ "seed": {
+  "storage:shlink.servers": {
+   "1": {
+    "id": "1",
+    "name": "Main server",
+    "url": "https://s.example.test",
+    "apiKey": "test-api-key",
+    "forwardCredentials": false
+   }
+  },
+  "GET /rest/v3/health": {
+   "status": "pass",
+   "version": "4.4.0"
+  },
+  "GET /rest/v3/short-urls": {
+   "shortUrls": {
+    "data": [
+     {
+      "shortCode": "spring",
+      "shortUrl": "https://s.example.test/spring",
+      "longUrl": "https://shop.example.org/spring-sale",
+      "title": "Spring sale",
+      "dateCreated": "2026-11-20T10:00:00+00:00",
+      "visitsSummary": {
+       "total": 120,
+       "nonBots": 120,
+       "bots": 0
+      },
+      "tags": [
+       "marketing"
+      ],
+      "meta": {
+       "validSince": null,
+       "validUntil": null,
+       "maxVisits": null
+      },
+      "domain": null,
+      "crawlable": false,
+      "forwardQuery": true,
+      "hasRedirectRules": false
+     },
+     {
+      "shortCode": "docs",
+      "shortUrl": "https://s.example.test/docs",
+      "longUrl": "https://docs.example.org/getting-started",
+      "title": "Getting started guide",
+      "dateCreated": "2026-11-20T10:00:00+00:00",
+      "visitsSummary": {
+       "total": 45,
+       "nonBots": 45,
+       "bots": 0
+      },
+      "tags": [
+       "docs"
+      ],
+      "meta": {
+       "validSince": null,
+       "validUntil": null,
+       "maxVisits": null
+      },
+      "domain": null,
+      "crawlable": false,
+      "forwardQuery": true,
+      "hasRedirectRules": false
+     },
+     {
+      "shortCode": "jobs",
+      "shortUrl": "https://s.example.test/jobs",
+      "longUrl": "https://example.org/careers",
+      "title": "Careers page",
+      "dateCreated": "2026-11-20T10:00:00+00:00",
+      "visitsSummary": {
+       "total": 8,
+       "nonBots": 8,
+       "bots": 0
+      },
+      "tags": [],
+      "meta": {
+       "validSince": null,
+       "validUntil": null,
+       "maxVisits": null
+      },
+      "domain": null,
+      "crawlable": false,
+      "forwardQuery": true,
+      "hasRedirectRules": false
+     }
+    ],
+    "pagination": {
+     "currentPage": 1,
+     "pagesCount": 1,
+     "itemsPerPage": 10,
+     "itemsInCurrentPage": 3,
+     "totalItems": 3
+    }
+   }
+  },
+  "GET /rest/v3/short-urls/spring": {
+   "shortCode": "spring",
+   "shortUrl": "https://s.example.test/spring",
+   "longUrl": "https://shop.example.org/spring-sale",
+   "title": "Spring sale",
+   "dateCreated": "2026-11-20T10:00:00+00:00",
+   "visitsSummary": {
+    "total": 120,
+    "nonBots": 120,
+    "bots": 0
+   },
+   "tags": [
+    "marketing"
+   ],
+   "meta": {
+    "validSince": null,
+    "validUntil": null,
+    "maxVisits": null
+   },
+   "domain": null,
+   "crawlable": false,
+   "forwardQuery": true,
+   "hasRedirectRules": false
+  },
+  "GET /rest/v3/short-urls/docs": {
+   "shortCode": "docs",
+   "shortUrl": "https://s.example.test/docs",
+   "longUrl": "https://docs.example.org/getting-started",
+   "title": "Getting started guide",
+   "dateCreated": "2026-11-20T10:00:00+00:00",
+   "visitsSummary": {
+    "total": 45,
+    "nonBots": 45,
+    "bots": 0
+   },
+   "tags": [
+    "docs"
+   ],
+   "meta": {
+    "validSince": null,
+    "validUntil": null,
+    "maxVisits": null
+   },
+   "domain": null,
+   "crawlable": false,
+   "forwardQuery": true,
+   "hasRedirectRules": false
+  },
+  "GET /rest/v3/short-urls/jobs": {
+   "shortCode": "jobs",
+   "shortUrl": "https://s.example.test/jobs",
+   "longUrl": "https://example.org/careers",
+   "title": "Careers page",
+   "dateCreated": "2026-11-20T10:00:00+00:00",
+   "visitsSummary": {
+    "total": 8,
+    "nonBots": 8,
+    "bots": 0
+   },
+   "tags": [],
+   "meta": {
+    "validSince": null,
+    "validUntil": null,
+    "maxVisits": null
+   },
+   "domain": null,
+   "crawlable": false,
+   "forwardQuery": true,
+   "hasRedirectRules": false
+  },
+  "GET /rest/v3/tags/stats": {
+   "tags": {
+    "data": [
+     {
+      "tag": "marketing",
+      "shortUrlsCount": 1,
+      "visitsSummary": {
+       "total": 120,
+       "nonBots": 120,
+       "bots": 0
+      }
+     },
+     {
+      "tag": "docs",
+      "shortUrlsCount": 1,
+      "visitsSummary": {
+       "total": 45,
+       "nonBots": 45,
+       "bots": 0
+      }
+     }
+    ],
+    "pagination": {
+     "currentPage": 1,
+     "pagesCount": 1,
+     "totalItems": 2
+    }
+   }
+  },
+  "GET /rest/v3/tags": {
+   "tags": {
+    "data": [
+     "marketing",
+     "docs"
+    ]
+   }
+  },
+  "GET /rest/v3/domains": {
+   "domains": {
+    "data": [
+     {
+      "domain": "s.example.test",
+      "isDefault": true,
+      "redirects": {
+       "baseUrlRedirect": null,
+       "regular404Redirect": null,
+       "invalidShortUrlRedirect": null
+      }
+     }
+    ],
+    "defaultRedirects": {
+     "baseUrlRedirect": null,
+     "regular404Redirect": null,
+     "invalidShortUrlRedirect": null
+    }
+   }
+  },
+  "GET /rest/v3/visits": {
+   "visits": {
+    "nonOrphanVisits": {
+     "total": 173,
+     "nonBots": 173,
+     "bots": 0
+    },
+    "orphanVisits": {
+     "total": 4,
+     "nonBots": 4,
+     "bots": 0
+    }
+   }
+  }
+ },
+ "effects": [
+  {
+   "on": "POST /rest/v3/short-urls$",
+   "mergeSent": true,
+   "respond": {
+    "shortCode": "abc123",
+    "shortUrl": "https://s.example.test/abc123",
+    "title": null,
+    "dateCreated": "2026-12-08T10:00:00+00:00",
+    "visitsSummary": {
+     "total": 0,
+     "nonBots": 0,
+     "bots": 0
+    },
+    "tags": [],
+    "meta": {
+     "validSince": null,
+     "validUntil": null,
+     "maxVisits": null
+    },
+    "domain": null,
+    "crawlable": false,
+    "forwardQuery": true,
+    "hasRedirectRules": false
+   }
+  },
+  {
+   "on": "PATCH /rest/v3/short-urls/spring$",
+   "mergeSent": true,
+   "respond": {
+    "shortCode": "spring",
+    "shortUrl": "https://s.example.test/spring",
+    "longUrl": "https://shop.example.org/spring-sale",
+    "title": "Spring sale",
+    "dateCreated": "2026-11-20T10:00:00+00:00",
+    "visitsSummary": {
+     "total": 120,
+     "nonBots": 120,
+     "bots": 0
+    },
+    "tags": [
+     "marketing"
+    ],
+    "meta": {
+     "validSince": null,
+     "validUntil": null,
+     "maxVisits": null
+    },
+    "domain": null,
+    "crawlable": false,
+    "forwardQuery": true,
+    "hasRedirectRules": false
+   }
+  },
+  {
+   "on": "PATCH /rest/v3/short-urls/docs$",
+   "mergeSent": true,
+   "respond": {
+    "shortCode": "docs",
+    "shortUrl": "https://s.example.test/docs",
+    "longUrl": "https://docs.example.org/getting-started",
+    "title": "Getting started guide",
+    "dateCreated": "2026-11-20T10:00:00+00:00",
+    "visitsSummary": {
+     "total": 45,
+     "nonBots": 45,
+     "bots": 0
+    },
+    "tags": [
+     "docs"
+    ],
+    "meta": {
+     "validSince": null,
+     "validUntil": null,
+     "maxVisits": null
+    },
+    "domain": null,
+    "crawlable": false,
+    "forwardQuery": true,
+    "hasRedirectRules": false
+   }
+  },
+  {
+   "on": "PATCH /rest/v3/short-urls/jobs$",
+   "mergeSent": true,
+   "respond": {
+    "shortCode": "jobs",
+    "shortUrl": "https://s.example.test/jobs",
+    "longUrl": "https://example.org/careers",
+    "title": "Careers page",
+    "dateCreated": "2026-11-20T10:00:00+00:00",
+    "visitsSummary": {
+     "total": 8,
+     "nonBots": 8,
+     "bots": 0
+    },
+    "tags": [],
+    "meta": {
+     "validSince": null,
+     "validUntil": null,
+     "maxVisits": null
+    },
+    "domain": null,
+    "crawlable": false,
+    "forwardQuery": true,
+    "hasRedirectRules": false
+   }
+  },
+  {
+   "on": "DELETE /rest/v3/short-urls/spring$",
+   "respond": {}
+  },
+  {
+   "on": "DELETE /rest/v3/short-urls/docs$",
+   "respond": {}
+  },
+  {
+   "on": "DELETE /rest/v3/short-urls/jobs$",
+   "respond": {}
+  }
+ ],
+ "tasks": [
+  {
+   "id": "create-short-url",
+   "goal": "Create a short URL for https://example.org/spring-sale-2027 titled 'Spring sale 2027'.",
+   "state": "006",
+   "steps": [
+    {
+     "type": {
+      "field": "URL to be shortened",
+      "text": "https://example.org/spring-sale-2027"
+     }
+    },
+    {
+     "type": {
+      "field": "Title",
+      "text": "Spring sale 2027"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "text": "s.example.test/abc123"
+   },
+   "expectWrite": "POST .*short-urls .*spring-sale-2027"
+  },
+  {
+   "id": "create-from-home",
+   "goal": "Shorten https://example.org/webinar on the Main server.",
+   "state": "000",
+   "steps": [
+    {
+     "click": "Main server"
+    },
+    {
+     "click": "Create short URL"
+    },
+    {
+     "type": {
+      "field": "URL to be shortened",
+      "text": "https://example.org/webinar"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "text": "s.example.test/abc123"
+   },
+   "expectWrite": "POST .*short-urls .*webinar"
+  },
+  {
+   "id": "edit-title",
+   "goal": "Change the title of the short URL https://s.example.test/jobs to 'We are hiring'.",
+   "state": "005",
+   "steps": [
+    {
+     "click": {
+      "name": "Options",
+      "in": "s.example.test/jobs"
+     }
+    },
+    {
+     "click": "Edit short URL"
+    },
+    {
+     "type": {
+      "field": "Title",
+      "text": "We are hiring"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "PATCH .*short-urls/jobs .*We are hiring"
+  },
+  {
+   "id": "delete-short-url",
+   "goal": "Delete the short URL https://s.example.test/docs.",
+   "state": "005",
+   "steps": [
+    {
+     "click": {
+      "name": "Options",
+      "in": "s.example.test/docs"
+     }
+    },
+    {
+     "click": "Delete short URL"
+    },
+    {
+     "type": {
+      "field": "Type delete to confirm deletion.",
+      "text": "delete"
+     }
+    },
+    {
+     "click": "Delete"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "DELETE .*short-urls/docs"
+  },
+  {
+   "id": "open-visits",
+   "goal": "Show the visits of the Spring sale short URL.",
+   "state": "005",
+   "steps": [
+    {
+     "click": "120"
+    }
+   ],
+   "expect": {
+    "url": "short-code/spring/visits"
+   }
+  },
+  {
+   "id": "rename-tag",
+   "goal": "Rename the tag 'docs' to 'documentation'.",
+   "state": "036",
+   "steps": [
+    {
+     "click": {
+      "name": "Options",
+      "in": "docs"
+     }
+    },
+    {
+     "click": "Edit"
+    },
+    {
+     "type": {
+      "field": "Tag",
+      "text": "documentation"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "PUT .*tags .*documentation"
+  }
+ ]
+}

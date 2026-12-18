@@ -1,0 +1,218 @@
+// wrkr fix on code review and security findings (fix/code.js), with a scripted model and a
+// stand-in scanner; the real run (local Claude Code over ACP, the real security engine) is
+// fix/code-accept.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fixOne, applyFix, groupDependencies, findingsOf, newerVersion, stillThere, LABEL, applyEdits } from './code.js';
+import { FIXTURES, writeFixture } from './code-fixtures.js';
+import { makeTools } from '../cli/mcp-tools.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-fix-test-'));
+const read = (d, f) => fs.readFileSync(path.join(d, f), 'utf8');
+
+// A model that answers from a script, one answer per call.
+function scripted(...answers) {
+  const seen = [];
+  return { label: 'scripted', cost: () => 0, seen, async ask(p) { seen.push(p); const a = answers.shift(); if (!a) throw new Error('no more answers'); return a; }, close() {} };
+}
+
+// A stand-in for the security engine: the planted patterns, nothing else.
+async function fakeScan(dir) {
+  const findings = [];
+  const users = path.join(dir, 'src/users.js');
+  if (fs.existsSync(users) && /query\([^)]*\+\s*req\.query/.test(fs.readFileSync(users, 'utf8'))) findings.push({ ...FIXTURES['sql-injection'].finding, id: 'security:x1' });
+  const pj = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  if (pj.dependencies?.lodash === '4.17.15') {
+    for (const adv of ['GHSA-p6mc-m468-83gw', 'GHSA-35jh-r3h4-6jhm']) findings.push({ id: `security:${adv}`, rule: 'vulnerable-dependency', file: 'package.json', line: 1, dependency: { package: 'lodash', version: '4.17.15', manifest: 'package.json', ecosystem: 'npm', advisory: adv, fixed_in: adv.startsWith('GHSA-p6') ? '4.17.19' : '4.17.21' } });
+  }
+  return { findings };
+}
+
+const OFF_BY_ONE_FIX = { find: 'i < values.length - 1; i++', replace: 'i < values.length; i++' };
+const LASTN_TEST = { file: 'test/wrkr-fix-lastn.test.mjs', content: "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { lastN } from '../src/stats.js';\ntest('lastN keeps the newest', () => { assert.deepEqual(lastN([1, 2, 3], 2), [2, 3]); });\n" };
+
+test('off-by-one: the test fails before and passes after, build green: proven; the repository is untouched until applied', async () => {
+  const dir = tmp();
+  const fx = writeFixture('off-by-one', dir);
+  const model = scripted({ kind: 'patch', explanation: 'The loop stopped one short.', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST });
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model });
+  assert.equal(r.label, LABEL.proven, r.why);
+  assert.deepEqual(r.steps.map((s) => `${s.name}: ${s.result}`), ['repro before: failed, as it should', 'repro after: passed', 'build: green', 'tests: unchanged or better']);
+  assert.match(r.diff, /^--- a\/src\/stats\.js$/m);
+  assert.match(r.diff, /^-.*i < values\.length - 1; i\+\+/m);
+  assert.match(r.diff, /^\+\+\+ b\/test\/wrkr-fix-lastn\.test\.mjs$/m);
+  assert.match(model.seen[0], /lastN drops the newest value/);
+  assert.match(model.seen[0], /=== src\/stats\.js ===/);
+  assert.match(read(dir, 'src/stats.js'), /values\.length - 1/, 'not applied yet');
+  assert.ok(!fs.existsSync(path.join(dir, 'test/wrkr-fix-lastn.test.mjs')));
+  const a = applyFix(dir, r);
+  assert.ok(a.ok);
+  assert.doesNotMatch(read(dir, 'src/stats.js'), /values\.length - 1/);
+  assert.ok(fs.existsSync(path.join(dir, 'test/wrkr-fix-lastn.test.mjs')));
+  assert.equal(applyFix(dir, r).ok, false, 'a second apply is refused: the files changed since');
+});
+
+test('a test that passes on the buggy code goes back to the model once; the second answer is proven', async () => {
+  const dir = tmp();
+  const fx = writeFixture('off-by-one', dir);
+  const weak = { file: 'test/weak.test.mjs', content: "import test from 'node:test';\nimport { sum } from '../src/stats.js';\ntest('x', () => { if (sum([1]) !== 1) throw new Error(); });\n" };
+  const model = scripted(
+    { kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: weak },
+    { kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST },
+  );
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model });
+  assert.equal(r.label, LABEL.proven);
+  assert.equal(r.attempts, 2);
+  assert.match(model.seen[1], /did not pass the proof: the test passed on the code as it is/);
+  assert.doesNotMatch(r.diff, /weak\.test/);
+});
+
+test('a patch that breaks the build is not proven, with why; no test at all is not proven either', async () => {
+  const dir = tmp();
+  const fx = writeFixture('off-by-one', dir);
+  const broken = { kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', find: OFF_BY_ONE_FIX.find, replace: 'i < values.length; i++) {{' }], test: LASTN_TEST };
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: scripted(broken, broken) });
+  assert.equal(r.label, LABEL.unproven);
+  assert.match(r.why, /the test still fails|the build fails/);
+  const r2 = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: scripted(...[1, 2].map(() => ({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: null }))) });
+  assert.equal(r2.label, LABEL.unproven);
+  assert.match(r2.why, /no test showed the problem/);
+});
+
+test('SQL injection: fires before, gone on the re-scan after, build green: proven', async () => {
+  const dir = tmp();
+  const fx = writeFixture('sql-injection', dir);
+  const model = scripted({ kind: 'patch', explanation: 'Bind the name as a parameter.', edits: [{ file: 'src/users.js', find: `db.query("SELECT id, name FROM users WHERE name = '" + req.query.name + "'")`, replace: "db.query('SELECT id, name FROM users WHERE name = ?', [req.query.name])" }], test: null });
+  const r = await fixOne({ root: dir, area: 'security', finding: fx.finding, model, scan: fakeScan });
+  assert.equal(r.label, LABEL.proven, r.why);
+  assert.deepEqual(r.steps.map((s) => `${s.name}: ${s.result}`), ['scan before: reported, as expected', 're-scan: gone', 'build: green']);
+});
+
+test('SQL injection: an edit that leaves the concatenation still fires: not proven after the retry', async () => {
+  const dir = tmp();
+  const fx = writeFixture('sql-injection', dir);
+  const noop = { kind: 'patch', explanation: 'x', edits: [{ file: 'src/users.js', find: 'ORDER BY id', replace: 'ORDER BY id ASC' }], test: null };
+  const r = await fixOne({ root: dir, area: 'security', finding: fx.finding, model: scripted(noop, noop), scan: fakeScan });
+  assert.equal(r.label, LABEL.unproven);
+  assert.match(r.why, /still reports it/);
+});
+
+test('vulnerable dependency: the advisories of one package are one fix to the highest fixed version; proven by the re-scan', async () => {
+  const dir = tmp();
+  writeFixture('vulnerable-dependency', dir);
+  const { findings } = await fakeScan(dir);
+  const items = groupDependencies(findings.map((f) => ({ area: 'security', finding: f })));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].finding.group.length, 2);
+  assert.equal(items[0].finding.dependency.fixed_in, '4.17.21');
+  const model = scripted({ kind: 'patch', explanation: 'Upgrade lodash.', edits: [{ file: 'package.json', find: '"lodash": "4.17.15"', replace: '"lodash": "4.17.21"' }], test: null });
+  const r = await fixOne({ root: dir, area: 'security', finding: items[0].finding, model, scan: fakeScan });
+  assert.equal(r.label, LABEL.proven, r.why);
+  assert.match(model.seen[0], /upgrade to 4\.17\.21 or later/);
+  assert.match(r.diff, /^\+.*"lodash": "4\.17\.21"/m);
+});
+
+test('no AI, or the model says no safe change: a suggestion with the advice', async () => {
+  const dir = tmp();
+  const fx = writeFixture('sql-injection', dir);
+  const r = await fixOne({ root: dir, area: 'security', finding: fx.finding, model: null, scan: fakeScan });
+  assert.equal(r.label, LABEL.suggestion);
+  assert.match(r.why, /no AI is set up/);
+  assert.match(r.explanation, /parameterized/);
+  const r2 = await fixOne({ root: dir, area: 'security', finding: fx.finding, model: scripted({ kind: 'suggestion', explanation: 'Needs a schema change.', edits: [] }), scan: fakeScan });
+  assert.equal(r2.label, LABEL.suggestion);
+  assert.equal(r2.explanation, 'Needs a schema change.');
+});
+
+test('edits: exactly one match, CRLF files keep CRLF, nothing outside the repository', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'a.js'), 'x = 1;\r\ny = 2;\r\n');
+  const r = applyEdits(dir, [{ file: 'a.js', find: 'x = 1;\ny = 2;', replace: 'x = 1;\ny = 3;' }]);
+  assert.equal(r.error, undefined);
+  assert.equal(read(dir, 'a.js'), 'x = 1;\r\ny = 3;\r\n');
+  assert.match(applyEdits(dir, [{ file: 'a.js', find: 'z', replace: '' }]).error, /occurs 0 times/);
+  assert.match(applyEdits(dir, [{ file: '../evil.js', find: '', replace: 'x' }]).error, /outside the repository/);
+});
+
+test('findings of a report, versions, matching after a re-scan', () => {
+  const rep = { check: 'security', findings: [{ id: 'security:1', rule: 'r' }], details: { unreachable: [{ id: 'security:2', rule: 'vulnerable-dependency' }] } };
+  assert.deepEqual(findingsOf(rep).map((x) => `${x.area}:${x.finding.id}`), ['security:security:1', 'security:security:2']);
+  assert.deepEqual(findingsOf({ area: 'review', result: { findings: [{ id: 'a' }] } }).map((x) => x.area), ['review']);
+  const check = { schema: 'wrkr.check/v1', runs: [{ check: 'security', findings: [{ id: 'security:1' }], result: { findings: [{ id: 'security:1', dependency: { package: 'p' } }] } }] };
+  assert.equal(findingsOf(check)[0].finding.dependency.package, 'p');
+  const norm = findingsOf({ schema: 'wrkr.check/v1', runs: [{ check: 'security', result: 'fail', findings: [{ id: 's:1', rule: 'vulnerable-dependency', file: 'package.json', title: 'lodash@4.17.15: GHSA-35jh-r3h4-6jhm', fix: { description: 'Upgrade lodash to 4.17.21 or later.' } }] }] });
+  assert.deepEqual(norm[0].finding.dependency, { package: 'lodash', version: '4.17.15', advisory: 'GHSA-35jh-r3h4-6jhm', fixed_in: '4.17.21', manifest: 'package.json', ecosystem: 'npm' });
+  assert.equal(newerVersion('4.17.19', '4.17.21'), '4.17.21');
+  assert.equal(newerVersion('1.10.0', '1.9.9'), '1.10.0');
+  assert.ok(stillThere({ id: 'a', rule: 'sql-injection', file: 'x.js', line: 10 }, [{ id: 'b', rule: 'sql-injection', file: 'x.js', line: 12 }]));
+  assert.ok(!stillThere({ id: 'a', rule: 'sql-injection', file: 'x.js', line: 10 }, [{ id: 'b', rule: 'sql-injection', file: 'y.js', line: 10 }]));
+});
+
+test('MCP tool `fix`: same path; a report file; apply=true applies proven fixes only', async () => {
+  const dir = tmp();
+  const fx = writeFixture('off-by-one', dir);
+  fs.writeFileSync(path.join(dir, 'review.json'), JSON.stringify({ schema: 'wrkr.report/v1', check: 'review', findings: [fx.finding] }));
+  const deps = {
+    root: dir, env: {}, log: () => {},
+    resolveAi: async ({ flag }) => ({ source: 'agent', agent: flag?.split(':')[1] ?? 'claude', label: 'agent' }),
+    fixModel: async (ai) => { assert.equal(ai.agent, 'claude'); return scripted({ kind: 'patch', explanation: 'Loop to the end.', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST }); },
+    securityScan: async () => ({ missing: true }),
+  };
+  const fix = makeTools(deps).find((t) => t.name === 'fix');
+  const r = await fix.run({ report: 'review.json', agent: 'claude', apply: true });
+  assert.ok(!r.isError, r.content[0].text);
+  assert.match(r.content[0].text, /1 proven, 0 generated but not proven, 0 suggestion/);
+  assert.match(r.content[0].text, /Applied to/);
+  const data = JSON.parse(r.content[1].text);
+  assert.equal(data.fixes[0].label, 'proven');
+  assert.equal(data.fixes[0].applied, true);
+  assert.doesNotMatch(read(dir, 'src/stats.js'), /values\.length - 1/);
+});
+
+// ---- the security gates (COMPETITOR-METHODS item 7): re-scan gone, no new findings, tests unchanged or better, build green
+
+test('gate: a fix that brings a new finding is not proven', async () => {
+  const dir = tmp();
+  const fx = writeFixture('sql-injection', dir);
+  const scan = async (d) => {
+    const r = await fakeScan(d);
+    if (/eval\(/.test(fs.readFileSync(path.join(d, 'src/users.js'), 'utf8'))) r.findings.push({ id: 'security:eval', rule: 'code-injection', file: 'src/users.js', line: 7 });
+    return r;
+  };
+  const evil = { kind: 'patch', explanation: 'x', edits: [{ file: 'src/users.js', find: `db.query("SELECT id, name FROM users WHERE name = '" + req.query.name + "'")`, replace: "db.query(eval('`SELECT id, name FROM users WHERE name = ?`'), [req.query.name])" }], test: null };
+  const r = await fixOne({ root: dir, area: 'security', finding: fx.finding, model: scripted(evil, evil), scan });
+  assert.equal(r.label, LABEL.unproven);
+  assert.match(r.why, /brings 1 new finding\(s\): code-injection in src\/users\.js:7/);
+});
+
+test('gate: a fix that breaks a test that passed before is not proven; the suite is reported', async () => {
+  const dir = tmp();
+  const fx = writeFixture('off-by-one', dir);
+  // Fixes lastN but also breaks sum (its existing test then fails).
+  const bad = { kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }, { file: 'src/stats.js', find: 'total += v;', replace: 'total += v + 1;' }], test: LASTN_TEST };
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: scripted(bad, bad) });
+  assert.equal(r.label, LABEL.unproven);
+  assert.match(r.why, /the tests got worse: 1 test\(s\) fail now that passed before: sum/);
+  const good = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: scripted({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST }) });
+  assert.equal(good.label, LABEL.proven);
+  const t = good.steps.find((s) => s.name === 'tests');
+  assert.equal(t.result, 'unchanged or better');
+  assert.match(t.detail, /2 passed, 0 failed \(before 1 \/ 0\)/);
+});
+
+test('suite output: node:test TAP and spec, pytest, jest', async () => {
+  const { suiteCounts, suiteWorse } = await import('./code.js');
+  const tap = suiteCounts('ok 1 - a\nnot ok 2 - b thing\n# pass 1\n# fail 1\n');
+  assert.deepEqual([tap.passed, tap.failed, [...tap.failing]], [1, 1, ['b thing']]);
+  const spec = suiteCounts('✔ a (1ms)\n✖ b thing (2ms)\nℹ pass 1\nℹ fail 1\n');
+  assert.deepEqual([spec.passed, spec.failed, [...spec.failing]], [1, 1, ['b thing']]);
+  const py = suiteCounts('FAILED tests/test_x.py::test_b - assert 1 == 2\n1 failed, 7 passed in 0.12s\n');
+  assert.deepEqual([py.passed, py.failed, [...py.failing]], [7, 1, ['tests/test_x.py::test_b']]);
+  const jest = suiteCounts('Tests:       2 failed, 10 passed, 12 total\n');
+  assert.deepEqual([jest.passed, jest.failed], [10, 2]);
+  assert.equal(suiteWorse(py, suiteCounts('8 passed in 0.1s\n')), null, 'better is fine');
+  assert.match(suiteWorse(py, suiteCounts('FAILED tests/test_x.py::test_c\n2 failed, 6 passed\n')), /test_c/);
+});

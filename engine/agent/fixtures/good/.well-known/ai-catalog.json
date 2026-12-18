@@ -1,0 +1,1 @@
+{"specVersion":"1.0","entries":[{"identifier":"urn:air:groceries.test:mcp:list","type":"application/mcp-server-card+json","data":{"name":"test.groceries/list","version":"1.0.0","description":"Read and change the shared shopping list.","remotes":[{"type":"streamable-http","url":"/mcp"}]}}]}

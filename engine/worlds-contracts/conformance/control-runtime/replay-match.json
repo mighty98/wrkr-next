@@ -1,0 +1,231 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "replay-match",
+  "description": "A calibrated replay answers from the tape entry whose inputDigest is the canonical digest of the call arguments, ignoring the operation's outcomes. It returns committed with zero ticks, records calibration, and is never listed as unused.",
+  "covers": [
+    "replay-match",
+    "replay-canonical-input",
+    "replay-calibration-record",
+    "replay-excluded-from-unused"
+  ],
+  "now": "2026-09-30T00:00:00.000Z",
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "stripe",
+        "kind": "boundary",
+        "operations": {
+          "charge": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "ignored",
+                "committed": false,
+                "ticks": 9
+              },
+              {
+                "kind": "return",
+                "value": "ignored",
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": "ignored",
+                "committed": false,
+                "ticks": 0
+              }
+            ],
+            "replay": {
+              "tape": {
+                "schemaVersion": 1,
+                "profileId": "stripe-charges",
+                "profileDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "boundary": "payments",
+                "contractVersion": "2024-06-20",
+                "source": {
+                  "implementation": "stripe-api",
+                  "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                },
+                "entries": [
+                  {
+                    "caseId": "small",
+                    "kind": "nominal",
+                    "inputDigest": "e1d582b70c89110eacb8f73f3968ef8a34d5d7663d02bad1db2f8fb3bef52aa6",
+                    "outcome": {
+                      "kind": "return",
+                      "value": {
+                        "id": "ch_1",
+                        "status": "succeeded"
+                      }
+                    }
+                  },
+                  {
+                    "caseId": "usd",
+                    "kind": "nominal",
+                    "inputDigest": "426c3ad9b0a88b88f1317732f0cf35f90098c96e78482f7904d50dc839340c2f",
+                    "outcome": {
+                      "kind": "return",
+                      "value": {
+                        "id": "ch_2"
+                      }
+                    }
+                  }
+                ],
+                "recordedAt": "2026-09-01T00:00:00.000Z"
+              },
+              "receiptDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "validUntil": "2026-10-30T00:00:00.000Z"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "stripe"
+      },
+      "as": "stripe",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "stripe",
+      "path": [
+        "charge"
+      ],
+      "arguments": [
+        {
+          "amount": 5
+        }
+      ],
+      "expect": {
+        "resolves": {
+          "id": "ch_1",
+          "status": "succeeded"
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "stripe",
+      "path": [
+        "charge"
+      ],
+      "arguments": [
+        {
+          "currency": "usd",
+          "amount": 7
+        }
+      ],
+      "expect": {
+        "resolves": {
+          "id": "ch_2"
+        }
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "stripe",
+        "kind": "boundary",
+        "operation": "charge",
+        "attempt": 1,
+        "argumentDigest": "e1d582b70c89110eacb8f73f3968ef8a34d5d7663d02bad1db2f8fb3bef52aa6",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "amount",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": "ch_1",
+          "status": "succeeded"
+        },
+        "error": null,
+        "calibration": {
+          "profileId": "stripe-charges",
+          "receiptDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "inputDigest": "e1d582b70c89110eacb8f73f3968ef8a34d5d7663d02bad1db2f8fb3bef52aa6",
+          "validUntil": "2026-10-30T00:00:00.000Z"
+        }
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "stripe",
+        "kind": "boundary",
+        "operation": "charge",
+        "attempt": 2,
+        "argumentDigest": "426c3ad9b0a88b88f1317732f0cf35f90098c96e78482f7904d50dc839340c2f",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "amount",
+                  "shape": "number"
+                },
+                {
+                  "name": "currency",
+                  "shape": {
+                    "type": "string",
+                    "length": 3
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": "ch_2"
+        },
+        "error": null,
+        "calibration": {
+          "profileId": "stripe-charges",
+          "receiptDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "inputDigest": "426c3ad9b0a88b88f1317732f0cf35f90098c96e78482f7904d50dc839340c2f",
+          "validUntil": "2026-10-30T00:00:00.000Z"
+        }
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

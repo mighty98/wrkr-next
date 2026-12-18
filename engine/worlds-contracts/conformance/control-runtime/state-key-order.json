@@ -1,0 +1,233 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "state-key-order",
+  "description": "Pins current behaviour: a state key is the JSON text of the resolved key in the argument's own key order, not canonical JSON, so {a,b} and {b,a} are different keys. Argument digests are canonical and do match.",
+  "covers": [
+    "state-key-serialization"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "store",
+        "kind": "state",
+        "operations": {
+          "put": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "put",
+                "key": {
+                  "$arg": 0
+                },
+                "value": "stored",
+                "ticks": 0
+              }
+            ]
+          },
+          "get": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "state",
+                "action": "get",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "store"
+      },
+      "as": "store",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "put"
+      ],
+      "arguments": [
+        {
+          "a": 1,
+          "b": 2
+        }
+      ],
+      "expect": {
+        "returns": "stored"
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "get"
+      ],
+      "arguments": [
+        {
+          "b": 2,
+          "a": 1
+        }
+      ],
+      "expect": {
+        "returns": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "get"
+      ],
+      "arguments": [
+        {
+          "a": 1,
+          "b": 2
+        }
+      ],
+      "expect": {
+        "returns": "stored"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "put",
+        "attempt": 1,
+        "argumentDigest": "44c7deead2ed8313d29655e45c0d1469419213c93d9f44d66da7c7afe46e74e3",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "a",
+                  "shape": "number"
+                },
+                {
+                  "name": "b",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": "stored",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "get",
+        "attempt": 1,
+        "argumentDigest": "44c7deead2ed8313d29655e45c0d1469419213c93d9f44d66da7c7afe46e74e3",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "a",
+                  "shape": "number"
+                },
+                {
+                  "name": "b",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": null,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "get",
+        "attempt": 2,
+        "argumentDigest": "44c7deead2ed8313d29655e45c0d1469419213c93d9f44d66da7c7afe46e74e3",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "a",
+                  "shape": "number"
+                },
+                {
+                  "name": "b",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": "stored",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

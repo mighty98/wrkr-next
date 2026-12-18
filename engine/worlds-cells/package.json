@@ -1,0 +1,21 @@
+{
+  "name": "@thewrkr/worlds-cells",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "bin": {
+    "worlds-boundary-cell": "./bin/boundary-cell.mjs",
+    "worlds-browser-cell": "./bin/browser-cell.mjs",
+    "worlds-egress-cell": "./bin/egress-cell.mjs",
+    "worlds-identity-cell": "./bin/identity-cell.mjs",
+    "worlds-telemetry-cell": "./bin/telemetry-cell.mjs",
+    "worlds-grpc-replay-cell": "./bin/grpc-replay-cell.mjs",
+    "worlds-opaque-tls-replay-cell": "./bin/opaque-tls-replay-cell.mjs",
+    "worlds-network-world-cell": "./bin/network-world-cell.mjs"
+  },
+  "dependencies": {
+    "@thewrkr/worlds-boundary": "file:../worlds-boundary",
+    "@thewrkr/worlds-core": "file:../worlds-core"
+  }
+}

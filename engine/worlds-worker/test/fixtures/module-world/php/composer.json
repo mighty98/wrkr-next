@@ -1,0 +1,6 @@
+{
+  "name": "example/shop",
+  "scripts": {
+    "start": "php orders.php"
+  }
+}

@@ -1,0 +1,3 @@
+export interface GoCarrierWriterSearchFrontier {kind:'GoCarrierWriterSearchFrontier';version:1;nativeCompilerDigest:string;policyDigest:string;capabilityVersion:number;missingOwnerCount:number;missingOwnersDigest:string;activeVariables:string[];candidateOwners:string[];complete:false}
+export function validateGoCarrierWriterFrontier(value:unknown):GoCarrierWriterSearchFrontier;
+export function createGoCarrierWriterSearchFrontier(input:{missingOwners:Iterable<string>;candidateOwners?:Iterable<string>;activeVariables:Iterable<string>;nativeCompilerDigest:string;policyDigest:string;capabilityVersion:number}):GoCarrierWriterSearchFrontier|undefined;

@@ -1,0 +1,116 @@
+{
+  "name": "thewrkr-vscode",
+  "displayName": "the wrkr",
+  "description": "Code review, security, accessibility, agent readiness and test & verify for the change you are making, inline in VS Code and Cursor. Your agent, key or endpoint runs the AI; your .wrkr.yml ai.allow decides what may.",
+  "version": "1.0.0",
+  "publisher": "thewrkr",
+  "license": "Apache-2.0",
+  "homepage": "https://thewrkr.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thewrkr/wrkr.git",
+    "directory": "packages/vscode"
+  },
+  "bugs": { "url": "https://github.com/thewrkr/wrkr/issues", "email": "hello@thewrkr.com" },
+  "icon": "media/icon.png",
+  "engines": { "vscode": "^1.85.0", "node": ">=18" },
+  "categories": ["Linters", "Testing", "Other"],
+  "keywords": ["code review", "security", "accessibility", "wcag", "ai", "wrkr", "acp", "cursor"],
+  "main": "./src/extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The wrkr runs the wrkr command and your coding agent on this folder. Only do that in a folder you trust."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "wrkr.check", "title": "Check my change", "category": "the wrkr" },
+      { "command": "wrkr.checkBranch", "title": "Check this branch against its base", "category": "the wrkr" },
+      { "command": "wrkr.checkChoose", "title": "Check: choose which checks to run", "category": "the wrkr" },
+      { "command": "wrkr.openPanel", "title": "Open the findings panel", "category": "the wrkr" },
+      { "command": "wrkr.fix", "title": "Fix this problem", "category": "the wrkr" },
+      { "command": "wrkr.explain", "title": "Explain this problem", "category": "the wrkr" },
+      { "command": "wrkr.dismiss", "title": "Not a problem", "category": "the wrkr" },
+      { "command": "wrkr.clear", "title": "Clear findings", "category": "the wrkr" },
+      { "command": "wrkr.showAi", "title": "Who runs the AI here?", "category": "the wrkr" },
+      { "command": "wrkr.showOutput", "title": "Show the wrkr output", "category": "the wrkr" }
+    ],
+    "configuration": {
+      "title": "the wrkr",
+      "properties": {
+        "wrkr.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The `wrkr` command to run. Empty: this folder's `node_modules/.bin/wrkr`, then `wrkr` on your PATH (`npm i -g thewrkr`)."
+        },
+        "wrkr.ai": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "Who runs the AI, passed as `--ai`: `auto`, `agent`, `agent:claude`, `key`, `endpoint`, `endpoint:https://…`, `credits` or `none`. Your repository's `ai.allow` (and your organisation's policy) still decide what is allowed; this setting can only choose among the allowed ones."
+        },
+        "wrkr.checks": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["review", "security", "accessibility", "agent-readiness", "verify"] },
+          "default": ["review", "security"],
+          "markdownDescription": "The checks `the wrkr: Check my change` runs. `accessibility` and `agent-readiness` need `wrkr.url`; `verify` needs `wrkr.verifyStart` or `wrkr.url`."
+        },
+        "wrkr.base": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "What `Check this branch` compares with (`--base`). Empty: the default branch."
+        },
+        "wrkr.url": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Where your app runs (for example `http://localhost:3000`), for accessibility, agent readiness and verify."
+        },
+        "wrkr.verifyStart": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "How to start your app for test & verify (`--start`), for example `npm run dev`."
+        },
+        "wrkr.showCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Fix, Explain and Not a problem above each finding."
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        { "command": "wrkr.fix", "when": "false" },
+        { "command": "wrkr.explain", "when": "false" },
+        { "command": "wrkr.dismiss", "when": "false" }
+      ],
+      "scm/title": [
+        { "command": "wrkr.check", "group": "navigation@9", "when": "scmProvider == git" }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "wrkr", "title": "the wrkr", "icon": "media/activity.svg" }
+      ]
+    },
+    "views": {
+      "wrkr": [
+        { "id": "wrkr.findings", "name": "Findings", "type": "webview" }
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/model.test.js test/cli.test.js test/panel.test.js",
+    "test:host": "node test/host/run.js",
+    "test:all": "npm test && npm run test:host",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^2.5.0",
+    "@vscode/vsce": "^3.0.0"
+  }
+}

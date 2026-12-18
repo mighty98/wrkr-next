@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><head><title>Button</title><style>.hidden{display:none}</style></head>
+<body><main><h1>Button</h1><button type="button" id="open" aria-expanded="false">Show details</button><p id="details" class="hidden">Details shown.</p></main>
+<script>const b=document.getElementById('open');b.addEventListener('click', () => { document.getElementById('details').classList.toggle('hidden'); b.setAttribute('aria-expanded', String(b.getAttribute('aria-expanded')!=='true')); });</script></body></html>

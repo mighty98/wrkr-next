@@ -1,0 +1,357 @@
+{
+ "url": "fixture:dialog-nofocus.html",
+ "screenReader": "Orca",
+ "ms": 57310,
+ "opened": "Finished loading Dialog without focus. Page has 1 landmark, 1 heading. main content Dialog without focus heading 1",
+ "passes": {
+  "headings": {
+   "command": "nextHeading",
+   "end": "wrap",
+   "ms": 2758,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "main content Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785742.34059,
+       "text": "main content"
+      },
+      {
+       "t": 1792785742.347573,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 963
+    },
+    {
+     "command": "nextHeading",
+     "utterance": "Wrapping to top. Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785743.06499,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785743.401967,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 1020
+    }
+   ]
+  },
+  "landmarks": {
+   "command": "nextLandmark",
+   "end": "wrap",
+   "ms": 2580,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785745.039397,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 885
+    },
+    {
+     "command": "nextLandmark",
+     "utterance": "Wrapping to top. Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785745.659667,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785745.984058,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 909
+    }
+   ]
+  },
+  "links": {
+   "command": "nextLink",
+   "end": "none",
+   "ms": 2172,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785747.510894,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 805
+    },
+    {
+     "command": "nextLink",
+     "utterance": "No more links.",
+     "speech": [
+      {
+       "t": 1792785748.117236,
+       "text": "No more links."
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 594
+    }
+   ]
+  },
+  "forms": {
+   "command": "nextFormField",
+   "end": "wrap",
+   "ms": 3701,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785749.796368,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 883
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "Open settings button.",
+     "speech": [
+      {
+       "t": 1792785750.927619,
+       "text": "Open settings button."
+      }
+     ],
+     "caret": "button#o",
+     "focus": "button#o",
+     "ms": 1069
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "Wrapping to top. Open settings button.",
+     "speech": [
+      {
+       "t": 1792785751.504415,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785751.822742,
+       "text": "Open settings button."
+      }
+     ],
+     "caret": "button#o",
+     "focus": "button#o",
+     "ms": 940
+    }
+   ]
+  },
+  "buttons": {
+   "command": "nextButton",
+   "end": "wrap",
+   "ms": 3952,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Dialog without focus heading 1",
+     "speech": [
+      {
+       "t": 1792785753.532839,
+       "text": "Dialog without focus heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 945
+    },
+    {
+     "command": "nextButton",
+     "utterance": "Open settings button.",
+     "speech": [
+      {
+       "t": 1792785754.763225,
+       "text": "Open settings button."
+      }
+     ],
+     "caret": "button#o",
+     "focus": "button#o",
+     "ms": 1216
+    },
+    {
+     "command": "nextButton",
+     "utterance": "Wrapping to top. Open settings button.",
+     "speech": [
+      {
+       "t": 1792785755.423486,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785755.793841,
+       "text": "Open settings button."
+      }
+     ],
+     "caret": "button#o",
+     "focus": "button#o",
+     "ms": 999
+    }
+   ]
+  },
+  "tab": {
+   "command": "tab",
+   "end": "cycle",
+   "ms": 4498,
+   "steps": [
+    {
+     "command": "tab",
+     "utterance": "Open settings button.",
+     "speech": [
+      {
+       "t": 1792785758.761301,
+       "text": "Open settings button."
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": "button#o",
+     "ms": 1366
+    },
+    {
+     "command": "tab",
+     "utterance": "",
+     "speech": [],
+     "caret": "html > body > main > h1",
+     "focus": "button#o",
+     "ms": 1229
+    }
+   ]
+  },
+  "sayAll": {
+   "command": "sayAll",
+   "end": "quiet",
+   "ms": 6611,
+   "steps": [
+    {
+     "command": "sayAll",
+     "utterance": "Dialog without focus heading 1 Open settings button End of page.",
+     "speech": [
+      {
+       "t": 1792785762.778422,
+       "text": "Dialog without focus"
+      },
+      {
+       "t": 1792785762.92668,
+       "text": "heading 1"
+      },
+      {
+       "t": 1792785763.18885,
+       "text": "Open settings"
+      },
+      {
+       "t": 1792785763.321142,
+       "text": "button"
+      },
+      {
+       "t": 1792785763.593697,
+       "text": "End of page."
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 3981
+    }
+   ]
+  }
+ },
+ "probes": [
+  {
+   "element": "button#o",
+   "role": "button",
+   "key": "activate",
+   "utterance": "",
+   "before": {
+    "url": "http://127.0.0.1:18771/__fx/dialog-nofocus.html",
+    "attrs": {
+     "aria-expanded": null,
+     "aria-checked": null,
+     "aria-pressed": null,
+     "aria-selected": null,
+     "class": null
+    },
+    "checked": null,
+    "controlled": [],
+    "nextShown": false,
+    "nextText": 13,
+    "focusInside": true,
+    "connected": true,
+    "dialogs": []
+   },
+   "after": {
+    "url": "http://127.0.0.1:18771/__fx/dialog-nofocus.html",
+    "attrs": {
+     "aria-expanded": null,
+     "aria-checked": null,
+     "aria-pressed": null,
+     "aria-selected": null,
+     "class": null
+    },
+    "checked": null,
+    "controlled": [],
+    "nextShown": true,
+    "nextText": 14,
+    "focusInside": true,
+    "connected": true,
+    "dialogs": [
+     {
+      "role": "dialog",
+      "name": "Settings",
+      "contains": false
+     }
+    ]
+   }
+  }
+ ],
+ "findings": [
+  {
+   "type": "dialogNotAnnounced",
+   "kind": "fail",
+   "element": "button#o",
+   "role": "button",
+   "sc": [
+    "4.1.2",
+    "2.4.3"
+   ],
+   "ref": "WAI-ARIA 1.2 dialog role (\"authors SHOULD ensure that all dialogs ... have focus moved to them when opened\"); WCAG 2.2 SC 2.4.3 Focus Order, SC 4.1.2",
+   "message": "Activating with activate opened a dialog \"Settings\" (focus outside it), but Orca said \"\"",
+   "evidence": {
+    "pass": "probe",
+    "command": "activate",
+    "utterance": "",
+    "speech": [],
+    "dialog": {
+     "role": "dialog",
+     "name": "Settings",
+     "contains": false
+    },
+    "repeatUtterance": ""
+   }
+  }
+ ]
+}

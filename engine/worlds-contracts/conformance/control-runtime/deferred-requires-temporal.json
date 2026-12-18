@@ -1,0 +1,69 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "deferred-requires-temporal",
+  "description": "Without the owned temporal runtime a defer outcome fails synchronously, before any event is recorded, and still consumes its attempt.",
+  "covers": [
+    "deferred-without-temporal"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "timer",
+        "kind": "clock",
+        "operations": {
+          "sleep": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "defer",
+                "gate": "g1",
+                "outcome": {
+                  "kind": "return",
+                  "value": "woke",
+                  "committed": false,
+                  "ticks": 0
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "timer"
+      },
+      "as": "timer",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "sleep"
+      ],
+      "arguments": [
+        10
+      ],
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

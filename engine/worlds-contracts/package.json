@@ -1,0 +1,124 @@
+{
+  "name": "@thewrkr/worlds-contracts",
+  "version": "0.1.0",
+  "license": "Elastic-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": {
+      "types": "./src/*.d.mts",
+      "default": "./src/*.mjs"
+    },
+    "./go-native-evaluation-observation": {
+      "types": "./src/go-native-evaluation-observation.d.mts",
+      "default": "./src/go-native-evaluation-observation.mjs"
+    },
+    "./go-call-instantiation": {
+      "types": "./src/go-call-instantiation.d.mts",
+      "default": "./src/go-call-instantiation.mjs"
+    },
+    "./go-compiler-source-file": {
+      "types": "./src/go-compiler-source-file.d.mts",
+      "default": "./src/go-compiler-source-file.mjs"
+    },
+    "./go-receiver-adjustment": {
+      "types": "./src/go-receiver-adjustment.d.mts",
+      "default": "./src/go-receiver-adjustment.mjs"
+    },
+    "./go-closure-captures": {
+      "types": "./src/go-closure-captures.d.mts",
+      "default": "./src/go-closure-captures.mjs"
+    },
+    "./go-source-repair": {
+      "types": "./src/go-source-repair.d.mts",
+      "import": "./src/go-source-repair.mjs"
+    },
+    "./go-literal-callables": {
+      "types": "./src/go-literal-callables.d.mts",
+      "default": "./src/go-literal-callables.mjs"
+    },
+    "./go-callable-return": {
+      "types": "./src/go-callable-return.d.mts",
+      "default": "./src/go-callable-return.mjs"
+    },
+    "./go-slice-values": {
+      "types": "./src/go-slice-values.d.mts",
+      "default": "./src/go-slice-values.mjs"
+    },
+    "./jvm-owned-invocation": {
+      "types": "./src/jvm-owned-invocation.d.mts",
+      "import": "./src/jvm-owned-invocation.mjs"
+    },
+    "./jvm-operation-result": {
+      "types": "./src/jvm-operation-result.d.mts",
+      "import": "./src/jvm-operation-result.mjs"
+    },
+    "./go-comma-ok": {
+      "types": "./src/go-comma-ok.d.mts",
+      "default": "./src/go-comma-ok.mjs"
+    },
+    "./rust-definition-survival": {
+      "types": "./src/rust-definition-survival.d.mts",
+      "import": "./src/rust-definition-survival.mjs"
+    },
+    "./world-fidelity": {
+      "types": "./src/world-fidelity.d.mts",
+      "default": "./src/world-fidelity.mjs"
+    },
+    "./boundary-inventory": {
+      "types": "./src/boundary-inventory.d.mts",
+      "default": "./src/boundary-inventory.mjs"
+    },
+    "./world-plan": {
+      "types": "./src/world-plan.d.mts",
+      "default": "./src/world-plan.mjs"
+    },
+    "./world-receipt": {
+      "types": "./src/world-receipt.d.mts",
+      "default": "./src/world-receipt.mjs"
+    },
+    "./isolation": {
+      "types": "./src/isolation.d.mts",
+      "default": "./src/isolation.mjs"
+    },
+    "./process-controls": {
+      "types": "./src/process-controls.d.mts",
+      "default": "./src/process-controls.mjs"
+    },
+    "./process-world": {
+      "types": "./src/process-world.d.mts",
+      "default": "./src/process-world.mjs"
+    },
+    "./composed-world": {
+      "types": "./src/composed-world.d.mts",
+      "default": "./src/composed-world.mjs"
+    },
+    "./world-composition": {
+      "types": "./src/world-composition.d.mts",
+      "default": "./src/world-composition.mjs"
+    },
+    "./service-world": {
+      "types": "./src/service-world.d.mts",
+      "default": "./src/service-world.mjs"
+    },
+    "./service-batch": {
+      "types": "./src/service-batch.d.mts",
+      "default": "./src/service-batch.mjs"
+    },
+    "./module-adapter": {
+      "types": "./src/module-adapter.d.mts",
+      "default": "./src/module-adapter.mjs"
+    },
+    "./module-world": {
+      "types": "./src/module-world.d.mts",
+      "default": "./src/module-world.mjs"
+    },
+    "./module-tier": {
+      "types": "./src/module-tier.d.mts",
+      "default": "./src/module-tier.mjs"
+    }
+  },
+  "dependencies": {
+    "@babel/parser": "7.28.5"
+  }
+}

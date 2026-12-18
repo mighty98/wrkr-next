@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Layout a</title><style>[hidden] { display: none; }</style></head>
+<body>
+<!-- The app's shell: an account menu in the header, which also shows the page's
+     title, of another structure on each page (react-admin's app bar). -->
+<header>
+  <span>Shop</span>
+  <h2>Orders</h2>
+  <button id="account" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">Account</button>
+  <div id="menu" role="menu" hidden><div role="menuitem" tabindex="0">Profile</div><div role="menuitem" tabindex="0" id="logout">Log out</div></div>
+  <div id="bye" role="alertdialog" aria-label="Log out?" hidden><p>Log out?</p></div>
+</header>
+<main>
+  <h1>Orders</h1>
+  <button id="own" aria-expanded="false" aria-controls="det">Details</button><div id="det" role="region" aria-label="Details" hidden><p>Shipping in 2 days</p></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $('account').onclick = () => { const open = $('menu').hidden; $('menu').hidden = !open; $('account').setAttribute('aria-expanded', String(open)); };
+  $('logout').onclick = () => { $('bye').hidden = false; };
+  $('own').onclick = () => { $('det').hidden = !$('det').hidden; $('own').setAttribute('aria-expanded', String(!$('det').hidden)); };
+</script>
+</body>
+</html>

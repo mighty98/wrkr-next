@@ -1,0 +1,11 @@
+{
+  "name": "visits-cli",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "redis": "4.7.0"
+  },
+  "scripts": {
+    "start": "node cli.js"
+  }
+}

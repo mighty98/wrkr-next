@@ -1,0 +1,235 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "src/main/java/com/acme/shop/Main.java",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "jvm-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-20af8039537f0d678480a4eee6dbfbbc",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/Checkout.java",
+        "specifier": "com.acme.ledger.Ledger",
+        "exportName": "Ledger"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Checkout.java",
+          "startLine": 21,
+          "endLine": 21,
+          "sourceDigest": "sha256:717cf737b9ab53de1bbc33304427bbd208b2cd876d5a93cf71b344edbc018903"
+        }
+      ],
+      "operations": [
+        "record"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-258c6e010f24e2e3749d3bc06e7a628f",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/Main.java",
+        "specifier": "com.acme.shop.Checkout",
+        "exportName": "Checkout"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Main.java",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:de2910e439cbc30fc01fd9eeaaac054cf3d6bf04603a0d6e9718b844b713bf4e"
+        },
+        {
+          "path": "src/main/java/com/acme/shop/Main.java",
+          "startLine": 11,
+          "endLine": 11,
+          "sourceDigest": "sha256:de2910e439cbc30fc01fd9eeaaac054cf3d6bf04603a0d6e9718b844b713bf4e"
+        },
+        {
+          "path": "src/main/java/com/acme/shop/Main.java",
+          "startLine": 12,
+          "endLine": 12,
+          "sourceDigest": "sha256:de2910e439cbc30fc01fd9eeaaac054cf3d6bf04603a0d6e9718b844b713bf4e"
+        }
+      ],
+      "operations": [
+        "place",
+        "placeAll",
+        "refund"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-7b31b368787a3e1f2f862349399fcaf5",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/Reports.java",
+        "specifier": "com.acme.pay.PaymentGateway",
+        "exportName": "PaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Reports.java",
+          "startLine": 15,
+          "endLine": 15,
+          "sourceDigest": "sha256:aae1829190267cd6e3326eacf3dcc9df9749dc1233b606c09e3e6c90bc750f37"
+        }
+      ],
+      "operations": [
+        "quote"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "jvm-method-reference",
+          "detail": "A method reference compiles to an invokedynamic the guest does not answer: a call through it runs the real code and is counted as an escape (a serializable one is not observed), never a proven call site."
+        }
+      ]
+    },
+    {
+      "id": "BND-9ab5c63324f37605381c9f8cc57bc156",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/Reports.java",
+        "specifier": "com.acme.shop.Gateways",
+        "exportName": "Gateways"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Reports.java",
+          "startLine": 23,
+          "endLine": 23,
+          "sourceDigest": "sha256:aae1829190267cd6e3326eacf3dcc9df9749dc1233b606c09e3e6c90bc750f37"
+        }
+      ],
+      "operations": [
+        "current"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-eda73ffd70f7557120fefd2b12a0815b",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/Checkout.java",
+        "specifier": "com.acme.pay.PaymentGateway",
+        "exportName": "PaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Checkout.java",
+          "startLine": 20,
+          "endLine": 20,
+          "sourceDigest": "sha256:717cf737b9ab53de1bbc33304427bbd208b2cd876d5a93cf71b344edbc018903"
+        },
+        {
+          "path": "src/main/java/com/acme/shop/Checkout.java",
+          "startLine": 33,
+          "endLine": 33,
+          "sourceDigest": "sha256:717cf737b9ab53de1bbc33304427bbd208b2cd876d5a93cf71b344edbc018903"
+        }
+      ],
+      "operations": [
+        "charge",
+        "refund"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "jvm-unseen-call-sites",
+      "detail": "Calls on the result of another call, through a field of another object, through an interface the program implements itself, or from build-time generated code are not inventoried. The guest counts as an escape, then performs, any other call of a cut operation on the cut type in a loaded application class (method references too), except on a guest proxy (a Spring bean override). Reflection, MethodHandles, serializable method references and calls on an implementing class's type are not observed.",
+      "anchors": []
+    },
+    {
+      "code": "jvm-reflection",
+      "detail": "Reflection (Class.forName, getMethod, getDeclaredConstructor, Method.invoke, dynamic proxies, ServiceLoader) is used; the boundary it reaches is not lexically provable.",
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Reports.java",
+          "startLine": 19,
+          "endLine": 19,
+          "sourceDigest": "sha256:aae1829190267cd6e3326eacf3dcc9df9749dc1233b606c09e3e6c90bc750f37"
+        }
+      ]
+    },
+    {
+      "code": "jvm-receiver-type-unproven",
+      "detail": "A call is made on a receiver whose type is inferred (var or val from a call, an untyped lambda parameter, a chained call or element of a boundary type); it is not inventoried.",
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Reports.java",
+          "startLine": 24,
+          "endLine": 24,
+          "sourceDigest": "sha256:aae1829190267cd6e3326eacf3dcc9df9749dc1233b606c09e3e6c90bc750f37"
+        }
+      ]
+    },
+    {
+      "code": "jvm-receiver-type-unproven",
+      "detail": "A call is made on a receiver whose type is inferred (var or val from a call, an untyped lambda parameter, a chained call or element of a boundary type); it is not inventoried.",
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/Checkout.java",
+          "startLine": 33,
+          "endLine": 33,
+          "sourceDigest": "sha256:717cf737b9ab53de1bbc33304427bbd208b2cd876d5a93cf71b344edbc018903"
+        }
+      ]
+    }
+  ],
+  "digest": "sha256:72e3445b931b7eb2fddafefa4645177ea92e7ed94ce4dae3bb9407e793294446"
+}

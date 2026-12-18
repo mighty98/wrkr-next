@@ -1,0 +1,216 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "src/main/kotlin/com/acme/shop/Main.kt",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "jvm-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-002798c041ad59f2b1e677bdff0d61c2",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/kotlin/com/acme/shop/Main.kt",
+        "specifier": "com.acme.shop.Checkout",
+        "exportName": "Checkout"
+      },
+      "anchors": [
+        {
+          "path": "src/main/kotlin/com/acme/shop/Main.kt",
+          "startLine": 7,
+          "endLine": 7,
+          "sourceDigest": "sha256:6ba3abcd960c38f3fe05be305b0c1e6a527755c7d4e3da0d41c0b78eb7006740"
+        }
+      ],
+      "operations": [
+        "place"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-2549a24b731973e9c067a16cab1c7f33",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/kotlin/com/acme/shop/Checkout.kt",
+        "specifier": "com.acme.pay.PaymentGateway",
+        "exportName": "PaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main/kotlin/com/acme/shop/Checkout.kt",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:8dc84d0c2cdf0fa3ad7f0ee35b5e170120ac94b9890e39aba98db00cb9dcab0c"
+        }
+      ],
+      "operations": [
+        "charge"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-25d7d6b0ed000dce8ad6919171d5f1c7",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/kotlin/com/acme/shop/Reports.kt",
+        "specifier": "com.acme.pay.PaymentGateway",
+        "exportName": "PaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main/kotlin/com/acme/shop/Reports.kt",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:600343c2c800b62721c63484f4788ebbe1cdeea3a97c115e5c886b341316200b"
+        },
+        {
+          "path": "src/main/kotlin/com/acme/shop/Reports.kt",
+          "startLine": 16,
+          "endLine": 16,
+          "sourceDigest": "sha256:600343c2c800b62721c63484f4788ebbe1cdeea3a97c115e5c886b341316200b"
+        },
+        {
+          "path": "src/main/kotlin/com/acme/shop/Reports.kt",
+          "startLine": 8,
+          "endLine": 8,
+          "sourceDigest": "sha256:600343c2c800b62721c63484f4788ebbe1cdeea3a97c115e5c886b341316200b"
+        }
+      ],
+      "operations": [
+        "charge",
+        "chargeLater",
+        "chargeTwice"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "kotlin-extension-call",
+          "detail": "The repository declares an extension function of this type with this name; an extension call compiles to a static call of its declaring file, not of the type."
+        },
+        {
+          "code": "kotlin-property-access",
+          "detail": "A property of the type is read; a Kotlin property read compiles to a getter call the guest does not redirect."
+        },
+        {
+          "code": "kotlin-scope-function",
+          "detail": "The receiver is used with with/apply/run, whose implicit calls are not proven call sites."
+        },
+        {
+          "code": "kotlin-suspend-call",
+          "detail": "A Kotlin suspend function is called; the guest cannot answer a coroutine call."
+        }
+      ]
+    },
+    {
+      "id": "BND-a31f3ec9fdbeff74aab16af0eab44db8",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/kotlin/com/acme/shop/Checkout.kt",
+        "specifier": "com.acme.pay.Ledger",
+        "exportName": "Ledger"
+      },
+      "anchors": [
+        {
+          "path": "src/main/kotlin/com/acme/shop/Checkout.kt",
+          "startLine": 11,
+          "endLine": 11,
+          "sourceDigest": "sha256:8dc84d0c2cdf0fa3ad7f0ee35b5e170120ac94b9890e39aba98db00cb9dcab0c"
+        }
+      ],
+      "operations": [
+        "record"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-a40eb46c72139c204acc7ab8533c1152",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/kotlin/com/acme/shop/Checkout.kt",
+        "specifier": "com.acme.pay",
+        "exportName": "fee"
+      },
+      "anchors": [
+        {
+          "path": "src/main/kotlin/com/acme/shop/Checkout.kt",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:8dc84d0c2cdf0fa3ad7f0ee35b5e170120ac94b9890e39aba98db00cb9dcab0c"
+        }
+      ],
+      "operations": [
+        "fee"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "jvm-unseen-call-sites",
+      "detail": "Calls on the result of another call, through a field of another object, through an interface the program implements itself, or from build-time generated code are not inventoried. The guest counts as an escape, then performs, any other call of a cut operation on the cut type in a loaded application class (method references too), except on a guest proxy (a Spring bean override). Reflection, MethodHandles, serializable method references and calls on an implementing class's type are not observed.",
+      "anchors": []
+    },
+    {
+      "code": "kotlin-string-template-call",
+      "detail": "A call inside a Kotlin string template is not inventoried.",
+      "anchors": [
+        {
+          "path": "src/main/kotlin/com/acme/shop/Reports.kt",
+          "startLine": 18,
+          "endLine": 18,
+          "sourceDigest": "sha256:600343c2c800b62721c63484f4788ebbe1cdeea3a97c115e5c886b341316200b"
+        }
+      ]
+    }
+  ],
+  "digest": "sha256:0dca9174ac698544995bebd48f0f8eea0206c9224119f4203d7f67f05c4142d9"
+}

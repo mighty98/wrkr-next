@@ -1,0 +1,25 @@
+import {assuranceDigest,canonicalAssuranceJson} from './assurance-json.mjs';
+import {normalizeGoEvaluationDemand,validateGoEvaluationDemandInstance} from './go-evaluation-demand.mjs';
+import {validateGoCallInstantiationIndex,goCallableDeclarationAuthority,goCallableInstanceKey,goCallableRequiresInstantiation} from './go-call-instantiation.mjs';
+import {goInstantiatedDeclarationRecords,validateGoInstantiatedEffects} from './go-instantiated-effects.mjs';
+const fail=()=>{throw Error('Invalid nominated instance root eligibility');};
+const key=r=>canonicalAssuranceJson([r.domain,r.authority,r.function]);
+const same=(a,b)=>canonicalAssuranceJson(a)===canonicalAssuranceJson(b);
+/** Eligibility extends projection roots only; it grants no effect or runtime authority. */
+export function createGoNominatedInstanceRoots(context,request){
+ const {kind,version,...input}=request??{},n=normalizeGoEvaluationDemand({...input,...(version===3?{version:3}:{})});
+ if(kind!==n.request.kind||!same(request,n.request))fail();
+ const d=context.dependencyInventory,sourceInventoryDigest=assuranceDigest(Object.entries(context.sourceDigests).sort(([a],[b])=>a<b?-1:a>b?1:0));
+ if(request.revision!==context.revision||request.compiler!==context.compiler||request.target!==d.target||request.buildDigest!==d.buildDigest||request.sourceInventoryDigest!==sourceInventoryDigest||d.buildIdentityScope!=='complete-original-source-build-v2')fail();
+ const authority={compiler:context.compiler,target:d.target,buildDigest:d.buildDigest,sourceInventoryDigest,sourceDigests:context.sourceDigests},index=validateGoCallInstantiationIndex(context.callInstantiationIndex,authority),entries=new Map(index.instances.map(x=>[x.id,x])),declarations=goInstantiatedDeclarationRecords(context);
+ const overlay=context.instantiatedEffects?validateGoInstantiatedEffects(context.instantiatedEffects,context):null,byId=new Map((overlay?.records??[]).map(r=>[r.instanceId,r])),byDigest=new Map((overlay?.records??[]).map(r=>[r.instanceDigest,r]));
+ const reached=new Set();for(const summary of request.summaries??[])if(summary.instance){const declaration=declarations.get(key(summary.ref));if(!declaration||['path','fileDigest','bodyDigest','startOffset','endOffset'].some(field=>declaration[field]!==summary[field]))fail();const row=validateGoEvaluationDemandInstance(summary.instance,summary.ref,context);reached.add(row.id);}
+ for(const actual of request.actuals){if(actual.instanceContext?.caller)continue;if(context.sourceDigests[actual.path]!==actual.fileDigest)fail();for(const m of index.memberships)if(m.owner===actual.owner&&m.path===actual.path&&m.fileDigest===actual.fileDigest&&m.startOffset===actual.startOffset&&m.endOffset===actual.endOffset&&entries.get(m.instance)?.instance.origin===actual.target){const entry=entries.get(m.instance),selector=actual.instanceContext?.callee;if(request.version===3&&goCallableRequiresInstantiation(entry.instance)&&!selector)fail();if(selector){if(selector.instanceId!==m.instance)fail();const refs=[...declarations.keys()].map(k=>JSON.parse(k)).filter(([, ,name])=>name===actual.target).map(([domain,authority,functionName])=>({domain,authority,function:functionName}));let matched=0;for(const ref of refs){try{validateGoEvaluationDemandInstance(selector,ref,context);matched++;}catch{}}if(matched!==1)fail();}reached.add(m.instance);}}
+ let work=0;for(const id of reached){if(reached.size>4096)fail();const row=byId.get(id);if(!row)continue;for(const ref of row.effect.calls??[]){if(++work>8192)fail();if(ref.instanceDigest){const child=byDigest.get(ref.instanceDigest);if(!child||key(child.ref)!==key(ref))fail();reached.add(child.instanceId);}}}
+ const choices=[...(context.repositoryEffects?.rootRefs??[]),...(context.repositoryEffects?.projectionOmittedRoots??[])],roots=[];
+ for(const ref of choices){const declaration=declarations.get(key(ref));if(!declaration)continue;for(const id of reached){const entry=entries.get(id);if(entry?.instance.origin!==ref.function)continue;const declarationAuthorityDigest=goCallableDeclarationAuthority(ref,declaration),instanceDigest=goCallableInstanceKey(entry,authority,{domain:ref.domain,function:ref.function,authority:declarationAuthorityDigest});roots.push({ref,instanceId:id,instanceDigest,declarationAuthorityDigest});if(roots.length>512)fail();}}
+ roots.sort((a,b)=>Buffer.compare(Buffer.from(key(a.ref)),Buffer.from(key(b.ref)))||Buffer.compare(Buffer.from(a.instanceId),Buffer.from(b.instanceId)));
+ const value={kind:'GoNominatedInstanceRoots',version:1,authority:'projection-root-eligibility-only',request,requestDigest:n.digest,buildDigest:d.buildDigest,sourceInventoryDigest,nativeIndexDigest:assuranceDigest(index),roots};
+ if(Buffer.byteLength(canonicalAssuranceJson(value))>131072)fail();return value;
+}
+export function validateGoNominatedInstanceRoots(value,context,request){if(!value||Buffer.byteLength(canonicalAssuranceJson(value))>131072||request&&!same(value.request,request))fail();const expected=createGoNominatedInstanceRoots(context,value.request);if(!same(value,expected))fail();return expected;}

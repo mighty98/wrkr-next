@@ -1,0 +1,18 @@
+{
+  "format": "worlds-process-control-vector/v1",
+  "name": "clock-stepped",
+  "description": "Each read advances the wall clock by exactly one step, starting at the plan start.",
+  "kind": "clock",
+  "clock": {
+    "start": "2001-09-09T01:46:40.000Z",
+    "stepMs": 250
+  },
+  "reads": 5,
+  "expectedWallNs": [
+    "1000000000000000000",
+    "1000000000250000000",
+    "1000000000500000000",
+    "1000000000750000000",
+    "1000000001000000000"
+  ]
+}

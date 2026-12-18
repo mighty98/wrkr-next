@@ -1,0 +1,190 @@
+{
+  "entry": {
+    "path": "src/orders.php",
+    "symbol": "place_order"
+  },
+  "candidates": [
+    {
+      "id": "BND-73406a4f06d604727ef7df39b8cd742e",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Support",
+        "exportName": "send_sms"
+      },
+      "lines": [
+        13,
+        29
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-a13e421974cd5de1fb9e80898fce43b6",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Mail",
+        "exportName": "Mailer"
+      },
+      "lines": [
+        23,
+        40,
+        6
+      ],
+      "operations": [
+        "send"
+      ],
+      "completeness": "open",
+      "findings": [
+        "qualified-reference"
+      ]
+    },
+    {
+      "id": "BND-afe673c8cbb2c83459601c04e137407e",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Clock",
+        "exportName": "SystemClock"
+      },
+      "lines": [
+        32,
+        9
+      ],
+      "operations": [
+        "now"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-b12bf84ad90d349cd6057bb18fcd45e8",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Billing",
+        "exportName": "Ledger"
+      },
+      "lines": [
+        26,
+        7
+      ],
+      "operations": [
+        "record"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-c9b79fea555f7e6f9925ccd2d296d62b",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Cache",
+        "exportName": "Store"
+      },
+      "lines": [
+        "27-28",
+        8
+      ],
+      "operations": [
+        "put"
+      ],
+      "completeness": "open",
+      "findings": [
+        "class-constant-read"
+      ]
+    },
+    {
+      "id": "BND-cd9bd60bf8b947852517b6ab4de698d5",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Flags",
+        "exportName": "Flags"
+      },
+      "lines": [
+        12,
+        34,
+        47
+      ],
+      "operations": [
+        "enabled"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-cef94aad6da85a3dbc77153a7e0dafe8",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Billing",
+        "exportName": "Gateway"
+      },
+      "lines": [
+        "24-25",
+        7
+      ],
+      "operations": [
+        "$new",
+        "charge"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-d2a1d988c6ada827687324d81fa515b2",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/orders.php",
+        "specifier": "App\\Support",
+        "exportName": "audit"
+      },
+      "lines": [
+        14,
+        30
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "type-use",
+      "lines": [
+        10,
+        38
+      ]
+    },
+    {
+      "code": "binding-escapes",
+      "lines": [
+        11,
+        33
+      ]
+    },
+    {
+      "code": "binding-escapes",
+      "lines": [
+        14,
+        31
+      ]
+    }
+  ]
+}

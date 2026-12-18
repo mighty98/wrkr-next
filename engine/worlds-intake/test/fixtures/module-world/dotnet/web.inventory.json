@@ -1,0 +1,86 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "Program.cs",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "dotnet-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-196dcc22e23f08918cd11c0f884520fa",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "dotnet",
+        "importer": "Program.cs",
+        "specifier": "Storefront.Payments.IPaymentGateway",
+        "exportName": "IPaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "Program.cs",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:94eb0efe8c6bb2e0fa9a38d968844d56aa13f86cbc46e36f87960c0af742ff06"
+        },
+        {
+          "path": "Program.cs",
+          "startLine": 5,
+          "endLine": 5,
+          "sourceDigest": "sha256:94eb0efe8c6bb2e0fa9a38d968844d56aa13f86cbc46e36f87960c0af742ff06"
+        }
+      ],
+      "operations": [
+        "ChargeAsync"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-286d8897500a7f7c9f20c27afac6ac12",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "dotnet",
+        "importer": "Program.cs",
+        "specifier": "Storefront.Payments.Fees",
+        "exportName": "Fees"
+      },
+      "anchors": [
+        {
+          "path": "Program.cs",
+          "startLine": 11,
+          "endLine": 11,
+          "sourceDigest": "sha256:94eb0efe8c6bb2e0fa9a38d968844d56aa13f86cbc46e36f87960c0af742ff06"
+        }
+      ],
+      "operations": [
+        "For"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [],
+  "digest": "sha256:7c7e8842f7e6ec83cfb8147f0f748b5b961e47c7570b1470a506c93f13ef2807"
+}

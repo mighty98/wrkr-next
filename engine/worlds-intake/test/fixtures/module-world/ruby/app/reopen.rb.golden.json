@@ -1,0 +1,31 @@
+{
+  "entry": {
+    "path": "app/reopen.rb",
+    "symbol": "run"
+  },
+  "candidates": [
+    {
+      "id": "BND-5a5df283db2f517d3c569bc8f5a0914a",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/reopen.rb",
+        "specifier": "lib/payments.rb",
+        "exportName": "Payments::Gateway"
+      },
+      "lines": [
+        1,
+        10,
+        4
+      ],
+      "operations": [
+        "charge"
+      ],
+      "completeness": "open",
+      "findings": [
+        "reassigned-binding"
+      ]
+    }
+  ],
+  "gaps": []
+}

@@ -1,0 +1,677 @@
+{
+ "title": "Portainer",
+ "heldOut": true,
+ "serve": {
+  "dist": "${HELDOUT}/portainer/portainer/public",
+  "api": "/api"
+ },
+ "seed": {
+  "GET /api/users/me": {
+   "Id": 1,
+   "Username": "admin",
+   "Role": 1,
+   "forceChangePassword": false,
+   "EndpointAuthorizations": {},
+   "PortainerAuthorizations": {},
+   "ThemeSettings": {},
+   "UseCache": false
+  },
+  "GET /api/system/status": {
+   "Version": "2.21.0",
+   "Edition": "CE",
+   "InstanceID": "i-1",
+   "Authentication": 1,
+   "Snapshot": false
+  },
+  "GET /api/motd": {
+   "Message": "",
+   "Hash": "",
+   "Title": "",
+   "Style": "",
+   "ContentLayout": {}
+  },
+  "GET /api/endpoints": [
+   {
+    "ComposeSyntaxMaxVersion": "3.9",
+    "Edge": {},
+    "EdgeCheckinInterval": 5,
+    "EdgeKey": "",
+    "Kubernetes": {
+     "Configuration": {}
+    },
+    "LastCheckInDate": 0,
+    "TLSConfig": {
+     "TLS": false
+    },
+    "Id": 1,
+    "Name": "local",
+    "Type": 1,
+    "Status": 1,
+    "URL": "unix:///var/run/docker.sock",
+    "PublicURL": "",
+    "GroupId": 1,
+    "TagIds": [],
+    "ContainerEngine": "docker",
+    "Gpus": [],
+    "EdgeID": "",
+    "Snapshots": [
+     {
+      "DockerVersion": "27.3.1",
+      "ContainerCount": 3,
+      "GpuUseAll": false,
+      "IsPodman": false,
+      "NodeCount": 1,
+      "TotalCPU": 4,
+      "TotalMemory": 8000000000,
+      "RunningContainerCount": 2,
+      "StoppedContainerCount": 1,
+      "HealthyContainerCount": 0,
+      "UnhealthyContainerCount": 0,
+      "VolumeCount": 2,
+      "ImageCount": 3,
+      "ServiceCount": 0,
+      "StackCount": 0,
+      "Time": 1764000000,
+      "Swarm": false,
+      "DockerSnapshotRaw": {}
+     }
+    ],
+    "SecuritySettings": {
+     "allowBindMountsForRegularUsers": true,
+     "allowSecurityOptForRegularUsers": true,
+     "allowPrivilegedModeForRegularUsers": true,
+     "allowVolumeBrowserForRegularUsers": true,
+     "allowHostNamespaceForRegularUsers": true,
+     "allowDeviceMappingForRegularUsers": true,
+     "allowStackManagementForRegularUsers": true,
+     "allowContainerCapabilitiesForRegularUsers": true,
+     "allowSysctlSettingForRegularUsers": true,
+     "enableHostManagementFeatures": true
+    },
+    "Agent": {
+     "Version": ""
+    },
+    "UserAccessPolicies": {},
+    "TeamAccessPolicies": {}
+   }
+  ],
+  "GET /api/endpoints/1": {
+   "ComposeSyntaxMaxVersion": "3.9",
+   "Edge": {},
+   "EdgeCheckinInterval": 5,
+   "EdgeKey": "",
+   "Kubernetes": {
+    "Configuration": {}
+   },
+   "LastCheckInDate": 0,
+   "TLSConfig": {
+    "TLS": false
+   },
+   "Id": 1,
+   "Name": "local",
+   "Type": 1,
+   "Status": 1,
+   "URL": "unix:///var/run/docker.sock",
+   "PublicURL": "",
+   "GroupId": 1,
+   "TagIds": [],
+   "ContainerEngine": "docker",
+   "Gpus": [],
+   "EdgeID": "",
+   "Snapshots": [
+    {
+     "DockerVersion": "27.3.1",
+     "ContainerCount": 3,
+     "GpuUseAll": false,
+     "IsPodman": false,
+     "NodeCount": 1,
+     "TotalCPU": 4,
+     "TotalMemory": 8000000000,
+     "RunningContainerCount": 2,
+     "StoppedContainerCount": 1,
+     "HealthyContainerCount": 0,
+     "UnhealthyContainerCount": 0,
+     "VolumeCount": 2,
+     "ImageCount": 3,
+     "ServiceCount": 0,
+     "StackCount": 0,
+     "Time": 1764000000,
+     "Swarm": false,
+     "DockerSnapshotRaw": {}
+    }
+   ],
+   "SecuritySettings": {
+    "allowBindMountsForRegularUsers": true,
+    "allowSecurityOptForRegularUsers": true,
+    "allowPrivilegedModeForRegularUsers": true,
+    "allowVolumeBrowserForRegularUsers": true,
+    "allowHostNamespaceForRegularUsers": true,
+    "allowDeviceMappingForRegularUsers": true,
+    "allowStackManagementForRegularUsers": true,
+    "allowContainerCapabilitiesForRegularUsers": true,
+    "allowSysctlSettingForRegularUsers": true,
+    "enableHostManagementFeatures": true
+   },
+   "Agent": {
+    "Version": ""
+   },
+   "UserAccessPolicies": {},
+   "TeamAccessPolicies": {}
+  },
+  "GET /api/endpoints/1/docker/containers/json": [
+   {
+    "Id": "a1b2c3d4e5f6",
+    "Names": [
+     "/web"
+    ],
+    "Image": "nginx:1.27",
+    "ImageID": "sha256:a1b2c3d4e5f6",
+    "Command": "docker-entrypoint.sh",
+    "Created": 1764000000,
+    "State": "running",
+    "Status": "Up 2 hours",
+    "Ports": [
+     {
+      "IP": "0.0.0.0",
+      "PrivatePort": 80,
+      "PublicPort": 8080,
+      "Type": "tcp"
+     }
+    ],
+    "Labels": {},
+    "SizeRw": 0,
+    "HostConfig": {
+     "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+     "Networks": {
+      "bridge": {
+       "IPAddress": "172.17.0.2",
+       "NetworkID": "n1"
+      }
+     }
+    },
+    "Mounts": []
+   },
+   {
+    "Id": "b2c3d4e5f6a1",
+    "Names": [
+     "/db"
+    ],
+    "Image": "postgres:16",
+    "ImageID": "sha256:b2c3d4e5f6a1",
+    "Command": "docker-entrypoint.sh",
+    "Created": 1764000000,
+    "State": "running",
+    "Status": "Up 2 hours",
+    "Ports": [
+     {
+      "IP": "0.0.0.0",
+      "PrivatePort": 80,
+      "PublicPort": 8080,
+      "Type": "tcp"
+     }
+    ],
+    "Labels": {},
+    "SizeRw": 0,
+    "HostConfig": {
+     "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+     "Networks": {
+      "bridge": {
+       "IPAddress": "172.17.0.2",
+       "NetworkID": "n1"
+      }
+     }
+    },
+    "Mounts": []
+   },
+   {
+    "Id": "c3d4e5f6a1b2",
+    "Names": [
+     "/worker"
+    ],
+    "Image": "redis:7",
+    "ImageID": "sha256:c3d4e5f6a1b2",
+    "Command": "docker-entrypoint.sh",
+    "Created": 1764000000,
+    "State": "exited",
+    "Status": "Exited (0) 3 hours ago",
+    "Ports": [],
+    "Labels": {},
+    "SizeRw": 0,
+    "HostConfig": {
+     "NetworkMode": "bridge"
+    },
+    "NetworkSettings": {
+     "Networks": {
+      "bridge": {
+       "IPAddress": "172.17.0.2",
+       "NetworkID": "n1"
+      }
+     }
+    },
+    "Mounts": []
+   }
+  ],
+  "GET /api/endpoints/1/docker/containers/a1b2c3d4e5f6/json": {
+   "Id": "a1b2c3d4e5f6",
+   "Name": "/web",
+   "Created": "2026-11-24T10:00:00Z",
+   "Path": "docker-entrypoint.sh",
+   "Args": [],
+   "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "StartedAt": "2026-12-08T08:00:00Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "ExitCode": 0
+   },
+   "Image": "sha256:a1b2c3d4e5f6",
+   "Config": {
+    "Image": "nginx:1.27",
+    "Env": [
+     "PATH=/usr/bin"
+    ],
+    "Cmd": [
+     "run"
+    ],
+    "Labels": {},
+    "Hostname": "web"
+   },
+   "HostConfig": {
+    "RestartPolicy": {
+     "Name": "no"
+    },
+    "PortBindings": {},
+    "Binds": [],
+    "NetworkMode": "bridge"
+   },
+   "NetworkSettings": {
+    "Networks": {
+     "bridge": {
+      "IPAddress": "172.17.0.2",
+      "NetworkID": "n1"
+     }
+    },
+    "Ports": {}
+   },
+   "Mounts": [],
+   "RestartCount": 0
+  },
+  "GET /api/endpoints/1/docker/containers/b2c3d4e5f6a1/json": {
+   "Id": "b2c3d4e5f6a1",
+   "Name": "/db",
+   "Created": "2026-11-24T10:00:00Z",
+   "Path": "docker-entrypoint.sh",
+   "Args": [],
+   "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "StartedAt": "2026-12-08T08:00:00Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "ExitCode": 0
+   },
+   "Image": "sha256:b2c3d4e5f6a1",
+   "Config": {
+    "Image": "postgres:16",
+    "Env": [
+     "PATH=/usr/bin"
+    ],
+    "Cmd": [
+     "run"
+    ],
+    "Labels": {},
+    "Hostname": "db"
+   },
+   "HostConfig": {
+    "RestartPolicy": {
+     "Name": "no"
+    },
+    "PortBindings": {},
+    "Binds": [],
+    "NetworkMode": "bridge"
+   },
+   "NetworkSettings": {
+    "Networks": {
+     "bridge": {
+      "IPAddress": "172.17.0.2",
+      "NetworkID": "n1"
+     }
+    },
+    "Ports": {}
+   },
+   "Mounts": [],
+   "RestartCount": 0
+  },
+  "GET /api/endpoints/1/docker/containers/c3d4e5f6a1b2/json": {
+   "Id": "c3d4e5f6a1b2",
+   "Name": "/worker",
+   "Created": "2026-11-24T10:00:00Z",
+   "Path": "docker-entrypoint.sh",
+   "Args": [],
+   "State": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "StartedAt": "2026-12-08T08:00:00Z",
+    "FinishedAt": "0001-01-01T00:00:00Z",
+    "ExitCode": 0
+   },
+   "Image": "sha256:c3d4e5f6a1b2",
+   "Config": {
+    "Image": "redis:7",
+    "Env": [
+     "PATH=/usr/bin"
+    ],
+    "Cmd": [
+     "run"
+    ],
+    "Labels": {},
+    "Hostname": "worker"
+   },
+   "HostConfig": {
+    "RestartPolicy": {
+     "Name": "no"
+    },
+    "PortBindings": {},
+    "Binds": [],
+    "NetworkMode": "bridge"
+   },
+   "NetworkSettings": {
+    "Networks": {
+     "bridge": {
+      "IPAddress": "172.17.0.2",
+      "NetworkID": "n1"
+     }
+    },
+    "Ports": {}
+   },
+   "Mounts": [],
+   "RestartCount": 0
+  },
+  "GET /api/endpoints/1/docker/containers/a1b2c3d4e5f6/logs": "2026-12-08T08:00:01Z started web\n2026-12-08T08:00:02Z ready to accept connections\n",
+  "GET /api/endpoints/1/docker/containers/b2c3d4e5f6a1/logs": "2026-12-08T08:00:01Z started db\n2026-12-08T08:00:02Z ready to accept connections\n",
+  "GET /api/endpoints/1/docker/containers/c3d4e5f6a1b2/logs": "2026-12-08T08:00:01Z started worker\n2026-12-08T08:00:02Z ready to accept connections\n",
+  "GET /api/endpoints/1/docker/images/json": [
+   {
+    "Id": "sha256:i1",
+    "RepoTags": [
+     "nginx:1.27"
+    ],
+    "Created": 1764000000,
+    "Size": 190000000,
+    "Labels": {}
+   },
+   {
+    "Id": "sha256:i2",
+    "RepoTags": [
+     "postgres:16"
+    ],
+    "Created": 1764000000,
+    "Size": 430000000,
+    "Labels": {}
+   },
+   {
+    "Id": "sha256:i3",
+    "RepoTags": [
+     "redis:7"
+    ],
+    "Created": 1764000000,
+    "Size": 117000000,
+    "Labels": {}
+   }
+  ],
+  "GET /api/endpoints/1/docker/volumes": {
+   "Volumes": [
+    {
+     "Name": "pgdata",
+     "Driver": "local",
+     "Mountpoint": "/var/lib/docker/volumes/pgdata/_data",
+     "CreatedAt": "2026-11-24T10:00:00Z",
+     "Labels": {},
+     "Scope": "local",
+     "Options": {}
+    },
+    {
+     "Name": "uploads",
+     "Driver": "local",
+     "Mountpoint": "/var/lib/docker/volumes/uploads/_data",
+     "CreatedAt": "2026-11-25T10:00:00Z",
+     "Labels": {},
+     "Scope": "local",
+     "Options": {}
+    }
+   ],
+   "Warnings": null
+  },
+  "GET /api/endpoints/1/docker/volumes/pgdata": {
+   "Name": "pgdata",
+   "Driver": "local",
+   "Mountpoint": "/var/lib/docker/volumes/pgdata/_data",
+   "CreatedAt": "2026-11-24T10:00:00Z",
+   "Labels": {},
+   "Scope": "local",
+   "Options": {}
+  },
+  "GET /api/endpoints/1/docker/volumes/uploads": {
+   "Name": "uploads",
+   "Driver": "local",
+   "Mountpoint": "/var/lib/docker/volumes/uploads/_data",
+   "CreatedAt": "2026-11-25T10:00:00Z",
+   "Labels": {},
+   "Scope": "local",
+   "Options": {}
+  },
+  "GET /api/endpoints/1/docker/networks": [
+   {
+    "Name": "bridge",
+    "Id": "n1",
+    "Driver": "bridge",
+    "Scope": "local",
+    "IPAM": {
+     "Config": [
+      {
+       "Subnet": "172.17.0.0/16"
+      }
+     ]
+    },
+    "Containers": {},
+    "Labels": {}
+   }
+  ],
+  "GET /api/endpoints/1/docker/info": {
+   "Name": "host",
+   "ServerVersion": "27.3.1",
+   "NCPU": 4,
+   "MemTotal": 8000000000,
+   "Swarm": {
+    "NodeID": "",
+    "LocalNodeState": "inactive"
+   },
+   "Plugins": {
+    "Volume": [
+     "local"
+    ],
+    "Network": [
+     "bridge"
+    ]
+   }
+  },
+  "GET /api/endpoints/1/docker/version": {
+   "Version": "27.3.1",
+   "ApiVersion": "1.47"
+  }
+ },
+ "effects": [
+  {
+   "on": "POST /api/endpoints/1/docker/containers/a1b2c3d4e5f6/stop$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/a1b2c3d4e5f6/start$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/a1b2c3d4e5f6/restart$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/a1b2c3d4e5f6/kill$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/b2c3d4e5f6a1/stop$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/b2c3d4e5f6a1/start$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/b2c3d4e5f6a1/restart$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/b2c3d4e5f6a1/kill$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/c3d4e5f6a1b2/stop$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/c3d4e5f6a1b2/start$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/c3d4e5f6a1b2/restart$",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/containers/c3d4e5f6a1b2/kill$",
+   "respond": {}
+  },
+  {
+   "on": "DELETE /api/endpoints/1/docker/containers/a1b2c3d4e5f6",
+   "respond": {}
+  },
+  {
+   "on": "DELETE /api/endpoints/1/docker/containers/b2c3d4e5f6a1",
+   "respond": {}
+  },
+  {
+   "on": "DELETE /api/endpoints/1/docker/containers/c3d4e5f6a1b2",
+   "respond": {}
+  },
+  {
+   "on": "POST /api/endpoints/1/docker/volumes/create$",
+   "mergeSent": true,
+   "respond": {
+    "Driver": "local",
+    "Mountpoint": "/var/lib/docker/volumes/new/_data",
+    "CreatedAt": "2026-12-08T10:00:00Z",
+    "Labels": {},
+    "Scope": "local",
+    "Options": {}
+   }
+  }
+ ],
+ "tasks": [
+  {
+   "id": "stop-container",
+   "goal": "Stop the running container named web.",
+   "state": "007",
+   "steps": [
+    {
+     "click": {
+      "name": "Select row",
+      "in": "web running"
+     }
+    },
+    {
+     "click": "Stop"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "POST .*containers/a1b2c3d4e5f6/stop"
+  },
+  {
+   "id": "start-container",
+   "goal": "Start the stopped container named worker.",
+   "state": "007",
+   "steps": [
+    {
+     "click": {
+      "name": "Select row",
+      "in": "worker exited"
+     }
+    },
+    {
+     "click": "Start"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "POST .*containers/c3d4e5f6a1b2/start"
+  },
+  {
+   "id": "container-logs",
+   "goal": "Open the logs of the worker container.",
+   "state": "007",
+   "steps": [
+    {
+     "click": {
+      "name": "Logs",
+      "in": "worker exited"
+     }
+    }
+   ],
+   "expect": {
+    "url": "containers/c3d4e5f6a1b2/logs"
+   }
+  },
+  {
+   "id": "new-volume",
+   "goal": "Create a new Docker volume named backups.",
+   "state": "056",
+   "steps": [
+    {
+     "type": {
+      "field": "Name",
+      "text": "backups"
+     }
+    },
+    {
+     "click": "Create the volume"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "POST .*volumes/create .*backups"
+  },
+  {
+   "id": "open-volume",
+   "goal": "Open the details of the pgdata volume and find where it is mounted on the host.",
+   "state": "053",
+   "steps": [
+    {
+     "click": "pgdata"
+    }
+   ],
+   "expect": {
+    "text": "/var/lib/docker/volumes/pgdata/_data"
+   }
+  }
+ ]
+}

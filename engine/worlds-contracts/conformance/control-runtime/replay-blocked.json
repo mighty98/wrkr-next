@@ -1,0 +1,298 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "replay-blocked",
+  "description": "A replay blocks (and is recorded as unexpected, with no event) when it has expired (validUntil <= now), has no entry for the input, or has conflicting entries. Sync calls throw, async calls reject, and each blocked call still counts as an attempt.",
+  "covers": [
+    "replay-expired",
+    "replay-no-match",
+    "replay-ambiguous",
+    "replay-blocked-sync",
+    "replay-blocked-async",
+    "replay-attempt-counted"
+  ],
+  "now": "2026-09-30T00:00:00.000Z",
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "stripe",
+        "kind": "boundary",
+        "operations": {
+          "expired": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "ignored",
+                "committed": false,
+                "ticks": 0
+              }
+            ],
+            "replay": {
+              "tape": {
+                "schemaVersion": 1,
+                "profileId": "expired",
+                "profileDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "boundary": "payments",
+                "contractVersion": "2024-06-20",
+                "source": {
+                  "implementation": "stripe-api",
+                  "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                },
+                "entries": [
+                  {
+                    "caseId": "a",
+                    "kind": "nominal",
+                    "inputDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+                    "outcome": {
+                      "kind": "return",
+                      "value": 1
+                    }
+                  }
+                ],
+                "recordedAt": "2026-09-01T00:00:00.000Z"
+              },
+              "receiptDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "validUntil": "2026-09-30T00:00:00.000Z"
+            }
+          },
+          "missing": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "ignored",
+                "committed": false,
+                "ticks": 0
+              }
+            ],
+            "replay": {
+              "tape": {
+                "schemaVersion": 1,
+                "profileId": "missing",
+                "profileDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "boundary": "payments",
+                "contractVersion": "2024-06-20",
+                "source": {
+                  "implementation": "stripe-api",
+                  "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                },
+                "entries": [
+                  {
+                    "caseId": "a",
+                    "kind": "nominal",
+                    "inputDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+                    "outcome": {
+                      "kind": "return",
+                      "value": 1
+                    }
+                  }
+                ],
+                "recordedAt": "2026-09-01T00:00:00.000Z"
+              },
+              "receiptDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "validUntil": "2026-10-30T00:00:00.000Z"
+            }
+          },
+          "ambiguous": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "ignored",
+                "committed": false,
+                "ticks": 0
+              }
+            ],
+            "replay": {
+              "tape": {
+                "schemaVersion": 1,
+                "profileId": "ambiguous",
+                "profileDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "boundary": "payments",
+                "contractVersion": "2024-06-20",
+                "source": {
+                  "implementation": "stripe-api",
+                  "revision": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                },
+                "entries": [
+                  {
+                    "caseId": "a",
+                    "kind": "nominal",
+                    "inputDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+                    "outcome": {
+                      "kind": "return",
+                      "value": 1
+                    }
+                  },
+                  {
+                    "caseId": "b",
+                    "kind": "duplicate",
+                    "inputDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+                    "outcome": {
+                      "kind": "return",
+                      "value": 2
+                    }
+                  }
+                ],
+                "recordedAt": "2026-09-01T00:00:00.000Z"
+              },
+              "receiptDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "validUntil": "2026-10-30T00:00:00.000Z"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "stripe"
+      },
+      "as": "stripe",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "stripe",
+      "path": [
+        "expired"
+      ],
+      "arguments": [
+        1
+      ],
+      "expect": {
+        "rejects": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "stripe",
+      "path": [
+        "expired"
+      ],
+      "arguments": [
+        1
+      ],
+      "expect": {
+        "rejects": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "stripe",
+      "path": [
+        "missing"
+      ],
+      "arguments": [
+        2
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "stripe",
+      "path": [
+        "ambiguous"
+      ],
+      "arguments": [
+        1
+      ],
+      "expect": {
+        "rejects": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "stripe",
+        "kind": "boundary",
+        "operation": "expired",
+        "attempt": 1,
+        "argumentDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "error": "calibrated replay expired"
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "stripe",
+        "kind": "boundary",
+        "operation": "expired",
+        "attempt": 2,
+        "argumentDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "error": "calibrated replay expired"
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "stripe",
+        "kind": "boundary",
+        "operation": "missing",
+        "attempt": 1,
+        "argumentDigest": "038966de9f6b9a901b20b4c6ca8b2a46009feebe031babc842d43690c0bc222b",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "error": "no exact calibrated replay input"
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "stripe",
+        "kind": "boundary",
+        "operation": "ambiguous",
+        "attempt": 1,
+        "argumentDigest": "080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            "number"
+          ]
+        },
+        "error": "calibrated replay is ambiguous"
+      }
+    ],
+    "pending": []
+  }
+}

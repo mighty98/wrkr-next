@@ -1,0 +1,70 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "hydrate-unknown-port",
+  "description": "Hydrating a marker for a port the plan does not declare fails, including when nested.",
+  "covers": [
+    "hydrate-unknown-port"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "api",
+        "kind": "boundary",
+        "operations": {
+          "ping": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 1,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "ghost"
+      },
+      "as": "x",
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "hydrate",
+      "value": [
+        {
+          "ok": {
+            "$control": "ghost"
+          }
+        }
+      ],
+      "as": "y",
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [],
+    "unused": [
+      {
+        "controlId": "api",
+        "operation": "ping",
+        "remainingOutcomes": 1
+      }
+    ],
+    "unexpected": [],
+    "pending": []
+  }
+}

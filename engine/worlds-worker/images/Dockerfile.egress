@@ -1,0 +1,10 @@
+ARG NODE_IMAGE=node:22-alpine
+FROM ${NODE_IMAGE}
+WORKDIR /opt/worlds
+COPY package.json npm-shrinkwrap.json ./
+COPY packages ./packages
+COPY apps/cells ./apps/cells
+RUN npm ci --omit=dev --ignore-scripts
+USER node
+EXPOSE 3128
+CMD ["node", "apps/cells/bin/egress-cell.mjs"]

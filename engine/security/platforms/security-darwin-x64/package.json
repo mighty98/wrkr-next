@@ -1,0 +1,27 @@
+{
+  "name": "@thewrkr/security-darwin-x64",
+  "version": "1.0.0",
+  "description": "The wrkr security engine, prebuilt for darwin x64. Installed by @thewrkr/security; not meant to be installed on its own.",
+  "license": "Apache-2.0",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "LICENSE",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thewrkr/wrkr.git",
+    "directory": "packages/security/platforms/security-darwin-x64"
+  },
+  "homepage": "https://thewrkr.com",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "format": "worlds-process-control-vector/v1",
+  "name": "clock-shifted",
+  "description": "A host wall shift written before a read makes that read return the requested instant; later reads keep stepping from it.",
+  "kind": "clock",
+  "clock": {
+    "start": "2024-01-01T00:00:00.000Z",
+    "stepMs": 1000
+  },
+  "reads": 5,
+  "shifts": [
+    {
+      "beforeRead": 2,
+      "to": "2024-06-01T12:00:00.000Z"
+    }
+  ],
+  "expectedWallNs": [
+    "1704067200000000000",
+    "1704067201000000000",
+    "1717243200000000000",
+    "1717243201000000000",
+    "1717243202000000000"
+  ]
+}

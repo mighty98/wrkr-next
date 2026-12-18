@@ -1,0 +1,105 @@
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
+
+// This build-side producer is source-bound by the generated recipe. Its output
+// is untrusted until the worker independently checks files in the built image.
+gradle.projectsEvaluated {
+    // Gradle applies init scripts to buildSrc and included builds too.
+    // Only the exact selected root owns this model/collector task.
+    if (gradle.rootProject.rootDir.canonicalPath != System.getProperty('worlds.root')) return
+    def selected = gradle.rootProject.findProject(System.getProperty('worlds.project'))
+    if (selected == null) throw new GradleException('Selected project does not exist in declared root: '+gradle.rootProject.rootDir)
+    def expected = new File(System.getProperty('worlds.buildFile')).canonicalFile
+    if (selected.buildFile.canonicalFile != expected) throw new GradleException('Native project/build-file identity differs')
+    def sets = selected.extensions.findByName('sourceSets')
+    def main = sets?.findByName('main')
+    if (main == null) throw new GradleException('Selected project has no main JVM source set')
+    if (selected.tasks.findByName('worldsCollectJvmModel') != null) throw new GradleException('Reserved collector task conflict')
+    selected.tasks.register('worldsCollectJvmModel') {
+        dependsOn(main.classesTaskName)
+        doLast {
+            def sha = { File f ->
+                def d = MessageDigest.getInstance('SHA-256')
+                f.withInputStream { input -> byte[] buffer = new byte[65536]; int n; while ((n = input.read(buffer)) != -1) d.update(buffer, 0, n) }
+                'sha256:' + d.digest().encodeHex().toString()
+            }
+            def inventory = [files:0L,bytes:0L,visits:0L,roots:0L,memberReferences:0L,seen:new HashSet<String>()]
+            def rootSnapshots = [:]
+            def emitSnapshot = { snapshot ->
+                inventory.memberReferences += snapshot.files.size()
+                if (inventory.memberReferences > 400000) throw new GradleException('Artifact member reference bound exceeded')
+                snapshot
+            }
+            def describe = { File f ->
+                inventory.roots++;if(inventory.roots>4096)throw new GradleException('Artifact root bound exceeded')
+                def p = f.canonicalFile
+                if (f.absoluteFile.toPath().normalize().toString() != p.toString()) throw new GradleException('Symlinked or aliased artifact path')
+                if (!(p.toString().startsWith('/src/') || p.toString().startsWith('/worlds-gradle-cache/'))) throw new GradleException('Artifact outside owned roots')
+                if (!p.exists()) throw new GradleException('Missing runtime artifact')
+                // Repeated output/classpath roots share the complete first inventory.
+                // The worker still corroborates every root against the final image.
+                if (rootSnapshots.containsKey(p.toString())) return emitSnapshot(rootSnapshots[p.toString()])
+                def members = []
+                def stream = Files.walk(p.toPath())
+                try {
+                    def iterator = stream.iterator()
+                    while (iterator.hasNext()) {
+                        def entry = iterator.next()
+                        inventory.visits++
+                        if (inventory.visits > 400000) throw new GradleException('Artifact traversal bound exceeded')
+                        if (Files.isSymbolicLink(entry)) throw new GradleException('Symlinked artifact')
+                        if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
+                            def key = entry.toString()
+                            if (inventory.seen.add(key)) {
+                                inventory.files++
+                                inventory.bytes += Files.size(entry)
+                                if (inventory.files > 100000 || inventory.bytes > 2147483648L) throw new GradleException('Artifact inventory exceeds file/byte bounds')
+                            }
+                            members.add(entry.toFile())
+                        }
+                    }
+                } finally {
+                    stream.close()
+                }
+                def snapshot = [path:p.toString(),kind:p.isDirectory()?'directory':'file',files:members.sort { a,b -> a.path <=> b.path }.collect { child ->
+                    if (child.canonicalPath != child.absoluteFile.toPath().normalize().toString() || child.path.contains('\n') || child.path.contains('\r')) throw new GradleException('Unsupported artifact path')
+                    [path:child.canonicalPath,size:child.length(),digest:sha(child)]
+                }]
+                rootSnapshots[p.toString()] = snapshot
+                emitSnapshot(snapshot)
+            }
+            def outputs = main.output.files.findAll { it.exists() }.collect(describe)
+            def runtimeFiles = main.runtimeClasspath.files.toList()
+            def missingClasspath = runtimeFiles.findAll { !it.exists() }.collect { it.absoluteFile.toPath().normalize().toString() }
+            def emptyClasspathOutputs = []
+            def resourcesTask = selected.tasks.findByName(main.processResourcesTaskName)
+            if (resourcesTask instanceof org.gradle.language.jvm.tasks.ProcessResources && gradle.taskGraph.hasTask(resourcesTask) && resourcesTask.state.executed && resourcesTask.state.noSource && resourcesTask.state.failure == null && resourcesTask.source.isEmpty()) {
+                def destination = resourcesTask.destinationDir
+                if (main.output.resourcesDir == null || main.output.resourcesDir.absoluteFile.toPath().normalize() != destination.absoluteFile.toPath().normalize()) throw new GradleException('Resource output destination differs')
+                runtimeFiles.eachWithIndex { file, index ->
+                    if (!file.exists() && file.absoluteFile.toPath().normalize() == destination.absoluteFile.toPath().normalize() && file.canonicalFile == destination.canonicalFile && !Files.isSymbolicLink(file.toPath())) {
+                        emptyClasspathOutputs << [path:file.canonicalPath,index:index,task:resourcesTask.path,taskType:'org.gradle.language.jvm.tasks.ProcessResources',destination:destination.canonicalPath,executed:true,noSource:true,sourceCount:0]
+                    }
+                }
+            }
+            def classpath = runtimeFiles.findAll { it.exists() }.collect(describe)
+            def javaCompilers = gradle.taskGraph.allTasks.findAll { it instanceof org.gradle.api.tasks.compile.JavaCompile }.collect { task ->
+                def metadata=task.javaCompiler.get().metadata
+                [task:task.path,version:metadata.javaRuntimeVersion,vendor:metadata.vendor.toString(),installation:metadata.installationPath.asFile.canonicalPath]
+            }
+            def otherCompileTasks=gradle.taskGraph.allTasks.findAll { !(it instanceof org.gradle.api.tasks.compile.JavaCompile) && it.name.toLowerCase().contains('compile') }.collect { [task:it.path,type:it.class.name] }
+            if (!outputs || !classpath) throw new GradleException('Compiled outputs/classpath empty')
+            def cacheRoot=new File('/worlds-retained-cache');cacheRoot.mkdirs()
+            classpath.each { root -> root.files.each { item -> if(item.path.startsWith('/worlds-gradle-cache/')){def output=new File(cacheRoot,item.path.substring('/worlds-gradle-cache/'.length()));output.parentFile.mkdirs();Files.copy(new File(item.path).toPath(),output.toPath(),StandardCopyOption.REPLACE_EXISTING)} } }
+            def sourceFiles=[];long sourceBytes=0L
+            main.allSource.each { f -> if(f.isFile()){sourceBytes+=f.length();if(sourceFiles.size()>=4096||sourceBytes>67108864L)throw new GradleException('Source inventory exceeds file/byte bounds');if(f.absoluteFile.toPath().normalize().toString()!=f.canonicalPath||!f.canonicalPath.startsWith('/src/'))throw new GradleException('Source outside owned tree');sourceFiles << [path:f.canonicalPath,digest:sha(f)]} };sourceFiles.sort { a,b -> a.path <=> b.path }
+            def model = [kind:'JvmGradleNativeModel',version:2,selectionDigest:System.getProperty('worlds.selection'),gradleVersion:gradle.gradleVersion,javaVersion:System.getProperty('java.version'),javaVendor:System.getProperty('java.vendor'),projectPath:selected.path,buildFile:selected.buildFile.canonicalPath,sourceSet:'main',classTask:main.classesTaskName,javaCompilers:javaCompilers,otherCompileTasks:otherCompileTasks,missingClasspath:missingClasspath,classpathCount:runtimeFiles.size(),emptyClasspathOutputs:emptyClasspathOutputs,outputs:outputs,classpath:classpath,sources:sourceFiles,causalCompleteness:false]
+            def json=JsonOutput.toJson(model)
+            if(json.getBytes('UTF-8').length>8388608)throw new GradleException('Native model exceeds bounds')
+            def out=new File('/worlds-model/model.json');out.parentFile.mkdirs();out.setText(json,'UTF-8')
+        }
+    }
+}

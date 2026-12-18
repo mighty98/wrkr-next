@@ -1,0 +1,82 @@
+{
+ "title": "Actual",
+ "heldOut": true,
+ "serve": {
+  "dist": "${HELDOUT}/actual/package/build"
+ },
+ "tasks": [
+  {
+   "id": "start-budget",
+   "goal": "Start a new budget that lives on this device only.",
+   "state": "000",
+   "steps": [
+    {
+     "click": "Start budgeting"
+    }
+   ],
+   "expect": {
+    "url": "/budget"
+   }
+  },
+  {
+   "id": "add-account",
+   "goal": "Start a new budget on this device and add a checking account named 'Everyday' with a starting balance of 1200.",
+   "state": "000",
+   "steps": [
+    {
+     "click": "Start budgeting"
+    },
+    {
+     "click": "Add account"
+    },
+    {
+     "type": {
+      "field": "Name:",
+      "text": "Everyday"
+     }
+    },
+    {
+     "type": {
+      "field": "Balance:",
+      "text": "1200"
+     }
+    },
+    {
+     "click": "Create"
+    }
+   ],
+   "expect": {
+    "text": "Everyday",
+    "url": "/accounts/"
+   }
+  },
+  {
+   "id": "demo-reports",
+   "goal": "Open the demo budget and look at its reports.",
+   "state": "000",
+   "steps": [
+    {
+     "click": "Try the demo"
+    },
+    {
+     "wait": 8000
+    },
+    {
+     "click": "Reports"
+    }
+   ],
+   "expect": {
+    "url": "/reports"
+   }
+  },
+  {
+   "id": "add-transaction",
+   "goal": "Start a new budget on this device with an account 'Everyday' (balance 1200), then record a payment of 45.50 to the payee 'Corner Shop' in that account.",
+   "state": "000",
+   "maxSteps": 20,
+   "expect": {
+    "text": "Corner Shop"
+   }
+  }
+ ]
+}

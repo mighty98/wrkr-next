@@ -1,0 +1,191 @@
+{
+  "entry": {
+    "path": "app/orders.rb",
+    "symbol": "place_order"
+  },
+  "candidates": [
+    {
+      "id": "BND-1622b0510a3982ec9859cf3c0c38a48f",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::JSON",
+        "exportName": "JSON"
+      },
+      "lines": [
+        34
+      ],
+      "operations": [
+        "generate"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-1b6a49a83a97713ccc9353664294285b",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::Logger",
+        "exportName": "Logger"
+      },
+      "lines": [
+        31
+      ],
+      "operations": [
+        "info"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-527a2bcd2d21918b82b24a6932ccee0a",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::Clock",
+        "exportName": "Clock"
+      },
+      "lines": [
+        27
+      ],
+      "operations": [
+        "now"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-5a0fc10a7356ae7e7d76ec595e1592df",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::Hooks",
+        "exportName": "Hooks"
+      },
+      "lines": [
+        "35-36"
+      ],
+      "operations": [
+        "run"
+      ],
+      "completeness": "open",
+      "findings": [
+        "binding-escapes"
+      ]
+    },
+    {
+      "id": "BND-5eda982094dece37e5c257d3974ad0de",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::Mailer",
+        "exportName": "Mailer"
+      },
+      "lines": [
+        13,
+        33
+      ],
+      "operations": [
+        "deliver"
+      ],
+      "completeness": "open",
+      "findings": [
+        "ambiguous-constant-lookup"
+      ]
+    },
+    {
+      "id": "BND-83565572f33c689269c5bf55e1f5b934",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "lib/payments.rb",
+        "exportName": "Payments::Gateway"
+      },
+      "lines": [
+        23,
+        4
+      ],
+      "operations": [
+        "charge"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-c4dfa31a7e1eb5be3f8cbd8656b1e8de",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::Metrics",
+        "exportName": "Metrics"
+      },
+      "lines": [
+        "25-26"
+      ],
+      "operations": [
+        "increment",
+        "timing"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-f25087cec817e34dbbc7d4942d3e0ced",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/orders.rb",
+        "specifier": "::Redis",
+        "exportName": "Redis"
+      },
+      "lines": [
+        24
+      ],
+      "operations": [
+        "$new"
+      ],
+      "completeness": "exact",
+      "findings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "block-argument",
+      "lines": [
+        28
+      ]
+    },
+    {
+      "code": "operation-name-not-portable",
+      "lines": [
+        29
+      ]
+    },
+    {
+      "code": "receiver-attribute-write",
+      "lines": [
+        30
+      ]
+    },
+    {
+      "code": "interpolation-use",
+      "lines": [
+        31
+      ]
+    },
+    {
+      "code": "dynamic-dispatch",
+      "lines": [
+        32
+      ]
+    }
+  ]
+}

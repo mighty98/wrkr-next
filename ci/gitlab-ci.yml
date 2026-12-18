@@ -1,0 +1,21 @@
+# The wrkr on every merge request: code review, security, accessibility, agent readiness.
+# Written by `npx thewrkr init`. Add to .gitlab-ci.yml:   include: { local: .gitlab/wrkr.yml }
+# CI/CD variables (masked; not protected, so merge request pipelines see them):
+#   GITLAB_TOKEN       project access token, role Developer, scope api (CI_JOB_TOKEN cannot comment)
+#   WRKR_URL           the preview URL for accessibility and agent readiness (optional)
+#   ANTHROPIC_API_KEY  your own model key for code review; or WRKR_AI_URL (an OpenAI-compatible endpoint);
+#                      or WRKR_API_KEY (the wrkr credits). Without any, review runs the checks that need no AI.
+#   WRKR_UPLOAD        true: upload the results to your org's history in the wrkr Cloud (needs WRKR_API_KEY)
+the-wrkr:
+  stage: test
+  image: mcr.microsoft.com/playwright:v1.64.1-noble
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: "0"
+    WRKR_PREVIEW_URL: $WRKR_URL
+  script:
+    - npx -y thewrkr check --post --out wrkr-out
+  artifacts:
+    when: always
+    paths: [wrkr-out/]

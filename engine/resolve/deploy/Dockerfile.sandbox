@@ -1,0 +1,21 @@
+FROM mcr.microsoft.com/playwright:v1.61.1-noble
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git python3 python3-pip ripgrep ca-certificates strace \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN npm install --global pnpm@11.9.0
+
+RUN useradd --create-home --uid 10001 resolve \
+    && useradd --no-create-home --uid 10002 --shell /usr/sbin/nologin resolve-fabric
+COPY --chown=root:root --chmod=0555 deploy/process-trace-supervisor.sh /usr/local/lib/resolve/process-trace-supervisor
+COPY --chown=root:root --chmod=0555 deploy/boundary-fabric-sidecar.cjs /usr/local/lib/resolve/boundary-fabric-sidecar.cjs
+COPY --chown=root:root --chmod=0555 deploy/boundary-tcp-sidecar.cjs /usr/local/lib/resolve/boundary-tcp-sidecar.cjs
+COPY --chown=root:root --chmod=0444 deploy/node-causal-hook.cjs /usr/local/lib/resolve/node-causal-hook.cjs
+COPY --chown=root:root --chmod=0444 deploy/python-causal/sitecustomize.py /usr/local/lib/python3.12/dist-packages/resolve_causal_hook.py
+COPY --chown=root:root --chmod=0444 deploy/python-causal/resolve-causal.pth /usr/local/lib/python3.12/dist-packages/resolve-causal.pth
+USER resolve
+WORKDIR /work
+ENV HOME=/home/resolve CI=1 NO_COLOR=1 RESOLVE_SIMULATION=1
+
+ENTRYPOINT []

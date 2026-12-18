@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><title>Search</title><style>.hidden{display:none}</style></head>
+<body><main><h1>Search</h1>
+<!-- A combobox that opens its list only on ArrowDown (no pointer handler). -->
+<p><label for="city">City</label> <input id="city" role="combobox" aria-expanded="false" aria-controls="cities" aria-autocomplete="list">
+<ul id="cities" role="listbox" class="hidden"><li role="option" id="o1">Lisbon</li><li role="option" id="o2">Porto</li></ul></p>
+<!-- A field that says it is required only when focus leaves it. -->
+<p><label for="email">Email</label> <input id="email" aria-describedby="email-err"> <span id="email-err" class="hidden">Enter an email address</span></p>
+<!-- A focusable control that answers Enter but not the pointer. -->
+<p><span role="button" tabindex="0" id="more">More filters</span></p>
+<div id="filters" class="hidden" role="region" aria-label="More filters"><h2>More filters</h2><p>Price range</p></div>
+</main>
+<script>
+const city = document.getElementById('city'), list = document.getElementById('cities');
+city.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { list.classList.remove('hidden'); city.setAttribute('aria-expanded', 'true'); e.preventDefault(); }
+  if (e.key === 'Escape') { list.classList.add('hidden'); city.setAttribute('aria-expanded', 'false'); }
+});
+const email = document.getElementById('email');
+email.addEventListener('blur', () => { const bad = !email.value.includes('@'); document.getElementById('email-err').classList.toggle('hidden', !bad); email.setAttribute('aria-invalid', String(bad)); });
+document.getElementById('more').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('filters').classList.toggle('hidden'); });
+</script></body></html>

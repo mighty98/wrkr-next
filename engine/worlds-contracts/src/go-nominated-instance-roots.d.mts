@@ -1,0 +1,3 @@
+export interface GoNominatedInstanceRoots {kind:'GoNominatedInstanceRoots';version:1;authority:'projection-root-eligibility-only';request:unknown;requestDigest:string;buildDigest:string;sourceInventoryDigest:string;nativeIndexDigest:string;roots:Array<{ref:{domain:'repository'|'dependency';authority:'repository-effects'|'dependency-effects';function:string};instanceId:string;instanceDigest:string;declarationAuthorityDigest:string}>}
+export function createGoNominatedInstanceRoots(context:any,request:any):GoNominatedInstanceRoots;
+export function validateGoNominatedInstanceRoots(value:unknown,context:any,request?:unknown):GoNominatedInstanceRoots;

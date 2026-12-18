@@ -1,0 +1,504 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "src/main.rs",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "rust-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-0ec25042290d83f1a3bd9e073a1a1594",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/main.rs",
+        "specifier": "billing::gateway",
+        "exportName": "Stripe"
+      },
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 17,
+          "endLine": 17,
+          "sourceDigest": "sha256:22265accdb01796c412d82780697e3638730d8c750323665dafddcfa23b3aeea"
+        },
+        {
+          "path": "src/main.rs",
+          "startLine": 23,
+          "endLine": 23,
+          "sourceDigest": "sha256:22265accdb01796c412d82780697e3638730d8c750323665dafddcfa23b3aeea"
+        }
+      ],
+      "operations": [
+        "fee",
+        "new"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-11c8c525d281b239b493cc35e3f6a573",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "ids"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "ids"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-impl-trait-return",
+          "detail": "ids returns impl Iterator<Item = String> + '_, an opaque type a control cannot build."
+        }
+      ]
+    },
+    {
+      "id": "BND-543386bc47add7e5f26065f7f55711ae",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "cents"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 13,
+          "endLine": 13,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "cents"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-macro-call",
+          "detail": "billing::cents! is a macro of billing: its expansion is not a function the adapter can replace."
+        }
+      ]
+    },
+    {
+      "id": "BND-6fc100d0273b4dfc20adc9379c187f71",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/main.rs",
+        "specifier": "billing",
+        "exportName": "charge"
+      },
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 18,
+          "endLine": 18,
+          "sourceDigest": "sha256:22265accdb01796c412d82780697e3638730d8c750323665dafddcfa23b3aeea"
+        }
+      ],
+      "operations": [
+        "charge"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-7d05d66fb6513d0dfc729a9165803a6a",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/report.rs",
+        "specifier": "billing",
+        "exportName": "totals"
+      },
+      "anchors": [
+        {
+          "path": "src/report.rs",
+          "startLine": 7,
+          "endLine": 7,
+          "sourceDigest": "sha256:bd6857e95c1fdead5571f605748c445b89303a5bfa2f99a5c6eabbfd0b6d3e2e"
+        }
+      ],
+      "operations": [
+        "totals"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-8bcf5f167ce521949ed309fb3df83fc8",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "largest"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 9,
+          "endLine": 9,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "largest"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-generic-function",
+          "detail": "largest has type parameters, so a call's argument and return types are not fixed by the source."
+        }
+      ]
+    },
+    {
+      "id": "BND-9881fc647c3d484b826d3b2d89f0cef3",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "raw_cents"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 11,
+          "endLine": 11,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "raw_cents"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-unsafe-extern",
+          "detail": "raw_cents is unsafe; the adapter does not replace unsafe or foreign functions."
+        }
+      ]
+    },
+    {
+      "id": "BND-a1bdc906d970a649757ad48ad2f92cb7",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/report.rs",
+        "specifier": "billing::gateway",
+        "exportName": "Gateway"
+      },
+      "anchors": [
+        {
+          "path": "src/report.rs",
+          "startLine": 5,
+          "endLine": 5,
+          "sourceDigest": "sha256:bd6857e95c1fdead5571f605748c445b89303a5bfa2f99a5c6eabbfd0b6d3e2e"
+        }
+      ],
+      "operations": [
+        "name"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-ab031bc555b862e682a187db2ea7d610",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/main.rs",
+        "specifier": "billing",
+        "exportName": "refund"
+      },
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 25,
+          "endLine": 25,
+          "sourceDigest": "sha256:22265accdb01796c412d82780697e3638730d8c750323665dafddcfa23b3aeea"
+        }
+      ],
+      "operations": [
+        "refund"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-b0095f6c60187d460e86aa54d5309958",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/report.rs",
+        "specifier": "billing",
+        "exportName": "status"
+      },
+      "anchors": [
+        {
+          "path": "src/report.rs",
+          "startLine": 6,
+          "endLine": 6,
+          "sourceDigest": "sha256:bd6857e95c1fdead5571f605748c445b89303a5bfa2f99a5c6eabbfd0b6d3e2e"
+        }
+      ],
+      "operations": [
+        "status"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-b59966de5d101d55fb922dcba8973e96",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing::gateway",
+        "exportName": "Gateway"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 16,
+          "endLine": 16,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "authorize"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-dyn-trait-dispatch-unproven",
+          "detail": "The receiver of .authorize() has no type the source fixes, so the call is not proven to dispatch to Gateway."
+        }
+      ]
+    },
+    {
+      "id": "BND-b93a44d0383f881ffd4073dc06e8d43b",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "status"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 14,
+          "endLine": 14,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "status"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-function-pointer",
+          "detail": "billing::status is used as a function value, so calls through that value are not proven call sites."
+        }
+      ]
+    },
+    {
+      "id": "BND-c2c1fe159cf0767286ca23389420e3f1",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/main.rs",
+        "specifier": "billing::gateway",
+        "exportName": "Gateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main.rs",
+          "startLine": 8,
+          "endLine": 8,
+          "sourceDigest": "sha256:22265accdb01796c412d82780697e3638730d8c750323665dafddcfa23b3aeea"
+        }
+      ],
+      "operations": [
+        "authorize"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-e8eb1662d1242fd73fc544e70606dfb4",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "record"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 8,
+          "endLine": 8,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "record"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-mutable-argument",
+          "detail": "record takes log by mutable reference; a control cannot write back into the caller's value."
+        }
+      ]
+    },
+    {
+      "id": "BND-ea77a4be2e3cbb9ec22dd768c0f859be",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "rust",
+        "importer": "src/legacy.rs",
+        "specifier": "billing",
+        "exportName": "started"
+      },
+      "anchors": [
+        {
+          "path": "src/legacy.rs",
+          "startLine": 12,
+          "endLine": 12,
+          "sourceDigest": "sha256:4921b7b3b572aa54126431da8d3798f08e1235770ef39df1465cd9482b1305c7"
+        }
+      ],
+      "operations": [
+        "started"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "open",
+      "openFindings": [
+        {
+          "code": "rust-type-unconvertible",
+          "detail": "started returns std::time::Instant, which cannot be built from a controlled outcome (std::time::Instant is not a type the guest converts)."
+        }
+      ]
+    }
+  ],
+  "gaps": [],
+  "digest": "sha256:23a09a5a19e7b895cfe468398c60bcb8ededfd2aa8675044a12367c3c9acc124"
+}

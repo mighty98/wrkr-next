@@ -1,0 +1,20 @@
+[package]
+name = "wrkr-license"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "License management and feature gating for wrkr"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+blake3 = { workspace = true }
+reqwest = { workspace = true }
+ed25519-dalek = { version = "2.2.0", features = ["serde", "rand_core"] }
+rand = "0.8"
+base64 = "0.22"

@@ -1,0 +1,366 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "argument-digest-and-shape",
+  "description": "argumentDigest is the lower-case hex SHA-256 of the canonical JSON of the argument list (sorted keys, ECMAScript number text, no escaping of non-ASCII, UTF-8 bytes). argumentShape describes types, string lengths in UTF-16 code units, and stops at depth 8.",
+  "covers": [
+    "argument-digest-canonical",
+    "argument-shape",
+    "argument-shape-depth-limit"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "log",
+        "kind": "boundary",
+        "operations": {
+          "write": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 1,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 2,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 3,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "log"
+      },
+      "as": "log",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "log",
+      "path": [
+        "write"
+      ],
+      "arguments": [
+        null,
+        true,
+        1.5,
+        "héllo 😀",
+        [
+          1,
+          [
+            2
+          ]
+        ],
+        {
+          "b": 1,
+          "a": {
+            "c": "x"
+          }
+        },
+        1e+21,
+        0,
+        0.1
+      ],
+      "expect": {
+        "returns": 1
+      }
+    },
+    {
+      "op": "call",
+      "target": "log",
+      "path": [
+        "write"
+      ],
+      "arguments": [
+        null,
+        true,
+        1.5,
+        "héllo 😀",
+        [
+          1,
+          [
+            2
+          ]
+        ],
+        {
+          "a": {
+            "c": "x"
+          },
+          "b": 1
+        },
+        1e+21,
+        0,
+        0.1
+      ],
+      "expect": {
+        "returns": 2
+      }
+    },
+    {
+      "op": "call",
+      "target": "log",
+      "path": [
+        "write"
+      ],
+      "arguments": [
+        [
+          [
+            [
+              [
+                [
+                  [
+                    [
+                      [
+                        "deep"
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ],
+      "expect": {
+        "returns": 3
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "log",
+        "kind": "boundary",
+        "operation": "write",
+        "attempt": 1,
+        "argumentDigest": "b3d29b4b2a8c25504e1499206893bd474fbe1421c2f0a46ce8b0ca27ee3a7603",
+        "argumentShape": {
+          "type": "array",
+          "length": 9,
+          "items": [
+            "null",
+            "boolean",
+            "number",
+            {
+              "type": "string",
+              "length": 8
+            },
+            {
+              "type": "array",
+              "length": 2,
+              "items": [
+                "number",
+                {
+                  "type": "array",
+                  "length": 1,
+                  "items": [
+                    "number"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "a",
+                  "shape": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "name": "c",
+                        "shape": {
+                          "type": "string",
+                          "length": 1
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "b",
+                  "shape": "number"
+                }
+              ]
+            },
+            "number",
+            "number",
+            "number"
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 1,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "log",
+        "kind": "boundary",
+        "operation": "write",
+        "attempt": 2,
+        "argumentDigest": "b3d29b4b2a8c25504e1499206893bd474fbe1421c2f0a46ce8b0ca27ee3a7603",
+        "argumentShape": {
+          "type": "array",
+          "length": 9,
+          "items": [
+            "null",
+            "boolean",
+            "number",
+            {
+              "type": "string",
+              "length": 8
+            },
+            {
+              "type": "array",
+              "length": 2,
+              "items": [
+                "number",
+                {
+                  "type": "array",
+                  "length": 1,
+                  "items": [
+                    "number"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "a",
+                  "shape": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "name": "c",
+                        "shape": {
+                          "type": "string",
+                          "length": 1
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "b",
+                  "shape": "number"
+                }
+              ]
+            },
+            "number",
+            "number",
+            "number"
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 2,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "log",
+        "kind": "boundary",
+        "operation": "write",
+        "attempt": 3,
+        "argumentDigest": "3f347eac93848128a1a4fba06553864dc5765765088571420bf596d83670f15a",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "array",
+              "length": 1,
+              "items": [
+                {
+                  "type": "array",
+                  "length": 1,
+                  "items": [
+                    {
+                      "type": "array",
+                      "length": 1,
+                      "items": [
+                        {
+                          "type": "array",
+                          "length": 1,
+                          "items": [
+                            {
+                              "type": "array",
+                              "length": 1,
+                              "items": [
+                                {
+                                  "type": "array",
+                                  "length": 1,
+                                  "items": [
+                                    {
+                                      "type": "array",
+                                      "length": 1,
+                                      "items": [
+                                        "depth-limit"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 3,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

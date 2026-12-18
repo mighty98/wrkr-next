@@ -1,0 +1,600 @@
+{
+ "title": "Angular RealWorld",
+ "heldOut": false,
+ "serve": {
+  "dist": "gate/apps/angular-realworld/dist"
+ },
+ "seed": {
+  "storage:user": {
+   "email": "alex@example.test",
+   "token": "sm-token-1",
+   "username": "alex",
+   "bio": "Reader of things.",
+   "image": "https://example.test/alex.png"
+  },
+  "storage:jwtToken": "sm-token-1",
+  "GET /api/user": {
+   "user": {
+    "email": "alex@example.test",
+    "token": "sm-token-1",
+    "username": "alex",
+    "bio": "Reader of things.",
+    "image": "https://example.test/alex.png"
+   }
+  },
+  "GET /api/articles": {
+   "articles": [
+    {
+     "slug": "how-to-train-your-dragon",
+     "title": "How to train your dragon",
+     "description": "Ever wonder how?",
+     "body": "How to train your dragon. This is the article body.",
+     "tagList": [
+      "dragons",
+      "training"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": false,
+     "favoritesCount": 12,
+     "author": {
+      "username": "jane",
+      "bio": "jane writes here.",
+      "image": "https://example.test/jane.png",
+      "following": false
+     }
+    },
+    {
+     "slug": "why-tabs-beat-spaces",
+     "title": "Why tabs beat spaces",
+     "description": "A heated debate, settled.",
+     "body": "Why tabs beat spaces. This is the article body.",
+     "tagList": [
+      "code"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": false,
+     "favoritesCount": 3,
+     "author": {
+      "username": "sam",
+      "bio": "sam writes here.",
+      "image": "https://example.test/sam.png",
+      "following": false
+     }
+    },
+    {
+     "slug": "my-first-marathon",
+     "title": "My first marathon",
+     "description": "Forty-two kilometres later.",
+     "body": "My first marathon. This is the article body.",
+     "tagList": [
+      "running"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": false,
+     "favoritesCount": 7,
+     "author": {
+      "username": "alex",
+      "bio": "alex writes here.",
+      "image": "https://example.test/alex.png",
+      "following": false
+     }
+    }
+   ],
+   "articlesCount": 3
+  },
+  "GET /api/articles/feed": {
+   "articles": [
+    {
+     "slug": "how-to-train-your-dragon",
+     "title": "How to train your dragon",
+     "description": "Ever wonder how?",
+     "body": "How to train your dragon. This is the article body.",
+     "tagList": [
+      "dragons",
+      "training"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": false,
+     "favoritesCount": 12,
+     "author": {
+      "username": "jane",
+      "bio": "jane writes here.",
+      "image": "https://example.test/jane.png",
+      "following": false
+     }
+    },
+    {
+     "slug": "why-tabs-beat-spaces",
+     "title": "Why tabs beat spaces",
+     "description": "A heated debate, settled.",
+     "body": "Why tabs beat spaces. This is the article body.",
+     "tagList": [
+      "code"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": false,
+     "favoritesCount": 3,
+     "author": {
+      "username": "sam",
+      "bio": "sam writes here.",
+      "image": "https://example.test/sam.png",
+      "following": false
+     }
+    }
+   ],
+   "articlesCount": 2
+  },
+  "GET /api/tags": {
+   "tags": [
+    "dragons",
+    "training",
+    "code",
+    "running"
+   ]
+  },
+  "GET /api/articles/how-to-train-your-dragon": {
+   "article": {
+    "slug": "how-to-train-your-dragon",
+    "title": "How to train your dragon",
+    "description": "Ever wonder how?",
+    "body": "How to train your dragon. This is the article body.",
+    "tagList": [
+     "dragons",
+     "training"
+    ],
+    "createdAt": "2026-11-20T10:00:00.000Z",
+    "updatedAt": "2026-11-21T10:00:00.000Z",
+    "favorited": false,
+    "favoritesCount": 12,
+    "author": {
+     "username": "jane",
+     "bio": "jane writes here.",
+     "image": "https://example.test/jane.png",
+     "following": false
+    }
+   }
+  },
+  "GET /api/articles/why-tabs-beat-spaces": {
+   "article": {
+    "slug": "why-tabs-beat-spaces",
+    "title": "Why tabs beat spaces",
+    "description": "A heated debate, settled.",
+    "body": "Why tabs beat spaces. This is the article body.",
+    "tagList": [
+     "code"
+    ],
+    "createdAt": "2026-11-20T10:00:00.000Z",
+    "updatedAt": "2026-11-21T10:00:00.000Z",
+    "favorited": false,
+    "favoritesCount": 3,
+    "author": {
+     "username": "sam",
+     "bio": "sam writes here.",
+     "image": "https://example.test/sam.png",
+     "following": false
+    }
+   }
+  },
+  "GET /api/articles/my-first-marathon": {
+   "article": {
+    "slug": "my-first-marathon",
+    "title": "My first marathon",
+    "description": "Forty-two kilometres later.",
+    "body": "My first marathon. This is the article body.",
+    "tagList": [
+     "running"
+    ],
+    "createdAt": "2026-11-20T10:00:00.000Z",
+    "updatedAt": "2026-11-21T10:00:00.000Z",
+    "favorited": false,
+    "favoritesCount": 7,
+    "author": {
+     "username": "alex",
+     "bio": "alex writes here.",
+     "image": "https://example.test/alex.png",
+     "following": false
+    }
+   }
+  },
+  "GET /api/articles/how-to-train-your-dragon/comments": {
+   "comments": []
+  },
+  "GET /api/articles/why-tabs-beat-spaces/comments": {
+   "comments": [
+    {
+     "id": 1,
+     "body": "Spaces forever.",
+     "createdAt": "2026-11-22T10:00:00.000Z",
+     "updatedAt": "2026-11-22T10:00:00.000Z",
+     "author": {
+      "username": "jane",
+      "bio": "jane writes here.",
+      "image": "https://example.test/jane.png",
+      "following": false
+     }
+    }
+   ]
+  },
+  "GET /api/articles/my-first-marathon/comments": {
+   "comments": []
+  },
+  "GET /api/profiles/jane": {
+   "profile": {
+    "username": "jane",
+    "bio": "jane writes here.",
+    "image": "https://example.test/jane.png",
+    "following": false
+   }
+  },
+  "GET /api/profiles/sam": {
+   "profile": {
+    "username": "sam",
+    "bio": "sam writes here.",
+    "image": "https://example.test/sam.png",
+    "following": false
+   }
+  },
+  "GET /api/profiles/alex": {
+   "profile": {
+    "username": "alex",
+    "bio": "alex writes here.",
+    "image": "https://example.test/alex.png",
+    "following": false
+   }
+  }
+ },
+ "effects": [
+  {
+   "on": "POST /api/articles/how-to-train-your-dragon/comments$",
+   "mergeSent": true,
+   "respond": {
+    "comment": {
+     "id": 77,
+     "createdAt": "2026-12-08T10:00:00.000Z",
+     "updatedAt": "2026-12-08T10:00:00.000Z",
+     "author": {
+      "username": "alex",
+      "bio": "alex writes here.",
+      "image": "https://example.test/alex.png",
+      "following": false
+     }
+    }
+   },
+   "item": "comment",
+   "append": {
+    "to": "GET /api/articles/how-to-train-your-dragon/comments",
+    "field": "comments"
+   }
+  },
+  {
+   "on": "POST /api/articles/why-tabs-beat-spaces/comments$",
+   "mergeSent": true,
+   "respond": {
+    "comment": {
+     "id": 77,
+     "createdAt": "2026-12-08T10:00:00.000Z",
+     "updatedAt": "2026-12-08T10:00:00.000Z",
+     "author": {
+      "username": "alex",
+      "bio": "alex writes here.",
+      "image": "https://example.test/alex.png",
+      "following": false
+     }
+    }
+   },
+   "item": "comment",
+   "append": {
+    "to": "GET /api/articles/why-tabs-beat-spaces/comments",
+    "field": "comments"
+   }
+  },
+  {
+   "on": "POST /api/articles/my-first-marathon/comments$",
+   "mergeSent": true,
+   "respond": {
+    "comment": {
+     "id": 77,
+     "createdAt": "2026-12-08T10:00:00.000Z",
+     "updatedAt": "2026-12-08T10:00:00.000Z",
+     "author": {
+      "username": "alex",
+      "bio": "alex writes here.",
+      "image": "https://example.test/alex.png",
+      "following": false
+     }
+    }
+   },
+   "item": "comment",
+   "append": {
+    "to": "GET /api/articles/my-first-marathon/comments",
+    "field": "comments"
+   }
+  },
+  {
+   "on": "POST /api/articles/how-to-train-your-dragon/favorite$",
+   "respond": {
+    "article": {
+     "slug": "how-to-train-your-dragon",
+     "title": "How to train your dragon",
+     "description": "Ever wonder how?",
+     "body": "How to train your dragon. This is the article body.",
+     "tagList": [
+      "dragons",
+      "training"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": true,
+     "favoritesCount": 13,
+     "author": {
+      "username": "jane",
+      "bio": "jane writes here.",
+      "image": "https://example.test/jane.png",
+      "following": false
+     }
+    }
+   }
+  },
+  {
+   "on": "POST /api/articles/why-tabs-beat-spaces/favorite$",
+   "respond": {
+    "article": {
+     "slug": "why-tabs-beat-spaces",
+     "title": "Why tabs beat spaces",
+     "description": "A heated debate, settled.",
+     "body": "Why tabs beat spaces. This is the article body.",
+     "tagList": [
+      "code"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": true,
+     "favoritesCount": 4,
+     "author": {
+      "username": "sam",
+      "bio": "sam writes here.",
+      "image": "https://example.test/sam.png",
+      "following": false
+     }
+    }
+   }
+  },
+  {
+   "on": "POST /api/articles/my-first-marathon/favorite$",
+   "respond": {
+    "article": {
+     "slug": "my-first-marathon",
+     "title": "My first marathon",
+     "description": "Forty-two kilometres later.",
+     "body": "My first marathon. This is the article body.",
+     "tagList": [
+      "running"
+     ],
+     "createdAt": "2026-11-20T10:00:00.000Z",
+     "updatedAt": "2026-11-21T10:00:00.000Z",
+     "favorited": true,
+     "favoritesCount": 8,
+     "author": {
+      "username": "alex",
+      "bio": "alex writes here.",
+      "image": "https://example.test/alex.png",
+      "following": false
+     }
+    }
+   }
+  },
+  {
+   "on": "POST /api/profiles/jane/follow$",
+   "respond": {
+    "profile": {
+     "username": "jane",
+     "bio": "jane writes here.",
+     "image": "https://example.test/jane.png",
+     "following": true
+    }
+   }
+  },
+  {
+   "on": "POST /api/profiles/sam/follow$",
+   "respond": {
+    "profile": {
+     "username": "sam",
+     "bio": "sam writes here.",
+     "image": "https://example.test/sam.png",
+     "following": true
+    }
+   }
+  },
+  {
+   "on": "POST /api/articles$",
+   "mergeSent": true,
+   "respond": {
+    "article": {
+     "slug": "notes-from-the-meetup",
+     "tagList": [],
+     "createdAt": "2026-12-08T10:00:00.000Z",
+     "updatedAt": "2026-12-08T10:00:00.000Z",
+     "favorited": false,
+     "favoritesCount": 0,
+     "author": {
+      "username": "alex",
+      "bio": "alex writes here.",
+      "image": "https://example.test/alex.png",
+      "following": false
+     }
+    }
+   },
+   "serve": "GET /api/articles/notes-from-the-meetup"
+  },
+  {
+   "on": "PUT /api/user$",
+   "mergeSent": true,
+   "respond": {
+    "user": {
+     "email": "alex@example.test",
+     "token": "sm-token-1",
+     "username": "alex",
+     "bio": "Reader of things.",
+     "image": "https://example.test/alex.png"
+    }
+   }
+  }
+ ],
+ "tasks": [
+  {
+   "id": "favorite-article",
+   "goal": "Favorite the article 'How to train your dragon'.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "button",
+      "name": "Favorite"
+     }
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "POST /api/articles/how-to-train-your-dragon/favorite"
+  },
+  {
+   "id": "post-comment",
+   "goal": "Post the comment 'Great read!' on the article 'How to train your dragon'.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "How to train your dragon"
+     }
+    },
+    {
+     "type": {
+      "field": "Write a comment...",
+      "text": "Great read!"
+     }
+    },
+    {
+     "click": "Post Comment"
+    }
+   ],
+   "expect": {
+    "url": "how-to-train-your-dragon",
+    "text": "Great read!"
+   }
+  },
+  {
+   "id": "publish-article",
+   "goal": "Publish a new article titled 'Notes from the meetup' with the description 'Short recap' and the body 'We met and talked about agents.'",
+   "state": "000",
+   "steps": [
+    {
+     "click": "New Article"
+    },
+    {
+     "type": {
+      "field": "Article Title",
+      "text": "Notes from the meetup"
+     }
+    },
+    {
+     "type": {
+      "field": "What's this article about?",
+      "text": "Short recap"
+     }
+    },
+    {
+     "type": {
+      "field": "Write your article (in markdown)",
+      "text": "We met and talked about agents."
+     }
+    },
+    {
+     "click": "Publish Article"
+    }
+   ],
+   "expect": {
+    "url": "notes-from-the-meetup",
+    "text": "Notes from the meetup"
+   }
+  },
+  {
+   "id": "follow-author",
+   "goal": "Follow the author jane.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "jane"
+     }
+    },
+    {
+     "click": "Follow jane"
+    }
+   ],
+   "expect": {
+    "url": "profile/jane"
+   },
+   "expectWrite": "POST /api/profiles/jane/follow"
+  },
+  {
+   "id": "update-bio",
+   "goal": "Change your bio to 'I write about dragons.'",
+   "state": "004",
+   "steps": [
+    {
+     "type": {
+      "field": "Short bio about you",
+      "text": "I write about dragons."
+     }
+    },
+    {
+     "click": "Update Settings"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "PUT /api/user .*I write about dragons"
+  },
+  {
+   "id": "read-comments",
+   "goal": "Open the article 'Why tabs beat spaces' and read its comments.",
+   "state": "000",
+   "signedOut": true,
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "Why tabs beat spaces"
+     }
+    }
+   ],
+   "expect": {
+    "url": "why-tabs-beat-spaces",
+    "text": "Spaces forever."
+   }
+  },
+  {
+   "id": "open-signup",
+   "goal": "Go to the page where I can create an account.",
+   "state": "000",
+   "signedOut": true,
+   "steps": [
+    {
+     "click": "Sign up"
+    }
+   ],
+   "expect": {
+    "url": "register"
+   }
+  }
+ ]
+}

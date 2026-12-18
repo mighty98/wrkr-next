@@ -1,0 +1,13 @@
+{
+  "format": "worlds-process-control-vector/v1",
+  "name": "random-seed-zero",
+  "description": "The first 32 bytes of the stream for seed 0, read in one request.",
+  "kind": "random",
+  "seed": 0,
+  "requests": [
+    32
+  ],
+  "expected": [
+    "afcd1d7b39a820e2f465b9a16a9e786e4f450980185dc406ec814c72a8b88bf8"
+  ]
+}

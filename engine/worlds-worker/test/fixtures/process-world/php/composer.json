@@ -1,0 +1,6 @@
+{
+  "name": "example/probe",
+  "scripts": {
+    "start": "php probe.php"
+  }
+}

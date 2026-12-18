@@ -1,0 +1,219 @@
+// Turn a report's findings into a fix plan for a repository: map each
+// finding to source, run its fixer, merge edits that several findings share
+// (one component, one edit), and settle edits that collide.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { SourceIndex, lineOf } from './source.js';
+import { styleSheets } from './css.js';
+import { colorsIn, nearestPassing, ratio, formatLike } from './color.js';
+import { fixFinding } from './fixers.js';
+
+export function makeContext(root, { probes = {} } = {}) {
+  const index = new SourceIndex(root);
+  const sheets = styleSheets(root, index.styles, [...index.files, ...index.scriptStyles]);
+  const located = new Map();
+  const locate = (f) => {
+    if (!located.has(f.fingerprint)) {
+      const m = index.locate(f);
+      located.set(f.fingerprint, m.status === 'mapped' ? { ...m, rel: m.rel } : m);
+    }
+    return located.get(f.fingerprint);
+  };
+  // How many findings (instances on pages) one source tag renders.
+  const renderCount = new Map();
+  const usedIds = new Set();
+  for (const fl of index.files) for (const x of fl.text.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)) usedIds.add(x[1]);
+  let tokenMap = null;
+  return {
+    root, index, sheets,
+    locate,
+    probe: (f) => probes[f.fingerprint] ?? null,
+    countRenders(findings) {
+      for (const f of findings) {
+        const m = locate(f);
+        if (m.status !== 'mapped') continue;
+        // Per rule: one element can carry findings of several rules.
+        const k = `${m.file}:${m.tag.start}`;
+        const per = renderCount.get(k) ?? new Map();
+        // Per page too: one element is seen on every URL that serves it (/ and /index.html).
+        for (const o of f.occurrences) per.set(`${f.rule} ${o.page}`, (per.get(`${f.rule} ${o.page}`) ?? 0) + 1);
+        renderCount.set(k, per);
+      }
+    },
+    renders: (m) => Math.max(1, ...(renderCount.get(`${m.file}:${m.tag.start}`)?.values() ?? [])),
+    freshId(seed) {
+      const base = String(seed).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'field';
+      let id = base, n = 2;
+      while (usedIds.has(id)) id = `${base}-${n++}`;
+      usedIds.add(id);
+      return id;
+    },
+    // The element as selectors see it.
+    element(f, m) {
+      const r = m?.rendered ?? { tag: f.tag, attrs: {} };
+      return { tag: (r.tag || f.tag || '').toLowerCase(), id: r.attrs?.id ?? null, classes: (r.attrs?.class ?? '').split(/\s+/).filter(Boolean) };
+    },
+    // Custom properties with a single colour value: --name -> [{origin}]
+    tokens() {
+      if (tokenMap) return tokenMap;
+      tokenMap = new Map();
+      for (const sh of sheets) for (const r of sh.rules) for (const d of r.decls) {
+        if (!d.prop.startsWith('--')) continue;
+        const cs = colorsIn(d.value);
+        if (cs.length !== 1) continue;
+        const list = tokenMap.get(d.prop) ?? [];
+        list.push({ file: sh.file, rel: sh.rel, start: d.vStart + cs[0].start, end: d.vStart + cs[0].end, original: cs[0].text, token: d.prop, color: cs[0].color, how: `the token \`${d.prop}\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` });
+        tokenMap.set(d.prop, list);
+      }
+      return tokenMap;
+    },
+    htmlTags() {
+      const out = [];
+      for (const fl of index.files) for (const t of fl.tags) if (t.name.toLowerCase() === 'html') out.push({ status: 'mapped', file: fl.file, rel: fl.rel, kind: fl.kind, tag: t, text: fl.text, ...lineOf(fl.text, t.start) });
+      return out;
+    },
+    // Containers named as the main content, not already a landmark.
+    mainCandidates() {
+      const out = [];
+      for (const fl of index.files) for (const t of fl.tags) {
+        if (!/^(div|section|article)$/i.test(t.name)) continue;
+        const id = t.attrs.find((a) => a.name === 'id' && !a.bound)?.value;
+        const cls = (t.attrs.find((a) => a.name === 'class' && !a.bound)?.value ?? '').split(/\s+/);
+        const role = t.attrs.find((a) => a.name === 'role');
+        if (role) continue;
+        const hit = /^(main|content|main-content|maincontent|page-content|main_content)$/i;
+        const why = id && hit.test(id) ? `id="${id}"` : cls.find((c) => hit.test(c)) ? `class "${cls.find((c) => hit.test(c))}"` : null;
+        if (why) out.push({ status: 'mapped', file: fl.file, rel: fl.rel, kind: fl.kind, tag: t, text: fl.text, why, ...lineOf(fl.text, t.start) });
+      }
+      return out;
+    },
+  };
+}
+
+export function plan(report, root, opts = {}) {
+  const ctx = makeContext(root, opts);
+  ctx.findings = report.findings;
+  const findings = report.findings;
+  ctx.countRenders(findings);
+  const fixes = findings.map((f) => fixFinding(f, ctx));
+  settle(fixes);
+  return { fixes, ctx };
+}
+
+// One edit shared by several findings (the same component) is kept once and
+// linked to all of them. Overlapping edits that differ: two contrast edits of
+// the same colour are merged when one colour passes for every background;
+// anything else keeps the first and turns the later fix into a suggestion.
+function settle(fixes) {
+  const taken = [];
+  for (const fx of fixes) {
+    if (fx.mode !== 'auto') continue;
+    const kept = [];
+    let conflict = null;
+    for (const e of fx.edits) {
+      const same = taken.find((t) => t.file === e.file && t.start === e.start && t.end === e.end && t.text === e.text);
+      if (same) { same.fixes.push(fx.fingerprint); e.shared = same.id; kept.push(e); continue; }
+      const clash = taken.find((t) => overlaps(t, e));
+      if (clash && clash.contrast && e.contrast && clash.start === e.start) {
+        const merged = mergeContrast([...clash.contrast.all, e.contrast]);
+        if (merged) {
+          clash.text = formatLike(clash.contrast.original, merged);
+          clash.contrast.all.push(e.contrast);
+          clash.fixes.push(fx.fingerprint);
+          e.text = clash.text; e.shared = clash.id;
+          kept.push(e);
+          continue;
+        }
+      }
+      if (clash) { conflict = clash; break; }
+      kept.push(e);
+    }
+    if (conflict) {
+      fx.mode = 'suggest';
+      fx.advice = `Its edit overlaps the edit for finding ${conflict.fixes[0]} (${conflict.rel}); apply that one first and re-run.`;
+      fx.suggestedChange = fx.change;
+      continue;
+    }
+    for (const e of kept) {
+      if (e.shared) continue;
+      e.id = taken.length + 1;
+      e.fixes = [fx.fingerprint];
+      if (e.contrast) e.contrast.all = [e.contrast];
+      taken.push(e);
+      e.shared = e.id;
+    }
+    fx.edits = kept.map((e) => taken.find((t) => t.id === e.shared));
+  }
+}
+
+// Two edits of one file collide when their ranges intersect, an insertion
+// falls inside a replaced range, or two insertions at one point add the same
+// attribute.
+function overlaps(a, b) {
+  if (a.file !== b.file) return false;
+  const ins = (x) => x.start === x.end;
+  const attr = (x) => /^\s*([\w:-]+)=/.exec(x.text)?.[1];
+  if (ins(a) && ins(b)) return a.start === b.start && attr(a) && attr(a) === attr(b);
+  if (ins(a)) return a.start > b.start && a.start < b.end;
+  if (ins(b)) return b.start > a.start && b.start < a.end;
+  return a.start < b.end && b.start < a.end;
+}
+
+// One colour (same hue as the first) that passes on every background, or null.
+function mergeContrast(list) {
+  const { fg } = list[0];
+  let best = null;
+  for (const c of list) {
+    const p = nearestPassing(fg, c.bg, c.target);
+    if (!p) return null;
+    if (!best || p.delta > best.delta) best = p;
+  }
+  return list.every((c) => ratio(best.color, c.bg) >= c.target + 0.05) ? best.color : null;
+}
+
+// Apply edits (each { file, start, end, text }) to files under `root` (a copy
+// of the repository: paths are re-rooted by their `rel`).
+// An edit that empties the line it is on (an attribute alone on its line,
+// removed: aria-required on vue3's Login fieldset) removes the line, so the
+// diff has no blank line left in its place. Not when another edit is on it.
+function wholeLine(text, e, list) {
+  const a = text.lastIndexOf('\n', e.start - 1) + 1;
+  let b = text.indexOf('\n', e.end);
+  if (b < 0) b = text.length;
+  if (!text.slice(a, b).trim() || (text.slice(a, e.start) + e.text + text.slice(e.end, b)).trim()) return e;
+  if (list.some((x) => x !== e && x.start <= b && x.end >= a)) return e;
+  return { ...e, start: a, end: Math.min(text.length, b + 1), text: '' };
+}
+
+// An attribute inserted at the end of a tag's first line, where the tag puts
+// its attributes one per line, goes on a line of its own at their indent
+// (vue3's Register: `<input autocomplete="username"` above `type="text"`).
+function attributeLine(text, e) {
+  if (e.start !== e.end || !/^\s+[\w:@.#-]+(=("[^"]*"|'[^']*'|\{[^}]*\}))?$/.test(e.text)) return e;
+  const a = text.lastIndexOf('\n', e.start - 1) + 1;
+  let b = text.indexOf('\n', e.start);
+  if (b < 0) return e;
+  if (!/<[\w.:-]+$/.test(text.slice(a, e.start).trimEnd()) || text.slice(e.start, b).trim()) return e;
+  const next = /^([ \t]+)[\w:@.#-]+(=|\s*$)/.exec(text.slice(b + 1, text.indexOf('\n', b + 1) < 0 ? text.length : text.indexOf('\n', b + 1)));
+  if (!next) return e;
+  const eol = text[b - 1] === '\r' ? '\r\n' : '\n';
+  const at = text[b - 1] === '\r' ? b - 1 : b;
+  return { ...e, start: at, end: at, text: `${eol}${next[1]}${e.text.trim()}` };
+}
+
+export function applyEdits(edits, root, { join }) {
+  const byFile = new Map();
+  for (const e of edits) {
+    const list = byFile.get(e.rel) ?? [];
+    if (!list.some((x) => x.start === e.start && x.end === e.end && x.text === e.text)) list.push(e);
+    byFile.set(e.rel, list);
+  }
+  const changed = [];
+  for (const [rel, list] of byFile) {
+    const file = join(root, rel);
+    let text = readFileSync(file, 'utf8');
+    for (const e of [...list].map((x) => attributeLine(text, wholeLine(text, x, list))).sort((a, b) => b.start - a.start || b.end - a.end)) text = text.slice(0, e.start) + e.text + text.slice(e.end);
+    writeFileSync(file, text);
+    changed.push(rel);
+  }
+  return changed;
+}

@@ -1,0 +1,5 @@
+CREATE TABLE orders (
+  id SERIAL PRIMARY KEY,
+  sku TEXT NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 1
+);

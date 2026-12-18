@@ -1,0 +1,54 @@
+// The fixture's schema (rpc.test.mjs). gen.mjs writes tasks_pb.js from it
+// as protoc-gen-es does: the file descriptor embedded in base64.
+syntax = "proto3";
+
+package fixture.tasks.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  OPEN = 1;
+  CLOSED = 2;
+  BLOCKED = 3;
+}
+
+message Label {
+  string title = 1;
+}
+
+message Task {
+  string name = 1;
+  string title = 2;
+  Status status = 3;
+  int32 priority = 4;
+  google.protobuf.Timestamp due_time = 5;
+  repeated Label labels = 6;
+  map<string, string> meta = 7;
+  oneof owner {
+    string user = 8;
+    string team = 9;
+  }
+  optional bool done = 10;
+  int64 views = 11;
+  bytes blob = 12;
+}
+
+message ListTasksRequest {
+  int32 page_size = 1;
+}
+
+message ListTasksResponse {
+  repeated Task tasks = 1;
+  int32 total_size = 2;
+}
+
+message GetTaskRequest {
+  string name = 1;
+}
+
+service TaskService {
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc GetTask(GetTaskRequest) returns (Task);
+  rpc WatchTasks(ListTasksRequest) returns (stream Task);
+}

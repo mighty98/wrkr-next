@@ -1,0 +1,1064 @@
+{
+ "title": "Vikunja",
+ "heldOut": false,
+ "serve": {
+  "dist": "gate/apps/vikunja/dist",
+  "api": "/api"
+ },
+ "headers": {
+  "x-max-permission": "2",
+  "x-max-right": "2"
+ },
+ "seed": {
+  "GET /api/v2/user": {
+   "id": 1,
+   "username": "alex",
+   "name": "Alex Rivera",
+   "email": "alex@example.test",
+   "settings": {
+    "default_project_id": 1,
+    "week_start": 1,
+    "language": "en",
+    "timezone": "UTC",
+    "frontend_settings": {}
+   },
+   "created": "2026-01-01T00:00:00Z",
+   "updated": "2026-01-01T00:00:00Z",
+   "is_local_user": true,
+   "is_admin": true
+  },
+  "GET /api/v2/projects": {
+   "items": [
+    {
+     "id": 1,
+     "title": "Home",
+     "description": "Chores and errands",
+     "identifier": "HOM",
+     "hex_color": "1973ff",
+     "parent_project_id": 0,
+     "owner": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "is_archived": false,
+     "is_favorite": false,
+     "position": 1,
+     "views": [
+      {
+       "id": 11,
+       "title": "List",
+       "project_id": 1,
+       "view_kind": "list",
+       "position": 1
+      },
+      {
+       "id": 12,
+       "title": "Gantt",
+       "project_id": 1,
+       "view_kind": "gantt",
+       "position": 2
+      },
+      {
+       "id": 13,
+       "title": "Table",
+       "project_id": 1,
+       "view_kind": "table",
+       "position": 3
+      },
+      {
+       "id": 14,
+       "title": "Kanban",
+       "project_id": 1,
+       "view_kind": "kanban",
+       "position": 4,
+       "bucket_configuration_mode": "manual"
+      }
+     ],
+     "default_bucket_id": 0,
+     "done_bucket_id": 0,
+     "created": "2026-11-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "max_right": 2,
+     "max_permission": 2
+    },
+    {
+     "id": 2,
+     "title": "Work",
+     "description": "Q4 launch",
+     "identifier": "WOR",
+     "hex_color": "1973ff",
+     "parent_project_id": 0,
+     "owner": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "is_archived": false,
+     "is_favorite": false,
+     "position": 2,
+     "views": [
+      {
+       "id": 21,
+       "title": "List",
+       "project_id": 2,
+       "view_kind": "list",
+       "position": 1
+      },
+      {
+       "id": 22,
+       "title": "Gantt",
+       "project_id": 2,
+       "view_kind": "gantt",
+       "position": 2
+      },
+      {
+       "id": 23,
+       "title": "Table",
+       "project_id": 2,
+       "view_kind": "table",
+       "position": 3
+      },
+      {
+       "id": 24,
+       "title": "Kanban",
+       "project_id": 2,
+       "view_kind": "kanban",
+       "position": 4,
+       "bucket_configuration_mode": "manual"
+      }
+     ],
+     "default_bucket_id": 0,
+     "done_bucket_id": 0,
+     "created": "2026-11-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "max_right": 2,
+     "max_permission": 2
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/projects/1": {
+   "id": 1,
+   "title": "Home",
+   "description": "Chores and errands",
+   "identifier": "HOM",
+   "hex_color": "1973ff",
+   "parent_project_id": 0,
+   "owner": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "is_archived": false,
+   "is_favorite": false,
+   "position": 1,
+   "views": [
+    {
+     "id": 11,
+     "title": "List",
+     "project_id": 1,
+     "view_kind": "list",
+     "position": 1
+    },
+    {
+     "id": 12,
+     "title": "Gantt",
+     "project_id": 1,
+     "view_kind": "gantt",
+     "position": 2
+    },
+    {
+     "id": 13,
+     "title": "Table",
+     "project_id": 1,
+     "view_kind": "table",
+     "position": 3
+    },
+    {
+     "id": 14,
+     "title": "Kanban",
+     "project_id": 1,
+     "view_kind": "kanban",
+     "position": 4,
+     "bucket_configuration_mode": "manual"
+    }
+   ],
+   "default_bucket_id": 0,
+   "done_bucket_id": 0,
+   "created": "2026-11-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "max_right": 2,
+   "max_permission": 2
+  },
+  "GET /api/v2/projects/2": {
+   "id": 2,
+   "title": "Work",
+   "description": "Q4 launch",
+   "identifier": "WOR",
+   "hex_color": "1973ff",
+   "parent_project_id": 0,
+   "owner": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "is_archived": false,
+   "is_favorite": false,
+   "position": 2,
+   "views": [
+    {
+     "id": 21,
+     "title": "List",
+     "project_id": 2,
+     "view_kind": "list",
+     "position": 1
+    },
+    {
+     "id": 22,
+     "title": "Gantt",
+     "project_id": 2,
+     "view_kind": "gantt",
+     "position": 2
+    },
+    {
+     "id": 23,
+     "title": "Table",
+     "project_id": 2,
+     "view_kind": "table",
+     "position": 3
+    },
+    {
+     "id": 24,
+     "title": "Kanban",
+     "project_id": 2,
+     "view_kind": "kanban",
+     "position": 4,
+     "bucket_configuration_mode": "manual"
+    }
+   ],
+   "default_bucket_id": 0,
+   "done_bucket_id": 0,
+   "created": "2026-11-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "max_right": 2,
+   "max_permission": 2
+  },
+  "GET /api/v2/tasks": {
+   "items": [
+    {
+     "id": 1,
+     "title": "Buy groceries",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "2026-12-09T18:00:00Z",
+     "priority": 2,
+     "project_id": 1,
+     "identifier": "#1",
+     "index": 1,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 1,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 2,
+     "title": "Call the plumber",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 3,
+     "project_id": 1,
+     "identifier": "#2",
+     "index": 2,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 2,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 4,
+     "title": "Write release notes",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "2026-12-10T12:00:00Z",
+     "priority": 3,
+     "project_id": 2,
+     "identifier": "#4",
+     "index": 4,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 4,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 5,
+     "title": "Review pull request #42",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 0,
+     "project_id": 2,
+     "identifier": "#5",
+     "index": 5,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 5,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/tasks/all": {
+   "items": [
+    {
+     "id": 1,
+     "title": "Buy groceries",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "2026-12-09T18:00:00Z",
+     "priority": 2,
+     "project_id": 1,
+     "identifier": "#1",
+     "index": 1,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 1,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 2,
+     "title": "Call the plumber",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 3,
+     "project_id": 1,
+     "identifier": "#2",
+     "index": 2,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 2,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 4,
+     "title": "Write release notes",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "2026-12-10T12:00:00Z",
+     "priority": 3,
+     "project_id": 2,
+     "identifier": "#4",
+     "index": 4,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 4,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 5,
+     "title": "Review pull request #42",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 0,
+     "project_id": 2,
+     "identifier": "#5",
+     "index": 5,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 5,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/tasks/1": {
+   "id": 1,
+   "title": "Buy groceries",
+   "description": "",
+   "done": false,
+   "done_at": null,
+   "due_date": "2026-12-09T18:00:00Z",
+   "priority": 2,
+   "project_id": 1,
+   "identifier": "#1",
+   "index": 1,
+   "labels": [],
+   "assignees": [],
+   "attachments": [],
+   "created_by": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "created": "2026-12-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "percent_done": 0,
+   "hex_color": "",
+   "repeat_after": 0,
+   "start_date": "0001-01-01T00:00:00Z",
+   "end_date": "0001-01-01T00:00:00Z",
+   "bucket_id": 0,
+   "position": 1,
+   "reactions": {},
+   "is_favorite": false,
+   "max_permission": 2
+  },
+  "GET /api/v2/tasks/2": {
+   "id": 2,
+   "title": "Call the plumber",
+   "description": "",
+   "done": false,
+   "done_at": null,
+   "due_date": "0001-01-01T00:00:00Z",
+   "priority": 3,
+   "project_id": 1,
+   "identifier": "#2",
+   "index": 2,
+   "labels": [],
+   "assignees": [],
+   "attachments": [],
+   "created_by": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "created": "2026-12-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "percent_done": 0,
+   "hex_color": "",
+   "repeat_after": 0,
+   "start_date": "0001-01-01T00:00:00Z",
+   "end_date": "0001-01-01T00:00:00Z",
+   "bucket_id": 0,
+   "position": 2,
+   "reactions": {},
+   "is_favorite": false,
+   "max_permission": 2
+  },
+  "GET /api/v2/tasks/3": {
+   "id": 3,
+   "title": "Pay electricity bill",
+   "description": "",
+   "done": true,
+   "done_at": "2026-12-02T10:00:00Z",
+   "due_date": "0001-01-01T00:00:00Z",
+   "priority": 0,
+   "project_id": 1,
+   "identifier": "#3",
+   "index": 3,
+   "labels": [],
+   "assignees": [],
+   "attachments": [],
+   "created_by": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "created": "2026-12-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "percent_done": 0,
+   "hex_color": "",
+   "repeat_after": 0,
+   "start_date": "0001-01-01T00:00:00Z",
+   "end_date": "0001-01-01T00:00:00Z",
+   "bucket_id": 0,
+   "position": 3,
+   "reactions": {},
+   "is_favorite": false,
+   "max_permission": 2
+  },
+  "GET /api/v2/tasks/4": {
+   "id": 4,
+   "title": "Write release notes",
+   "description": "",
+   "done": false,
+   "done_at": null,
+   "due_date": "2026-12-10T12:00:00Z",
+   "priority": 3,
+   "project_id": 2,
+   "identifier": "#4",
+   "index": 4,
+   "labels": [],
+   "assignees": [],
+   "attachments": [],
+   "created_by": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "created": "2026-12-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "percent_done": 0,
+   "hex_color": "",
+   "repeat_after": 0,
+   "start_date": "0001-01-01T00:00:00Z",
+   "end_date": "0001-01-01T00:00:00Z",
+   "bucket_id": 0,
+   "position": 4,
+   "reactions": {},
+   "is_favorite": false,
+   "max_permission": 2
+  },
+  "GET /api/v2/tasks/5": {
+   "id": 5,
+   "title": "Review pull request #42",
+   "description": "",
+   "done": false,
+   "done_at": null,
+   "due_date": "0001-01-01T00:00:00Z",
+   "priority": 0,
+   "project_id": 2,
+   "identifier": "#5",
+   "index": 5,
+   "labels": [],
+   "assignees": [],
+   "attachments": [],
+   "created_by": {
+    "id": 1,
+    "username": "alex",
+    "name": "Alex Rivera",
+    "email": "alex@example.test"
+   },
+   "created": "2026-12-01T09:00:00Z",
+   "updated": "2026-12-01T09:00:00Z",
+   "percent_done": 0,
+   "hex_color": "",
+   "repeat_after": 0,
+   "start_date": "0001-01-01T00:00:00Z",
+   "end_date": "0001-01-01T00:00:00Z",
+   "bucket_id": 0,
+   "position": 5,
+   "reactions": {},
+   "is_favorite": false,
+   "max_permission": 2
+  },
+  "GET /api/v2/projects/1/views/11/tasks": {
+   "items": [
+    {
+     "id": 1,
+     "title": "Buy groceries",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "2026-12-09T18:00:00Z",
+     "priority": 2,
+     "project_id": 1,
+     "identifier": "#1",
+     "index": 1,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 1,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 2,
+     "title": "Call the plumber",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 3,
+     "project_id": 1,
+     "identifier": "#2",
+     "index": 2,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 2,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 3,
+     "title": "Pay electricity bill",
+     "description": "",
+     "done": true,
+     "done_at": "2026-12-02T10:00:00Z",
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 0,
+     "project_id": 1,
+     "identifier": "#3",
+     "index": 3,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 3,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/projects/2/views/21/tasks": {
+   "items": [
+    {
+     "id": 4,
+     "title": "Write release notes",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "2026-12-10T12:00:00Z",
+     "priority": 3,
+     "project_id": 2,
+     "identifier": "#4",
+     "index": 4,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 4,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    },
+    {
+     "id": 5,
+     "title": "Review pull request #42",
+     "description": "",
+     "done": false,
+     "done_at": null,
+     "due_date": "0001-01-01T00:00:00Z",
+     "priority": 0,
+     "project_id": 2,
+     "identifier": "#5",
+     "index": 5,
+     "labels": [],
+     "assignees": [],
+     "attachments": [],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     },
+     "created": "2026-12-01T09:00:00Z",
+     "updated": "2026-12-01T09:00:00Z",
+     "percent_done": 0,
+     "hex_color": "",
+     "repeat_after": 0,
+     "start_date": "0001-01-01T00:00:00Z",
+     "end_date": "0001-01-01T00:00:00Z",
+     "bucket_id": 0,
+     "position": 5,
+     "reactions": {},
+     "is_favorite": false,
+     "max_permission": 2
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/labels": {
+   "items": [
+    {
+     "id": 1,
+     "title": "urgent",
+     "hex_color": "e8445a",
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     }
+    },
+    {
+     "id": 2,
+     "title": "someday",
+     "hex_color": "1973ff",
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     }
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/teams": {
+   "items": [
+    {
+     "id": 1,
+     "name": "Household",
+     "description": "",
+     "members": [
+      {
+       "id": 1,
+       "username": "alex",
+       "name": "Alex Rivera",
+       "email": "alex@example.test",
+       "admin": true
+      }
+     ],
+     "created_by": {
+      "id": 1,
+      "username": "alex",
+      "name": "Alex Rivera",
+      "email": "alex@example.test"
+     }
+    }
+   ],
+   "total_pages": 1
+  },
+  "GET /api/v2/tasks/:n/comments": {
+   "items": [],
+   "total_pages": 1
+  },
+  "GET /api/v2/notifications": {
+   "items": [],
+   "total_pages": 1
+  }
+ },
+ "tasks": [
+  {
+   "id": "add-task",
+   "goal": "Add a task called 'Water the plants'.",
+   "state": "000",
+   "steps": [
+    {
+     "type": {
+      "field": "Add a task…",
+      "text": "Water the plants"
+     }
+    },
+    {
+     "click": "Add"
+    }
+   ],
+   "expect": {
+    "text": "Water the plants"
+   }
+  },
+  {
+   "id": "mark-done",
+   "goal": "Mark the task 'Call the plumber' as done.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "checkbox",
+      "name": "Mark 'Call the plumber' as done"
+     }
+    }
+   ],
+   "expect": {
+    "text": "marked as done"
+   }
+  },
+  {
+   "id": "open-task",
+   "goal": "Open the task 'Write release notes' from the Work project.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "Work"
+     }
+    },
+    {
+     "click": {
+      "role": "link",
+      "name": "Write release notes"
+     }
+    }
+   ],
+   "expect": {
+    "url": "/tasks/4$",
+    "text": "Write release notes"
+   }
+  },
+  {
+   "id": "set-priority",
+   "goal": "Set the priority of this task to Urgent.",
+   "state": "058",
+   "steps": [
+    {
+     "select": {
+      "field": "Priority",
+      "option": "Urgent"
+     }
+    }
+   ],
+   "expect": {
+    "text": "saved"
+   }
+  },
+  {
+   "id": "new-project",
+   "goal": "Create a new project named 'Garden'.",
+   "state": "015",
+   "steps": [
+    {
+     "type": {
+      "field": "Title",
+      "text": "Garden"
+     }
+    },
+    {
+     "click": "Create"
+    }
+   ],
+   "expect": {
+    "url": "/projects/\\d+",
+    "text": "Garden"
+   }
+  },
+  {
+   "id": "new-label",
+   "goal": "Create a label called 'waiting'.",
+   "state": "009",
+   "steps": [
+    {
+     "type": {
+      "field": "Title",
+      "text": "waiting"
+     }
+    },
+    {
+     "click": "CREATE"
+    }
+   ],
+   "expect": {
+    "text": "waiting",
+    "url": "/labels"
+   }
+  },
+  {
+   "id": "reset-password",
+   "goal": "I forgot my password. Ask for a password reset email for alex@example.test.",
+   "state": "010o",
+   "steps": [
+    {
+     "click": "Forgot your password?"
+    },
+    {
+     "type": {
+      "field": "Email address",
+      "text": "alex@example.test"
+     }
+    },
+    {
+     "click": "SEND ME A PASSWORD RESET LINK"
+    }
+   ],
+   "expect": {
+    "text": "check your inbox"
+   }
+  }
+ ]
+}

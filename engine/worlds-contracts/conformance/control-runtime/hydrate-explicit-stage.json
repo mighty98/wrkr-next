@@ -1,0 +1,97 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "hydrate-explicit-stage",
+  "description": "hydrate may be given an explicit stage and causes, which override the current context for the references it creates.",
+  "covers": [
+    "hydrate-explicit-stage"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "api",
+        "kind": "boundary",
+        "operations": {
+          "ping": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 1,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "enter",
+      "stageId": "act",
+      "causes": []
+    },
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "api"
+      },
+      "as": "api",
+      "stageId": "verify",
+      "causes": [
+        "assertion-1"
+      ],
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "api",
+      "path": [
+        "ping"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 1
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "verify",
+        "causes": [
+          "assertion-1"
+        ],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "ping",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 1,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

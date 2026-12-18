@@ -1,0 +1,31 @@
+{
+  "stateDirectory": ".resolve",
+  "model": "gpt-5.6-luna",
+  "escalationModel": "gpt-5.6-terra",
+  "adjudicationModel": "gpt-5.6-sol",
+  "criticModel": "gpt-5.6-luna",
+  "highRiskReviewModel": "gpt-5.6-sol",
+  "scoutModel": "gpt-5.6-luna",
+  "reasoningEffort": "high",
+  "maxTicketMinutes": 45,
+  "maxReviewTurnMinutes": 4,
+  "maxReviewerRetries": 1,
+  "maxTicketCostUsd": 5,
+  "publish": false,
+  "executionMode": "docker",
+  "sandboxImage": "resolve-sandbox:local",
+  "repositories": [
+    {
+      "linearTeam": "TEAM_KEY",
+      "github": "example-org/example-repository",
+      "localPath": "/absolute/path/to/repository",
+      "baseBranch": "origin/main",
+      "pullRequestBase": "main",
+      "browser": true,
+      "trustRepositoryPolicies": false,
+      "executionTrust": "untrusted",
+      "regressionCommands": [],
+      "setupCommands": []
+    }
+  ]
+}

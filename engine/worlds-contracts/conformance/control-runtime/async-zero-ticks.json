@@ -1,0 +1,138 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "async-zero-ticks",
+  "description": "An async outcome with zero ticks completes during the call itself; its promise is already settled when the next call starts.",
+  "covers": [
+    "async-zero-ticks"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "svc",
+        "kind": "boundary",
+        "operations": {
+          "fetch": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "a",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          },
+          "mark": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "m",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "svc"
+      },
+      "as": "svc",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "fetch"
+      ],
+      "arguments": [],
+      "handle": "h",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "mark"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": "m"
+      }
+    },
+    {
+      "op": "await",
+      "handle": "h",
+      "expect": {
+        "resolves": "a"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "fetch",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "a",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "mark",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "m",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

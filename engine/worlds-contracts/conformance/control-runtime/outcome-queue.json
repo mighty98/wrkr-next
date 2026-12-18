@@ -1,0 +1,246 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "outcome-queue",
+  "description": "Each operation consumes its own outcomes in order; attempts are counted per port and operation. A sync call past the last outcome throws and is recorded as exhausted.",
+  "covers": [
+    "outcome-order",
+    "attempts-per-operation",
+    "exhausted-sync"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "kv",
+        "kind": "boundary",
+        "operations": {
+          "read": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 1,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 2,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 3,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          },
+          "write": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "ok",
+                "committed": true,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "kv"
+      },
+      "as": "kv",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "kv",
+      "path": [
+        "read"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 1
+      }
+    },
+    {
+      "op": "call",
+      "target": "kv",
+      "path": [
+        "write"
+      ],
+      "arguments": [
+        "v"
+      ],
+      "expect": {
+        "returns": "ok"
+      }
+    },
+    {
+      "op": "call",
+      "target": "kv",
+      "path": [
+        "read"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 2
+      }
+    },
+    {
+      "op": "call",
+      "target": "kv",
+      "path": [
+        "read"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 3
+      }
+    },
+    {
+      "op": "call",
+      "target": "kv",
+      "path": [
+        "read"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "kv",
+        "kind": "boundary",
+        "operation": "read",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 1,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "kv",
+        "kind": "boundary",
+        "operation": "write",
+        "attempt": 1,
+        "argumentDigest": "79b834b8734a4029885baa6285f5340092585786b6852ece7a70634ad62d70dc",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": "ok",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "kv",
+        "kind": "boundary",
+        "operation": "read",
+        "attempt": 2,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 2,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "kv",
+        "kind": "boundary",
+        "operation": "read",
+        "attempt": 3,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 3,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 8,
+        "completionSequence": 9,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "kv",
+        "kind": "boundary",
+        "operation": "read",
+        "attempt": 4,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "error": "control plan exhausted"
+      }
+    ],
+    "pending": []
+  }
+}

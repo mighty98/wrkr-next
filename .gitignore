@@ -1,0 +1,38 @@
+node_modules/
+bench/out/
+bench/tmp/
+bench/act/cache/
+out/
+bench/realsites/snapshots/
+wrkr-report/
+.wrkr/
+engine/decide/.venv/
+engine/decide/model/
+__pycache__/
+bench/gold/large/
+engine/decide/model-*/
+engine/decide/.venv-*/
+.jobs/
+wrkr-fix/
+api/.data/
+bench/independent/results/*/wrkr-cli/evidence/
+
+.statemap-cache/
+
+# Settings and secrets: never committed (.env.example lists every setting)
+.env
+.env.local
+.env.*.local
+# npm pack output
+*.tgz
+wrkr-map/
+!vendor/*.tgz
+
+# benchmark corpora: fetched by script, never committed
+packages/security/bench/data-cache/
+
+# internal strategy/launch/pricing notes — never ship in the public OSS repo
+docs/internal/
+
+# Rust build output
+target/

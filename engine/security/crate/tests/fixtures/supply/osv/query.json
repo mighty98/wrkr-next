@@ -1,0 +1,5 @@
+{
+  "npm/lodash@4.17.15": ["GHSA-35jh-r3h4-6jhm"],
+  "npm/minimist@1.2.5": ["GHSA-xvch-5gv4-984h"],
+  "npm/flatmap-stream@0.1.1": ["MAL-2024-0001"]
+}

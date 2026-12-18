@@ -1,0 +1,1263 @@
+{
+ "title": "Mealie",
+ "heldOut": false,
+ "serve": {
+  "dist": "gate/apps/mealie/dist",
+  "api": "/api"
+ },
+ "seed": {
+  "GET /api/users/self": {
+   "message": "JSON is valid now and can be parsed.",
+   "admin": true,
+   "canManage": true,
+   "canOrganize": true,
+   "advanced": false,
+   "canManageHousehold": true,
+   "groupSlug": "home",
+   "lastReadAnnouncement": 1,
+   "id": "00000000-0000-4000-8000-00000000000a",
+   "cacheKey": "1",
+   "fullName": "Alex Rivera",
+   "showAnnouncements": "Sample showAnnouncements",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "householdSlug": "family",
+   "canInvite": true,
+   "tokens": [],
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "username": "alex",
+   "email": "alex@example.test",
+   "group": "home",
+   "household": "family",
+   "favoriteRecipes": []
+  },
+  "GET /api/recipes": {
+   "page": 1,
+   "per_page": 50,
+   "total": 3,
+   "total_pages": 1,
+   "items": [
+    {
+     "id": "00000000-0000-4000-8000-000000000110",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "name": "Spaghetti Carbonara",
+     "slug": "spaghetti-carbonara",
+     "image": null,
+     "recipeServings": 4,
+     "recipeYieldQuantity": 4,
+     "recipeYield": "4 servings",
+     "totalTime": "30 minutes",
+     "prepTime": "10 minutes",
+     "cookTime": "20 minutes",
+     "performTime": null,
+     "description": "Roman pasta with eggs, pecorino and guanciale.",
+     "recipeCategory": [
+      {
+       "id": "c1",
+       "name": "Dinner",
+       "slug": "dinner"
+      }
+     ],
+     "tags": [
+      {
+       "id": "pasta",
+       "name": "pasta",
+       "slug": "pasta"
+      },
+      {
+       "id": "quick",
+       "name": "quick",
+       "slug": "quick"
+      }
+     ],
+     "tools": [],
+     "rating": 4,
+     "orgURL": null,
+     "dateAdded": "2026-11-20",
+     "dateUpdated": "2026-11-21T10:00:00",
+     "createdAt": "2026-11-20T10:00:00",
+     "updatedAt": "2026-11-21T10:00:00",
+     "lastMade": null
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000120",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "name": "Tomato Soup",
+     "slug": "tomato-soup",
+     "image": null,
+     "recipeServings": 4,
+     "recipeYieldQuantity": 4,
+     "recipeYield": "4 servings",
+     "totalTime": "30 minutes",
+     "prepTime": "10 minutes",
+     "cookTime": "20 minutes",
+     "performTime": null,
+     "description": "A smooth soup for cold evenings.",
+     "recipeCategory": [
+      {
+       "id": "c1",
+       "name": "Dinner",
+       "slug": "dinner"
+      }
+     ],
+     "tags": [
+      {
+       "id": "soup",
+       "name": "soup",
+       "slug": "soup"
+      },
+      {
+       "id": "vegetarian",
+       "name": "vegetarian",
+       "slug": "vegetarian"
+      }
+     ],
+     "tools": [],
+     "rating": 4,
+     "orgURL": null,
+     "dateAdded": "2026-11-20",
+     "dateUpdated": "2026-11-21T10:00:00",
+     "createdAt": "2026-11-20T10:00:00",
+     "updatedAt": "2026-11-21T10:00:00",
+     "lastMade": null
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000130",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "name": "Banana Bread",
+     "slug": "banana-bread",
+     "image": null,
+     "recipeServings": 4,
+     "recipeYieldQuantity": 4,
+     "recipeYield": "4 servings",
+     "totalTime": "30 minutes",
+     "prepTime": "10 minutes",
+     "cookTime": "20 minutes",
+     "performTime": null,
+     "description": "Moist loaf with very ripe bananas.",
+     "recipeCategory": [
+      {
+       "id": "c1",
+       "name": "Dinner",
+       "slug": "dinner"
+      }
+     ],
+     "tags": [
+      {
+       "id": "baking",
+       "name": "baking",
+       "slug": "baking"
+      }
+     ],
+     "tools": [],
+     "rating": 4,
+     "orgURL": null,
+     "dateAdded": "2026-11-20",
+     "dateUpdated": "2026-11-21T10:00:00",
+     "createdAt": "2026-11-20T10:00:00",
+     "updatedAt": "2026-11-21T10:00:00",
+     "lastMade": null
+    }
+   ],
+   "next": null,
+   "previous": null
+  },
+  "GET /api/explore/groups/home/recipes": {
+   "page": 1,
+   "per_page": 50,
+   "total": 3,
+   "total_pages": 1,
+   "items": [
+    {
+     "id": "00000000-0000-4000-8000-000000000110",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "name": "Spaghetti Carbonara",
+     "slug": "spaghetti-carbonara",
+     "image": null,
+     "recipeServings": 4,
+     "recipeYieldQuantity": 4,
+     "recipeYield": "4 servings",
+     "totalTime": "30 minutes",
+     "prepTime": "10 minutes",
+     "cookTime": "20 minutes",
+     "performTime": null,
+     "description": "Roman pasta with eggs, pecorino and guanciale.",
+     "recipeCategory": [
+      {
+       "id": "c1",
+       "name": "Dinner",
+       "slug": "dinner"
+      }
+     ],
+     "tags": [
+      {
+       "id": "pasta",
+       "name": "pasta",
+       "slug": "pasta"
+      },
+      {
+       "id": "quick",
+       "name": "quick",
+       "slug": "quick"
+      }
+     ],
+     "tools": [],
+     "rating": 4,
+     "orgURL": null,
+     "dateAdded": "2026-11-20",
+     "dateUpdated": "2026-11-21T10:00:00",
+     "createdAt": "2026-11-20T10:00:00",
+     "updatedAt": "2026-11-21T10:00:00",
+     "lastMade": null
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000120",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "name": "Tomato Soup",
+     "slug": "tomato-soup",
+     "image": null,
+     "recipeServings": 4,
+     "recipeYieldQuantity": 4,
+     "recipeYield": "4 servings",
+     "totalTime": "30 minutes",
+     "prepTime": "10 minutes",
+     "cookTime": "20 minutes",
+     "performTime": null,
+     "description": "A smooth soup for cold evenings.",
+     "recipeCategory": [
+      {
+       "id": "c1",
+       "name": "Dinner",
+       "slug": "dinner"
+      }
+     ],
+     "tags": [
+      {
+       "id": "soup",
+       "name": "soup",
+       "slug": "soup"
+      },
+      {
+       "id": "vegetarian",
+       "name": "vegetarian",
+       "slug": "vegetarian"
+      }
+     ],
+     "tools": [],
+     "rating": 4,
+     "orgURL": null,
+     "dateAdded": "2026-11-20",
+     "dateUpdated": "2026-11-21T10:00:00",
+     "createdAt": "2026-11-20T10:00:00",
+     "updatedAt": "2026-11-21T10:00:00",
+     "lastMade": null
+    },
+    {
+     "id": "00000000-0000-4000-8000-000000000130",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "name": "Banana Bread",
+     "slug": "banana-bread",
+     "image": null,
+     "recipeServings": 4,
+     "recipeYieldQuantity": 4,
+     "recipeYield": "4 servings",
+     "totalTime": "30 minutes",
+     "prepTime": "10 minutes",
+     "cookTime": "20 minutes",
+     "performTime": null,
+     "description": "Moist loaf with very ripe bananas.",
+     "recipeCategory": [
+      {
+       "id": "c1",
+       "name": "Dinner",
+       "slug": "dinner"
+      }
+     ],
+     "tags": [
+      {
+       "id": "baking",
+       "name": "baking",
+       "slug": "baking"
+      }
+     ],
+     "tools": [],
+     "rating": 4,
+     "orgURL": null,
+     "dateAdded": "2026-11-20",
+     "dateUpdated": "2026-11-21T10:00:00",
+     "createdAt": "2026-11-20T10:00:00",
+     "updatedAt": "2026-11-21T10:00:00",
+     "lastMade": null
+    }
+   ],
+   "next": null,
+   "previous": null
+  },
+  "GET /api/recipes/spaghetti-carbonara": {
+   "id": "00000000-0000-4000-8000-000000000110",
+   "userId": "00000000-0000-4000-8000-00000000000a",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "name": "Spaghetti Carbonara",
+   "slug": "spaghetti-carbonara",
+   "image": null,
+   "recipeServings": 4,
+   "recipeYieldQuantity": 4,
+   "recipeYield": "4 servings",
+   "totalTime": "30 minutes",
+   "prepTime": "10 minutes",
+   "cookTime": "20 minutes",
+   "performTime": null,
+   "description": "Roman pasta with eggs, pecorino and guanciale.",
+   "recipeCategory": [
+    {
+     "id": "c1",
+     "name": "Dinner",
+     "slug": "dinner"
+    }
+   ],
+   "tags": [
+    {
+     "id": "pasta",
+     "name": "pasta",
+     "slug": "pasta"
+    },
+    {
+     "id": "quick",
+     "name": "quick",
+     "slug": "quick"
+    }
+   ],
+   "tools": [],
+   "rating": 4,
+   "orgURL": null,
+   "dateAdded": "2026-11-20",
+   "dateUpdated": "2026-11-21T10:00:00",
+   "createdAt": "2026-11-20T10:00:00",
+   "updatedAt": "2026-11-21T10:00:00",
+   "lastMade": null,
+   "recipeIngredient": [
+    {
+     "quantity": 400,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "spaghetti",
+      "name": "spaghetti",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "400 gram spaghetti",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-spaghetti"
+    },
+    {
+     "quantity": 150,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "guanciale",
+      "name": "guanciale",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "150 gram guanciale",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-guanciale"
+    },
+    {
+     "quantity": 4,
+     "unit": null,
+     "food": {
+      "id": "egg",
+      "name": "egg",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "yolks",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "4 egg, yolks",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-egg"
+    },
+    {
+     "quantity": 80,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "pecorino",
+      "name": "pecorino",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "80 gram pecorino",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-pecorino"
+    }
+   ],
+   "recipeInstructions": [
+    {
+     "id": "step-1-0",
+     "title": "",
+     "summary": "",
+     "text": "Boil the pasta.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-1-1",
+     "title": "",
+     "summary": "",
+     "text": "Crisp the guanciale.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-1-2",
+     "title": "",
+     "summary": "",
+     "text": "Mix yolks and cheese, toss with pasta off the heat.",
+     "ingredientReferences": []
+    }
+   ],
+   "nutrition": {},
+   "settings": {
+    "public": true,
+    "showNutrition": false,
+    "showAssets": false,
+    "landscapeView": false,
+    "disableComments": false,
+    "locked": false
+   },
+   "assets": [],
+   "notes": [],
+   "extras": {},
+   "comments": []
+  },
+  "GET /api/recipes/tomato-soup": {
+   "id": "00000000-0000-4000-8000-000000000120",
+   "userId": "00000000-0000-4000-8000-00000000000a",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "name": "Tomato Soup",
+   "slug": "tomato-soup",
+   "image": null,
+   "recipeServings": 4,
+   "recipeYieldQuantity": 4,
+   "recipeYield": "4 servings",
+   "totalTime": "30 minutes",
+   "prepTime": "10 minutes",
+   "cookTime": "20 minutes",
+   "performTime": null,
+   "description": "A smooth soup for cold evenings.",
+   "recipeCategory": [
+    {
+     "id": "c1",
+     "name": "Dinner",
+     "slug": "dinner"
+    }
+   ],
+   "tags": [
+    {
+     "id": "soup",
+     "name": "soup",
+     "slug": "soup"
+    },
+    {
+     "id": "vegetarian",
+     "name": "vegetarian",
+     "slug": "vegetarian"
+    }
+   ],
+   "tools": [],
+   "rating": 4,
+   "orgURL": null,
+   "dateAdded": "2026-11-20",
+   "dateUpdated": "2026-11-21T10:00:00",
+   "createdAt": "2026-11-20T10:00:00",
+   "updatedAt": "2026-11-21T10:00:00",
+   "lastMade": null,
+   "recipeIngredient": [
+    {
+     "quantity": 1,
+     "unit": {
+      "id": "kilogram",
+      "name": "kilogram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "tomato",
+      "name": "tomato",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "1 kilogram tomato",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-tomato"
+    },
+    {
+     "quantity": 1,
+     "unit": null,
+     "food": {
+      "id": "onion",
+      "name": "onion",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "1 onion",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-onion"
+    },
+    {
+     "quantity": 500,
+     "unit": {
+      "id": "milliliter",
+      "name": "milliliter",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "vegetable stock",
+      "name": "vegetable stock",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "500 milliliter vegetable stock",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-vegetable stock"
+    }
+   ],
+   "recipeInstructions": [
+    {
+     "id": "step-2-0",
+     "title": "",
+     "summary": "",
+     "text": "Soften the onion.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-2-1",
+     "title": "",
+     "summary": "",
+     "text": "Add tomatoes and stock, simmer 20 minutes.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-2-2",
+     "title": "",
+     "summary": "",
+     "text": "Blend.",
+     "ingredientReferences": []
+    }
+   ],
+   "nutrition": {},
+   "settings": {
+    "public": true,
+    "showNutrition": false,
+    "showAssets": false,
+    "landscapeView": false,
+    "disableComments": false,
+    "locked": false
+   },
+   "assets": [],
+   "notes": [],
+   "extras": {},
+   "comments": []
+  },
+  "GET /api/recipes/banana-bread": {
+   "id": "00000000-0000-4000-8000-000000000130",
+   "userId": "00000000-0000-4000-8000-00000000000a",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "name": "Banana Bread",
+   "slug": "banana-bread",
+   "image": null,
+   "recipeServings": 4,
+   "recipeYieldQuantity": 4,
+   "recipeYield": "4 servings",
+   "totalTime": "30 minutes",
+   "prepTime": "10 minutes",
+   "cookTime": "20 minutes",
+   "performTime": null,
+   "description": "Moist loaf with very ripe bananas.",
+   "recipeCategory": [
+    {
+     "id": "c1",
+     "name": "Dinner",
+     "slug": "dinner"
+    }
+   ],
+   "tags": [
+    {
+     "id": "baking",
+     "name": "baking",
+     "slug": "baking"
+    }
+   ],
+   "tools": [],
+   "rating": 4,
+   "orgURL": null,
+   "dateAdded": "2026-11-20",
+   "dateUpdated": "2026-11-21T10:00:00",
+   "createdAt": "2026-11-20T10:00:00",
+   "updatedAt": "2026-11-21T10:00:00",
+   "lastMade": null,
+   "recipeIngredient": [
+    {
+     "quantity": 3,
+     "unit": null,
+     "food": {
+      "id": "banana",
+      "name": "banana",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "3 banana",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-banana"
+    },
+    {
+     "quantity": 250,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "flour",
+      "name": "flour",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "250 gram flour",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-flour"
+    },
+    {
+     "quantity": 100,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "sugar",
+      "name": "sugar",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "100 gram sugar",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-sugar"
+    }
+   ],
+   "recipeInstructions": [
+    {
+     "id": "step-3-0",
+     "title": "",
+     "summary": "",
+     "text": "Mash bananas.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-3-1",
+     "title": "",
+     "summary": "",
+     "text": "Fold in the rest.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-3-2",
+     "title": "",
+     "summary": "",
+     "text": "Bake 55 minutes at 175 C.",
+     "ingredientReferences": []
+    }
+   ],
+   "nutrition": {},
+   "settings": {
+    "public": true,
+    "showNutrition": false,
+    "showAssets": false,
+    "landscapeView": false,
+    "disableComments": false,
+    "locked": false
+   },
+   "assets": [],
+   "notes": [],
+   "extras": {},
+   "comments": []
+  },
+  "GET /api/recipes/1": {
+   "id": "00000000-0000-4000-8000-000000000110",
+   "userId": "00000000-0000-4000-8000-00000000000a",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "name": "Spaghetti Carbonara",
+   "slug": "spaghetti-carbonara",
+   "image": null,
+   "recipeServings": 4,
+   "recipeYieldQuantity": 4,
+   "recipeYield": "4 servings",
+   "totalTime": "30 minutes",
+   "prepTime": "10 minutes",
+   "cookTime": "20 minutes",
+   "performTime": null,
+   "description": "Roman pasta with eggs, pecorino and guanciale.",
+   "recipeCategory": [
+    {
+     "id": "c1",
+     "name": "Dinner",
+     "slug": "dinner"
+    }
+   ],
+   "tags": [
+    {
+     "id": "pasta",
+     "name": "pasta",
+     "slug": "pasta"
+    },
+    {
+     "id": "quick",
+     "name": "quick",
+     "slug": "quick"
+    }
+   ],
+   "tools": [],
+   "rating": 4,
+   "orgURL": null,
+   "dateAdded": "2026-11-20",
+   "dateUpdated": "2026-11-21T10:00:00",
+   "createdAt": "2026-11-20T10:00:00",
+   "updatedAt": "2026-11-21T10:00:00",
+   "lastMade": null,
+   "recipeIngredient": [
+    {
+     "quantity": 400,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "spaghetti",
+      "name": "spaghetti",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "400 gram spaghetti",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-spaghetti"
+    },
+    {
+     "quantity": 150,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "guanciale",
+      "name": "guanciale",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "150 gram guanciale",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-guanciale"
+    },
+    {
+     "quantity": 4,
+     "unit": null,
+     "food": {
+      "id": "egg",
+      "name": "egg",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "yolks",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "4 egg, yolks",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-egg"
+    },
+    {
+     "quantity": 80,
+     "unit": {
+      "id": "gram",
+      "name": "gram",
+      "abbreviation": "",
+      "useAbbreviation": false,
+      "fraction": true,
+      "pluralName": null
+     },
+     "food": {
+      "id": "pecorino",
+      "name": "pecorino",
+      "pluralName": null,
+      "labelId": null,
+      "label": null
+     },
+     "note": "",
+     "isFood": true,
+     "disableAmount": false,
+     "display": "80 gram pecorino",
+     "title": null,
+     "originalText": null,
+     "referenceId": "ref-pecorino"
+    }
+   ],
+   "recipeInstructions": [
+    {
+     "id": "step-1-0",
+     "title": "",
+     "summary": "",
+     "text": "Boil the pasta.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-1-1",
+     "title": "",
+     "summary": "",
+     "text": "Crisp the guanciale.",
+     "ingredientReferences": []
+    },
+    {
+     "id": "step-1-2",
+     "title": "",
+     "summary": "",
+     "text": "Mix yolks and cheese, toss with pasta off the heat.",
+     "ingredientReferences": []
+    }
+   ],
+   "nutrition": {},
+   "settings": {
+    "public": true,
+    "showNutrition": false,
+    "showAssets": false,
+    "landscapeView": false,
+    "disableComments": false,
+    "locked": false
+   },
+   "assets": [],
+   "notes": [],
+   "extras": {},
+   "comments": []
+  },
+  "GET /api/households/shopping/lists": {
+   "page": 1,
+   "per_page": 50,
+   "total": 1,
+   "total_pages": 1,
+   "items": [
+    {
+     "id": "00000000-0000-4000-8000-000000000201",
+     "name": "Weekly groceries",
+     "groupId": "00000000-0000-4000-8000-00000000000b",
+     "householdId": "00000000-0000-4000-8000-00000000000c",
+     "userId": "00000000-0000-4000-8000-00000000000a",
+     "extras": {},
+     "createdAt": "2026-12-01T10:00:00",
+     "updatedAt": "2026-12-01T10:00:00",
+     "recipeReferences": [],
+     "labelSettings": []
+    }
+   ],
+   "next": null,
+   "previous": null
+  },
+  "GET /api/households/shopping/lists/00000000-0000-4000-8000-000000000201": {
+   "id": "00000000-0000-4000-8000-000000000201",
+   "name": "Weekly groceries",
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "userId": "00000000-0000-4000-8000-00000000000a",
+   "extras": {},
+   "createdAt": "2026-12-01T10:00:00",
+   "updatedAt": "2026-12-01T10:00:00",
+   "listItems": [
+    {
+     "id": "li-1",
+     "shoppingListId": "00000000-0000-4000-8000-000000000201",
+     "checked": false,
+     "position": 0,
+     "isFood": false,
+     "note": "Milk",
+     "quantity": 1,
+     "unit": null,
+     "food": null,
+     "label": null,
+     "labelId": null,
+     "display": "1 Milk",
+     "recipeReferences": []
+    }
+   ],
+   "recipeReferences": [],
+   "labelSettings": []
+  },
+  "GET /api/households/shopping/lists/1": {
+   "id": "00000000-0000-4000-8000-000000000201",
+   "name": "Weekly groceries",
+   "groupId": "00000000-0000-4000-8000-00000000000b",
+   "householdId": "00000000-0000-4000-8000-00000000000c",
+   "userId": "00000000-0000-4000-8000-00000000000a",
+   "extras": {},
+   "createdAt": "2026-12-01T10:00:00",
+   "updatedAt": "2026-12-01T10:00:00",
+   "listItems": [
+    {
+     "id": "li-1",
+     "shoppingListId": "00000000-0000-4000-8000-000000000201",
+     "checked": false,
+     "position": 0,
+     "isFood": false,
+     "note": "Milk",
+     "quantity": 1,
+     "unit": null,
+     "food": null,
+     "label": null,
+     "labelId": null,
+     "display": "1 Milk",
+     "recipeReferences": []
+    }
+   ],
+   "recipeReferences": [],
+   "labelSettings": []
+  },
+  "GET /api/households/mealplans": {
+   "page": 1,
+   "per_page": 50,
+   "total": 0,
+   "total_pages": 1,
+   "items": [],
+   "next": null,
+   "previous": null
+  },
+  "GET /api/organizers/tags": {
+   "page": 1,
+   "per_page": 50,
+   "total": 5,
+   "total_pages": 1,
+   "items": [
+    {
+     "id": "pasta",
+     "name": "pasta",
+     "slug": "pasta"
+    },
+    {
+     "id": "quick",
+     "name": "quick",
+     "slug": "quick"
+    },
+    {
+     "id": "soup",
+     "name": "soup",
+     "slug": "soup"
+    },
+    {
+     "id": "vegetarian",
+     "name": "vegetarian",
+     "slug": "vegetarian"
+    },
+    {
+     "id": "baking",
+     "name": "baking",
+     "slug": "baking"
+    }
+   ],
+   "next": null,
+   "previous": null
+  },
+  "GET /api/organizers/categories": {
+   "page": 1,
+   "per_page": 50,
+   "total": 1,
+   "total_pages": 1,
+   "items": [
+    {
+     "id": "c1",
+     "name": "Dinner",
+     "slug": "dinner"
+    }
+   ],
+   "next": null,
+   "previous": null
+  },
+  "GET /api/users/self/ratings": {
+   "ratings": []
+  },
+  "GET /api/users/self/favorites": {
+   "ratings": []
+  },
+  "GET /api/recipes/timeline/events": {
+   "page": 1,
+   "per_page": 50,
+   "total": 0,
+   "total_pages": 1,
+   "items": [],
+   "next": null,
+   "previous": null
+  }
+ },
+ "effects": [
+  {
+   "on": "POST /api/households/shopping/items/create-bulk$",
+   "append": {
+    "to": "GET /api/households/shopping/lists/1",
+    "field": "listItems"
+   },
+   "defaults": {
+    "checked": false,
+    "recipeReferences": [],
+    "isFood": false
+   },
+   "respond": {
+    "createdItems": "$items",
+    "updatedItems": [],
+    "deletedItems": []
+   }
+  },
+  {
+   "on": "PUT /api/households/shopping/items",
+   "patchIn": {
+    "to": "GET /api/households/shopping/lists/1",
+    "field": "listItems"
+   },
+   "respond": {
+    "createdItems": [],
+    "updatedItems": "$items",
+    "deletedItems": []
+   }
+  },
+  {
+   "on": "POST /api/households/shopping/lists/.*/recipe",
+   "respond": {}
+  }
+ ],
+ "tasks": [
+  {
+   "id": "open-recipe",
+   "goal": "Find the Tomato Soup recipe and open it.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "Tomato Soup"
+     }
+    }
+   ],
+   "expect": {
+    "url": "/r/tomato-soup",
+    "text": "Blend."
+   }
+  },
+  {
+   "id": "recipe-to-list",
+   "goal": "Add the ingredients of Spaghetti Carbonara to the shopping list 'Weekly groceries'.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "Spaghetti Carbonara"
+     }
+    },
+    {
+     "click": "Add to Shopping List"
+    },
+    {
+     "click": "Weekly groceries"
+    },
+    {
+     "click": "Add"
+    }
+   ],
+   "expect": {
+    "text": "added to list"
+   }
+  },
+  {
+   "id": "add-item",
+   "goal": "Add 'Eggs' to the shopping list.",
+   "state": "063",
+   "steps": [
+    {
+     "type": {
+      "field": "Add item",
+      "text": "Eggs"
+     }
+    },
+    {
+     "press": "Enter"
+    }
+   ],
+   "expect": {
+    "text": "Eggs"
+   },
+   "expectWrite": "POST .*items.*Eggs"
+  },
+  {
+   "id": "check-item",
+   "goal": "Tick off Milk on the shopping list (it has been bought).",
+   "state": "063",
+   "steps": [
+    {
+     "click": {
+      "role": "checkbox",
+      "name": "Milk"
+     }
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "PUT .*items.*\"checked\":true"
+  },
+  {
+   "id": "rate-recipe",
+   "goal": "Give the Banana Bread recipe a rating of 5 stars.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "Banana Bread"
+     }
+    },
+    {
+     "click": "Rating 5 of 5"
+    }
+   ],
+   "expect": {
+    "url": "/r/banana-bread"
+   },
+   "expectWrite": "rating.*5"
+  },
+  {
+   "id": "open-shopping-list",
+   "goal": "Open the shopping list 'Weekly groceries'.",
+   "state": "000",
+   "steps": [
+    {
+     "click": {
+      "role": "link",
+      "name": "Shopping Lists"
+     }
+    },
+    {
+     "click": "Weekly groceries"
+    }
+   ],
+   "expect": {
+    "url": "/shopping-lists/.+",
+    "text": "Milk"
+   }
+  }
+ ]
+}

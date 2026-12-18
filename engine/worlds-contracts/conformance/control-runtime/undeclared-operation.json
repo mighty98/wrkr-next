@@ -1,0 +1,184 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "undeclared-operation",
+  "description": "An operation the plan does not declare fails synchronously, even on an async operation's port. Inherited object names such as toString are not declared operations.",
+  "covers": [
+    "undeclared-operation",
+    "undeclared-fails-synchronously",
+    "undeclared-ignores-inherited-names"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "db",
+        "kind": "boundary",
+        "operations": {
+          "query": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": [],
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "db"
+      },
+      "as": "db",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "db",
+      "path": [
+        "insert"
+      ],
+      "arguments": [
+        {
+          "id": 1
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "db",
+      "path": [
+        "toString"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "db",
+      "path": [
+        "constructor"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "db",
+      "path": [
+        "query",
+        "all"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [],
+    "unused": [
+      {
+        "controlId": "db",
+        "operation": "query",
+        "remainingOutcomes": 1
+      }
+    ],
+    "unexpected": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "db",
+        "kind": "boundary",
+        "operation": "insert",
+        "argumentDigest": "bb41eeeedb7789a3482cc74a1ac8d84effb2a508b753948130e3958c39004120",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "id",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "error": "operation not declared"
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "db",
+        "kind": "boundary",
+        "operation": "toString",
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "error": "operation not declared"
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "db",
+        "kind": "boundary",
+        "operation": "constructor",
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "error": "operation not declared"
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "db",
+        "kind": "boundary",
+        "operation": "query.all",
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "error": "operation not declared"
+      }
+    ],
+    "pending": []
+  }
+}

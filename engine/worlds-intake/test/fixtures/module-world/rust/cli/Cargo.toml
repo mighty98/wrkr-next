@@ -1,0 +1,10 @@
+[workspace]
+members = ["billing"]
+
+[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+billing = { path = "billing" }

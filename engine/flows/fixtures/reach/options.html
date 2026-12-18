@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><title>Delivery</title><style>.hidden{display:none}</style></head>
+<body><main><h1>Delivery</h1>
+<form id="f" onsubmit="event.preventDefault()">
+  <p><label for="by">Contact by</label>
+  <select id="by"><option value="email">Email</option><option value="phone">Phone</option><option value="post">Post</option></select></p>
+  <p id="phone" class="hidden"><input type="tel" placeholder="Phone number"></p>
+  <fieldset id="post" class="hidden"><legend>Postal address</legend><label>Street <input></label><label>Town <input></label></fieldset>
+  <p><label><input type="checkbox" id="gift"> This is a gift</label></p>
+  <p id="giftnote" class="hidden"><label>Gift message <textarea></textarea></label> <span role="note">Up to 200 characters</span></p>
+  <p>Customer: <label><input type="radio" name="who" value="person" checked> Person</label> <label><input type="radio" name="who" value="business"> Business</label></p>
+  <p id="company" class="hidden"><input placeholder="Company name"> <button type="button">Look up</button></p>
+</form>
+</main>
+<script>
+const show = (id, on) => document.getElementById(id).classList.toggle('hidden', !on);
+document.getElementById('by').addEventListener('change', (e) => { show('phone', e.target.value === 'phone'); show('post', e.target.value === 'post'); });
+document.getElementById('gift').addEventListener('change', (e) => show('giftnote', e.target.checked));
+document.querySelectorAll('[name=who]').forEach((r) => r.addEventListener('change', () => show('company', document.querySelector('[name=who]:checked').value === 'business')));
+</script></body></html>

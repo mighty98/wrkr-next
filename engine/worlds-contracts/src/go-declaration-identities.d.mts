@@ -1,0 +1,3 @@
+export interface GoDeclarationIdentities {kind:'GoDeclarationIdentities';version:1;scope:'typed-declaration-identities-only';compiler:string;target:string;compilerFactsDigest:string;dependencyInventoryDigest:string;buildDigest:string;policyDigest:string;adapterDigest:string;repositoryPackages:any[];records:Array<{ref:{domain:'repository'|'dependency';authority:'repository-effects';function:string};record:any}>;omitted:Array<{domain:'repository'|'dependency';authority:'repository-effects';function:string}>}
+export function validateGoDeclarationIdentities(value:unknown,context:any):GoDeclarationIdentities;
+export function projectGoDeclarationIdentities(native:any,neededRefs:Iterable<string>,context:any):GoDeclarationIdentities;

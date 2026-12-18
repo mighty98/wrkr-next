@@ -1,0 +1,63 @@
+{
+  "name": "@thewrkr/security",
+  "version": "1.0.0",
+  "description": "the wrkr security: real, exploitable issues in your repo or PR, with no key. Prebuilt engine for Linux, macOS and Windows (no Rust needed); optional AI triage with your own Anthropic key or wrkr Cloud.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "thewrkr-security": "bin/thewrkr-security.mjs",
+    "wrkr-security": "bin/thewrkr-security.mjs"
+  },
+  "exports": {
+    ".": "./lib/index.mjs",
+    "./schema/wrkr-report-v1.json": "./schema/wrkr-report-v1.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "schema",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "pretest": "node scripts/ensure-engine.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0"
+  },
+  "optionalDependencies": {
+    "@thewrkr/security-linux-x64": "1.0.0",
+    "@thewrkr/security-linux-arm64": "1.0.0",
+    "@thewrkr/security-darwin-arm64": "1.0.0",
+    "@thewrkr/security-darwin-x64": "1.0.0",
+    "@thewrkr/security-win32-x64": "1.0.0"
+  },
+  "keywords": [
+    "security",
+    "sast",
+    "secrets",
+    "sca",
+    "owasp",
+    "sarif",
+    "code-review"
+  ],
+  "homepage": "https://thewrkr.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thewrkr/wrkr.git",
+    "directory": "packages/security"
+  },
+  "bugs": {
+    "url": "https://github.com/thewrkr/wrkr/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "rates-fetch"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rates-fetch"
+path = "main.rs"
+
+[dependencies]
+ureq = { version = "2.10", default-features = false, features = ["tls"] }

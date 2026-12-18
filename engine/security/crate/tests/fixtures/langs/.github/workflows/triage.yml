@@ -1,0 +1,19 @@
+name: triage
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: someone/labeler-action@v2
+      - name: Say thanks
+        run: |
+          echo "Thanks for reporting: ${{ github.event.issue.title }}"
+      - name: Say thanks safely
+        env:
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          echo "Thanks for reporting: $TITLE"

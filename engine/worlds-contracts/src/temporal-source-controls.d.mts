@@ -1,0 +1,5 @@
+export interface TemporalSourcePort {id:string;kind:'setTimeout'|'clearTimeout';anchor:{path:string;sourceDigest:string;startOffset:number;endOffset:number;callee:string;expressionDigest:string};anchorSha256:string;delayMs?:number;}
+export interface TemporalSourceInstallation {kind:'OwnedTemporalSourceInstallation';version:1;files:Array<{path:string;sourceDigest:string;transformedDigest:string}>;ports:TemporalSourcePort[];unsupportedConstructs:Array<Record<string,unknown>>;selection?:{planDigest:string;controlsDigest:string;exports:string[]};}
+export interface TemporalSourceResult {installation:TemporalSourceInstallation;installationDigest:string;sourceInventoryDigest:string;transformedSource:string;}
+export function compileTemporalSourceControls(input:{path:string;source:string;plan?:any;controls?:any}):TemporalSourceResult;
+export function verifyTemporalSourceInstallation(installation:TemporalSourceInstallation,sources:Array<{path:string;source:string}>,context?:{plan:any;controls:any}):TemporalSourceResult;

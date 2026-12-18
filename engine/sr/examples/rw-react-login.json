@@ -1,0 +1,855 @@
+{
+ "url": "http://127.0.0.1:4101/login",
+ "screenReader": "Orca",
+ "ms": 98909,
+ "opened": "Finished loading Conduit. Page has 4 landmarks, 1 heading, 1 form, 7 unvisited links. navigation conduit link.",
+ "passes": {
+  "headings": {
+   "command": "nextHeading",
+   "end": "wrap",
+   "ms": 3920,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "navigation conduit link.",
+     "speech": [
+      {
+       "t": 1792788125.507773,
+       "text": "navigation"
+      },
+      {
+       "t": 1792788125.514573,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 930
+    },
+    {
+     "command": "nextHeading",
+     "utterance": "leaving navigation. main content Sign in heading 1",
+     "speech": [
+      {
+       "t": 1792788126.831568,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788126.838287,
+       "text": "main content"
+      },
+      {
+       "t": 1792788126.845471,
+       "text": "Sign in heading 1"
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > h1",
+     "focus": null,
+     "ms": 1246
+    },
+    {
+     "command": "nextHeading",
+     "utterance": "Wrapping to top. Sign in heading 1",
+     "speech": [
+      {
+       "t": 1792788127.442419,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792788127.760536,
+       "text": "Sign in heading 1"
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > h1",
+     "focus": null,
+     "ms": 939
+    }
+   ]
+  },
+  "landmarks": {
+   "command": "nextLandmark",
+   "end": "wrap",
+   "ms": 6527,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "leaving main content. navigation conduit link.",
+     "speech": [
+      {
+       "t": 1792788129.549271,
+       "text": "leaving main content."
+      },
+      {
+       "t": 1792788129.557503,
+       "text": "navigation"
+      },
+      {
+       "t": 1792788129.567282,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 1064
+    },
+    {
+     "command": "nextLandmark",
+     "utterance": "leaving navigation. main content Sign in heading 1",
+     "speech": [
+      {
+       "t": 1792788131.094584,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788131.101181,
+       "text": "main content"
+      },
+      {
+       "t": 1792788131.108529,
+       "text": "Sign in heading 1"
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > h1",
+     "focus": null,
+     "ms": 1492
+    },
+    {
+     "command": "nextLandmark",
+     "utterance": "leaving main content. information conduit link. An interactive learning project from Thinkster link. . Code & design licensed under MIT.",
+     "speech": [
+      {
+       "t": 1792788132.804266,
+       "text": "leaving main content."
+      },
+      {
+       "t": 1792788132.812432,
+       "text": "information"
+      },
+      {
+       "t": 1792788132.820259,
+       "text": "conduit link."
+      },
+      {
+       "t": 1792788132.827492,
+       "text": "An interactive learning project from"
+      },
+      {
+       "t": 1792788132.835001,
+       "text": "Thinkster link."
+      },
+      {
+       "t": 1792788132.842122,
+       "text": ". Code & design licensed under MIT."
+      }
+     ],
+     "caret": "div#root > footer > div > a",
+     "focus": "div#root > footer > div > a",
+     "ms": 1764
+    },
+    {
+     "command": "nextLandmark",
+     "utterance": "Wrapping to top. leaving information. navigation conduit link.",
+     "speech": [
+      {
+       "t": 1792788133.464564,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792788134.247305,
+       "text": "leaving information."
+      },
+      {
+       "t": 1792788134.256937,
+       "text": "navigation"
+      },
+      {
+       "t": 1792788134.263537,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 1433
+    }
+   ]
+  },
+  "links": {
+   "command": "nextLink",
+   "end": "wrap",
+   "ms": 10465,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "conduit link.",
+     "speech": [
+      {
+       "t": 1792788136.034021,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 901
+    },
+    {
+     "command": "nextLink",
+     "utterance": "List with 3 items Home link.",
+     "speech": [
+      {
+       "t": 1792788137.401288,
+       "text": "List with 3 items"
+      },
+      {
+       "t": 1792788137.408088,
+       "text": "Home link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > ul > li:nth-of-type(1) > a",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(1) > a",
+     "ms": 1393
+    },
+    {
+     "command": "nextLink",
+     "utterance": "Sign up link.",
+     "speech": [
+      {
+       "t": 1792788138.692697,
+       "text": "Sign up link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > ul > li:nth-of-type(2) > a",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(2) > a",
+     "ms": 1273
+    },
+    {
+     "command": "nextLink",
+     "utterance": "Sign in link.",
+     "speech": [
+      {
+       "t": 1792788139.959584,
+       "text": "Sign in link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > ul > li:nth-of-type(3) > a",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(3) > a",
+     "ms": 1267
+    },
+    {
+     "command": "nextLink",
+     "utterance": "leaving list. leaving navigation. main content Need an account? link.",
+     "speech": [
+      {
+       "t": 1792788141.308875,
+       "text": "leaving list."
+      },
+      {
+       "t": 1792788141.316315,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788141.333271,
+       "text": "main content"
+      },
+      {
+       "t": 1792788141.340276,
+       "text": "Need an account? link."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > p > a",
+     "focus": "div#root > main > div > div > div > div > p > a",
+     "ms": 1369
+    },
+    {
+     "command": "nextLink",
+     "utterance": "leaving main content. information conduit link.",
+     "speech": [
+      {
+       "t": 1792788142.556148,
+       "text": "leaving main content."
+      },
+      {
+       "t": 1792788142.562676,
+       "text": "information"
+      },
+      {
+       "t": 1792788142.56877,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > footer > div > a",
+     "focus": "div#root > footer > div > a",
+     "ms": 1196
+    },
+    {
+     "command": "nextLink",
+     "utterance": "Thinkster link.",
+     "speech": [
+      {
+       "t": 1792788143.536859,
+       "text": "Thinkster link."
+      }
+     ],
+     "caret": "div#root > footer > div > span > a",
+     "focus": "div#root > footer > div > span > a",
+     "ms": 990
+    },
+    {
+     "command": "nextLink",
+     "utterance": "Wrapping to top. leaving information. navigation conduit link.",
+     "speech": [
+      {
+       "t": 1792788144.184106,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792788144.715757,
+       "text": "leaving information."
+      },
+      {
+       "t": 1792788144.721705,
+       "text": "navigation"
+      },
+      {
+       "t": 1792788144.728446,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 1225
+    }
+   ]
+  },
+  "forms": {
+   "command": "nextFormField",
+   "end": "wrap",
+   "ms": 19980,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "conduit link.",
+     "speech": [
+      {
+       "t": 1792788146.38172,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 819
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "leaving navigation. main content Email entry.",
+     "speech": [
+      {
+       "t": 1792788147.996933,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788148.002303,
+       "text": "main content"
+      },
+      {
+       "t": 1792788148.009588,
+       "text": "Email entry."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(1)",
+     "focus": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(1) > input",
+     "ms": 1563
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "Password password text blank.",
+     "speech": [
+      {
+       "t": 1792788149.09191,
+       "text": "Password password text blank."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2) > input",
+     "ms": 1119
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "Sign in button.",
+     "speech": [
+      {
+       "t": 1792788150.312137,
+       "text": "Sign in button."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > button",
+     "focus": "div#root > main > div > div > div > div > form > button",
+     "ms": 15075
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "Wrapping to top.",
+     "speech": [
+      {
+       "t": 1792788164.776467,
+       "text": "Wrapping to top."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(1)",
+     "focus": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(1) > input",
+     "ms": 553
+    }
+   ]
+  },
+  "buttons": {
+   "command": "nextButton",
+   "end": "wrap",
+   "ms": 4237,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "leaving form. leaving main content. navigation conduit link.",
+     "speech": [
+      {
+       "t": 1792788166.969624,
+       "text": "leaving form."
+      },
+      {
+       "t": 1792788166.976136,
+       "text": "leaving main content."
+      },
+      {
+       "t": 1792788166.981375,
+       "text": "navigation"
+      },
+      {
+       "t": 1792788166.986577,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 1266
+    },
+    {
+     "command": "nextButton",
+     "utterance": "leaving navigation. main content Sign in button.",
+     "speech": [
+      {
+       "t": 1792788168.102098,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788168.109002,
+       "text": "main content"
+      },
+      {
+       "t": 1792788168.115974,
+       "text": "Sign in button."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > button",
+     "focus": "div#root > main > div > div > div > div > form > button",
+     "ms": 1075
+    },
+    {
+     "command": "nextButton",
+     "utterance": "Wrapping to top. Sign in button.",
+     "speech": [
+      {
+       "t": 1792788168.712417,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792788169.000762,
+       "text": "Sign in button."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > button",
+     "focus": "div#root > main > div > div > div > div > form > button",
+     "ms": 851
+    }
+   ]
+  },
+  "tab": {
+   "command": "tab",
+   "end": "cycle",
+   "ms": 16563,
+   "steps": [
+    {
+     "command": "tab",
+     "utterance": "List with 3 items Home link.",
+     "speech": [
+      {
+       "t": 1792788171.769373,
+       "text": "List with 3 items"
+      },
+      {
+       "t": 1792788171.776709,
+       "text": "Home link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(1) > a",
+     "ms": 1363
+    },
+    {
+     "command": "tab",
+     "utterance": "Sign up link.",
+     "speech": [
+      {
+       "t": 1792788173.078803,
+       "text": "Sign up link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(2) > a",
+     "ms": 1306
+    },
+    {
+     "command": "tab",
+     "utterance": "Sign in link.",
+     "speech": [
+      {
+       "t": 1792788174.382889,
+       "text": "Sign in link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(3) > a",
+     "ms": 1306
+    },
+    {
+     "command": "tab",
+     "utterance": "leaving list. leaving navigation. main content Need an account? link.",
+     "speech": [
+      {
+       "t": 1792788175.651824,
+       "text": "leaving list."
+      },
+      {
+       "t": 1792788175.659357,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788175.669082,
+       "text": "main content"
+      },
+      {
+       "t": 1792788175.675187,
+       "text": "Need an account? link."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > main > div > div > div > div > p > a",
+     "ms": 1306
+    },
+    {
+     "command": "tab",
+     "utterance": "Email entry. Focus mode",
+     "speech": [
+      {
+       "t": 1792788177.197684,
+       "text": "Email entry."
+      },
+      {
+       "t": 1792788177.252347,
+       "text": "Focus mode"
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(1)",
+     "focus": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(1) > input",
+     "ms": 1643
+    },
+    {
+     "command": "tab",
+     "utterance": "Password password text.",
+     "speech": [
+      {
+       "t": 1792788178.694951,
+       "text": "Password password text."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2) > input",
+     "ms": 1340
+    },
+    {
+     "command": "tab",
+     "utterance": "Sign in button. Browse mode",
+     "speech": [
+      {
+       "t": 1792788179.918255,
+       "text": "Sign in button."
+      },
+      {
+       "t": 1792788179.947377,
+       "text": "Browse mode"
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > main > div > div > div > div > form > button",
+     "ms": 1608
+    },
+    {
+     "command": "tab",
+     "utterance": "leaving form. leaving main content. information conduit link.",
+     "speech": [
+      {
+       "t": 1792788181.473186,
+       "text": "leaving form."
+      },
+      {
+       "t": 1792788181.48021,
+       "text": "leaving main content."
+      },
+      {
+       "t": 1792788181.487481,
+       "text": "information"
+      },
+      {
+       "t": 1792788181.493096,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > footer > div > a",
+     "ms": 1184
+    },
+    {
+     "command": "tab",
+     "utterance": "Thinkster link.",
+     "speech": [
+      {
+       "t": 1792788182.668582,
+       "text": "Thinkster link."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > footer > div > span > a",
+     "ms": 1215
+    },
+    {
+     "command": "tab",
+     "utterance": "leaving information. navigation conduit link.",
+     "speech": [
+      {
+       "t": 1792788183.970889,
+       "text": "leaving information."
+      },
+      {
+       "t": 1792788183.977806,
+       "text": "navigation"
+      },
+      {
+       "t": 1792788183.985404,
+       "text": "conduit link."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 1277
+    },
+    {
+     "command": "tab",
+     "utterance": "List with 3 items Home link.",
+     "speech": [
+      {
+       "t": 1792788185.212063,
+       "text": "List with 3 items"
+      },
+      {
+       "t": 1792788185.218584,
+       "text": "Home link."
+      }
+     ],
+     "caret": "div#root > main > div > div > div > div > form > fieldset:nth-of-type(2)",
+     "focus": "div#root > header > nav > div > ul > li:nth-of-type(1) > a",
+     "ms": 1246
+    }
+   ]
+  },
+  "sayAll": {
+   "command": "sayAll",
+   "end": "quiet",
+   "ms": 12824,
+   "steps": [
+    {
+     "command": "sayAll",
+     "utterance": "conduit link List with 3 items • Home link • Sign up link • Sign in link leaving list. leaving navigation. main content Sign in heading 1 Need an account? link Sign in button leaving form. leaving main content. information conduit link An interactive learning project from Thinkster link . Code & design licensed under MIT.",
+     "speech": [
+      {
+       "t": 1792788188.28101,
+       "text": "conduit"
+      },
+      {
+       "t": 1792788188.385696,
+       "text": "link"
+      },
+      {
+       "t": 1792788188.872313,
+       "text": "List with 3 items"
+      },
+      {
+       "t": 1792788189.098641,
+       "text": "•"
+      },
+      {
+       "t": 1792788189.290927,
+       "text": "Home"
+      },
+      {
+       "t": 1792788189.404763,
+       "text": "link"
+      },
+      {
+       "t": 1792788189.824911,
+       "text": "•"
+      },
+      {
+       "t": 1792788190.068451,
+       "text": "Sign up"
+      },
+      {
+       "t": 1792788190.173471,
+       "text": "link"
+      },
+      {
+       "t": 1792788190.597727,
+       "text": "•"
+      },
+      {
+       "t": 1792788190.840746,
+       "text": "Sign in"
+      },
+      {
+       "t": 1792788190.952515,
+       "text": "link"
+      },
+      {
+       "t": 1792788191.298595,
+       "text": "leaving list."
+      },
+      {
+       "t": 1792788191.416816,
+       "text": "leaving navigation."
+      },
+      {
+       "t": 1792788191.526824,
+       "text": "main content"
+      },
+      {
+       "t": 1792788191.636829,
+       "text": "Sign in"
+      },
+      {
+       "t": 1792788191.750729,
+       "text": "heading 1"
+      },
+      {
+       "t": 1792788192.17518,
+       "text": "Need an account?"
+      },
+      {
+       "t": 1792788192.30701,
+       "text": "link"
+      },
+      {
+       "t": 1792788193.002191,
+       "text": "Sign in"
+      },
+      {
+       "t": 1792788193.116347,
+       "text": "button"
+      },
+      {
+       "t": 1792788193.443412,
+       "text": "leaving form."
+      },
+      {
+       "t": 1792788193.577476,
+       "text": "leaving main content."
+      },
+      {
+       "t": 1792788193.707999,
+       "text": "information"
+      },
+      {
+       "t": 1792788193.796261,
+       "text": "conduit"
+      },
+      {
+       "t": 1792788193.890763,
+       "text": "link"
+      },
+      {
+       "t": 1792788194.127396,
+       "text": "An interactive learning project from"
+      },
+      {
+       "t": 1792788194.431353,
+       "text": "Thinkster"
+      },
+      {
+       "t": 1792788194.557558,
+       "text": "link"
+      },
+      {
+       "t": 1792788194.874003,
+       "text": "."
+      },
+      {
+       "t": 1792788195.031983,
+       "text": "Code & design licensed under MIT."
+      }
+     ],
+     "caret": "div#root > header > nav > div > a",
+     "focus": "div#root > header > nav > div > a",
+     "ms": 10358
+    }
+   ]
+  }
+ },
+ "probes": [
+  {
+   "element": "div#root > main > div > div > div > div > form > button",
+   "role": "button",
+   "key": "activate",
+   "utterance": "",
+   "before": {
+    "url": "http://172.17.0.2:4101/login",
+    "attrs": {
+     "aria-expanded": null,
+     "aria-checked": null,
+     "aria-pressed": null,
+     "aria-selected": null,
+     "class": "btn btn-lg btn-primary pull-xs-right"
+    },
+    "checked": null,
+    "controlled": [],
+    "nextShown": null,
+    "nextText": 0,
+    "focusInside": true,
+    "connected": true,
+    "dialogs": []
+   },
+   "after": {
+    "url": "http://172.17.0.2:4101/login",
+    "attrs": {
+     "aria-expanded": null,
+     "aria-checked": null,
+     "aria-pressed": null,
+     "aria-selected": null,
+     "class": "btn btn-lg btn-primary pull-xs-right"
+    },
+    "checked": null,
+    "controlled": [],
+    "nextShown": null,
+    "nextText": 0,
+    "focusInside": false,
+    "connected": true,
+    "dialogs": []
+   }
+  }
+ ],
+ "findings": []
+}

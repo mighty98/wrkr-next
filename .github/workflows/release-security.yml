@@ -1,0 +1,161 @@
+# Build the wrkr security engine for every prebuilt platform, test the npm packages on each,
+# and publish @thewrkr/security + its five platform packages with npm provenance.
+#
+# Runs only when started by hand (Actions → Release security → Run workflow) or by a
+# `security-v*` tag. Standard GitHub-hosted runners only (no larger/paid runners).
+# Both Linux targets are built on one x64 runner with cargo-zigbuild (static musl binaries,
+# no arm64 runner needed); the arm64 binary is smoke-tested under QEMU.
+# Provenance needs a public repository and the NPM_TOKEN secret; until then leave
+# `publish` off and the last job runs `npm publish --dry-run`.
+name: Release security
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to npm (off = dry run)"
+        type: boolean
+        default: false
+  push:
+    tags: ["security-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-security
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.key }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { key: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl, exe: wrkr-security, zig: true }
+          - { key: linux-arm64, os: ubuntu-latest, target: aarch64-unknown-linux-musl, exe: wrkr-security, zig: true }
+          - { key: darwin-arm64, os: macos-latest, target: aarch64-apple-darwin, exe: wrkr-security }
+          - { key: darwin-x64, os: macos-latest, target: x86_64-apple-darwin, exe: wrkr-security }
+          - { key: win32-x64, os: windows-latest, target: x86_64-pc-windows-msvc, exe: wrkr-security.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: security-${{ matrix.target }}
+      - name: Install zig and cargo-zigbuild
+        if: matrix.zig
+        run: |
+          python3 -m pip install --user ziglang==0.13.0
+          cargo install cargo-zigbuild --locked
+      - name: Build (zig)
+        if: matrix.zig
+        run: cargo zigbuild --release --locked --manifest-path engine/security/crate/Cargo.toml --bin wrkr-security --target ${{ matrix.target }}
+      - name: Build
+        if: ${{ !matrix.zig }}
+        run: cargo build --release --locked --manifest-path engine/security/crate/Cargo.toml --bin wrkr-security --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wrkr-security-${{ matrix.key }}
+          path: engine/security/crate/target/${{ matrix.target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
+
+  test:
+    name: test ${{ matrix.key }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { key: linux-x64, os: ubuntu-latest }
+          - { key: darwin-arm64, os: macos-latest }
+          - { key: win32-x64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: wrkr-security-${{ matrix.key }}
+          path: dl
+      - name: Stage the binary into its platform package
+        shell: bash
+        run: node engine/security/scripts/stage.mjs ${{ matrix.key }} dl/$(ls dl)
+      - name: Package tests (incl. clean install from the packed tarballs, no Rust on PATH)
+        working-directory: engine/security
+        shell: bash
+        run: |
+          git config --global user.email ci@localhost
+          git config --global user.name ci
+          npm test
+
+  test-linux-arm64:
+    name: smoke linux-arm64 (QEMU)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wrkr-security-linux-arm64
+          path: dl
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Run the arm64 binary on a diff
+        run: |
+          chmod +x dl/wrkr-security
+          docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w node:22-alpine sh -c '
+            apk add --no-cache git >/dev/null &&
+            git config --global user.email t@t && git config --global user.name t &&
+            mkdir /r && cd /r && git init -q -b main && echo "x = 1" > a.py && git add -A && git commit -qm base &&
+            echo "AWS_ACCESS_KEY_ID = \"AKIA2E0A8F3B244C9986\"" > config.py && git add -A &&
+            git diff --cached main > /tmp/x.diff &&
+            /w/dl/wrkr-security --version &&
+            /w/dl/wrkr-security --json --offline --path /r --diff - < /tmp/x.diff > /tmp/r.json; code=$?;
+            [ $code -le 1 ] && grep -q "\"schema\": \"wrkr.report/v1\"" /tmp/r.json && grep -q config.py /tmp/r.json && echo arm64 ok'
+
+  publish:
+    name: publish (or dry run)
+    needs: [test, test-linux-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wrkr-security-*
+          path: dl
+      - name: Stage all five binaries
+        shell: bash
+        run: |
+          for k in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
+            node engine/security/scripts/stage.mjs $k dl/wrkr-security-$k/$(ls dl/wrkr-security-$k)
+          done
+      - name: Publish platform packages, then @thewrkr/security
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PUBLISH: ${{ inputs.publish == true || startsWith(github.ref, 'refs/tags/security-v') }}
+        run: |
+          flags="--access public"
+          if [ "$PUBLISH" = "true" ]; then flags="$flags --provenance"; else flags="$flags --dry-run"; fi
+          for d in engine/security/platforms/security-*/ engine/security/; do
+            (cd "$d" && npm publish $flags)
+          done

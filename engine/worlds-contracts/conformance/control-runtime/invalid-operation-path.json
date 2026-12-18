@@ -1,0 +1,136 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "invalid-operation-path",
+  "description": "A path segment that is not an identifier, or a seventh segment, fails at access time and is recorded as unexpected without an argument digest.",
+  "covers": [
+    "invalid-path-segment",
+    "path-depth-limit"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "api",
+        "kind": "boundary",
+        "operations": {
+          "ok": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": true,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "api"
+      },
+      "as": "api",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "api",
+      "path": [
+        "bad-name"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "api",
+      "path": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "api",
+      "path": [
+        "ok"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": true
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "ok",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": true,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "bad-name",
+        "error": "invalid operation path"
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "a.b.c.d.e.f.g",
+        "error": "invalid operation path"
+      }
+    ],
+    "pending": []
+  }
+}

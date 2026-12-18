@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orders</title>
+<!-- Interaction fixture: the page as loaded is clean; each defect is seeded
+     inside a state only an interaction opens (engine/flows/reveal.test.mjs). -->
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 2rem; color: #111; background: #fff; }
+  button { font: inherit; min-height: 44px; min-width: 44px; padding: 0 1rem; }
+  [hidden] { display: none !important; }
+  .menu { list-style: none; margin: 0; padding: .25rem; border: 1px solid #555; background: #fff; position: absolute; }
+  .menu li { display: block; }
+  .menu [role=menuitem] { display: block; padding: .5rem 1rem; min-height: 44px; min-width: 44px; cursor: pointer; }
+  dialog { border: 2px solid #111; padding: 1.5rem; }
+  .error { color: #bbb; font-size: .9rem; }
+  .card { position: absolute; border: 1px solid #555; background: #fff; padding: 1rem; display: none; }
+  .who:hover + .card, .card:hover { display: block; }
+  [role=tab][aria-selected=true] { border-bottom: 3px solid #111; }
+</style>
+</head>
+<body>
+<header><nav aria-label="Main"><a href="index.html">Orders</a></nav></header>
+<main>
+<h1>Orders</h1>
+
+<div>
+  <button type="button" id="export" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">Export</button>
+  <ul class="menu" id="export-menu" role="menu" aria-labelledby="export" hidden>
+    <li role="none"><span role="menuitem" tabindex="-1">CSV</span></li>
+    <li role="none"><span role="menuitem" tabindex="-1"><svg width="16" height="16" aria-hidden="true"><rect width="16" height="16"/></svg></span></li>
+  </ul>
+  <button type="button" id="new">New order</button>
+</div>
+
+<p>Assigned to <span class="who" tabindex="0">Dana Lee</span><span class="card">Dana Lee, warehouse. <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="40"></span></p>
+
+<div role="tablist" aria-label="Order views">
+  <button type="button" role="tab" id="t1" aria-selected="true" aria-controls="p1">Open</button>
+  <button type="button" role="tab" id="t2" aria-selected="false" aria-controls="p2" tabindex="-1">History</button>
+</div>
+<div role="tabpanel" id="p1" aria-labelledby="t1"><p>No open orders.</p></div>
+<div role="tabpanel" id="p2" aria-labelledby="t2" hidden><p>Shipped last week:</p><a href="#shipped-7"><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8"/></svg></a></div>
+</main>
+
+<dialog id="dlg">
+  <form id="create" novalidate>
+    <h2>New order</h2>
+    <p><label for="customer">Customer</label><br><input id="customer" name="customer" required aria-describedby="customer-err"><br><span class="error" id="customer-err"></span></p>
+    <p>Quantity<br><input id="qty" name="qty" type="number" min="1"></p>
+    <p><button type="submit">Save</button> <button type="button" id="cancel">Cancel</button></p>
+  </form>
+</dialog>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  const menu = $('#export-menu'), exp = $('#export');
+  exp.addEventListener('click', () => { const open = menu.hidden; menu.hidden = !open; exp.setAttribute('aria-expanded', String(open)); });
+  $('#new').addEventListener('click', () => $('#dlg').showModal());
+  $('#cancel').addEventListener('click', () => $('#dlg').close());
+  for (const t of document.querySelectorAll('[role=tab]')) t.addEventListener('click', () => {
+    for (const u of document.querySelectorAll('[role=tab]')) { const on = u === t; u.setAttribute('aria-selected', String(on)); u.tabIndex = on ? 0 : -1; $('#' + u.getAttribute('aria-controls')).hidden = !on; }
+  });
+  $('#create').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const c = $('#customer');
+    if (!c.value.trim()) { c.setAttribute('aria-invalid', 'true'); $('#customer-err').textContent = 'Enter the customer’s name.'; return; }
+    location.href = 'detail.html?id=8&created=1';
+  });
+</script>
+</body>
+</html>

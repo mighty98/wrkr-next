@@ -1,0 +1,47 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "no-plan",
+  "description": "Runtime-only: with a null plan there are no ports. Plain values hydrate unchanged, any marker fails, and audit is empty.",
+  "covers": [
+    "no-plan"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": null,
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": [
+        1,
+        {
+          "a": "b"
+        }
+      ],
+      "as": "v",
+      "expect": {
+        "returns": [
+          1,
+          {
+            "a": "b"
+          }
+        ]
+      }
+    },
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "api"
+      },
+      "as": "x",
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

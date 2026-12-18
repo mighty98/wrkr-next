@@ -1,0 +1,14 @@
+# The browser is an owned world component. Chromium's writable profile and
+# cache live exclusively under /tmp, which DockerBackend mounts as a bounded
+# tmpfs for every component.
+ARG NODE_IMAGE=node@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+FROM ${NODE_IMAGE}
+RUN apk add --no-cache chromium openssl xvfb
+WORKDIR /opt/worlds
+COPY package.json npm-shrinkwrap.json ./
+COPY packages ./packages
+COPY apps/cells ./apps/cells
+RUN npm ci --omit=dev --ignore-scripts
+USER node
+EXPOSE 9223
+CMD ["node", "apps/cells/bin/browser-cell.mjs"]

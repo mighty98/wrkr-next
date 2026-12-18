@@ -1,0 +1,54 @@
+[package]
+name = "wrkr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+description = "The context layer beneath every AI coding agent"
+readme = "../../README.md"
+
+[[bin]]
+name = "wrkr"
+path = "src/main.rs"
+
+[features]
+default = ["full"]
+# Include everything: embeddings, WASM sandbox, browser automation
+full = ["wrkr-models/embeddings", "wrkr-context/embeddings", "wrkr-proof/wasm", "wrkr-proof/browser"]
+
+[dependencies]
+wrkr-core = { path = "../core" }
+wrkr-parser = { path = "../parser" }
+wrkr-proxy = { path = "../proxy" }
+wrkr-context = { path = "../context", default-features = false }
+wrkr-models = { path = "../models", default-features = false }
+wrkr-analyzer = { path = "../analyzer" }
+wrkr-proof = { path = "../proof", default-features = false }
+wrkr-lsp = { path = "../lsp" }
+wrkr-crypto = { path = "../crypto" }
+wrkr-license = { path = "../license" }
+wrkr-db = { path = "../db" }
+# build shim (local GNU toolchain): ort ships no x86_64-pc-windows-gnu prebuilt, so
+# force dynamic loading of ONNX Runtime at runtime (ORT_DYLIB_PATH) instead of link-time.
+ort = { version = "=2.0.0-rc.11", features = ["load-dynamic"] }
+tree-sitter = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+reqwest = { workspace = true }
+notify = { workspace = true }
+dirs = { workspace = true }
+chrono = { workspace = true }
+rayon = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

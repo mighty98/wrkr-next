@@ -1,0 +1,12 @@
+[package]
+name = "worlds-module-guest"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Worlds module-world guest control runtime for Rust (std only)."
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

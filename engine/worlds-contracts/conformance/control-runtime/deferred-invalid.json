@@ -1,0 +1,118 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "deferred-invalid",
+  "description": "Even with the temporal runtime, a defer outcome on a sync operation, without a gate, or wrapping anything but return or throw fails synchronously.",
+  "covers": [
+    "deferred-invalid"
+  ],
+  "now": null,
+  "temporal": true,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "timer",
+        "kind": "clock",
+        "operations": {
+          "syncSleep": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "defer",
+                "gate": "g",
+                "outcome": {
+                  "kind": "return",
+                  "value": 1,
+                  "committed": false,
+                  "ticks": 0
+                }
+              }
+            ]
+          },
+          "noGate": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "defer",
+                "outcome": {
+                  "kind": "return",
+                  "value": 1,
+                  "committed": false,
+                  "ticks": 0
+                }
+              }
+            ]
+          },
+          "badInner": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "defer",
+                "gate": "g",
+                "outcome": {
+                  "kind": "state",
+                  "action": "get",
+                  "key": "k",
+                  "ticks": 0
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "timer"
+      },
+      "as": "timer",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "syncSleep"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "noGate"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "timer",
+      "path": [
+        "badInner"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

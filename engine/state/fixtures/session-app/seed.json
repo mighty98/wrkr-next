@@ -1,0 +1,1 @@
+{ "users": [{ "username": "owner", "email": "owner@example.test", "password": "fixture-owner-pass" }] }

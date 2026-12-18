@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Your cart</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="/">Shop</a>
+      <a href="/cart.html" id="cart-link">Cart</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Your cart</h1>
+    <ul id="items"></ul>
+    <p id="total"></p>
+    <form id="order">
+      <label>Name <input name="name" required></label>
+      <label>Email <input name="email" type="email" required></label>
+      <button type="submit">Place order</button>
+    </form>
+    <p id="done" role="status"></p>
+  </main>
+  <script type="module" src="/cart.js"></script>
+</body>
+</html>

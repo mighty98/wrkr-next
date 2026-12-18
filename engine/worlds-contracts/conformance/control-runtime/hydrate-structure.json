@@ -1,0 +1,111 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "hydrate-structure",
+  "description": "hydrate replaces every exact {\"$control\": id} object inside arrays and objects with a reference. An object with any other key beside $control is plain data.",
+  "covers": [
+    "hydrate-nested",
+    "marker-exact-shape"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "api",
+        "kind": "boundary",
+        "operations": {
+          "ping": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "pong",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "a": [
+          {
+            "$control": "api"
+          },
+          1
+        ],
+        "b": {
+          "$control": "api",
+          "note": 1
+        },
+        "c": "text",
+        "d": null
+      },
+      "as": "args",
+      "expect": {
+        "returns": {
+          "a": [
+            {
+              "$controlReference": true
+            },
+            1
+          ],
+          "b": {
+            "$control": "api",
+            "note": 1
+          },
+          "c": "text",
+          "d": null
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "args",
+      "path": [
+        "a",
+        "0",
+        "ping"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": "pong"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "api",
+        "kind": "boundary",
+        "operation": "ping",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "pong",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

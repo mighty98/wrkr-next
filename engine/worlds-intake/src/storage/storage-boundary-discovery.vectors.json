@@ -1,0 +1,663 @@
+{
+ "kind": "WorldsStorageDiscoveryVectors",
+ "version": 1,
+ "vectors": [
+  {
+   "name": "go-postgres-compose",
+   "files": {
+    "go.mod": "module example.com/shop\n\ngo 1.22\n\nrequire github.com/lib/pq v1.10.9\n",
+    "main.go": "package main\n\nimport (\n\t\"database/sql\"\n\t\"os\"\n\n\t_ \"github.com/lib/pq\"\n)\n\nfunc main() {\n\tdb, _ := sql.Open(\"postgres\", os.Getenv(\"DATABASE_URL\"))\n\t_ = db\n}\n",
+    "docker-compose.yml": "services:\n  db:\n    image: postgres:16.4-alpine\n    environment:\n      POSTGRES_DB: shop\n  app:\n    build: .\n    environment:\n      - DATABASE_URL=postgres://shop:secret@db:5432/shop?sslmode=disable\n",
+    "migrations/0001_create_orders.up.sql": "CREATE TABLE orders (\n  id SERIAL PRIMARY KEY,\n  sku TEXT NOT NULL,\n  quantity INTEGER NOT NULL DEFAULT 1\n);\n",
+    "migrations/0001_create_orders.down.sql": "DROP TABLE orders;\n",
+    "main_test.go": "package main\n\nconst url = \"postgres://test@localhost/test\"\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "engine": "postgres",
+      "dsnEnv": "DATABASE_URL",
+      "anchors": [
+       {
+        "path": "main.go",
+        "line": 11
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     }
+    ],
+    "gaps": [],
+    "facts": {
+     "postgres DATABASE_URL": {
+      "declared": {
+       "product": null,
+       "version": "16.4"
+      },
+      "roles": [
+       {
+        "env": "DATABASE_URL",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "postgres",
+       "query": "sslmode=disable"
+      },
+      "hosts": [
+       "db"
+      ],
+      "database": "shop",
+      "preview": {
+       "kind": "sql",
+       "tables": [
+        {
+         "name": "orders",
+         "columns": [
+          {
+           "name": "id",
+           "type": "serial",
+           "nullable": false,
+           "hasDefault": true,
+           "generated": false
+          },
+          {
+           "name": "quantity",
+           "type": "integer",
+           "nullable": false,
+           "hasDefault": true,
+           "generated": false
+          },
+          {
+           "name": "sku",
+           "type": "text",
+           "nullable": false,
+           "hasDefault": false,
+           "generated": false
+          }
+         ]
+        }
+       ]
+      },
+      "migrations": {
+       "tool": "golang-migrate",
+       "applier": "engine-client",
+       "files": [
+        "migrations/0001_create_orders.up.sql"
+       ],
+       "command": null
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "python-alembic-redis",
+   "files": {
+    "requirements.txt": "SQLAlchemy==2.0.30\npsycopg2-binary==2.9.9\nalembic==1.13.1\nredis==5.0.4\n",
+    "app/db.py": "import os\nfrom sqlalchemy import create_engine\n\nengine = create_engine(os.environ[\"DATABASE_URL\"])\n",
+    "app/cache.py": "import os\nimport redis\n\nclient = redis.Redis.from_url(os.getenv(\"REDIS_URL\", \"redis://localhost:6379/0\"))\n",
+    ".env.example": "DATABASE_URL=postgresql+psycopg2://app:app@localhost:5432/ledger\nREDIS_URL=redis://cache:6379/0\n",
+    "alembic.ini": "[alembic]\nscript_location = alembic\n",
+    "alembic/env.py": "import os\nfrom alembic import context\nconfig = context.config\nconfig.set_main_option(\"sqlalchemy.url\", os.environ[\"DATABASE_URL\"])\n",
+    "alembic/versions/0001_accounts.py": "revision = \"0001\"\ndown_revision = None\n\ndef upgrade():\n    pass\n",
+    ".github/workflows/ci.yml": "jobs:\n  test:\n    services:\n      postgres:\n        image: postgres:15\n      redis:\n        image: redis:7.2-alpine\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "engine": "postgres",
+      "dsnEnv": "DATABASE_URL",
+      "anchors": [
+       {
+        "path": "alembic/env.py",
+        "line": 4
+       },
+       {
+        "path": "app/db.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     },
+     {
+      "engine": "redis",
+      "dsnEnv": "REDIS_URL",
+      "anchors": [
+       {
+        "path": "app/cache.py",
+        "line": 4
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     }
+    ],
+    "gaps": [],
+    "facts": {
+     "postgres DATABASE_URL": {
+      "declared": {
+       "product": null,
+       "version": "15"
+      },
+      "roles": [
+       {
+        "env": "DATABASE_URL",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "postgresql+psycopg2",
+       "query": null
+      },
+      "hosts": [
+       "postgres"
+      ],
+      "database": "ledger",
+      "preview": {
+       "kind": "sql",
+       "tables": []
+      },
+      "migrations": {
+       "tool": "alembic",
+       "applier": "application-image",
+       "files": [
+        "alembic.ini",
+        "alembic/env.py",
+        "alembic/versions/0001_accounts.py"
+       ],
+       "command": [
+        "alembic",
+        "upgrade",
+        "head"
+       ]
+      }
+     },
+     "redis REDIS_URL": {
+      "declared": {
+       "product": null,
+       "version": "7.2"
+      },
+      "roles": [
+       {
+        "env": "REDIS_URL",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "redis",
+       "query": null
+      },
+      "hosts": [
+       "cache",
+       "redis"
+      ],
+      "database": "app",
+      "preview": {
+       "kind": "schemaless"
+      },
+      "migrations": null
+     }
+    }
+   }
+  },
+  {
+   "name": "spring-mysql-flyway",
+   "files": {
+    "pom.xml": "<project>\n  <dependencies>\n    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jdbc</artifactId></dependency>\n    <dependency><groupId>com.mysql</groupId><artifactId>mysql-connector-j</artifactId></dependency>\n    <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-mysql</artifactId></dependency>\n  </dependencies>\n</project>\n",
+    "src/main/resources/application.properties": "spring.datasource.url=jdbc:mysql://localhost:3306/inventory\nspring.datasource.username=root\n",
+    "src/main/resources/db/migration/V1__create_items.sql": "CREATE TABLE items (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(80) NOT NULL);\n",
+    "src/main/resources/db/migration/V2__add_price.sql": "ALTER TABLE items ADD COLUMN price DECIMAL(10,2);\n",
+    "src/main/java/shop/App.java": "package shop;\n\npublic class App {\n  public static void main(String[] args) {}\n}\n",
+    "compose.yaml": "services:\n  mysql:\n    image: mysql:8.0\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "engine": "mysql",
+      "dsnEnv": "SPRING_DATASOURCE_URL",
+      "anchors": [
+       {
+        "path": "src/main/resources/application.properties",
+        "line": 1
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     }
+    ],
+    "gaps": [],
+    "facts": {
+     "mysql SPRING_DATASOURCE_URL": {
+      "declared": {
+       "product": null,
+       "version": "8.0"
+      },
+      "roles": [
+       {
+        "env": "SPRING_DATASOURCE_PASSWORD",
+        "role": "password"
+       },
+       {
+        "env": "SPRING_DATASOURCE_URL",
+        "role": "dsn"
+       },
+       {
+        "env": "SPRING_DATASOURCE_USERNAME",
+        "role": "user"
+       }
+      ],
+      "template": {
+       "kind": "jdbc",
+       "scheme": "mysql",
+       "query": null
+      },
+      "hosts": [
+       "mysql"
+      ],
+      "database": "inventory",
+      "preview": {
+       "kind": "sql",
+       "tables": [
+        {
+         "name": "items",
+         "columns": [
+          {
+           "name": "id",
+           "type": "bigint",
+           "nullable": false,
+           "hasDefault": true,
+           "generated": false
+          },
+          {
+           "name": "name",
+           "type": "varchar(80)",
+           "nullable": false,
+           "hasDefault": false,
+           "generated": false
+          },
+          {
+           "name": "price",
+           "type": "decimal(10,2)",
+           "nullable": true,
+           "hasDefault": false,
+           "generated": false
+          }
+         ]
+        }
+       ]
+      },
+      "migrations": {
+       "tool": "flyway",
+       "applier": "tool-image",
+       "files": [
+        "src/main/resources/db/migration/V1__create_items.sql",
+        "src/main/resources/db/migration/V2__add_price.sql"
+       ],
+       "command": null
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "rails-postgres",
+   "files": {
+    "Gemfile": "source 'https://rubygems.org'\ngem 'rails', '~> 7.1'\ngem 'pg', '~> 1.5'\n",
+    "config/database.yml": "default: &default\n  adapter: postgresql\n  url: <%= ENV[\"DATABASE_URL\"] %>\nproduction:\n  <<: *default\n",
+    "db/migrate/20240101000000_create_users.rb": "class CreateUsers < ActiveRecord::Migration[7.1]\n  def change\n    create_table :users do |t|\n      t.string :email, null: false\n    end\n  end\nend\n",
+    "bin/rails": "#!/usr/bin/env ruby\nrequire_relative \"../config/boot\"\n",
+    "app/models/user.rb": "class User < ApplicationRecord\nend\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "engine": "postgres",
+      "dsnEnv": "DATABASE_URL",
+      "anchors": [
+       {
+        "path": "config/database.yml",
+        "line": 3
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     }
+    ],
+    "gaps": [],
+    "facts": {
+     "postgres DATABASE_URL": {
+      "declared": null,
+      "roles": [
+       {
+        "env": "DATABASE_URL",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "postgresql",
+       "query": null
+      },
+      "hosts": [],
+      "database": "app",
+      "preview": {
+       "kind": "sql",
+       "tables": [
+        {
+         "name": "users",
+         "columns": [
+          {
+           "name": "email",
+           "type": "character varying",
+           "nullable": false,
+           "hasDefault": false,
+           "generated": false
+          },
+          {
+           "name": "id",
+           "type": "bigint",
+           "nullable": false,
+           "hasDefault": true,
+           "generated": false
+          }
+         ]
+        }
+       ]
+      },
+      "migrations": {
+       "tool": "rails",
+       "applier": "application-image",
+       "files": [
+        "db/migrate/20240101000000_create_users.rb"
+       ],
+       "command": [
+        "bin/rails",
+        "db:migrate"
+       ]
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "node-knex-objects",
+   "files": {
+    "package.json": "{\n  \"dependencies\": {\n    \"pg\": \"^8.11.0\",\n    \"knex\": \"^3.1.0\",\n    \"@aws-sdk/client-s3\": \"^3.600.0\",\n    \"@google-cloud/storage\": \"^7.11.0\"\n  }\n}\n",
+    "knexfile.js": "module.exports = {\n  client: 'pg',\n  connection: process.env.DATABASE_URL,\n  migrations: { directory: './migrations' },\n};\n",
+    "migrations/20240101_create_reports.js": "exports.up = knex => knex.schema.createTable('reports', t => { t.increments('id'); t.string('title').notNullable(); });\nexports.down = knex => knex.schema.dropTable('reports');\n",
+    "src/objects.js": "const { S3Client } = require('@aws-sdk/client-s3');\nconst s3 = new S3Client({ endpoint: process.env.S3_ENDPOINT, forcePathStyle: true });\nmodule.exports = s3;\n",
+    "docker-compose.yml": "services:\n  objects:\n    image: minio/minio:RELEASE.2024-06-04T19-20-08Z\n  db:\n    image: postgres:16\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "engine": "gcs",
+      "dsnEnv": "STORAGE_EMULATOR_HOST",
+      "anchors": [
+       {
+        "path": "package.json",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     },
+     {
+      "engine": "postgres",
+      "dsnEnv": "DATABASE_URL",
+      "anchors": [
+       {
+        "path": "knexfile.js",
+        "line": 3
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     },
+     {
+      "engine": "s3",
+      "dsnEnv": "S3_ENDPOINT",
+      "anchors": [
+       {
+        "path": "src/objects.js",
+        "line": 2
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     }
+    ],
+    "gaps": [],
+    "facts": {
+     "gcs STORAGE_EMULATOR_HOST": {
+      "declared": null,
+      "roles": [
+       {
+        "env": "STORAGE_EMULATOR_HOST",
+        "role": "host"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "http",
+       "query": null
+      },
+      "hosts": [],
+      "database": "app",
+      "preview": {
+       "kind": "schemaless"
+      },
+      "migrations": null
+     },
+     "postgres DATABASE_URL": {
+      "declared": {
+       "product": null,
+       "version": "16"
+      },
+      "roles": [
+       {
+        "env": "DATABASE_URL",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "postgresql",
+       "query": null
+      },
+      "hosts": [
+       "db"
+      ],
+      "database": "app",
+      "preview": {
+       "kind": "sql",
+       "tables": [
+        {
+         "name": "reports",
+         "columns": [
+          {
+           "name": "id",
+           "type": "integer",
+           "nullable": false,
+           "hasDefault": true,
+           "generated": false
+          },
+          {
+           "name": "title",
+           "type": "character varying",
+           "nullable": false,
+           "hasDefault": false,
+           "generated": false
+          }
+         ]
+        }
+       ]
+      },
+      "migrations": {
+       "tool": "knex",
+       "applier": "application-image",
+       "files": [
+        "knexfile.js",
+        "migrations/20240101_create_reports.js"
+       ],
+       "command": [
+        "node_modules/.bin/knex",
+        "migrate:latest",
+        "--knexfile",
+        "knexfile.js"
+       ]
+      }
+     },
+     "s3 S3_ENDPOINT": {
+      "declared": {
+       "product": "minio",
+       "version": null
+      },
+      "roles": [
+       {
+        "env": "S3_ENDPOINT",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "http",
+       "query": null
+      },
+      "hosts": [
+       "objects"
+      ],
+      "database": "app",
+      "preview": {
+       "kind": "schemaless"
+      },
+      "migrations": null
+     }
+    }
+   }
+  },
+  {
+   "name": "unproven-and-open",
+   "files": {
+    "requirements.txt": "psycopg2==2.9.9\nPyMySQL==1.1.0\nkafka-python==2.0.2\n",
+    "worker.py": "import os\nimport psycopg2\n\nconn = psycopg2.connect(\"postgresql://svc:pw@db.internal:5432/jobs\")\nurl = os.environ[\"DATABASE_URL\"]\nbrokers = os.environ[\"KAFKA_BROKERS\"]\nmongo = os.environ.get(\"MONGO_URI\")\n",
+    "docker-compose.yml": "services:\n  queue:\n    image: confluentinc/cp-kafka:7.6.1\n  docs:\n    image: mongo:4.4\n"
+   },
+   "expected": {
+    "candidates": [
+     {
+      "engine": "kafka",
+      "dsnEnv": "KAFKA_BROKERS",
+      "anchors": [
+       {
+        "path": "worker.py",
+        "line": 6
+       }
+      ],
+      "completeness": "exact",
+      "findings": []
+     },
+     {
+      "engine": "mongodb",
+      "dsnEnv": "MONGO_URI",
+      "anchors": [
+       {
+        "path": "worker.py",
+        "line": 7
+       }
+      ],
+      "completeness": "open",
+      "findings": [
+       "storage-engine-unpinned"
+      ]
+     }
+    ],
+    "gaps": [
+     {
+      "code": "storage-dsn-literal",
+      "anchor": {
+       "path": "worker.py",
+       "line": 4
+      }
+     },
+     {
+      "code": "storage-dsn-unproven",
+      "anchor": {
+       "path": "requirements.txt",
+       "line": 1
+      }
+     },
+     {
+      "code": "storage-dsn-unproven",
+      "anchor": {
+       "path": "requirements.txt",
+       "line": 2
+      }
+     },
+     {
+      "code": "storage-engine-unproven",
+      "anchor": {
+       "path": "worker.py",
+       "line": 5
+      }
+     }
+    ],
+    "facts": {
+     "kafka KAFKA_BROKERS": {
+      "declared": {
+       "product": null,
+       "version": null
+      },
+      "roles": [
+       {
+        "env": "KAFKA_BROKERS",
+        "role": "brokers"
+       }
+      ],
+      "template": {
+       "kind": "brokers"
+      },
+      "hosts": [
+       "queue"
+      ],
+      "database": "app",
+      "preview": {
+       "kind": "schemaless"
+      },
+      "migrations": null
+     },
+     "mongodb MONGO_URI": {
+      "declared": {
+       "product": null,
+       "version": "4.4"
+      },
+      "roles": [
+       {
+        "env": "MONGO_URI",
+        "role": "dsn"
+       }
+      ],
+      "template": {
+       "kind": "url",
+       "scheme": "mongodb",
+       "query": "authSource=admin"
+      },
+      "hosts": [
+       "docs"
+      ],
+      "database": "app",
+      "preview": {
+       "kind": "schemaless"
+      },
+      "migrations": null
+     }
+    }
+   }
+  }
+ ]
+}

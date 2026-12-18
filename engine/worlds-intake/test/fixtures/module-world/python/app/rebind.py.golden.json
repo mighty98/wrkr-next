@@ -1,0 +1,50 @@
+{
+  "entry": {
+    "path": "app/rebind.py",
+    "symbol": "run"
+  },
+  "candidates": [
+    {
+      "id": "BND-2524d72c89a599b95229da8fc0a04ab6",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/rebind.py",
+        "specifier": "app.mailer",
+        "exportName": "send"
+      },
+      "lines": [
+        2,
+        8
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-bf4eda9f2dec2de106a13846b465b49f",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/rebind.py",
+        "specifier": "app.db",
+        "exportName": "client"
+      },
+      "lines": [
+        1,
+        6,
+        9
+      ],
+      "operations": [
+        "fetch"
+      ],
+      "completeness": "open",
+      "findings": [
+        "reassigned-binding"
+      ]
+    }
+  ],
+  "gaps": []
+}

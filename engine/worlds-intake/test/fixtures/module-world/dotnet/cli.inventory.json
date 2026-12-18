@@ -1,0 +1,144 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "Program.cs",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "dotnet-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-22cebd1d44be23e58d247f5e68a4f6ab",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "dotnet",
+        "importer": "Program.cs",
+        "specifier": "Acme.Billing.TaxTable",
+        "exportName": "TaxTable"
+      },
+      "anchors": [
+        {
+          "path": "Program.cs",
+          "startLine": 21,
+          "endLine": 21,
+          "sourceDigest": "sha256:f8040e1cf215b6319bde8f935b0a4897aaf40154a82ad2e0f39ab1ae34ac716e"
+        }
+      ],
+      "operations": [
+        "RateFor"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-697f6fa0006bb0a53b18d4ef415d61f4",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "dotnet",
+        "importer": "Checkout.cs",
+        "specifier": "Acme.Billing.IPaymentGateway",
+        "exportName": "IPaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "Checkout.cs",
+          "startLine": 10,
+          "endLine": 10,
+          "sourceDigest": "sha256:10ac3c232400b7a473a6947e61ddc51a2c2782d1252e758a38168df2f27caee7"
+        },
+        {
+          "path": "Program.cs",
+          "startLine": 6,
+          "endLine": 6,
+          "sourceDigest": "sha256:f8040e1cf215b6319bde8f935b0a4897aaf40154a82ad2e0f39ab1ae34ac716e"
+        }
+      ],
+      "operations": [
+        "ChargeAsync"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-8702a1e8164dd1e4b6d568a9947797cf",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "dotnet",
+        "importer": "Program.cs",
+        "specifier": "Acme.Billing.Checkout",
+        "exportName": "Checkout"
+      },
+      "anchors": [
+        {
+          "path": "Program.cs",
+          "startLine": 14,
+          "endLine": 14,
+          "sourceDigest": "sha256:f8040e1cf215b6319bde8f935b0a4897aaf40154a82ad2e0f39ab1ae34ac716e"
+        }
+      ],
+      "operations": [
+        "PayAsync"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-e70532fe0bc239a4c8be962990d34c85",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "dotnet",
+        "importer": "Checkout.cs",
+        "specifier": "Acme.Billing.AuditLog",
+        "exportName": "AuditLog"
+      },
+      "anchors": [
+        {
+          "path": "Checkout.cs",
+          "startLine": 11,
+          "endLine": 11,
+          "sourceDigest": "sha256:10ac3c232400b7a473a6947e61ddc51a2c2782d1252e758a38168df2f27caee7"
+        }
+      ],
+      "operations": [
+        "Write"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [],
+  "digest": "sha256:7ce4f27a754b668c970fea4aa7a2b83892582759715e3bdc528eea3bb04d984d"
+}

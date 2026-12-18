@@ -1,0 +1,188 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "returned-control-reference",
+  "description": "A returned {\"$control\": id} becomes a reference bound to the stage of the call that returned it. The event records the raw marker. A reference is never awaitable, so an async call can resolve to one.",
+  "covers": [
+    "returned-reference",
+    "returned-reference-stage",
+    "reference-not-awaitable"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "client",
+        "kind": "boundary",
+        "operations": {
+          "connect": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": {
+                  "session": {
+                    "$control": "conn"
+                  }
+                },
+                "committed": false,
+                "ticks": 1
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "conn",
+        "kind": "boundary",
+        "operations": {
+          "query": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": [
+                  {
+                    "id": 1
+                  }
+                ],
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "enter",
+      "stageId": "setup",
+      "causes": []
+    },
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "client"
+      },
+      "as": "client",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "client",
+      "path": [
+        "connect"
+      ],
+      "arguments": [
+        "db://x"
+      ],
+      "as": "result",
+      "expect": {
+        "resolves": {
+          "session": {
+            "$controlReference": true
+          }
+        }
+      }
+    },
+    {
+      "op": "enter",
+      "stageId": "act",
+      "causes": []
+    },
+    {
+      "op": "call",
+      "target": "result",
+      "path": [
+        "session",
+        "query"
+      ],
+      "arguments": [
+        "select 1"
+      ],
+      "expect": {
+        "returns": [
+          {
+            "id": 1
+          }
+        ]
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "setup",
+        "causes": [],
+        "controlId": "client",
+        "kind": "boundary",
+        "operation": "connect",
+        "attempt": 1,
+        "argumentDigest": "d81fc668b92967777be99dc6c7f12be173da2794e801002695f669ae48a4a0a0",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "session": {
+            "$control": "conn"
+          }
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "setup",
+        "causes": [],
+        "controlId": "conn",
+        "kind": "boundary",
+        "operation": "query",
+        "attempt": 1,
+        "argumentDigest": "3588e6bd426dd22006ce02c308abe4da649da967ff1e6d638897768c162e1345",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 8
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": [
+          {
+            "id": 1
+          }
+        ],
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

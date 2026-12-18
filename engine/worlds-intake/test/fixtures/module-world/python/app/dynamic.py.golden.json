@@ -1,0 +1,38 @@
+{
+  "entry": {
+    "path": "app/dynamic.py",
+    "symbol": "run"
+  },
+  "candidates": [
+    {
+      "id": "BND-3c2c90b6bd80e60860daaa7cf2d3357c",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/dynamic.py",
+        "specifier": "app.db",
+        "exportName": "client"
+      },
+      "lines": [
+        1,
+        5,
+        7
+      ],
+      "operations": [
+        "query"
+      ],
+      "completeness": "open",
+      "findings": [
+        "dynamic-namespace"
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "code": "dynamic-import",
+      "lines": [
+        6
+      ]
+    }
+  ]
+}

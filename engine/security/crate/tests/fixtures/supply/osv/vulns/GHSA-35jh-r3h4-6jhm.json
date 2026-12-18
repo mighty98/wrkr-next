@@ -1,0 +1,8 @@
+{
+  "id": "GHSA-35jh-r3h4-6jhm",
+  "summary": "Command Injection in lodash",
+  "details": "`lodash` versions prior to 4.17.21 are vulnerable to Command Injection via the `template` function.",
+  "aliases": ["CVE-2021-23337"],
+  "affected": [{ "package": { "ecosystem": "npm", "name": "lodash" }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "4.17.21" }] }] }],
+  "database_specific": { "severity": "HIGH" }
+}

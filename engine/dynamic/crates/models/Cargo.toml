@@ -1,0 +1,35 @@
+[package]
+name = "wrkr-models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Local model management: embeddings, reranking, intent classification"
+
+[features]
+# Embeddings (fastembed + ONNX runtime) are opt-in: they pull the heavy `ort`
+# native dep, which has no windows-gnu prebuilts. Consumers that want semantic
+# search enable it explicitly (e.g. the cli `full` feature); a plain workspace
+# build stays native-dep-free and builds on any toolchain.
+default = []
+# Enable local ML embeddings (fastembed + ONNX runtime). Only needed for semantic search.
+embeddings = ["dep:fastembed", "dep:ort", "dep:tokenizers"]
+
+[dependencies]
+wrkr-core = { path = "../core" }
+fastembed = { workspace = true, optional = true }
+ort = { workspace = true, optional = true }
+tokenizers = { workspace = true, optional = true }
+dirs = { workspace = true }
+lru = { workspace = true }
+seahash = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+anyhow = { workspace = true }
+parking_lot = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }

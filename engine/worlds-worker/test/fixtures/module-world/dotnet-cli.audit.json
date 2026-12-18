@@ -1,0 +1,139 @@
+{
+  "kind": "WorldsModuleGuestAudit",
+  "version": 1,
+  "planDigest": "sha256:61fd2b8526e42daf4ff434a044b0fe9179404c50c04fc0dd337764563c2e5df9",
+  "guest": {
+    "language": "dotnet",
+    "mechanism": "startup-hook",
+    "runtime": "dotnet-8.0.31"
+  },
+  "installed": [
+    {
+      "candidateId": "BND-22cebd1d44be23e58d247f5e68a4f6ab",
+      "sites": 1,
+      "method": "call-site-redirect"
+    },
+    {
+      "candidateId": "BND-697f6fa0006bb0a53b18d4ef415d61f4",
+      "sites": 1,
+      "method": "di-override"
+    },
+    {
+      "candidateId": "BND-e70532fe0bc239a4c8be962990d34c85",
+      "sites": 1,
+      "method": "call-site-redirect"
+    }
+  ],
+  "refused": [],
+  "audit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "gateway",
+        "kind": "boundary",
+        "operation": "ChargeAsync",
+        "attempt": 1,
+        "argumentDigest": "2bf44655954b7606642b5e9abbbfd0b113315400de0def54941bef6452bd7f2e",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "cents",
+                  "shape": "number"
+                },
+                {
+                  "name": "currency",
+                  "shape": {
+                    "type": "string",
+                    "length": 3
+                  }
+                },
+                {
+                  "name": "order",
+                  "shape": {
+                    "type": "string",
+                    "length": 7
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": "ch_1",
+          "status": "succeeded"
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "log",
+        "kind": "boundary",
+        "operation": "Write",
+        "attempt": 1,
+        "argumentDigest": "3824e44fe5d059d3e90a147b45830fee897a2d8b3deed6af288992c55663d884",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 17
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": null,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "tax",
+        "kind": "boundary",
+        "operation": "RateFor",
+        "attempt": 1,
+        "argumentDigest": "d49bb1f8a0610e7e760741ff242fa5e443f03528ff428c578dcf432f84861ef4",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 2
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 0.09,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  },
+  "escapes": []
+}

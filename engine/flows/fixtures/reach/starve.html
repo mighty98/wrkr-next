@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><title>Rows</title>
+<style>.hidden{display:none}.open{cursor:pointer;padding:6px;border:1px solid #333;display:inline-block}ul[role=menu]{border:1px solid #999;padding:4px}</style></head>
+<body><nav><a href="#/orders">Orders</a> <a href="#top">Top</a></nav><main><h1 id="top">Rows</h1>
+<table><thead><tr><th>Row</th><th>Actions</th><th>More</th></tr></thead><tbody id="rows"></tbody></table>
+<p><span class="open" id="settings">Settings</span></p>
+<div id="dialog" class="hidden" role="dialog" aria-labelledby="dt"><h2 id="dt">Settings</h2><p>Theme</p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20"></div>
+</main>
+<script>
+// Forty rows, each with a labelled menu button (all open the same menu) and a
+// labelled button that does nothing; one unmarked clickable span opens a dialog.
+const rows = document.getElementById('rows');
+for (let i = 1; i <= 40; i++) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>Row ${i}</td><td><button aria-haspopup="menu" aria-expanded="false">Actions ${i}</button><ul role="menu" class="hidden"><li role="menuitem">Edit</li><li role="menuitem">Delete</li></ul></td><td><button>Note ${i}</button></td>`;
+  const b = tr.querySelector('button');
+  b.addEventListener('click', () => { const open = b.getAttribute('aria-expanded') === 'true'; document.querySelectorAll('[role=menu]').forEach((m) => m.classList.add('hidden')); document.querySelectorAll('[aria-haspopup]').forEach((x) => x.setAttribute('aria-expanded', 'false')); if (!open) { b.nextElementSibling.classList.remove('hidden'); b.setAttribute('aria-expanded', 'true'); } });
+  rows.append(tr);
+}
+document.getElementById('settings').addEventListener('click', () => document.getElementById('dialog').classList.toggle('hidden'));
+</script></body></html>

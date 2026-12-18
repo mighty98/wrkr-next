@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Groceries: a shared shopping list</title>
+<meta name="description" content="A shared shopping list for the whole household.">
+<link rel="alternate" type="text/markdown" href="/index.md">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Groceries","url":"https://groceries.test"}</script>
+</head>
+<body>
+<header><nav aria-label="Main"><a href="/">Home</a> <a href="/about">About</a></nav></header>
+<main>
+<h1>Shopping list</h1>
+<p>Everything the household needs this week. Add an item, tick it off when it is in the basket, and delete what nobody needs any more. The list is shared with everyone in the household and updates as soon as anyone changes it.</p>
+<form id="add">
+  <label for="item">New item</label>
+  <input id="item" name="item" autocomplete="off">
+  <label for="aisle">Aisle</label>
+  <select id="aisle"><option>Bakery</option><option>Dairy</option></select>
+  <button type="submit">Add item</button>
+</form>
+<ul id="list">
+  <li><input type="checkbox" id="c-bread" aria-label="Toggle bread"> Bread <button aria-label="Delete bread">Delete</button></li>
+  <li><input type="checkbox" id="c-eggs" aria-label="Toggle eggs"> Eggs <button aria-label="Delete eggs">Delete</button></li>
+</ul>
+</main>
+<script>
+  const list = document.getElementById('list');
+  function add(name) {
+    const li = document.createElement('li');
+    li.innerHTML = '<input type="checkbox"> <span></span> <button>Delete</button>';
+    li.querySelector('input').setAttribute('aria-label', 'Toggle ' + name);
+    li.querySelector('span').textContent = name;
+    li.querySelector('button').setAttribute('aria-label', 'Delete ' + name);
+    li.querySelector('button').onclick = () => li.remove();
+    list.append(li);
+  }
+  document.getElementById('add').addEventListener('submit', (e) => { e.preventDefault(); const v = document.getElementById('item').value.trim(); if (v) add(v); document.getElementById('item').value = ''; });
+  for (const b of list.querySelectorAll('button')) b.onclick = () => b.closest('li').remove();
+  if (navigator.modelContext) navigator.modelContext.registerTool({ name: 'add_item', description: 'Add an item to the shared shopping list.', inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, execute: ({ name }) => add(name) });
+</script>
+</body>
+</html>

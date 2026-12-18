@@ -1,0 +1,464 @@
+{
+ "url": "fixture:name-missing.html",
+ "screenReader": "Orca",
+ "ms": 45978,
+ "opened": "Finished loading Unnamed controls. Page has 1 landmark, 1 heading, 1 unvisited link. main content Unnamed controls heading 1",
+ "passes": {
+  "headings": {
+   "command": "nextHeading",
+   "end": "wrap",
+   "ms": 2800,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "main content Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785764.360096,
+       "text": "main content"
+      },
+      {
+       "t": 1792785764.367018,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 958
+    },
+    {
+     "command": "nextHeading",
+     "utterance": "Wrapping to top. Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785765.088618,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785765.444039,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 1070
+    }
+   ]
+  },
+  "landmarks": {
+   "command": "nextLandmark",
+   "end": "wrap",
+   "ms": 2696,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785767.062216,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 884
+    },
+    {
+     "command": "nextLandmark",
+     "utterance": "Wrapping to top. Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785767.764645,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785768.168445,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 1032
+    }
+   ]
+  },
+  "links": {
+   "command": "nextLink",
+   "end": "wrap",
+   "ms": 3607,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785769.810908,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 880
+    },
+    {
+     "command": "nextLink",
+     "utterance": "name missing link.",
+     "speech": [
+      {
+       "t": 1792785770.922967,
+       "text": "name missing link."
+      }
+     ],
+     "caret": "html > body > main > a",
+     "focus": "html > body > main > a",
+     "ms": 1048
+    },
+    {
+     "command": "nextLink",
+     "utterance": "Wrapping to top. name missing link.",
+     "speech": [
+      {
+       "t": 1792785771.536469,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785771.787147,
+       "text": "name missing link."
+      }
+     ],
+     "caret": "html > body > main > a",
+     "focus": "html > body > main > a",
+     "ms": 857
+    }
+   ]
+  },
+  "forms": {
+   "command": "nextFormField",
+   "end": "wrap",
+   "ms": 5658,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785773.528266,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 990
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "button.",
+     "speech": [
+      {
+       "t": 1792785774.654766,
+       "text": "button."
+      }
+     ],
+     "caret": "html > body > main > button",
+     "focus": "html > body > main > button",
+     "ms": 1093
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "entry.",
+     "speech": [
+      {
+       "t": 1792785776.430102,
+       "text": "entry."
+      }
+     ],
+     "caret": "html > body > main",
+     "focus": "html > body > main > input",
+     "ms": 1789
+    },
+    {
+     "command": "nextFormField",
+     "utterance": "Wrapping to top. button.",
+     "speech": [
+      {
+       "t": 1792785777.103971,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785777.442905,
+       "text": "button."
+      }
+     ],
+     "caret": "html > body > main > button",
+     "focus": "html > body > main > button",
+     "ms": 975
+    }
+   ]
+  },
+  "buttons": {
+   "command": "nextButton",
+   "end": "wrap",
+   "ms": 3919,
+   "steps": [
+    {
+     "command": "top",
+     "utterance": "Unnamed controls heading 1",
+     "speech": [
+      {
+       "t": 1792785779.184352,
+       "text": "Unnamed controls heading 1"
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 1047
+    },
+    {
+     "command": "nextButton",
+     "utterance": "button.",
+     "speech": [
+      {
+       "t": 1792785780.319333,
+       "text": "button."
+      }
+     ],
+     "caret": "html > body > main > button",
+     "focus": "html > body > main > button",
+     "ms": 1117
+    },
+    {
+     "command": "nextButton",
+     "utterance": "Wrapping to top. button.",
+     "speech": [
+      {
+       "t": 1792785780.994002,
+       "text": "Wrapping to top."
+      },
+      {
+       "t": 1792785781.336409,
+       "text": "button."
+      }
+     ],
+     "caret": "html > body > main > button",
+     "focus": "html > body > main > button",
+     "ms": 994
+    }
+   ]
+  },
+  "tab": {
+   "command": "tab",
+   "end": "cycle",
+   "ms": 7410,
+   "steps": [
+    {
+     "command": "tab",
+     "utterance": "button.",
+     "speech": [
+      {
+       "t": 1792785784.114934,
+       "text": "button."
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": "html > body > main > button",
+     "ms": 1308
+    },
+    {
+     "command": "tab",
+     "utterance": "name missing link.",
+     "speech": [
+      {
+       "t": 1792785785.35139,
+       "text": "name missing link."
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": "html > body > main > a",
+     "ms": 1247
+    },
+    {
+     "command": "tab",
+     "utterance": "entry. Focus mode",
+     "speech": [
+      {
+       "t": 1792785786.621737,
+       "text": "entry."
+      },
+      {
+       "t": 1792785786.655318,
+       "text": "Focus mode"
+      }
+     ],
+     "caret": "html > body > main",
+     "focus": "html > body > main > input",
+     "ms": 1331
+    },
+    {
+     "command": "tab",
+     "utterance": "button. Browse mode",
+     "speech": [
+      {
+       "t": 1792785787.99529,
+       "text": "button."
+      },
+      {
+       "t": 1792785788.034876,
+       "text": "Browse mode"
+      }
+     ],
+     "caret": "html > body > main",
+     "focus": "html > body > main > button",
+     "ms": 1739
+    }
+   ]
+  },
+  "sayAll": {
+   "command": "sayAll",
+   "end": "quiet",
+   "ms": 7502,
+   "steps": [
+    {
+     "command": "sayAll",
+     "utterance": "Unnamed controls heading 1 button name missing link End of page.",
+     "speech": [
+      {
+       "t": 1792785791.320922,
+       "text": "Unnamed controls"
+      },
+      {
+       "t": 1792785791.461606,
+       "text": "heading 1"
+      },
+      {
+       "t": 1792785791.875267,
+       "text": "button"
+      },
+      {
+       "t": 1792785792.214038,
+       "text": "name missing"
+      },
+      {
+       "t": 1792785792.426218,
+       "text": "link"
+      },
+      {
+       "t": 1792785792.909565,
+       "text": "End of page."
+      }
+     ],
+     "caret": "html > body > main > h1",
+     "focus": null,
+     "ms": 4836
+    }
+   ]
+  }
+ },
+ "probes": [
+  {
+   "element": "html > body > main > button",
+   "role": "button",
+   "key": "activate",
+   "utterance": "",
+   "before": {
+    "url": "http://127.0.0.1:18399/__fx/name-missing.html",
+    "attrs": {
+     "aria-expanded": null,
+     "aria-checked": null,
+     "aria-pressed": null,
+     "aria-selected": null,
+     "class": null
+    },
+    "checked": null,
+    "controlled": [],
+    "nextShown": true,
+    "nextText": 0,
+    "focusInside": true,
+    "connected": true,
+    "dialogs": []
+   },
+   "after": {
+    "url": "http://127.0.0.1:18399/__fx/name-missing.html",
+    "attrs": {
+     "aria-expanded": null,
+     "aria-checked": null,
+     "aria-pressed": null,
+     "aria-selected": null,
+     "class": null
+    },
+    "checked": null,
+    "controlled": [],
+    "nextShown": true,
+    "nextText": 0,
+    "focusInside": true,
+    "connected": true,
+    "dialogs": []
+   }
+  }
+ ],
+ "findings": [
+  {
+   "type": "noName",
+   "kind": "fail",
+   "element": "html > body > main > button",
+   "role": "button",
+   "sc": [
+    "4.1.2"
+   ],
+   "ref": "WCAG 2.2 SC 4.1.2 Name, Role, Value (\"the name and role can be programmatically determined\"); Accessible Name and Description Computation 1.2",
+   "message": "button announced with no name: Orca said \"button.\"",
+   "evidence": {
+    "pass": "tab",
+    "command": "tab",
+    "utterance": "button.",
+    "speech": [
+     "button."
+    ],
+    "treeName": "",
+    "srFallback": null
+   }
+  },
+  {
+   "type": "noName",
+   "kind": "fail",
+   "element": "html > body > main > a",
+   "role": "link",
+   "sc": [
+    "4.1.2"
+   ],
+   "ref": "WCAG 2.2 SC 4.1.2 Name, Role, Value (\"the name and role can be programmatically determined\"); Accessible Name and Description Computation 1.2",
+   "message": "link announced with no name: Orca said \"name missing link.\"",
+   "evidence": {
+    "pass": "tab",
+    "command": "tab",
+    "utterance": "name missing link.",
+    "speech": [
+     "name missing link."
+    ],
+    "treeName": "",
+    "srFallback": null
+   }
+  },
+  {
+   "type": "noName",
+   "kind": "fail",
+   "element": "html > body > main > input",
+   "role": "textbox",
+   "sc": [
+    "4.1.2"
+   ],
+   "ref": "WCAG 2.2 SC 4.1.2 Name, Role, Value (\"the name and role can be programmatically determined\"); Accessible Name and Description Computation 1.2",
+   "message": "textbox announced with no name: Orca said \"entry. Focus mode\"",
+   "evidence": {
+    "pass": "tab",
+    "command": "tab",
+    "utterance": "entry. Focus mode",
+    "speech": [
+     "entry.",
+     "Focus mode"
+    ],
+    "treeName": "",
+    "srFallback": null
+   }
+  }
+ ]
+}

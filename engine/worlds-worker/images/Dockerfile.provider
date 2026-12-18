@@ -1,0 +1,13 @@
+ARG NODE_IMAGE=node@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32
+FROM ${NODE_IMAGE}
+# iptables, iproute2 and python3 are for the network world route only (network-world-route.py).
+RUN apk add --no-cache openssl iptables iproute2 python3
+WORKDIR /opt/wrkr-worlds
+COPY package.json ./
+COPY packages ./packages
+RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
+RUN mkdir -p /data /ca /capture && chown node:node /data /ca /capture
+USER node
+VOLUME /data /ca /capture
+EXPOSE 443
+CMD ["node", "packages/worlds-boundary/cells/provider-cell.mjs"]

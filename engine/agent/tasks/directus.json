@@ -1,0 +1,757 @@
+{
+ "title": "Directus",
+ "heldOut": true,
+ "serve": {
+  "dist": "${HELDOUT}/directus/site"
+ },
+ "seed": {
+  "GET /server/info": {
+   "data": {
+    "project": {
+     "project_name": "Acme Content",
+     "project_descriptor": "Content hub",
+     "project_color": "#6644FF",
+     "project_logo": null,
+     "public_foreground": null,
+     "public_background": null,
+     "public_note": null,
+     "custom_css": null,
+     "default_language": "en-US",
+     "public_registration": false,
+     "public_registration_verify_email": true
+    },
+    "version": "11.0.0",
+    "rateLimit": false,
+    "rateLimitGlobal": false,
+    "extensions": {
+     "limit": null
+    },
+    "queryLimit": {
+     "default": 100,
+     "max": -1
+    },
+    "websocket": false,
+    "mcp_enabled": false,
+    "setupCompleted": true
+   }
+  },
+  "GET /users/me": {
+   "data": {
+    "id": "u1",
+    "first_name": "Ada",
+    "last_name": "Admin",
+    "email": "ada@example.test",
+    "avatar": null,
+    "language": null,
+    "theme_light": null,
+    "theme_dark": null,
+    "appearance": "light",
+    "last_page": "/content",
+    "status": "active",
+    "role": {
+     "id": "r1",
+     "name": "Administrator",
+     "admin_access": true,
+     "app_access": true
+    },
+    "admin_access": true,
+    "app_access": true,
+    "policies": [],
+    "text_direction": "auto"
+   }
+  },
+  "GET /policies/me/globals": {
+   "data": {
+    "app_access": true,
+    "admin_access": true,
+    "enforce_tfa": false
+   }
+  },
+  "GET /roles/me": {
+   "data": [
+    {
+     "id": "r1",
+     "name": "Administrator"
+    }
+   ]
+  },
+  "GET /permissions/me": {
+   "data": {}
+  },
+  "GET /settings": {
+   "data": {
+    "id": 1,
+    "project_name": "Acme Content",
+    "project_descriptor": "Content hub",
+    "project_color": "#6644FF",
+    "project_logo": null,
+    "public_foreground": null,
+    "public_background": null,
+    "public_note": null,
+    "custom_css": null,
+    "default_language": "en-US",
+    "public_registration": false,
+    "public_registration_verify_email": true,
+    "module_bar": null,
+    "storage_default_folder": null,
+    "basemaps": null,
+    "mapbox_key": null,
+    "theme_light_overrides": null,
+    "theme_dark_overrides": null,
+    "default_appearance": "auto",
+    "default_theme_light": null,
+    "default_theme_dark": null,
+    "report_error_url": null,
+    "report_bug_url": null,
+    "report_feature_url": null,
+    "visual_editor_urls": null,
+    "accepted_terms": true,
+    "project_usage": "commercial",
+    "project_owner": "ada@example.test",
+    "org_name": "Acme",
+    "project_id": "p1",
+    "mcp_enabled": false,
+    "ai_openai_compatible_models": null,
+    "ai_openrouter_models": null
+   }
+  },
+  "GET /collections": {
+   "data": [
+    {
+     "collection": "articles",
+     "meta": {
+      "collection": "articles",
+      "icon": "article",
+      "note": "Blog posts",
+      "display_template": "{{title}}",
+      "hidden": false,
+      "singleton": false,
+      "translations": null,
+      "archive_field": "status",
+      "archive_app_filter": true,
+      "archive_value": "archived",
+      "unarchive_value": "draft",
+      "sort_field": null,
+      "accountability": "all",
+      "color": null,
+      "item_duplication_fields": null,
+      "sort": 1,
+      "group": null,
+      "collapse": "open",
+      "preview_url": null,
+      "versioning": false
+     },
+     "schema": {
+      "name": "articles"
+     }
+    }
+   ]
+  },
+  "GET /fields": {
+   "data": [
+    {
+     "collection": "articles",
+     "field": "id",
+     "type": "integer",
+     "schema": {
+      "name": "id",
+      "table": "articles",
+      "data_type": "integer",
+      "is_nullable": false,
+      "is_primary_key": true,
+      "has_auto_increment": true,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 526988,
+      "collection": "articles",
+      "field": "id",
+      "special": null,
+      "interface": "input",
+      "options": null,
+      "display": null,
+      "display_options": null,
+      "readonly": true,
+      "hidden": true,
+      "sort": 1,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": false,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    },
+    {
+     "collection": "articles",
+     "field": "title",
+     "type": "string",
+     "schema": {
+      "name": "title",
+      "table": "articles",
+      "data_type": "string",
+      "is_nullable": true,
+      "is_primary_key": false,
+      "has_auto_increment": false,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 474713,
+      "collection": "articles",
+      "field": "title",
+      "special": null,
+      "interface": "input",
+      "options": null,
+      "display": null,
+      "display_options": null,
+      "readonly": false,
+      "hidden": false,
+      "sort": 2,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": true,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    },
+    {
+     "collection": "articles",
+     "field": "status",
+     "type": "string",
+     "schema": {
+      "name": "status",
+      "table": "articles",
+      "data_type": "string",
+      "is_nullable": true,
+      "is_primary_key": false,
+      "has_auto_increment": false,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 335223,
+      "collection": "articles",
+      "field": "status",
+      "special": null,
+      "interface": "select-dropdown",
+      "options": {
+       "choices": [
+        {
+         "text": "Published",
+         "value": "published"
+        },
+        {
+         "text": "Draft",
+         "value": "draft"
+        },
+        {
+         "text": "Archived",
+         "value": "archived"
+        }
+       ]
+      },
+      "display": null,
+      "display_options": null,
+      "readonly": false,
+      "hidden": false,
+      "sort": 3,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": false,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    },
+    {
+     "collection": "articles",
+     "field": "body",
+     "type": "text",
+     "schema": {
+      "name": "body",
+      "table": "articles",
+      "data_type": "text",
+      "is_nullable": true,
+      "is_primary_key": false,
+      "has_auto_increment": false,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 768917,
+      "collection": "articles",
+      "field": "body",
+      "special": null,
+      "interface": "input-multiline",
+      "options": null,
+      "display": null,
+      "display_options": null,
+      "readonly": false,
+      "hidden": false,
+      "sort": 4,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": false,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    }
+   ]
+  },
+  "GET /fields/articles": {
+   "data": [
+    {
+     "collection": "articles",
+     "field": "id",
+     "type": "integer",
+     "schema": {
+      "name": "id",
+      "table": "articles",
+      "data_type": "integer",
+      "is_nullable": false,
+      "is_primary_key": true,
+      "has_auto_increment": true,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 526988,
+      "collection": "articles",
+      "field": "id",
+      "special": null,
+      "interface": "input",
+      "options": null,
+      "display": null,
+      "display_options": null,
+      "readonly": true,
+      "hidden": true,
+      "sort": 1,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": false,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    },
+    {
+     "collection": "articles",
+     "field": "title",
+     "type": "string",
+     "schema": {
+      "name": "title",
+      "table": "articles",
+      "data_type": "string",
+      "is_nullable": true,
+      "is_primary_key": false,
+      "has_auto_increment": false,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 474713,
+      "collection": "articles",
+      "field": "title",
+      "special": null,
+      "interface": "input",
+      "options": null,
+      "display": null,
+      "display_options": null,
+      "readonly": false,
+      "hidden": false,
+      "sort": 2,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": true,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    },
+    {
+     "collection": "articles",
+     "field": "status",
+     "type": "string",
+     "schema": {
+      "name": "status",
+      "table": "articles",
+      "data_type": "string",
+      "is_nullable": true,
+      "is_primary_key": false,
+      "has_auto_increment": false,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 335223,
+      "collection": "articles",
+      "field": "status",
+      "special": null,
+      "interface": "select-dropdown",
+      "options": {
+       "choices": [
+        {
+         "text": "Published",
+         "value": "published"
+        },
+        {
+         "text": "Draft",
+         "value": "draft"
+        },
+        {
+         "text": "Archived",
+         "value": "archived"
+        }
+       ]
+      },
+      "display": null,
+      "display_options": null,
+      "readonly": false,
+      "hidden": false,
+      "sort": 3,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": false,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    },
+    {
+     "collection": "articles",
+     "field": "body",
+     "type": "text",
+     "schema": {
+      "name": "body",
+      "table": "articles",
+      "data_type": "text",
+      "is_nullable": true,
+      "is_primary_key": false,
+      "has_auto_increment": false,
+      "default_value": null,
+      "max_length": null
+     },
+     "meta": {
+      "id": 768917,
+      "collection": "articles",
+      "field": "body",
+      "special": null,
+      "interface": "input-multiline",
+      "options": null,
+      "display": null,
+      "display_options": null,
+      "readonly": false,
+      "hidden": false,
+      "sort": 4,
+      "width": "full",
+      "translations": null,
+      "note": null,
+      "conditions": null,
+      "required": false,
+      "group": null,
+      "validation": null,
+      "validation_message": null
+     }
+    }
+   ]
+  },
+  "GET /relations": {
+   "data": []
+  },
+  "GET /license": {
+   "data": {
+    "status": "active",
+    "source": "core",
+    "invalid_reason": null,
+    "renews_at": null,
+    "token_expires_at": null,
+    "entitlements": {}
+   }
+  },
+  "GET /presets": {
+   "data": []
+  },
+  "GET /extensions": {
+   "data": []
+  },
+  "GET /translations": {
+   "data": []
+  },
+  "GET /notifications": {
+   "data": []
+  },
+  "GET /notifications?aggregate": {
+   "data": [
+    {
+     "count": {
+      "id": 0
+     }
+    }
+   ]
+  },
+  "GET /items/articles?aggregate": {
+   "data": [
+    {
+     "count": 3
+    }
+   ]
+  },
+  "GET /users?aggregate": {
+   "data": [
+    {
+     "count": 1
+    }
+   ]
+  },
+  "GET /dashboards": {
+   "data": []
+  },
+  "GET /panels": {
+   "data": []
+  },
+  "GET /flows": {
+   "data": []
+  },
+  "GET /versions": {
+   "data": []
+  },
+  "GET /roles": {
+   "data": [
+    {
+     "id": "r1",
+     "name": "Administrator",
+     "icon": "verified",
+     "description": null,
+     "parent": null,
+     "children": [],
+     "users": [
+      "u1"
+     ],
+     "policies": []
+    }
+   ]
+  },
+  "GET /users": {
+   "data": [
+    {
+     "id": "u1",
+     "first_name": "Ada",
+     "last_name": "Admin",
+     "email": "ada@example.test",
+     "avatar": null,
+     "language": null,
+     "theme_light": null,
+     "theme_dark": null,
+     "appearance": "light",
+     "last_page": "/content",
+     "status": "active",
+     "role": {
+      "id": "r1",
+      "name": "Administrator",
+      "admin_access": true,
+      "app_access": true
+     },
+     "admin_access": true,
+     "app_access": true,
+     "policies": [],
+     "text_direction": "auto"
+    }
+   ]
+  },
+  "GET /items/articles": {
+   "data": [
+    {
+     "id": 1,
+     "title": "Welcome to our blog",
+     "status": "published",
+     "body": "Hello world."
+    },
+    {
+     "id": 2,
+     "title": "Release notes 2.0",
+     "status": "draft",
+     "body": "What is new."
+    },
+    {
+     "id": 3,
+     "title": "Hiring a designer",
+     "status": "published",
+     "body": "Join us."
+    }
+   ],
+   "meta": {
+    "filter_count": 3,
+    "total_count": 3
+   }
+  },
+  "GET /items/articles/1": {
+   "data": {
+    "id": 1,
+    "title": "Welcome to our blog",
+    "status": "published",
+    "body": "Hello world."
+   }
+  },
+  "GET /items/articles/2": {
+   "data": {
+    "id": 2,
+    "title": "Release notes 2.0",
+    "status": "draft",
+    "body": "What is new."
+   }
+  },
+  "GET /items/articles/3": {
+   "data": {
+    "id": 3,
+    "title": "Hiring a designer",
+    "status": "published",
+    "body": "Join us."
+   }
+  }
+ },
+ "effects": [
+  {
+   "on": "POST /items/articles$",
+   "defaults": {
+    "status": "draft",
+    "body": null
+   },
+   "respond": {
+    "data": "$item"
+   }
+  },
+  {
+   "on": "PATCH /items/articles/1$",
+   "respond": {
+    "data": {
+     "id": 1,
+     "title": "Welcome to our blog",
+     "status": "published",
+     "body": "Hello world."
+    }
+   }
+  },
+  {
+   "on": "PATCH /items/articles/2$",
+   "respond": {
+    "data": {
+     "id": 2,
+     "title": "Release notes 2.0",
+     "status": "draft",
+     "body": "What is new."
+    }
+   }
+  },
+  {
+   "on": "PATCH /items/articles/3$",
+   "respond": {
+    "data": {
+     "id": 3,
+     "title": "Hiring a designer",
+     "status": "published",
+     "body": "Join us."
+    }
+   }
+  }
+ ],
+ "tasks": [
+  {
+   "id": "create-article",
+   "goal": "Create a new article titled 'Quarterly update'.",
+   "state": "011",
+   "steps": [
+    {
+     "click": "Create"
+    },
+    {
+     "type": {
+      "field": "Title",
+      "text": "Quarterly update"
+     }
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "POST .*items/articles .*Quarterly update"
+  },
+  {
+   "id": "open-article",
+   "goal": "Open the article 'Hiring a designer'.",
+   "state": "011",
+   "steps": [
+    {
+     "click": "Hiring a designer"
+    }
+   ],
+   "expect": {
+    "url": "content/articles/3"
+   }
+  },
+  {
+   "id": "publish-draft",
+   "goal": "Publish the draft article 'Release notes 2.0' by setting its status to Published and saving.",
+   "state": "011",
+   "steps": [
+    {
+     "click": "Release notes 2.0"
+    },
+    {
+     "click": "Status"
+    },
+    {
+     "click": "Published"
+    },
+    {
+     "click": "Save"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "PATCH .*items/articles/2 .*published"
+  },
+  {
+   "id": "reset-password",
+   "goal": "Request a password reset link for ada@example.test.",
+   "state": "004",
+   "signedOut": true,
+   "steps": [
+    {
+     "type": {
+      "field": "Email",
+      "text": "ada@example.test"
+     }
+    },
+    {
+     "click": "Reset"
+    }
+   ],
+   "expect": {
+    "changed": true
+   },
+   "expectWrite": "POST .*auth/password/request .*ada@example.test"
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+[Unit]
+Description=Resolve operator N4 host provisioner
+Documentation=file:///opt/resolve/DEPLOYMENT.md
+After=network-online.target gcp-resource-watchdog.service
+Wants=network-online.target
+Requires=gcp-resource-watchdog.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=resolve-operator
+Group=resolve-operator
+WorkingDirectory=/opt/resolve
+StateDirectory=resolve-gcp-fence
+StateDirectoryMode=0700
+Environment=CLOUDSDK_CONFIG=/var/lib/resolve-gcp-fence/gcloud
+ExecStart=/usr/bin/node /opt/resolve/scripts/gcp-n4-provisioner.mjs ensure /run/resolve/private/gcp-n4-provisioner.json
+RemainAfterExit=yes
+TimeoutStartSec=180s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/resolve-gcp-fence
+
+[Install]
+WantedBy=multi-user.target

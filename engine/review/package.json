@@ -1,0 +1,64 @@
+{
+  "name": "@thewrkr/review",
+  "version": "1.0.0",
+  "description": "the wrkr review: AI code review on every pull request — line by line with graph context, blast radius, bloat detection, verified vs suspected findings, exact cost per review.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./schema/wrkr-report-v1.json": "./schema/wrkr-report-v1.json",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "wrkr-review": "bin/wrkr-review.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "schema",
+    "action.yml",
+    "ci",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "tree-sitter-wasms": "^0.1.13",
+    "web-tree-sitter": "^0.22.6",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "keywords": [
+    "code-review",
+    "ai",
+    "pull-request",
+    "github-action",
+    "mcp",
+    "claude",
+    "blast-radius",
+    "sarif"
+  ],
+  "homepage": "https://thewrkr.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thewrkr/wrkr.git",
+    "directory": "packages/review"
+  },
+  "bugs": {
+    "url": "https://github.com/thewrkr/wrkr/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

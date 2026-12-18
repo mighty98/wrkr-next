@@ -1,0 +1,1 @@
+export function verifyBrowserActorReceipt(input:any,receipt:any,identity?:{requestId?:string;nodeId?:string;intentDigest?:string;hostBoot?:string;executionDeadline?:string;sourceAuthority?:{sourceAccessRef:string;grantGeneration:number}}):any;

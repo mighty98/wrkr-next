@@ -1,0 +1,4 @@
+security:
+  licenses:
+    deny: [GPL-3.0]
+    warn: [LGPL-*]

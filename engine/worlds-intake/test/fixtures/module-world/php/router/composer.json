@@ -1,0 +1,9 @@
+{
+  "name": "example/router",
+  "autoload": {
+    "psr-4": { "App\\": "src/" }
+  },
+  "scripts": {
+    "start": "PHP_CLI_SERVER_WORKERS=3 php -S 0.0.0.0:8080 router.php"
+  }
+}

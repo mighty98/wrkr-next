@@ -1,0 +1,3 @@
+export interface GoClosureSourceRange {startOffset:number;endOffset:number;startLine:number;endLine:number;startColumn:number;endColumn:number}
+export interface GoClosureCaptures {version:1;literalId?:string;captures:Array<{object:{kind:'package'|'local'|'formal';id:string;owner?:string;formalKind?:'argument'|'receiver';index?:number};declaration:{path:string;fileDigest:string;source:GoClosureSourceRange};typeKey:string;storage:'value-only'|'reference-bearing'|'unknown';uses:GoClosureSourceRange[]}>;complete:boolean;unknowns:string[]}
+export function validateGoClosureCaptures(value:unknown,context:{owner:string;source:GoClosureSourceRange;types?:readonly {id:string;type:unknown}[]}):GoClosureCaptures;

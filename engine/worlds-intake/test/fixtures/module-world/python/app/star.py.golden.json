@@ -1,0 +1,37 @@
+{
+  "entry": {
+    "path": "app/star.py",
+    "symbol": "run"
+  },
+  "candidates": [
+    {
+      "id": "BND-41017763e47879522bb849065762ebc6",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/star.py",
+        "specifier": "app.db",
+        "exportName": "client"
+      },
+      "lines": [
+        "1-2",
+        6
+      ],
+      "operations": [
+        "query"
+      ],
+      "completeness": "open",
+      "findings": [
+        "star-import"
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "code": "star-import",
+      "lines": [
+        2
+      ]
+    }
+  ]
+}

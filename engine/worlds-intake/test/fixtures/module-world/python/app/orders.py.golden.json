@@ -1,0 +1,219 @@
+{
+  "entry": {
+    "path": "app/orders.py",
+    "symbol": "place_order"
+  },
+  "candidates": [
+    {
+      "id": "BND-525f4210267e99aae615dfd4e7e96278",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.metrics",
+        "exportName": "timer"
+      },
+      "lines": [
+        25,
+        6
+      ],
+      "operations": [
+        "start"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-605d9852ebcaaf50ffd2afba3cd90f57",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.audit",
+        "exportName": "tracer"
+      },
+      "lines": [
+        "30-31",
+        8
+      ],
+      "operations": [
+        "span"
+      ],
+      "completeness": "open",
+      "findings": [
+        "shadowed-binding"
+      ]
+    },
+    {
+      "id": "BND-7e2a9cfb88cb901ac6b483dc8304c664",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "requests",
+        "exportName": "post"
+      },
+      "lines": [
+        23,
+        5
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-b70e2f92429970e397c0783afa167295",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.cache",
+        "exportName": "cache"
+      },
+      "lines": [
+        21,
+        3,
+        35
+      ],
+      "operations": [
+        "put"
+      ],
+      "completeness": "open",
+      "findings": [
+        "receiver-attribute-write"
+      ]
+    },
+    {
+      "id": "BND-cb0db6bcd6565897a52849ca3bad1cdc",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": ".mail",
+        "exportName": "send"
+      },
+      "lines": [
+        22,
+        4
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-e2519c1667c3de8e13b0f1784b08226b",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.metrics",
+        "exportName": "count"
+      },
+      "lines": [
+        24,
+        6
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-e6cdeef73c805c4ff65bb92312d3ed63",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.audit",
+        "exportName": "record"
+      },
+      "lines": [
+        26,
+        8
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-e7b1d0faf691cd6484897026d3a3193a",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.db",
+        "exportName": "client"
+      },
+      "lines": [
+        2,
+        "19-20"
+      ],
+      "operations": [
+        "insert",
+        "users.find"
+      ],
+      "completeness": "exact",
+      "findings": []
+    },
+    {
+      "id": "BND-fd9707824fe9e85c0930b179a00579da",
+      "coordinate": {
+        "kind": "module",
+        "language": "python",
+        "importer": "app/orders.py",
+        "specifier": "app.clock",
+        "exportName": "now"
+      },
+      "lines": [
+        13,
+        27,
+        46
+      ],
+      "operations": [
+        "$call"
+      ],
+      "completeness": "open",
+      "findings": [
+        "binding-escapes",
+        "reassigned-binding"
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "code": "binding-escapes",
+      "lines": [
+        12,
+        36
+      ]
+    },
+    {
+      "code": "fstring-use",
+      "lines": [
+        12,
+        37
+      ]
+    },
+    {
+      "code": "attribute-read",
+      "lines": [
+        27,
+        6
+      ]
+    },
+    {
+      "code": "decorator-use",
+      "lines": [
+        41,
+        5
+      ]
+    }
+  ]
+}

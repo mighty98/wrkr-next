@@ -1,0 +1,7 @@
+# Groceries
+
+> A shared shopping list for the whole household.
+
+## Pages
+
+- [The list](/index.md): what to buy this week

@@ -1,0 +1,31 @@
+{
+  "entry": {
+    "path": "src/dynamic.php",
+    "symbol": "run"
+  },
+  "candidates": [
+    {
+      "id": "BND-c92ddc07ce9a1474461fc1de9c2ad925",
+      "coordinate": {
+        "kind": "module",
+        "language": "php",
+        "importer": "src/dynamic.php",
+        "specifier": "App\\Mail",
+        "exportName": "Mailer"
+      },
+      "lines": [
+        4,
+        "8-9"
+      ],
+      "operations": [
+        "send"
+      ],
+      "completeness": "open",
+      "findings": [
+        "binding-escapes",
+        "dynamic-namespace"
+      ]
+    }
+  ],
+  "gaps": []
+}

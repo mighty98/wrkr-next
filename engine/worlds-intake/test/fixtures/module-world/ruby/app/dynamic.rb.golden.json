@@ -1,0 +1,37 @@
+{
+  "entry": {
+    "path": "app/dynamic.rb",
+    "symbol": "run"
+  },
+  "candidates": [
+    {
+      "id": "BND-e5091981370acc69440cc942be790b75",
+      "coordinate": {
+        "kind": "module",
+        "language": "ruby",
+        "importer": "app/dynamic.rb",
+        "specifier": "lib/payments.rb",
+        "exportName": "Payments::Gateway"
+      },
+      "lines": [
+        1,
+        "4-5"
+      ],
+      "operations": [
+        "charge"
+      ],
+      "completeness": "open",
+      "findings": [
+        "dynamic-namespace"
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "code": "dynamic-dispatch",
+      "lines": [
+        4
+      ]
+    }
+  ]
+}

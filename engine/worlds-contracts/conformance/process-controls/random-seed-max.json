@@ -1,0 +1,13 @@
+{
+  "format": "worlds-process-control-vector/v1",
+  "name": "random-seed-max",
+  "description": "The largest seed is accepted and produces its own stream.",
+  "kind": "random",
+  "seed": 4294967295,
+  "requests": [
+    16
+  ],
+  "expected": [
+    "c081f1afa23bb173b4d3401305432061"
+  ]
+}

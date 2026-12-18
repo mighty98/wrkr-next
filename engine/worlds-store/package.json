@@ -1,0 +1,13 @@
+{
+  "name": "@thewrkr/worlds-store",
+  "version": "0.1.0",
+  "license": "Elastic-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.mjs"
+  },
+  "dependencies": {
+    "@thewrkr/worlds-core": "file:../worlds-core"
+  }
+}

@@ -1,0 +1,324 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "state-put-get-delete",
+  "description": "State ports keep a map per port. get of a missing key returns null; put returns and stores the value; delete returns whether the key existed. get is not committed; put and delete are.",
+  "covers": [
+    "state-put",
+    "state-get",
+    "state-get-missing",
+    "state-delete",
+    "state-committed"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "store",
+        "kind": "state",
+        "operations": {
+          "get": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "get",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "state",
+                "action": "get",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              }
+            ]
+          },
+          "put": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "put",
+                "key": {
+                  "$arg": 0
+                },
+                "value": {
+                  "$arg": 1
+                },
+                "ticks": 1
+              }
+            ]
+          },
+          "delete": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "state",
+                "action": "delete",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "state",
+                "action": "delete",
+                "key": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "store"
+      },
+      "as": "store",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "get"
+      ],
+      "arguments": [
+        "a"
+      ],
+      "expect": {
+        "returns": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "put"
+      ],
+      "arguments": [
+        "a",
+        {
+          "n": 1
+        }
+      ],
+      "expect": {
+        "resolves": {
+          "n": 1
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "get"
+      ],
+      "arguments": [
+        "a"
+      ],
+      "expect": {
+        "returns": {
+          "n": 1
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "delete"
+      ],
+      "arguments": [
+        "a"
+      ],
+      "expect": {
+        "returns": true
+      }
+    },
+    {
+      "op": "call",
+      "target": "store",
+      "path": [
+        "delete"
+      ],
+      "arguments": [
+        "a"
+      ],
+      "expect": {
+        "returns": false
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "get",
+        "attempt": 1,
+        "argumentDigest": "0eb5b8d6f81bc677da8a08567cc4fa9a06a57e9ec8da85ed73a7f62727996002",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": null,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "put",
+        "attempt": 1,
+        "argumentDigest": "798ef48356d7cfa62d041f6a7dd1940bc0c406ebe717d5a45334223f6d3ab921",
+        "argumentShape": {
+          "type": "array",
+          "length": 2,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "n",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "n": 1
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "get",
+        "attempt": 2,
+        "argumentDigest": "0eb5b8d6f81bc677da8a08567cc4fa9a06a57e9ec8da85ed73a7f62727996002",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": false,
+        "value": {
+          "n": 1
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "delete",
+        "attempt": 1,
+        "argumentDigest": "0eb5b8d6f81bc677da8a08567cc4fa9a06a57e9ec8da85ed73a7f62727996002",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": true,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 8,
+        "completionSequence": 9,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "store",
+        "kind": "state",
+        "operation": "delete",
+        "attempt": 2,
+        "argumentDigest": "0eb5b8d6f81bc677da8a08567cc4fa9a06a57e9ec8da85ed73a7f62727996002",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "state",
+        "ambiguity": null,
+        "committed": true,
+        "value": false,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

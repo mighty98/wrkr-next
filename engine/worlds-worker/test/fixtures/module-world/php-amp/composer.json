@@ -1,0 +1,6 @@
+{
+  "name": "example/feed-amp",
+  "require": { "amphp/amp": "^3.1" },
+  "autoload": { "psr-4": { "App\\": "src/" } },
+  "scripts": { "start": "php feed.php" }
+}

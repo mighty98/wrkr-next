@@ -1,0 +1,12 @@
+import type {JvmCompiledCallBinding} from './jvm-compiled-calls.mjs';
+export interface JvmSourceRequest {tenantId:string;repositoryId:string;sourceAccessRef:string;revision:string;sourcePaths:string[];jvmTarget?:{buildFile:string;projectPath:string;root?:string}}
+export interface JvmSourceFacts {kind:'JvmSourceAuthoringFacts';version:1;repositoryId:string;revision:string;sourcePaths:string[];sources:Array<{path:string;digest:string;utf16Length:number}>;toolchain:{image:string;reference:string;javaVersion:string;collectorDigest:string;annotationProcessing:false;plugins:false};classpath:{scope:'materialized-runtime-artifact';image:string;sourceReceiptDigest:string;artifactDigest:string;order:string;artifacts:Array<{path:string;digest:string;bytes:number}>;entries:Array<{path:string;digest:string;bytes:number}>};spanEncoding:'utf16-code-units';facts:Array<{path:string;sourceDigest:string;start:number;end:number;byteStart:number;byteEnd:number;raw:string;kind:string;name:string}>;symbols:Array<{path:string;sourceDigest:string;start:number;end:number;byteStart:number;byteEnd:number;raw:string;owner:string;signature:string;binaryOwner:string;methodName:string;descriptor:string;line:number}>;diagnostics:Array<{kind:string;code:string}>;scope:'authoring-only';executionAuthority:'none';causalCompleteness:false;digest:string}
+export function validateJvmSourceFactsRequest(value:unknown):JvmSourceRequest;
+export function validateJvmSourceFacts(value:unknown,expected:Pick<JvmSourceRequest,'repositoryId'|'revision'|'sourcePaths'|'jvmTarget'>):JvmSourceFacts;
+export function verifyJvmSourceBytes(value:JvmSourceFacts,files:Map<string,string>):JvmSourceFacts;
+
+export interface JvmCompilerCut {candidateId:string;operations:string[];coordinate:{importer:string;specifier:string};anchors:Array<{path:string;startLine:number;endLine:number}>}
+export interface JvmModuleCompilerBinding {kind:'JvmModuleCompilerBinding';version:1;facts:JvmSourceFacts;selectors:Array<{candidateId:string;invocations:Array<{owner:string;name:string;descriptor:string;line:number}>}>;digest:string}
+export function jvmModuleCompilerSelectors(facts:JvmSourceFacts,cuts:JvmCompilerCut[]):JvmModuleCompilerBinding['selectors'];
+export function createJvmModuleCompilerBinding(facts:JvmSourceFacts,cuts:JvmCompilerCut[]):JvmModuleCompilerBinding;
+export function validateJvmModuleCompilerBinding(value:unknown,expected:{repositoryId:string;revision:string;image:unknown;cuts:JvmCompilerCut[]}):JvmModuleCompilerBinding|JvmCompiledCallBinding;

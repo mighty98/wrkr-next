@@ -1,0 +1,21 @@
+{
+  "format": "worlds-process-control-vector/v1",
+  "name": "random-requests-continue-the-stream",
+  "description": "Consecutive requests of uneven sizes continue one stream instead of restarting it.",
+  "kind": "random",
+  "seed": 42,
+  "requests": [
+    1,
+    7,
+    3,
+    13,
+    8
+  ],
+  "expected": [
+    "95",
+    "6eeb2f2632d7bd",
+    "03f166",
+    "b233e3ef28529f0f1357675247",
+    "94e34a0effe11c58"
+  ]
+}

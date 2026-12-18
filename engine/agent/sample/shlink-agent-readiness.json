@@ -1,0 +1,1482 @@
+{
+ "tool": "wrkr agent-readiness",
+ "schema": 1,
+ "app": "http://127.0.0.1:4810",
+ "source": "statemap",
+ "generated": "2026-12-05T05:30:25.743Z",
+ "seconds": 0,
+ "score": 59,
+ "grade": "C",
+ "uncapped": 70,
+ "caps": [
+  {
+   "max": 59,
+   "why": "the page is an empty shell without JavaScript",
+   "check": "content-no-js"
+  }
+ ],
+ "parts": [
+  {
+   "part": "site",
+   "max": 40,
+   "earned": 14
+  },
+  {
+   "part": "states",
+   "max": 60,
+   "earned": 56,
+   "states": 12
+  }
+ ],
+ "points": {
+  "site": 40,
+  "states": 60,
+  "stateChecks": {
+   "named": 30,
+   "unique": 15,
+   "native": 20,
+   "labels": 20,
+   "injection": 10,
+   "structure": 5
+  }
+ },
+ "site": [
+  {
+   "id": "robots-ai",
+   "layer": "access",
+   "title": "robots.txt lets AI agents in",
+   "weight": 6,
+   "ora": [
+    "robots-ai-search",
+    "robots-ai-user",
+    "robots-policy"
+   ],
+   "evidence": [
+    "robots.txt not readable (200): agents treat it as allow-all"
+   ],
+   "status": "pass",
+   "score": 1,
+   "points": {
+    "max": 5.7,
+    "earned": 5.7
+   }
+  },
+  {
+   "id": "bot-wall",
+   "layer": "access",
+   "title": "No bot wall or challenge for AI agents",
+   "weight": 8,
+   "ora": [
+    "bot-detection",
+    "waf-block",
+    "agent-blocked"
+   ],
+   "evidence": [
+    "as an AI agent (Claude-User): HTTP 200",
+    "as a browser: HTTP 200",
+    "as wrkr: HTTP 200"
+   ],
+   "status": "pass",
+   "score": 1,
+   "points": {
+    "max": 7.6,
+    "earned": 7.6
+   }
+  },
+  {
+   "id": "content-no-js",
+   "layer": "access",
+   "title": "Content is readable without running JavaScript",
+   "weight": 8,
+   "ora": [
+    "content-no-js",
+    "ssr",
+    "js-only"
+   ],
+   "evidence": [
+    "26 characters of text in the HTML as served, 77 once rendered (34%)",
+    "as served: \"Shlink — The URL shortener\"",
+    "no <main> in the HTML as served"
+   ],
+   "status": "fail",
+   "score": 0,
+   "cap": {
+    "max": 59,
+    "why": "the page is an empty shell without JavaScript"
+   },
+   "fix": "Render the page on the server (SSR or prerender) so the HTML carries its content; agents that fetch do not run scripts.",
+   "points": {
+    "max": 7.6,
+    "earned": 0
+   }
+  },
+  {
+   "id": "llms-txt",
+   "layer": "discovery",
+   "title": "llms.txt guides agents to the content",
+   "weight": 4,
+   "ora": [
+    "llms-txt-exists",
+    "llms-txt-format",
+    "llms-txt-links",
+    "llms-full-txt"
+   ],
+   "evidence": [
+    "/llms.txt: HTTP 200 (an HTML page, not llms.txt)",
+    "/llms-full.txt: HTTP 200 (an HTML page: the app fallback, not this file)"
+   ],
+   "status": "fail",
+   "score": 0,
+   "fix": "Publish /llms.txt: a \"# Name\" title, a \"> summary\" line, and sections of markdown links to the pages agents need.",
+   "points": {
+    "max": 3.8,
+    "earned": 0
+   }
+  },
+  {
+   "id": "sitemap",
+   "layer": "discovery",
+   "title": "A sitemap lists the pages",
+   "weight": 3,
+   "ora": [
+    "sitemap-exists",
+    "sitemap-valid"
+   ],
+   "evidence": [
+    "http://127.0.0.1:4810/sitemap.xml: HTTP 200 (an HTML page: the app fallback, not this file)"
+   ],
+   "status": "fail",
+   "score": 0,
+   "fix": "Serve /sitemap.xml (urlset) and name it in robots.txt with a \"Sitemap:\" line.",
+   "points": {
+    "max": 2.9,
+    "earned": 0
+   }
+  },
+  {
+   "id": "structured-data",
+   "layer": "discovery",
+   "title": "Structured data (JSON-LD) describes the site",
+   "weight": 3,
+   "ora": [
+    "jsonld-present",
+    "org-schema",
+    "metadata"
+   ],
+   "evidence": [
+    "0 JSON-LD blocks; types: none",
+    "<title> \"Shlink — The URL shortener\"; meta description no; Open Graph no"
+   ],
+   "score": 0.25,
+   "status": "partial",
+   "fix": "Add a JSON-LD <script type=\"application/ld+json\"> with an Organization or WebSite (name, url, logo), plus <title> and a meta description.",
+   "points": {
+    "max": 2.9,
+    "earned": 0.7
+   }
+  },
+  {
+   "id": "markdown",
+   "layer": "access",
+   "title": "Pages offer a markdown version",
+   "weight": 2,
+   "ora": [
+    "markdown-negotiation",
+    "markdown-alternate"
+   ],
+   "evidence": [
+    "Accept: text/markdown -> 200 text/html",
+    "no <link rel=\"alternate\" type=\"text/markdown\">"
+   ],
+   "status": "fail",
+   "score": 0,
+   "fix": "Answer \"Accept: text/markdown\" with a markdown rendering, or link one with <link rel=\"alternate\" type=\"text/markdown\" href=\"…\">.",
+   "points": {
+    "max": 1.9,
+    "earned": 0
+   }
+  },
+  {
+   "id": "mcp",
+   "layer": "interfaces",
+   "title": "An MCP server is discoverable and its tools are usable",
+   "weight": 5,
+   "ora": [
+    "mcp-discovery",
+    "mcp-server-card",
+    "mcp-tool-descriptions",
+    "mcp-tool-schemas",
+    "mcp-tool-naming",
+    "mcp-registry"
+   ],
+   "evidence": [
+    "/.well-known/mcp.json: 200 (an HTML page: the app fallback, not this file)",
+    "/.well-known/mcp: 200 (an HTML page: the app fallback, not this file)",
+    "/.well-known/mcp/server-card.json: 200 (an HTML page: the app fallback, not this file)",
+    "/.well-known/mcp/server.json: 200 (an HTML page: the app fallback, not this file)"
+   ],
+   "status": "fail",
+   "score": 0,
+   "fix": "Advertise your MCP server at /.well-known/mcp.json (server card: name, description, endpoint, transport).",
+   "points": {
+    "max": 4.8,
+    "earned": 0
+   }
+  },
+  {
+   "id": "oauth",
+   "layer": "interfaces",
+   "title": "Agents can get delegated access (OAuth/OIDC metadata)",
+   "weight": 3,
+   "ora": [
+    "oauth-metadata",
+    "oidc-discovery",
+    "pkce",
+    "dynamic-client-registration",
+    "protected-resource-metadata"
+   ],
+   "evidence": [
+    "oauth-authorization-server 200 (an HTML page: the app fallback, not this file), openid-configuration 200 (an HTML page: the app fallback, not this file), oauth-protected-resource 200 (an HTML page: the app fallback, not this file)",
+    "no sign-in form was reached: not scored"
+   ],
+   "status": "na",
+   "points": {
+    "max": 0,
+    "earned": 0
+   }
+  },
+  {
+   "id": "openapi",
+   "layer": "interfaces",
+   "title": "The API is described (OpenAPI / API catalog)",
+   "weight": 3,
+   "ora": [
+    "openapi-spec",
+    "api-catalog",
+    "developer-portal"
+   ],
+   "evidence": [
+    "no API calls seen and no description found: not scored"
+   ],
+   "status": "na",
+   "points": {
+    "max": 0,
+    "earned": 0
+   }
+  },
+  {
+   "id": "agent-files",
+   "layer": "discovery",
+   "title": "Agent instructions and catalogs (AGENTS.md, agent card)",
+   "weight": 0,
+   "ora": [
+    "agents-md",
+    "ard-catalog",
+    "ai-catalog",
+    "a2a-agent-card"
+   ],
+   "evidence": [
+    "/AGENTS.md: 200",
+    "/agents.md: 200",
+    "/.well-known/agent-card.json: 200",
+    "/.well-known/agent.json: 200",
+    "/.well-known/ai-plugin.json: 200"
+   ],
+   "status": "info",
+   "points": {
+    "max": 0,
+    "earned": 0
+   }
+  },
+  {
+   "id": "payments",
+   "layer": "payments",
+   "title": "Agent payment protocols (x402, ACP, UCP)",
+   "weight": 0,
+   "ora": [
+    "x402",
+    "acp",
+    "ucp",
+    "mpp",
+    "agent-checkout"
+   ],
+   "evidence": [
+    "x402: discovery document present",
+    "ACP: 200; UCP: 200"
+   ],
+   "status": "info",
+   "points": {
+    "max": 0,
+    "earned": 0
+   }
+  },
+  {
+   "id": "webmcp",
+   "layer": "interfaces",
+   "title": "The page offers WebMCP tools (navigator.modelContext)",
+   "weight": 3,
+   "ora": [
+    "webmcp-present",
+    "webmcp-tool-descriptions",
+    "webmcp-tool-schemas",
+    "webmcp-declarative"
+   ],
+   "evidence": [
+    "no WebMCP tool registered or declared in 12 rendered states"
+   ],
+   "status": "fail",
+   "score": 0,
+   "fix": "Register the page's main actions as WebMCP tools (navigator.modelContext.registerTool, or <form toolname tooldescription>) so agents call them instead of clicking.",
+   "points": {
+    "max": 2.9,
+    "earned": 0
+   }
+  }
+ ],
+ "states": [
+  {
+   "key": "/ #000",
+   "label": "/ · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/",
+   "mocked": true,
+   "score": 94,
+   "controls": 6,
+   "actions": "4 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "6/6 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "6/6 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8333333333333334,
+     "evidence": [
+      "4 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (1 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/manage-servers #001",
+   "label": "/manage-servers · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/manage-servers",
+   "mocked": true,
+   "score": 77,
+   "controls": 12,
+   "actions": "5 link, 4 button, 2 menuitem, 1 searchbox",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "12/12 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "12/12 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.9166666666666666,
+     "evidence": [
+      "10 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "fail",
+     "score": 0,
+     "evidence": [
+      "1 fields: 0 labelled, 1 named by placeholder only, 0 unlabelled",
+      "placeholder only: <input class=\"outline-none w-full focus-ring px-4 py-2 text-xl rounded-md border border-lm-input-border dark:border-dm-input-border bg-lm-primary dark:bg-dm-pri"
+     ],
+     "wcag": [],
+     "fix": "Give every field a <label for> (or aria-label); a placeholder disappears once typed into and is not a label."
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 1 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/create #002",
+   "label": "/server/create · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/create",
+   "mocked": true,
+   "score": 97,
+   "controls": 11,
+   "actions": "3 textbox, 3 button, 2 link, 2 menuitem, 1 DisclosureTriangle",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "11/11 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "11/11 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.9090909090909091,
+     "evidence": [
+      "9 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "3 fields: 3 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/overview #003",
+   "label": "/server/:serverId/overview · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/overview",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/list-short-urls/1 #004",
+   "label": "/server/:serverId/list-short-urls/:page · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/list-short-urls/1",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/create-short-url #005",
+   "label": "/server/:serverId/create-short-url · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/create-short-url",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/short-code/1/edit #006",
+   "label": "/server/:serverId/short-code/:shortCode/edit · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/short-code/1/edit",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/manage-tags #007",
+   "label": "/server/:serverId/manage-tags · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/manage-tags",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/manage-domains #008",
+   "label": "/server/:serverId/manage-domains · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/manage-domains",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/server/1/orphan-visits/list #009",
+   "label": "/server/:serverId/orphan-visits/list · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/server/1/orphan-visits/list",
+   "mocked": true,
+   "score": 94,
+   "controls": 7,
+   "actions": "5 link, 2 menuitem",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "7/7 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.8571428571428571,
+     "evidence": [
+      "5 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "na",
+     "score": null,
+     "evidence": [
+      "0 fields: 0 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 2 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/settings/general #010",
+   "label": "/settings/general · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/settings/general",
+   "mocked": true,
+   "score": 97,
+   "controls": 12,
+   "actions": "7 menuitem, 2 link, 2 checkbox, 1 spinbutton",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "12/12 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "12/12 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.9166666666666666,
+     "evidence": [
+      "10 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "3 fields: 3 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 3 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  },
+  {
+   "key": "/settings/short-urls #011",
+   "label": "/settings/short-urls · signed in",
+   "cls": "signed in",
+   "signedIn": true,
+   "url": "http://127.0.0.1:4810/settings/short-urls",
+   "mocked": true,
+   "score": 97,
+   "controls": 13,
+   "actions": "7 menuitem, 2 link, 2 checkbox, 2 button",
+   "checks": [
+    {
+     "id": "named",
+     "title": "Every control has an accessible name",
+     "weight": 30,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "13/13 controls named"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "unique",
+     "title": "Controls can be told apart by name or context",
+     "weight": 15,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "13/13 named controls unique by name or by their row/section"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "native",
+     "title": "Controls are real controls (buttons are buttons)",
+     "weight": 20,
+     "status": "partial",
+     "score": 0.9230769230769231,
+     "evidence": [
+      "11 native controls, 2 ARIA-role controls on generic elements, 0 clickable elements with no role (invisible to agents)",
+      "role=\"menuitem\" on <li>: \"Settings\"",
+      "role=\"menuitem\" on <li>: \"Servers\""
+     ],
+     "wcag": [],
+     "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent."
+    },
+    {
+     "id": "labels",
+     "title": "Form fields have labels (placeholders do not count)",
+     "weight": 20,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "2 fields: 2 labelled, 0 named by placeholder only, 0 unlabelled"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "injection",
+     "title": "No hidden instructions to AI agents (prompt injection)",
+     "weight": 10,
+     "status": "pass",
+     "score": 1,
+     "evidence": [
+      "no hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text"
+     ],
+     "wcag": []
+    },
+    {
+     "id": "structure",
+     "title": "The page has structure an agent can navigate",
+     "weight": 5,
+     "status": "partial",
+     "score": 0.6666666666666666,
+     "evidence": [
+      "main landmark no; 3 headings (0 h1); title \"Shlink — The URL shortener\""
+     ],
+     "wcag": [],
+     "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them."
+    }
+   ]
+  }
+ ],
+ "operability": [
+  {
+   "id": "named",
+   "title": "Every control has an accessible name",
+   "weight": 30,
+   "mean": 100,
+   "states": 12,
+   "failingIn": 0,
+   "failing": []
+  },
+  {
+   "id": "unique",
+   "title": "Controls can be told apart by name or context",
+   "weight": 15,
+   "mean": 100,
+   "states": 12,
+   "failingIn": 0,
+   "failing": []
+  },
+  {
+   "id": "native",
+   "title": "Controls are real controls (buttons are buttons)",
+   "weight": 20,
+   "mean": 87,
+   "states": 12,
+   "failingIn": 12,
+   "failing": [
+    "/ #000",
+    "/manage-servers #001",
+    "/server/create #002",
+    "/server/1/overview #003",
+    "/server/1/list-short-urls/1 #004",
+    "/server/1/create-short-url #005",
+    "/server/1/short-code/1/edit #006",
+    "/server/1/manage-tags #007",
+    "/server/1/manage-domains #008",
+    "/server/1/orphan-visits/list #009"
+   ]
+  },
+  {
+   "id": "injection",
+   "title": "No hidden instructions to AI agents (prompt injection)",
+   "weight": 10,
+   "mean": 100,
+   "states": 12,
+   "failingIn": 0,
+   "failing": []
+  },
+  {
+   "id": "structure",
+   "title": "The page has structure an agent can navigate",
+   "weight": 5,
+   "mean": 67,
+   "states": 12,
+   "failingIn": 12,
+   "failing": [
+    "/ #000",
+    "/manage-servers #001",
+    "/server/create #002",
+    "/server/1/overview #003",
+    "/server/1/list-short-urls/1 #004",
+    "/server/1/create-short-url #005",
+    "/server/1/short-code/1/edit #006",
+    "/server/1/manage-tags #007",
+    "/server/1/manage-domains #008",
+    "/server/1/orphan-visits/list #009"
+   ]
+  },
+  {
+   "id": "labels",
+   "title": "Form fields have labels (placeholders do not count)",
+   "weight": 20,
+   "mean": 75,
+   "states": 4,
+   "failingIn": 1,
+   "failing": [
+    "/manage-servers #001"
+   ]
+  }
+ ],
+ "wcagReport": null,
+ "next": [
+  {
+   "where": "site",
+   "check": "content-no-js",
+   "gain": 7.6,
+   "fix": "Render the page on the server (SSR or prerender) so the HTML carries its content; agents that fetch do not run scripts."
+  },
+  {
+   "where": "site",
+   "check": "mcp",
+   "gain": 4.8,
+   "fix": "Advertise your MCP server at /.well-known/mcp.json (server card: name, description, endpoint, transport)."
+  },
+  {
+   "where": "site",
+   "check": "llms-txt",
+   "gain": 3.8,
+   "fix": "Publish /llms.txt: a \"# Name\" title, a \"> summary\" line, and sections of markdown links to the pages agents need."
+  },
+  {
+   "where": "site",
+   "check": "sitemap",
+   "gain": 2.9,
+   "fix": "Serve /sitemap.xml (urlset) and name it in robots.txt with a \"Sitemap:\" line."
+  },
+  {
+   "where": "site",
+   "check": "webmcp",
+   "gain": 2.9,
+   "fix": "Register the page's main actions as WebMCP tools (navigator.modelContext.registerTool, or <form toolname tooldescription>) so agents call them instead of clicking."
+  },
+  {
+   "where": "site",
+   "check": "structured-data",
+   "gain": 2.2,
+   "fix": "Add a JSON-LD <script type=\"application/ld+json\"> with an Organization or WebSite (name, url, logo), plus <title> and a meta description."
+  },
+  {
+   "where": "site",
+   "check": "markdown",
+   "gain": 1.9,
+   "fix": "Answer \"Accept: text/markdown\" with a markdown rendering, or link one with <link rel=\"alternate\" type=\"text/markdown\" href=\"…\">."
+  },
+  {
+   "where": "states",
+   "check": "native",
+   "gain": 1.8,
+   "fix": "Use <button>, <a href>, <input>, <select>: they carry role, name, state and keyboard for free. A click handler on a <div> is invisible to an agent.",
+   "states": 12
+  },
+  {
+   "where": "states",
+   "check": "structure",
+   "gain": 1.2,
+   "fix": "Give each screen a <title>, a <main>, headings, and dialogs a name and aria-modal: agents navigate by them.",
+   "states": 12
+  },
+  {
+   "where": "states",
+   "check": "labels",
+   "gain": 1,
+   "fix": "Give every field a <label for> (or aria-label); a placeholder disappears once typed into and is not a label.",
+   "states": 1
+  }
+ ]
+}

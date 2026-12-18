@@ -1,0 +1,38 @@
+{
+  "name": "@thewrkr/config",
+  "version": "1.0.0",
+  "description": "The one reader of .wrkr.yml for the wrkr: JSON Schema, a real YAML parser, old formats read with a warning, and migration to version 1.",
+  "license": "Apache-2.0",
+  "author": "The wrkr Authors",
+  "homepage": "https://thewrkr.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thewrkr/wrkr.git",
+    "directory": "packages/config"
+  },
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./schema": "./wrkr-v1.schema.json",
+    "./wrkr-v1.schema.json": "./wrkr-v1.schema.json",
+    "./report": "./report.js",
+    "./report-schema": "./schema/wrkr-report-v1.json"
+  },
+  "files": [
+    "index.js",
+    "report.js",
+    "wrkr-v1.schema.json",
+    "schema/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/config.test.mjs"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}

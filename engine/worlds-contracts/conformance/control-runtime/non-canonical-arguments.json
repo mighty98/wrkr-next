@@ -1,0 +1,275 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "non-canonical-arguments",
+  "description": "Arguments must be canonical JSON. undefined, NaN, Infinity, functions, cycles and bigints fail synchronously, are recorded without a kind, and do not consume an attempt.",
+  "covers": [
+    "non-canonical-arguments",
+    "non-canonical-no-attempt"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "mail",
+        "kind": "boundary",
+        "operations": {
+          "send": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "sent",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "mail"
+      },
+      "as": "mail",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "$nonJson": "undefined"
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "$nonJson": "nan"
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "$nonJson": "infinity"
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "$nonJson": "function"
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "$nonJson": "cycle"
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "$nonJson": "bigint"
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "to": {
+            "$nonJson": "undefined"
+          }
+        }
+      ],
+      "expect": {
+        "throws": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "mail",
+      "path": [
+        "send"
+      ],
+      "arguments": [
+        {
+          "to": "a@example.com"
+        }
+      ],
+      "expect": {
+        "returns": "sent"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 14,
+        "completionSequence": 15,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "kind": "boundary",
+        "operation": "send",
+        "attempt": 1,
+        "argumentDigest": "27faac0ff33ce3c9f230d17dac2b752d778aa951664ff35c6a43e734d78c5807",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "to",
+                  "shape": {
+                    "type": "string",
+                    "length": 13
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "sent",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      },
+      {
+        "callSequence": 8,
+        "completionSequence": 9,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      },
+      {
+        "callSequence": 10,
+        "completionSequence": 11,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      },
+      {
+        "callSequence": 12,
+        "completionSequence": 13,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "mail",
+        "operation": "send",
+        "error": "arguments not canonical JSON"
+      }
+    ],
+    "pending": []
+  }
+}

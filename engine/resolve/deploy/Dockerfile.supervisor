@@ -1,0 +1,4 @@
+# Stage a collector update against an explicitly pinned installed toolchain.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY --chown=root:root --chmod=0555 deploy/process-trace-supervisor.sh /usr/local/lib/resolve/process-trace-supervisor

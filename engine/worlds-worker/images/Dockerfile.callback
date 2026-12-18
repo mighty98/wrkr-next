@@ -1,0 +1,10 @@
+ARG NODE_IMAGE=node:22-alpine
+FROM ${NODE_IMAGE}
+WORKDIR /opt/worlds
+COPY package.json npm-shrinkwrap.json ./
+COPY packages ./packages
+RUN npm ci --omit=dev --ignore-scripts
+RUN mkdir -p /data && chown node:node /data
+USER node
+VOLUME /data
+CMD ["node", "-e", "process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)"]

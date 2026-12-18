@@ -1,0 +1,12 @@
+[package]
+name = "rates-tls"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "rates_tls"
+path = "lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+ureq = { version = "2.10", default-features = false, features = ["tls"] }

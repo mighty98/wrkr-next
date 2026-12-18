@@ -1,0 +1,86 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "sync-ignores-ticks",
+  "description": "Runtime-only plan (validation forbids ticks on sync operations): a sync operation completes immediately whatever its ticks.",
+  "covers": [
+    "sync-ignores-ticks"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "svc",
+        "kind": "boundary",
+        "operations": {
+          "now": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 5,
+                "committed": false,
+                "ticks": 4
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "svc"
+      },
+      "as": "svc",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "svc",
+      "path": [
+        "now"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 5
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "svc",
+        "kind": "boundary",
+        "operation": "now",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 5,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

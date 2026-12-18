@@ -1,0 +1,28 @@
+{
+  "name": "@thewrkr/worlds-browser-journey",
+  "version": "0.1.0",
+  "license": "Elastic-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    },
+    "./session": {
+      "types": "./session.d.mts",
+      "default": "./session.mjs"
+    },
+    "./simulation": {
+      "types": "./simulation.d.mts",
+      "default": "./simulation.mjs"
+    },
+    "./downloads": {
+      "types": "./downloads.d.mts",
+      "default": "./downloads.mjs"
+    }
+  },
+  "dependencies": {
+    "@thewrkr/worlds-contracts": "0.1.0"
+  }
+}

@@ -1,0 +1,199 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "unused-audit",
+  "description": "Audit lists every operation with outcomes left over, with how many remain. Fully used and over-used operations are not listed.",
+  "covers": [
+    "unused-audit"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "repo",
+        "kind": "boundary",
+        "operations": {
+          "find": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": 1,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 2,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": 3,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          },
+          "save": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": true,
+                "committed": false,
+                "ticks": 0
+              },
+              {
+                "kind": "return",
+                "value": true,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          },
+          "drop": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": null,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "repo"
+      },
+      "as": "repo",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "repo",
+      "path": [
+        "find"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": 1
+      }
+    },
+    {
+      "op": "call",
+      "target": "repo",
+      "path": [
+        "drop"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "repo",
+      "path": [
+        "drop"
+      ],
+      "arguments": [],
+      "expect": {
+        "throws": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "repo",
+        "kind": "boundary",
+        "operation": "find",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": 1,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "repo",
+        "kind": "boundary",
+        "operation": "drop",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": null,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [
+      {
+        "controlId": "repo",
+        "operation": "find",
+        "remainingOutcomes": 2
+      },
+      {
+        "controlId": "repo",
+        "operation": "save",
+        "remainingOutcomes": 2
+      }
+    ],
+    "unexpected": [
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "repo",
+        "kind": "boundary",
+        "operation": "drop",
+        "attempt": 2,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "error": "control plan exhausted"
+      }
+    ],
+    "pending": []
+  }
+}

@@ -1,0 +1,3 @@
+from setuptools import setup
+
+setup(name="shop", version="1.0.0", packages=["shop"], install_requires=["fastapi==0.115.12"])

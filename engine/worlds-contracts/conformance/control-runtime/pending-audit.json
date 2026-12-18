@@ -1,0 +1,153 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "pending-audit",
+  "description": "An async call that has not completed when audit is taken is listed as pending and its event has a null completionSequence.",
+  "covers": [
+    "pending-audit"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "job",
+        "kind": "boundary",
+        "operations": {
+          "run": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "done",
+                "committed": true,
+                "ticks": 5
+              }
+            ]
+          },
+          "status": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": "idle",
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "job"
+      },
+      "as": "job",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "job",
+      "path": [
+        "run"
+      ],
+      "arguments": [
+        {
+          "id": 1
+        }
+      ],
+      "handle": "h",
+      "expect": {
+        "pending": true
+      }
+    },
+    {
+      "op": "call",
+      "target": "job",
+      "path": [
+        "status"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": "idle"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": null,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "job",
+        "kind": "boundary",
+        "operation": "run",
+        "attempt": 1,
+        "argumentDigest": "bb41eeeedb7789a3482cc74a1ac8d84effb2a508b753948130e3958c39004120",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "id",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": "done",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 1,
+        "completionSequence": 2,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "job",
+        "kind": "boundary",
+        "operation": "status",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": "idle",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": [
+      {
+        "controlId": "job",
+        "operation": "run",
+        "attempt": 1,
+        "stageId": "execute",
+        "callSequence": 0
+      }
+    ]
+  }
+}

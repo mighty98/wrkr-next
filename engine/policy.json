@@ -1,0 +1,3274 @@
+{
+ "generated": "node bench/realsites/policy.js --pooled",
+ "threshold": {
+  "value": 0.541,
+  "source": "axe-core stratified real-site precision, 95% CI lower end (bench/realsites/stats.json totals.axe.ci[0])"
+ },
+ "rules": {
+  "wrkr/activates-on-pointer-down": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/alt-is-filename": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "F30 (1.1.1): an image whose alt, the name AT receives (no aria-label, no presentation role), is exactly a file name (\"chart.png\"). Informative, it has no description; decorative, it is not ignorable (F39). Camera-style names without an extension (\"dsc 1234\"): review.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/alt-is-generic": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "F30 (1.1.1): an image whose alt is exactly a placeholder word: image, picture, photo, graphic, icon, img, spacer, blank (failing as above). \"arrow\", \"bullet\" (may describe the picture) and generic action words on image controls: review.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/animated-gif-no-pause": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 25,
+   "FP": 0,
+   "wilson": [
+    0.867,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 24,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/aria-describedby-missing-target": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 2,
+   "wilson": [
+    0,
+    0.658
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/aria-labelledby-missing-target": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/audio-needs-transcript": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/autocomplete-missing": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/autoplay-audio": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/button-ignores-space": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/character-key-shortcut": {
+   "fail": true,
+   "basis": "act",
+   "TP": 2,
+   "FP": 0,
+   "wilson": [
+    0.342,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 2,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/click-not-keyboard-accessible": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 2,
+   "FP": 1,
+   "wilson": [
+    0.208,
+    0.939
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 2,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/click-without-role": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 1,
+   "wilson": [
+    0.095,
+    0.905
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/commitment-not-confirmed": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/contrast-on-pixels": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 31,
+   "FP": 0,
+   "wilson": [
+    0.89,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 30,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/control-has-several-labels": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/css-generated-text": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/custom-control-ignores-keys": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/decorative-image-with-title": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/duplicate-id-referenced": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/field-boundary-contrast": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 2,
+   "wilson": [
+    0.359,
+    0.918
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 4,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/field-labels-not-unique": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/flashes-above-threshold": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/focus-not-visible": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 2,
+   "FP": 2,
+   "wilson": [
+    0.15,
+    0.85
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 2
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/focus-obscured": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 4,
+   "FP": 7,
+   "wilson": [
+    0.152,
+    0.646
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 4,
+     "FP": 7
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/focus-removed-on-focus": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "F55 (2.1.1, 2.4.7, 3.2.1): an element reached with Tab loses focus to no element at once, confirmed by focusing it again; focus moved to another element (focus traps, skip links) is not claimed.",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 4,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/gesture-without-single-pointer": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/heading-level-skipped": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/hover-content": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/hover-only-controls": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/image-of-text": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0,
+     "fitted": {
+      "TP": 5,
+      "FP": 0
+     }
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/instructions-rely-on-senses": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/keyboard-trap": {
+   "fail": true,
+   "basis": "act",
+   "TP": 3,
+   "FP": 0,
+   "wilson": [
+    0.438,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 2,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/label-for-missing-control": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/language-of-part": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/layer-control-unreachable": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 7,
+   "wilson": [
+    0.022,
+    0.471
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 7
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/layer-opens-without-focus": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 7,
+   "wilson": [
+    0,
+    0.354
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 7
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/link-colour-only-on-hover": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 4,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/link-distinguished-by-colour-only": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 9,
+   "wilson": [
+    0.163,
+    0.612
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 4,
+     "FP": 9
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/link-name-not-text": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "F89-like (2.4.4, 4.1.2): a link whose name has no letter or digit (not an emoji) and that has no programmatically determined context at all (as above). With some context: review.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/link-purpose-unclear": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "F63/F84 in context (2.4.4): a link named only by a generic phrase (\"read more\", \"click here\"; single words such as \"go\" or \"info\" are never certain) with no programmatically determined context at all: no other word in its whole landmark or section (which holds its sentence, paragraph, list item, cell and headings, H77-H81), in the region's name, in its header cells or in aria-describedby (ARIA1). With any context: review.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/list-item-outside-list": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "1.3.1 via HTML (an <li> must be in <ul>, <ol> or <menu>) and ARIA (listitem requires a list): an <li> with no role, outside any list, shown with a list marker. No marker, or a custom-element parent that may slot it into a list: review.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/list-not-marked-up": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/main-heading-misplaced": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/motion-cannot-be-turned-off": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/motion-no-control-alternative": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/moving-content-no-pause": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "F16 (2.2.2): a <marquee> that moves (scrollamount not 0), repeats without end and that no script on the page stops. A finite loop or a page that calls stop(): review.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/page-language-mismatch": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/page-title-not-descriptive": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/paste-blocked-on-login": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/placeholder-only-label": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/positive-tabindex": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/redundant-entry": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/reflow-horizontal-scroll": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 3,
+   "FP": 0,
+   "wilson": [
+    0.438,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 3,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/reflow-region-scrolls-sideways": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 8,
+   "wilson": [
+    0.02,
+    0.435
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 8
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/role-not-focusable": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/same-name-different-target": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/select-changes-context": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 2,
+   "FP": 0,
+   "wilson": [
+    0.342,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 2,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/table-without-headers": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 3,
+   "FP": 0,
+   "wilson": [
+    0.438,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 3,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/target-too-small": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 25,
+   "FP": 1,
+   "wilson": [
+    0.811,
+    0.993
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 25,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/text-resize-clipped": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/text-spacing-clipped": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 1,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/text-styled-as-heading": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/video-without-captions": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/area-alt": {
+   "fail": true,
+   "basis": "act",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-command-name": {
+   "fail": true,
+   "basis": "act",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-hidden-focus": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 13,
+   "FP": 0,
+   "wilson": [
+    0.772,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 8,
+     "FP": 0
+    },
+    "act": {
+     "TP": 5,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-input-field-name": {
+   "fail": true,
+   "basis": "act",
+   "TP": 3,
+   "FP": 0,
+   "wilson": [
+    0.438,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 3,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-prohibited-attr": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-required-attr": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-required-children": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 11,
+   "FP": 0,
+   "wilson": [
+    0.741,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 11,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-required-parent": {
+   "fail": true,
+   "basis": "act",
+   "TP": 3,
+   "FP": 0,
+   "wilson": [
+    0.438,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 3,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/aria-valid-attr-value": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/autocomplete-valid": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 10,
+   "FP": 0,
+   "wilson": [
+    0.722,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 10,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/avoid-inline-spacing": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 14,
+   "FP": 0,
+   "wilson": [
+    0.785,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 14,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/button-name": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 12,
+   "FP": 0,
+   "wilson": [
+    0.757,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 6,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "axe/color-contrast": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 31,
+   "FP": 3,
+   "wilson": [
+    0.77,
+    0.97
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 15,
+     "FP": 3
+    },
+    "act": {
+     "TP": 8,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 8,
+     "FP": 0
+    }
+   }
+  },
+  "axe/definition-list": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/dlitem": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "axe/document-title": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 8,
+   "FP": 0,
+   "wilson": [
+    0.676,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 6,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 2,
+     "FP": 0
+    }
+   }
+  },
+  "axe/frame-title": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 9,
+   "FP": 1,
+   "wilson": [
+    0.596,
+    0.982
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 4,
+     "FP": 1
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "axe/html-has-lang": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 16,
+   "FP": 0,
+   "wilson": [
+    0.806,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 10,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 2,
+     "FP": 0
+    }
+   }
+  },
+  "axe/html-lang-valid": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "axe/image-alt": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 31,
+   "FP": 0,
+   "wilson": [
+    0.89,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 18,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 9,
+     "FP": 0
+    }
+   }
+  },
+  "axe/input-image-alt": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 3,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 2,
+     "FP": 0
+    }
+   }
+  },
+  "axe/label": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 13,
+   "FP": 0,
+   "wilson": [
+    0.772,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 3,
+     "FP": 0
+    },
+    "act": {
+     "TP": 5,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 5,
+     "FP": 0
+    }
+   }
+  },
+  "axe/label-content-name-mismatch": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 26,
+   "FP": 0,
+   "wilson": [
+    0.871,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 10,
+     "FP": 0
+    },
+    "act": {
+     "TP": 16,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/link-in-text-block": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 8,
+   "FP": 0,
+   "wilson": [
+    0.676,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 8,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/link-name": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 23,
+   "FP": 0,
+   "wilson": [
+    0.857,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 10,
+     "FP": 0
+    },
+    "act": {
+     "TP": 10,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 3,
+     "FP": 0
+    }
+   }
+  },
+  "axe/list": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 6,
+   "wilson": [
+    0,
+    0.39
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 6
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/listitem": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 8,
+   "wilson": [
+    0.02,
+    0.435
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 8
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "axe/marquee": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "axe/meta-refresh": {
+   "fail": true,
+   "basis": "act",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/meta-viewport": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 5,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/nested-interactive": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 5,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/object-alt": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 6,
+   "FP": 0,
+   "wilson": [
+    0.61,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 6,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/role-img-alt": {
+   "fail": true,
+   "basis": "act",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/scrollable-region-focusable": {
+   "fail": true,
+   "basis": "act",
+   "TP": 2,
+   "FP": 0,
+   "wilson": [
+    0.342,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 2,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/select-name": {
+   "fail": true,
+   "basis": "act",
+   "TP": 2,
+   "FP": 0,
+   "wilson": [
+    0.342,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 1,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/summary-name": {
+   "fail": true,
+   "basis": "certain",
+   "certain": "4.1.2 via HTML (a details disclosure widget is named by its summary) and ARIA (button name from content): the first <summary> of a <details> whose accessible name is empty (no text, no aria-label, no aria-labelledby, no title), as the browser computes it. Not a threshold or a style test; axe reports it only for that case.",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/svg-img-alt": {
+   "fail": true,
+   "basis": "act",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/td-headers-attr": {
+   "fail": true,
+   "basis": "act",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/valid-lang": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 10,
+   "FP": 0,
+   "wilson": [
+    0.722,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 9,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 1,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/a_text_purpose": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_application_label_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 2,
+   "wilson": [
+    0,
+    0.658
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_application_labelled": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_article_label_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_attribute_allowed": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_attribute_required": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_complementary_label_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_complementary_labelled": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_form_label_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_hidden_nontabbable": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 1,
+   "wilson": [
+    0.436,
+    0.97
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 5,
+     "FP": 1
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_id_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 4,
+   "wilson": [
+    0,
+    0.49
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 4
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_navigation_label_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_parent_required": {
+   "fail": true,
+   "basis": "act",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_region_label_unique": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_region_labelled": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 3,
+   "wilson": [
+    0,
+    0.562
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 3
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_role_allowed": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 2,
+   "wilson": [
+    0,
+    0.658
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_role_valid": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/aria_widget_labelled": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/combobox_popup_reference": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 2,
+   "wilson": [
+    0,
+    0.658
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/element_lang_valid": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 1
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/element_orientation_unlocked": {
+   "fail": true,
+   "basis": "act",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/fieldset_label_valid": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/frame_title_exists": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 3,
+   "FP": 3,
+   "wilson": [
+    0.188,
+    0.812
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 3,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 1
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/html_lang_exists": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/html_lang_valid": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 1,
+   "wilson": [
+    0,
+    0.793
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 1
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/iframe_interactive_tabbable": {
+   "fail": true,
+   "basis": "act",
+   "TP": 1,
+   "FP": 0,
+   "wilson": [
+    0.207,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 1,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/img_alt_decorative": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/img_alt_redundant": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/img_alt_valid": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/input_autocomplete_valid": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/input_checkboxes_grouped": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/input_label_before": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 2,
+   "wilson": [
+    0,
+    0.658
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 2
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/input_label_exists": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/label_content_exists": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/label_name_visible": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 3,
+   "FP": 3,
+   "wilson": [
+    0.188,
+    0.812
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 3,
+     "FP": 1
+    },
+    "act": {
+     "TP": 0,
+     "FP": 2
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/label_ref_valid": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/list_children_valid": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/skip_main_exists": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 3,
+   "wilson": [
+    0,
+    0.562
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 3
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/table_headers_exists": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 0,
+   "FP": 5,
+   "wilson": [
+    0,
+    0.434
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 5
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/table_headers_ref_valid": {
+   "fail": true,
+   "basis": "act",
+   "TP": 4,
+   "FP": 0,
+   "wilson": [
+    0.51,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 4,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/table_headers_related": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/table_structure_misuse": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/target_spacing_sufficient": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 5,
+   "FP": 0,
+   "wilson": [
+    0.566,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 5,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "ibm/text_contrast_sufficient": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 1,
+   "FP": 4,
+   "wilson": [
+    0.036,
+    0.624
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 1,
+     "FP": 3
+    },
+    "act": {
+     "TP": 0,
+     "FP": 1
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  }
+ },
+ "basis": "pooled: real sites + W3C ACT (rule-mapped) + independent benchmarks (documented elements); fixtures excluded"
+}

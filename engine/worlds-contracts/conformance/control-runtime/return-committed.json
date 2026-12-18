@@ -1,0 +1,153 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "return-committed",
+  "description": "A return outcome records its committed flag and value on the event.",
+  "covers": [
+    "return-committed-flag"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "orders",
+        "kind": "boundary",
+        "operations": {
+          "save": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": {
+                  "id": 7
+                },
+                "committed": true,
+                "ticks": 0
+              }
+            ]
+          },
+          "peek": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "return",
+                "value": null,
+                "committed": false,
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "orders"
+      },
+      "as": "orders",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "orders",
+      "path": [
+        "save"
+      ],
+      "arguments": [
+        {
+          "sku": "A"
+        }
+      ],
+      "expect": {
+        "resolves": {
+          "id": 7
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "orders",
+      "path": [
+        "peek"
+      ],
+      "arguments": [],
+      "expect": {
+        "returns": null
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "orders",
+        "kind": "boundary",
+        "operation": "save",
+        "attempt": 1,
+        "argumentDigest": "e5c4a9f84c76e4367792576d03e2130d73de6424e02bdff31054ac69668d0e66",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "sku",
+                  "shape": {
+                    "type": "string",
+                    "length": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": 7
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "orders",
+        "kind": "boundary",
+        "operation": "peek",
+        "attempt": 1,
+        "argumentDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "argumentShape": {
+          "type": "array",
+          "length": 0,
+          "items": []
+        },
+        "outcome": "return",
+        "ambiguity": null,
+        "committed": false,
+        "value": null,
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

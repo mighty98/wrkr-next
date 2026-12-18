@@ -1,0 +1,501 @@
+{
+  "format": "worlds-control-runtime-vector/v1",
+  "name": "queue-publish-consume",
+  "description": "Queue ports keep FIFO channels per port. publish appends copies of the value and returns it; consume removes the oldest message or returns null. Channels are isolated and every queue event is committed.",
+  "covers": [
+    "queue-publish-copies",
+    "queue-fifo",
+    "queue-consume-empty",
+    "queue-channel-isolation",
+    "queue-committed"
+  ],
+  "now": null,
+  "temporal": false,
+  "plan": {
+    "schemaVersion": 1,
+    "ports": [
+      {
+        "id": "bus",
+        "kind": "queue",
+        "operations": {
+          "publish": {
+            "mode": "sync",
+            "outcomes": [
+              {
+                "kind": "queue",
+                "action": "publish",
+                "channel": {
+                  "$arg": 0
+                },
+                "value": {
+                  "$arg": 1
+                },
+                "copies": 2,
+                "ticks": 0
+              },
+              {
+                "kind": "queue",
+                "action": "publish",
+                "channel": {
+                  "$arg": 0
+                },
+                "value": {
+                  "$arg": 1
+                },
+                "copies": 1,
+                "ticks": 0
+              },
+              {
+                "kind": "queue",
+                "action": "publish",
+                "channel": {
+                  "$arg": 0
+                },
+                "value": {
+                  "$arg": 1
+                },
+                "copies": 1,
+                "ticks": 0
+              }
+            ]
+          },
+          "consume": {
+            "mode": "async",
+            "outcomes": [
+              {
+                "kind": "queue",
+                "action": "consume",
+                "channel": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "queue",
+                "action": "consume",
+                "channel": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "queue",
+                "action": "consume",
+                "channel": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "queue",
+                "action": "consume",
+                "channel": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              },
+              {
+                "kind": "queue",
+                "action": "consume",
+                "channel": {
+                  "$arg": 0
+                },
+                "ticks": 0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "calls": [
+    {
+      "op": "hydrate",
+      "value": {
+        "$control": "bus"
+      },
+      "as": "bus",
+      "expect": {
+        "returns": {
+          "$controlReference": true
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "publish"
+      ],
+      "arguments": [
+        "orders",
+        {
+          "id": 1
+        }
+      ],
+      "expect": {
+        "returns": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "publish"
+      ],
+      "arguments": [
+        "orders",
+        {
+          "id": 2
+        }
+      ],
+      "expect": {
+        "returns": {
+          "id": 2
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "publish"
+      ],
+      "arguments": [
+        "audit",
+        "x"
+      ],
+      "expect": {
+        "returns": "x"
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "consume"
+      ],
+      "arguments": [
+        "orders"
+      ],
+      "expect": {
+        "resolves": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "consume"
+      ],
+      "arguments": [
+        "orders"
+      ],
+      "expect": {
+        "resolves": {
+          "id": 1
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "consume"
+      ],
+      "arguments": [
+        "orders"
+      ],
+      "expect": {
+        "resolves": {
+          "id": 2
+        }
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "consume"
+      ],
+      "arguments": [
+        "orders"
+      ],
+      "expect": {
+        "resolves": null
+      }
+    },
+    {
+      "op": "call",
+      "target": "bus",
+      "path": [
+        "consume"
+      ],
+      "arguments": [
+        "audit"
+      ],
+      "expect": {
+        "resolves": "x"
+      }
+    }
+  ],
+  "expectedAudit": {
+    "events": [
+      {
+        "callSequence": 0,
+        "completionSequence": 1,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "publish",
+        "attempt": 1,
+        "argumentDigest": "c741a56e7b516c521ccf28ba3dfe447c1de02ad396faa386e50f69e514d80c8a",
+        "argumentShape": {
+          "type": "array",
+          "length": 2,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "id",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": 1
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 2,
+        "completionSequence": 3,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "publish",
+        "attempt": 2,
+        "argumentDigest": "67056ae4bbaecd919a2589feebc03e95cb0b65dc930795bac979d661bfed6d69",
+        "argumentShape": {
+          "type": "array",
+          "length": 2,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "name": "id",
+                  "shape": "number"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": 2
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 4,
+        "completionSequence": 5,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "publish",
+        "attempt": 3,
+        "argumentDigest": "0f5c36b71af677ce4eaba175a3aedf4b0e63b3dafe5dafc9c8f61aa365a8e686",
+        "argumentShape": {
+          "type": "array",
+          "length": 2,
+          "items": [
+            {
+              "type": "string",
+              "length": 5
+            },
+            {
+              "type": "string",
+              "length": 1
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": "x",
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 6,
+        "completionSequence": 7,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 1,
+        "argumentDigest": "33f7b61c6e0c31edcc17f36ef635acedf22d2d1090feb438931be448243acd14",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": 1
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 8,
+        "completionSequence": 9,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 2,
+        "argumentDigest": "33f7b61c6e0c31edcc17f36ef635acedf22d2d1090feb438931be448243acd14",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": 1
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 10,
+        "completionSequence": 11,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 3,
+        "argumentDigest": "33f7b61c6e0c31edcc17f36ef635acedf22d2d1090feb438931be448243acd14",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": {
+          "id": 2
+        },
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 12,
+        "completionSequence": 13,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 4,
+        "argumentDigest": "33f7b61c6e0c31edcc17f36ef635acedf22d2d1090feb438931be448243acd14",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 6
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": null,
+        "error": null,
+        "calibration": null
+      },
+      {
+        "callSequence": 14,
+        "completionSequence": 15,
+        "stageId": "execute",
+        "causes": [],
+        "controlId": "bus",
+        "kind": "queue",
+        "operation": "consume",
+        "attempt": 5,
+        "argumentDigest": "37fd54585319179944a666c2e1103bb714a64a03fabdb2d57f80acfe2b6328e3",
+        "argumentShape": {
+          "type": "array",
+          "length": 1,
+          "items": [
+            {
+              "type": "string",
+              "length": 5
+            }
+          ]
+        },
+        "outcome": "queue",
+        "ambiguity": null,
+        "committed": true,
+        "value": "x",
+        "error": null,
+        "calibration": null
+      }
+    ],
+    "unused": [],
+    "unexpected": [],
+    "pending": []
+  }
+}

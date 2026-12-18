@@ -1,0 +1,221 @@
+{
+  "kind": "WorldsBoundaryInventory",
+  "version": 1,
+  "source": {
+    "repository": "fixture",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "entry": {
+    "path": "src/main/java/com/acme/shop/ShopApplication.java",
+    "symbol": null
+  },
+  "adapter": {
+    "id": "jvm-module",
+    "version": "1.0.0",
+    "implementationDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "conformanceDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "candidates": [
+    {
+      "id": "BND-3ec1b5efb9f70162a690bfdcbc1ddb39",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/CheckoutRunner.java",
+        "specifier": "org.springframework.core.env.Environment",
+        "exportName": "Environment"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutRunner.java",
+          "startLine": 21,
+          "endLine": 21,
+          "sourceDigest": "sha256:1936c00a65afb40aa348a9fe3330f7812cf3290e4c2d7497fd3f7f70a1aff615"
+        }
+      ],
+      "operations": [
+        "getProperty"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-60d8db6233884a9407b0d19cd8c2ab5d",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/CheckoutService.java",
+        "specifier": "com.acme.pay.PaymentGateway",
+        "exportName": "PaymentGateway"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutService.java",
+          "startLine": 26,
+          "endLine": 26,
+          "sourceDigest": "sha256:aef946a39eb7d566654103a89fed42daa1240783b7b4990e305837ee127595b1"
+        },
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutService.java",
+          "startLine": 27,
+          "endLine": 27,
+          "sourceDigest": "sha256:aef946a39eb7d566654103a89fed42daa1240783b7b4990e305837ee127595b1"
+        }
+      ],
+      "operations": [
+        "capture",
+        "charge"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-65409d4da7213efccfc07d26ed050e2e",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/ShopApplication.java",
+        "specifier": "org.springframework.boot.SpringApplication",
+        "exportName": "SpringApplication"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/ShopApplication.java",
+          "startLine": 12,
+          "endLine": 12,
+          "sourceDigest": "sha256:7edf8d6a046c975b802173751d96a9341d6f7176493f49019b5dee0b2f6b98fc"
+        }
+      ],
+      "operations": [
+        "run"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-d4b192a95bd18102e797131c38c1f54c",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/CheckoutController.java",
+        "specifier": "com.acme.shop.CheckoutService",
+        "exportName": "CheckoutService"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutController.java",
+          "startLine": 17,
+          "endLine": 17,
+          "sourceDigest": "sha256:1c6a6cf58a598395c7d382a529d048a8eb765c0b69b098ae7bafe3d4ef17d5a8"
+        }
+      ],
+      "operations": [
+        "place"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-d56c3978f04a8e238b511b174365a8e3",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/CheckoutRunner.java",
+        "specifier": "com.acme.shop.CheckoutService",
+        "exportName": "CheckoutService"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutRunner.java",
+          "startLine": 21,
+          "endLine": 21,
+          "sourceDigest": "sha256:1936c00a65afb40aa348a9fe3330f7812cf3290e4c2d7497fd3f7f70a1aff615"
+        }
+      ],
+      "operations": [
+        "place"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    },
+    {
+      "id": "BND-f5e56ac76a80f3129f80fd990f6d98e1",
+      "tier": "module",
+      "coordinate": {
+        "kind": "module",
+        "language": "jvm",
+        "importer": "src/main/java/com/acme/shop/CheckoutService.java",
+        "specifier": "com.acme.audit.AuditLog",
+        "exportName": "AuditLog"
+      },
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutService.java",
+          "startLine": 28,
+          "endLine": 28,
+          "sourceDigest": "sha256:aef946a39eb7d566654103a89fed42daa1240783b7b4990e305837ee127595b1"
+        }
+      ],
+      "operations": [
+        "append"
+      ],
+      "capabilities": [
+        "fail",
+        "observe",
+        "respond"
+      ],
+      "completeness": "exact",
+      "openFindings": []
+    }
+  ],
+  "gaps": [
+    {
+      "code": "jvm-unseen-call-sites",
+      "detail": "Calls on the result of another call, through a field of another object, through an interface the program implements itself, or from build-time generated code are not inventoried. The guest counts as an escape, then performs, any other call of a cut operation on the cut type in a loaded application class (method references too), except on a guest proxy (a Spring bean override). Reflection, MethodHandles, serializable method references and calls on an implementing class's type are not observed.",
+      "anchors": []
+    },
+    {
+      "code": "jvm-spring-unproven-bean",
+      "detail": "A Spring bean is looked up through a provider or by name; discovery cannot tie the lookup to one type.",
+      "anchors": [
+        {
+          "path": "src/main/java/com/acme/shop/CheckoutService.java",
+          "startLine": 33,
+          "endLine": 33,
+          "sourceDigest": "sha256:aef946a39eb7d566654103a89fed42daa1240783b7b4990e305837ee127595b1"
+        }
+      ]
+    }
+  ],
+  "digest": "sha256:62d5474e08bd8b5d1f5de8beb7e7b205873c4280413e29f1d30e187e21c7038a"
+}
