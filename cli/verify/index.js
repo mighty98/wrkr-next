@@ -23,7 +23,7 @@ import { changes, checkoutBase } from './git.js';
 import { startApp, reachable } from './apps.js';
 import { touchedRoutes, matches } from './routes.js';
 import { side, load, signIn, runTask, runSteps, taskSteps } from './drive.js';
-import { plan as aiPlan, judge as aiJudge } from './ai.js';
+import { plan as aiPlan, judge as aiJudge, spentBy } from './ai.js';
 import { writeRepro } from './repro.js';
 import { newProblems } from './own-address.js';
 import { explore, differences as walkDifferences, cached, actionSteps, severityOf } from './walk.js';
@@ -311,7 +311,9 @@ export async function verifyLocal(opts) {
         id: d.id, rule: d.kind === 'screen' ? 'verify/screen-broken' : broke ? 'verify/broken-flow' : 'verify/changed-flow',
         severity: rank,
         title: verdict === 'broken' ? `Broken: ${d.name}` : `Changed, needs a look: ${d.name}`,
-        message: [v?.why, B ? `Before the change it ${d.base}. With the change it ${d.head}.` : `With the change it ${d.head}.`, `Rerun: ${repro.command}`].filter(Boolean).join(' '),
+        // A walked state's head text already compares both sides ("the base showed ...; the head shows ..."):
+        // say it once. A flow's base and head are each an outcome ("worked", "failed at step 3 ...").
+        message: [v?.why, d.kind === 'state' ? `What changed: ${d.head}.` : B ? `Before the change it ${d.base}. With the change it ${d.head}.` : `With the change it ${d.head}.`, `Rerun: ${repro.command}`].filter(Boolean).join(' '),
         ...(file ? { file } : {}), ...(Number.isInteger(v?.line) && v.line > 0 ? { line: v.line } : {}),
         how_checked: `${B ? 'ran on base and head in a browser' : 'ran on the change in a browser'}${v ? `; judged ${verdict} by the AI` : d.hard ? '; the page threw or a request failed' : ''}`,
         url: d.route, repro, evidence: { steps: d.steps, base: d.base, head: d.head, ...(d.words ? { words: d.words } : {}) },
@@ -322,7 +324,7 @@ export async function verifyLocal(opts) {
     return {
       target: { base: change.base, merge_base: change.mergeBase, url: headUrl, base_url: baseUrl },
       mode: 'screens', compared: !!B, screens: chosen, flows, findings: [...surfaceFindings, ...findings], notes, seconds: secs,
-      changed: change.files.map((f) => f.path), cost: { usd: 0 },
+      changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) },
     };
   } finally {
     for (const c of cleanups.reverse()) { try { await c(); } catch { /* best effort */ } }

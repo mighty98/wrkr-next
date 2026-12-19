@@ -326,15 +326,10 @@ export function buildPrompt({ area, finding, dir, files, feedback }) {
  * (cli/ai: { source: 'agent'|'key'|'endpoint', agent, endpoint }).
  */
 export async function modelFor(ai, { cwd, log = () => {} } = {}) {
-  const { pathToFileURL } = await import('node:url');
-  const { createRequire } = await import('node:module');
-  const require = createRequire(import.meta.url);
-  let dir;
-  try { dir = path.dirname(require.resolve('#review/package.json')); } catch { throw new Error('wrkr fix needs @thewrkr/review (it comes with the wrkr; reinstall it)'); }
-  const mod = (f) => import(pathToFileURL(path.join(dir, 'src', f)).href);
-  const { extractJSON, schemaErrors } = await mod('acp.js');
+  // The review engine's ACP client and agent list, named literally so the package check can see them.
+  const { extractJSON, schemaErrors } = await import('#review/src/model/acp.js');
   if (ai?.source === 'agent') {
-    const [{ AcpAgent }, { agentChoice }] = await Promise.all([mod('acp.js'), mod('agents.js')]);
+    const [{ AcpAgent }, { agentChoice }] = await Promise.all([import('#review/src/model/acp.js'), import('#review/src/model/agents.js')]);
     const choice = agentChoice(ai.agent && ai.agent !== 'custom' ? ai.agent : undefined) ?? agentChoice('claude');
     const a = new AcpAgent(choice, { cwd, timeoutMs: Number(process.env.WRKR_AGENT_TIMEOUT_MS) || 15 * 60_000 });
     return {
@@ -357,7 +352,7 @@ export async function modelFor(ai, { cwd, log = () => {} } = {}) {
     };
   }
   if (ai?.source === 'key' || ai?.source === 'endpoint') {
-    const llm = await mod('llm.js');
+    const llm = await import('#review/src/model/llm.js');
     if (ai.source === 'endpoint' && ai.endpoint) { process.env.ANTHROPIC_BASE_URL = ai.endpoint; llm.resetClient(); }
     const ledger = new llm.Ledger();
     const model = process.env.WRKR_FIX_MODEL || 'claude-opus-5-5';

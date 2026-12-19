@@ -91,14 +91,14 @@ test('wrkr check with no AI still finds a secret and an eval in the change (and 
 });
 
 test('the Cloud is a waitlist by default: no credits, no login pitch; WRKR_CLOUD=open flips both', () => {
-  assert.match(cloudLine({}), /waitlist, www\.thewrkr\.com/);
+  assert.match(cloudLine({}), /waitlist, thewrkr\.com/);
   assert.equal(creditsClause({}), '');
   assert.match(cloudLine({ WRKR_CLOUD: 'open' }), /\$10 free credits/);
   assert.match(creditsClause({ WRKR_CLOUD: 'open' }), /wrkr login/);
   const d = repo();
   const r = spawnSync(process.execPath, [CLI], { cwd: d, encoding: 'utf8', env: clean({ HOME: d, USERPROFILE: d, APPDATA: d }) });
   assert.doesNotMatch(r.stdout, /free credits|wrkr login/);
-  assert.match(r.stdout, /wrkr Cloud: waitlist, www\.thewrkr\.com/);
+  assert.match(r.stdout, /wrkr Cloud: waitlist, thewrkr\.com/);
   assert.match(r.stdout, /wrkr mcp install claude/);
   assert.match(r.stdout, /security +(ready|needs)/);
   assert.match(r.stdout, /verify +needs a way to run your app/);

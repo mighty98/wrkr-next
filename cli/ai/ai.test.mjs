@@ -26,7 +26,7 @@ function machine({ claude = 'signed-in', codex = 'signed-out', bundled = null } 
       bundledClaude: () => bundled,
       run: (cmd) => {
         runs.push(cmd);
-        if (cmd[1] === 'auth') return { code: 0, out: JSON.stringify({ loggedIn: claude === 'signed-in' }) };
+        if (cmd[1] === 'auth') return { code: 0, out: JSON.stringify(claude === 'key-only' ? { loggedIn: true, authMethod: 'api_key', apiKeySource: 'ANTHROPIC_API_KEY' } : { loggedIn: claude === 'signed-in' }) };
         if (cmd[1] === 'login') return { code: codex === 'signed-in' ? 0 : 1, out: codex === 'signed-in' ? 'Logged in using ChatGPT' : 'Not logged in' };
         return { code: 1, out: '' };
       },
@@ -70,6 +70,16 @@ test('auto order: agent, then key, then endpoint, then credits, then none', asyn
   assert.deepEqual([ep.source, ep.endpoint], ['endpoint', 'http://llm.test/v1']);
   assert.deepEqual(childEnv(ep), { WRKR_AI: 'endpoint', WRKR_AI_URL: 'http://llm.test/v1' });
   assert.equal((await resolveAi({ agents: none, env: env0(dir) })).source, 'none');
+});
+
+test('Claude Code whose only credential is ANTHROPIC_API_KEY is not a signed-in agent: the key is used', async () => {
+  // `claude auth status` says loggedIn (authMethod api_key), but over ACP it answers
+  // "Authentication required" until someone signs in. Picking it made every review fail.
+  const m = machine({ claude: 'key-only' });
+  const c = detectAgents(m.deps).find((a) => a.id === 'claude');
+  assert.equal(c.signedIn, false);
+  const r = await resolveAi({ agents: detectAgents(m.deps), env: env0(tmp(), { ANTHROPIC_API_KEY: 'x' }) });
+  assert.equal(r.source, 'key');
 });
 
 test('credits are never used without a first-time yes', async () => {

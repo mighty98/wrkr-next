@@ -2,20 +2,8 @@
 // ACP agent) instead of an API key: `wrkr fix <dir> --agent claude`. Each model call becomes one
 // prompt over ACP (the client is the one in @thewrkr/review), the answer must be the JSON the
 // schema asks for, and your plan pays: the cost recorded here is 0.
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { existsSync } from 'node:fs';
 import { ProviderError } from './providers.js';
 
-async function reviewModule(file) {
-  const require = createRequire(import.meta.url);
-  let dir;
-  try { dir = dirname(require.resolve('#review/package.json')); } catch { throw new ProviderError('the fix agent on a coding agent needs @thewrkr/review (it comes with the wrkr; reinstall it)', { kind: 'invalid', provider: 'agent' }); }
-  const p = join(dir, 'src', file);
-  if (!existsSync(p)) throw new ProviderError(`@thewrkr/review has no src/${file}; update it`, { kind: 'invalid', provider: 'agent' });
-  return import(pathToFileURL(p).href);
-}
 
 export class AcpProvider {
   constructor(agent = 'claude', { cwd = process.cwd(), timeoutMs = 15 * 60 * 1000, intro = null } = {}) {
@@ -27,7 +15,8 @@ export class AcpProvider {
 
   async agent() {
     if (this.a) return this.a;
-    const [{ AcpAgent, extractJSON, schemaErrors }, { agentChoice }] = await Promise.all([reviewModule('acp.js'), reviewModule('agents.js')]);
+    // The review engine's ACP client and agent list, named literally so the package check can see them.
+    const [{ AcpAgent, extractJSON, schemaErrors }, { agentChoice }] = await Promise.all([import('#review/src/model/acp.js'), import('#review/src/model/agents.js')]);
     this.tools = { extractJSON, schemaErrors };
     this.a = new AcpAgent(agentChoice(this.agentId), { cwd: this.cwd, timeoutMs: this.timeoutMs });
     return this.a;

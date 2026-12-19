@@ -2,7 +2,25 @@
 
 All notable changes to the wrkr are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## 1.0.0 (unreleased)
+## 1.0.1 (2026-12-20)
+
+Fixes from installing 1.0.0 from npm and running every command on a small app with planted bugs.
+
+- `wrkr verify` no longer crashes: its drivers were left out of the package.
+- `wrkr fix` no longer crashes, with a coding agent or with a key.
+- `wrkr review` uses your `ANTHROPIC_API_KEY` when Claude Code is installed but signed in only
+  through that key (it used to pick Claude Code and stop with "not signed in").
+- `wrkr fix 2` and `wrkr explain 2` mean the second finding in the list you were just shown, and
+  the short ids the lists print are accepted everywhere (CLI and MCP).
+- `wrkr verify` leaves wrkr's own output (`.wrkr/`, `wrkr-report/`) out of the change it tests,
+  says each difference once, and records what its AI judge cost on a key.
+- Without the worlds runtime (not in the npm package yet), verify says so and compares screens.
+- Accessibility findings from IBM Equal Access carry IBM's own title, explanation and help link,
+  and are no longer credited to axe-core; 13 checks of our own that showed a bare rule id now
+  explain what is wrong and how to fix it.
+- Publishing now fails if a file the commands load is missing from the package.
+
+## 1.0.0 (2026-12-19)
 
 The first open-source release of the wrkr, under Apache-2.0, with its first feature: accessibility.
 Everything below runs on your own machine or CI; the fix agent uses your own model key (BYOK).

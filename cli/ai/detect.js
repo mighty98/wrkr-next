@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { which } from '../start.js';
+import { claudeSignedIn } from '#review/src/model/agents.js';
 
 export const AGENTS = {
   claude: { label: 'Claude Code', bin: 'claude', acp: ['npx', '-y', '@agentclientprotocol/claude-agent-acp@0.116.0'], login: (exe) => [exe, 'auth', 'login'], install: 'npm i -g @anthropic-ai/claude-code, or the Claude desktop app' },
@@ -62,7 +63,9 @@ export function defaultDetectDeps(env = process.env) {
 const SIGNED_IN = {
   claude(exe, d) {
     const r = d.run([exe, 'auth', 'status']);
-    try { return !!JSON.parse(r.out.slice(r.out.indexOf('{'))).loggedIn; } catch { return /logged in|signed in/i.test(r.out) && !/not (logged|signed) in/i.test(r.out) ? true : null; }
+    const s = claudeSignedIn(r.out);
+    if (s !== null) return s;
+    return /logged in|signed in/i.test(r.out) && !/not (logged|signed) in/i.test(r.out) ? true : null;
   },
   codex(exe, d) {
     if (d.nonEmpty(join(d.home, '.codex', 'auth.json'))) return true;

@@ -22,6 +22,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { ownOutput } from './git.js';
+import { ask, spentBy } from './ai.js';
 
 const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'packages');
 const MODEL = 'claude-sonnet-5-5';
@@ -76,8 +78,14 @@ export function serviceEntry(root, env = process.env) {
 }
 
 /** Whether this change can be verified in a world here, and if not, why (said in the report). */
-export function worldAvailability(root, { env = process.env, docker } = {}) {
+/** Is the worlds runtime installed next to this CLI? It is not part of the npm package yet. */
+export function worldsRuntimeInstalled(resolve = (s) => import.meta.resolve(s)) {
+  try { resolve('@thewrkr/worlds/runner-world'); return true; } catch { return false; }
+}
+
+export function worldAvailability(root, { env = process.env, docker, runtime = worldsRuntimeInstalled } = {}) {
   if (env.WRKR_VERIFY_WORLD === 'off') return { ok: false, why: 'worlds are turned off (WRKR_VERIFY_WORLD=off)' };
+  if (!runtime()) return { ok: false, why: 'the worlds runtime is not part of this install yet (it ships with the wrkr source; the npm package runs the screen diff)' };
   const d = docker === undefined ? findDocker({ env }) : docker;
   if (!d) return { ok: false, why: 'Docker did not answer (install Docker, or set WRKR_DOCKER to a docker command that reaches an engine)' };
   const entry = serviceEntry(root, env);
@@ -108,7 +116,7 @@ function workingTree(root, rev) {
   const status = git(root, ['status', '--porcelain', '-z', '--untracked-files=all']).stdout.split('\0').filter(Boolean);
   for (const row of status) {
     const path = row.slice(3);
-    if (path.startsWith('.wrkr/')) continue;
+    if (ownOutput(path)) continue;
     const abs = join(root, path);
     if (existsSync(abs)) files.set(path, { path, mode: '100644', data: readFileSync(abs).toString('base64') });
     else files.delete(path);
@@ -221,7 +229,7 @@ export async function author(provider, { root, change, goal, entry, discovered }
     '- data: rows for each data store\'s tables (column names as in the schema), enough to exercise the change.',
     '- requests: 2 to 6 HTTP requests (method, path) to the service that show whether the change works and whether anything else it touches still works; say why for each.',
   ].filter((l) => l !== null).join('\n');
-  const r = await provider.call({ model: MODEL, system: INTRO, user, schema: AUTHOR_SCHEMA, maxTokens: 4000 });
+  const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: AUTHOR_SCHEMA, maxTokens: 4000 });
   const a = r.data ?? {};
   return { env: a.env ?? {}, outside: a.outside ?? [], data: a.data ?? [], requests: (a.requests ?? []).filter((q) => q?.path?.startsWith('/')).slice(0, 6) };
 }
@@ -236,7 +244,7 @@ async function judge(provider, { change, goal, differences }) {
     ...differences.map((d) => `#${d.index} ${d.request.method} ${d.request.path}\n  base: ${d.base.status} ${short(JSON.stringify(d.base.body), 800)}\n  head: ${d.head.status} ${short(JSON.stringify(d.head.body), 800)}`),
     '', 'For each, is the head answer broken (a regression or bug), what the change intended, or unsure? Say why in one sentence a developer can act on; name the file and line at fault when broken.',
   ].filter((l) => l !== null).join('\n');
-  const r = await provider.call({ model: MODEL, system: INTRO, user, schema: WORLD_JUDGE_SCHEMA, maxTokens: 3000 });
+  const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: WORLD_JUDGE_SCHEMA, maxTokens: 3000 });
   return Object.fromEntries((r.data?.verdicts ?? []).map((v) => [v.request, v]));
 }
 
@@ -261,7 +269,7 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
   const planFile = join(root, '.wrkr', 'verify', 'world-plan.json');
   if (!given) { mkdirSync(dirname(planFile), { recursive: true }); writeFileSync(planFile, `${JSON.stringify(authored, null, 1)}\n`); }
   log(`  world: ${authored.requests.length} request${authored.requests.length === 1 ? '' : 's'}; stand-ins for ${authored.outside.map((o) => o.authority).join(', ') || 'nothing'}; seeded ${authored.data.map((d) => d.engine).join(', ') || 'nothing'}`);
-  const dirty = git(root, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').some((l) => l && !l.slice(3).startsWith('.wrkr/'));
+  const dirty = git(root, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').some((l) => l && !ownOutput(l.slice(3)));
   const trees = { base: treeAt(root, change.mergeBase), head: dirty ? workingTree(root, change.head) : treeAt(root, change.head) };
   const tag = await runner(docker, { log });
   const r = await run(docker, ['run', '--rm', '-i', ...['WRKR_WORLD_TRACE', 'WRKR_WORLD_SERIAL', 'WRKR_WORLD_CACHE'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), '-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', '/tmp/wrkr-worlds:/tmp/wrkr-worlds', tag],
@@ -315,7 +323,7 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
   for (const line of worldLines(world)) log(`  ${line}`);
   return {
     mode: 'world', target: { base: change.base, merge_base: change.mergeBase }, compared: true, screens: [], flows, findings, notes, seconds: secs,
-    changed: change.files.map((f) => f.path), cost: { usd: 0 }, world,
+    changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) }, world,
   };
 }
 

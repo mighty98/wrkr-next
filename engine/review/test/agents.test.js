@@ -121,3 +121,12 @@ test('local API: loopback + header only; list, Sign in, poll until Ready', async
     assert.equal((await req(port, 'POST', '/local/agents/nope/signin', { 'x-wrkr-local': '1' })).code, 404);
   } finally { server.close(); }
 });
+
+test('claudeSignedIn: a real sign-in is signed in; a key alone (authMethod api_key) is not; junk is unknown', async () => {
+  const { claudeSignedIn } = await import('../src/model/agents.js');
+  assert.equal(claudeSignedIn(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' })), true);
+  assert.equal(claudeSignedIn('noise before ' + JSON.stringify({ loggedIn: true })), true);
+  assert.equal(claudeSignedIn(JSON.stringify({ loggedIn: true, authMethod: 'api_key', apiKeySource: 'ANTHROPIC_API_KEY' })), false);
+  assert.equal(claudeSignedIn(JSON.stringify({ loggedIn: false, authMethod: 'none' })), false);
+  assert.equal(claudeSignedIn('command not found'), null);
+});

@@ -157,6 +157,23 @@ export function latestFindings(root) {
   return Object.values(latest).flatMap((r) => r.findings.map((f) => ({ check: r.check, ...f, run: r.id, state: dismissed[f.id] || f.dismissed ? 'dismissed' : 'open', ...(dismissed[f.id] ? { dismissed: dismissed[f.id] } : {}) })));
 }
 
+// The findings a person was just shown, in order, so `wrkr fix 2` means the second one on screen.
+const listFile = (root) => join(root, '.wrkr', 'last-list.json');
+export function rememberList(root, ids) {
+  try { mkdirSync(join(root, '.wrkr'), { recursive: true }); writeFileSync(listFile(root), JSON.stringify(ids)); } catch { /* read-only checkout: numbers fall back to the global order */ }
+}
+export function lastList(root) {
+  try { const ids = JSON.parse(readFileSync(listFile(root), 'utf8')); return Array.isArray(ids) && ids.length ? ids : null; } catch { return null; }
+}
+/** The finding whose id (or check-prefixed id) is `id` or starts with it. { id } | { ambiguous: n } | {}. */
+export function matchId(findings, id) {
+  const full = (f) => [f.id, f.tool_id, f.check && f.tool_id ? `${f.check}:${f.tool_id}` : null].filter(Boolean);
+  const exact = findings.find((f) => full(f).includes(id));
+  if (exact) return { id: exact.id };
+  const hits = [...new Set(findings.filter((f) => full(f).some((x) => x.startsWith(id))).map((f) => f.id))];
+  return hits.length === 1 ? { id: hits[0] } : hits.length > 1 ? { ambiguous: hits.length } : {};
+}
+
 const dismissedFile = (root) => join(root, '.wrkr', 'dismissed.json');
 export function readDismissed(root) { try { return JSON.parse(readFileSync(dismissedFile(root), 'utf8')); } catch { return {}; } }
 /**

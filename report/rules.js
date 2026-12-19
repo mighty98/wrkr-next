@@ -296,9 +296,89 @@ export const WRKR_RULES = {
     why: 'This element gets words from CSS `content`. CSS text is not reliably exposed to assistive technology and disappears when styles are off.',
     fix: 'Put meaningful text in the HTML; keep CSS `content` for decoration.',
   },
+  'wrkr/reflow-region-scrolls-sideways': {
+    title: 'A region needs sideways scrolling at 320 px wide',
+    why: 'At 320 CSS pixels wide (400% zoom on a laptop) this box makes people scroll sideways to read its lines, even though the page itself fits. Reading then means scrolling back and forth for every line.',
+    fix: 'Let the text wrap inside the box (no fixed widths, `white-space: nowrap` or wide preformatted lines). Data tables, maps and code that truly need two dimensions are exempt.',
+  },
+  'wrkr/hover-only-controls': {
+    title: 'Controls appear on hover but not on keyboard focus',
+    why: 'Links or buttons show up only when the pointer hovers here. Someone using a keyboard never sees them, so they cannot reach or use them.',
+    fix: 'Show the same controls on `:focus-within` as on `:hover`, or keep them visible all the time.',
+  },
+  'wrkr/layer-control-unreachable': {
+    title: 'A control in a menu or dialog cannot be reached by keyboard',
+    why: 'This control, inside a layer that opens (a menu, popover or dialog), never received focus by Tab, yet clicking it does something. Keyboard users cannot use it.',
+    fix: 'Use a real `<button>` or `<a href>`, or give it `tabindex="0"` with Enter and Space handlers, and keep it in the tab order while the layer is open.',
+  },
+  'wrkr/character-key-shortcut': {
+    title: 'Single-key shortcut with no way to turn it off',
+    why: 'Pressing one character key (a letter, number or symbol) triggers an action here. Speech-input users fire these by accident when they dictate, and nothing on the page turns them off or remaps them.',
+    fix: 'Let people turn single-key shortcuts off or remap them to use a modifier (Ctrl, Alt), or make them work only while the control that owns them has focus.',
+  },
+  'wrkr/motion-no-control-alternative': {
+    title: 'Something works only by moving the device',
+    why: 'This responds to shaking or tilting the device, and no button or control on the page does the same. People who cannot move their device, or who have it mounted, cannot use it.',
+    fix: 'Offer a button or other control that does the same thing as the motion.',
+  },
+  'wrkr/motion-cannot-be-turned-off': {
+    title: 'Responding to device motion cannot be turned off',
+    why: 'This responds to shaking or tilting the device and nothing on the page stops it, so a tremor or a bump on a bus can trigger it by accident.',
+    fix: 'Add a setting that turns motion responses off.',
+  },
+  'wrkr/image-of-text': {
+    title: 'Text is shown as an image',
+    why: 'This image contains readable text. Image text cannot be resized, recoloured or re-spaced by the reader, gets blurry when zoomed, and screen readers get only what the alt text says.',
+    fix: 'Use real text styled with CSS. If the lettering itself is essential (a logo), keep the image and put the same words in its alt text.',
+  },
+  'wrkr/paste-blocked-on-login': {
+    title: 'Paste is blocked in a sign-in field',
+    why: 'This field cancels paste, so a password manager or a copied password cannot fill it. Sign-in then depends on remembering and typing it, a cognitive test.',
+    fix: 'Remove the paste block (the `paste` handler that calls `preventDefault()`, or `onpaste="return false"`).',
+  },
+  'wrkr/activates-on-pointer-down': {
+    title: 'Pressing acts before the pointer is released',
+    why: 'This control acts as soon as it is pressed, so someone who presses by mistake cannot slide off to cancel, as they can with a normal button.',
+    fix: 'Act on `click` (or `pointerup`) instead of `mousedown`/`pointerdown`/`touchstart`, unless acting on press is essential (a piano key).',
+  },
+  'wrkr/flashes-above-threshold': {
+    title: 'Content flashes more than 3 times a second',
+    why: 'An area large enough to matter flashes more than three times in one second. That can cause seizures in people with photosensitive epilepsy.',
+    fix: 'Slow the flashing to 3 or fewer a second, make the flashing area much smaller, or reduce the contrast of the flash.',
+  },
+  'wrkr/gesture-without-single-pointer': {
+    title: 'Works only with a swipe, drag or multi-finger gesture',
+    why: 'This needs a path gesture (a swipe or drag) or more than one finger, and no simple tap or click nearby does the same. People using one finger, a head pointer or a mouth stick cannot do it.',
+    fix: 'Add buttons (previous and next, plus and minus) that do the same with a single tap or click.',
+  },
+  'wrkr/redundant-entry': {
+    title: 'Asks again for something already entered',
+    why: 'This step asks for information the user already gave earlier in the same process. Re-entering it is tiring and error-prone, especially for people with memory or motor impairments.',
+    fix: 'Fill it in from what was entered before, or offer it to pick (for example "same as billing address"). Asking again is fine only when it is essential or needed for security.',
+  },
+  'wrkr/commitment-not-confirmed': {
+    title: 'A binding submission has no chance to check or undo',
+    why: 'Submitting this commits the user (money, a contract or their data), and the page shows no review, confirmation or undo step. A typo can cost them.',
+    fix: 'Add at least one: a review-and-confirm step before the submission, a way to undo it afterwards, or a check of the input that lets them correct it.',
+  },
 };
 
 // Fix lines for frequently seen axe rules (the rest use axe's own help text).
+// How to fix the IBM Equal Access rules that axe has no rule for (the ones it reports beside axe).
+export const IBM_FIX = {
+  input_label_visible: 'Give the field a visible <label> (or visible text tied to it with aria-labelledby). A placeholder disappears as soon as someone types, so it is not a label.',
+  input_placeholder_label_visible: 'Add a visible label; keep the placeholder only as an example of the expected input.',
+  label_name_visible: 'Make the accessible name start with (or contain) the visible label text, so voice users can say what they see.',
+  aria_content_in_landmark: 'Put all content inside a landmark (header, nav, main, footer, or a region with a name).',
+  element_tabbable_visible: 'Keep every element that takes keyboard focus visible when it has focus.',
+  element_tabbable_unobscured: 'Make sure a sticky header, footer or dialog does not cover the element that has focus.',
+  target_spacing_sufficient: 'Make the target at least 24 by 24 CSS pixels, or leave that much space around it.',
+  input_autocomplete_valid: 'Use a valid autocomplete token (for example email, name, cc-number) that matches what the field asks for.',
+  text_contrast_sufficient: 'Raise the contrast between the text and its background to at least 4.5:1 (3:1 for large text).',
+  style_color_misuse: 'Do not use color alone to carry meaning: add text, an icon or a pattern as well.',
+  error_message_exists: 'Show a text message that says what is wrong with the field and how to correct it.',
+};
+
 export const AXE_FIX = {
   'color-contrast': 'Change the text or background colour so the ratio is at least 4.5:1 (3:1 for large text: 24px, or 18.66px bold).',
   'image-alt': 'Add an `alt` attribute: text that conveys the image\'s content or purpose, or `alt=""` if it is decorative.',
@@ -374,6 +454,23 @@ export const ALL_STYLE_PROPS = [...new Set(Object.values(STYLE_SETS).flat())];
 // Explanation for one rule, given axe's metadata for axe rules.
 export function explain(rule, axeMeta = {}) {
   if (WRKR_RULES[rule]) return { ...WRKR_RULES[rule], source: 'the wrkr' };
+  if (rule.startsWith('ibm/')) {
+    // IBM Equal Access: its own title and message (kept by engine/check.js), never credited to axe.
+    const id = rule.slice(4), m = axeMeta[rule];
+    const words = id.replace(/_/g, ' ');
+    return {
+      title: m?.help ?? `${words[0].toUpperCase()}${words.slice(1)}`,
+      why: `${m?.description ? `${m.description.replace(/\.?$/, '.')} ` : ''}(IBM Equal Access rule \`${id}\`.)`,
+      fix: IBM_FIX[id] ?? (m?.help ? `${m.help}.` : 'See the rule documentation.'),
+      url: m?.helpUrl ?? undefined,
+      source: 'IBM Equal Access',
+    };
+  }
+  if (rule.startsWith('wrkr/')) {
+    // A rule of ours with no entry above: never credit it to axe (report/rules.test.mjs keeps the table complete).
+    const words = rule.slice(5).replace(/-/g, ' ');
+    return { title: `${words[0].toUpperCase()}${words.slice(1)}`, why: `wrkr rule \`${rule}\`.`, fix: 'See the detail of the finding.', source: 'the wrkr' };
+  }
   const id = rule.replace(/^axe\//, '');
   const m = axeMeta[id];
   return {

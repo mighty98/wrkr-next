@@ -14,6 +14,20 @@ const WIN = process.platform === 'win32';
 export const REGISTRY_URL = 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json';
 export const STATUS_TEXT = { ready: 'Ready', signin: 'Sign in needed', missing: 'Not installed', blocked: 'Blocked by policy', unknown: 'Could not check' };
 
+/**
+ * Is Claude Code signed in, from the output of `claude auth status`? true / false / null (unreadable).
+ * An API key in the environment makes it say loggedIn with authMethod "api_key", but as an agent
+ * (ACP) it still answers "Authentication required" until someone signs in. So a key alone is not a
+ * signed-in agent: the key itself is used instead (the key path), which is what that person pays for.
+ */
+export function claudeSignedIn(out) {
+  let s;
+  try { s = JSON.parse(String(out).slice(String(out).indexOf('{'))); } catch { return null; }
+  if (!s || typeof s !== 'object') return null;
+  if (!s.loggedIn) return false;
+  return s.authMethod !== 'api_key' && s.authMethod !== 'none';
+}
+
 /** Child env: never a nested Claude Code session. */
 export function agentEnv(extra = {}) {
   const e = { ...process.env, ...extra };
@@ -35,7 +49,7 @@ export const KNOWN = {
     cmd: () => ['npx', '-y', '@agentclientprotocol/claude-agent-acp@0.116.0'],
     env: () => { const exe = findClaude(); return exe ? { CLAUDE_CODE_EXECUTABLE: exe } : {}; },
     // JSON with loggedIn; nothing secret is printed.
-    quick: (exe) => { const r = runQuiet([exe, 'auth', 'status']); try { return JSON.parse(r.out.slice(r.out.indexOf('{'))).loggedIn ? 'ok' : 'Not signed in to Claude Code.'; } catch { return null; } },
+    quick: (exe) => { const s = claudeSignedIn(runQuiet([exe, 'auth', 'status']).out); return s === null ? null : s ? 'ok' : 'Not signed in to Claude Code.'; },
     login: (exe) => [exe, 'auth', 'login'],
     install: 'Install Claude Code (npm i -g @anthropic-ai/claude-code) or the Claude desktop app.',
   },
