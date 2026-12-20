@@ -1,0 +1,75 @@
+# Publish `thewrkr` to npm, with provenance, when main's package.json carries a version npm
+# doesn't have yet: merging the version bump to main is the release (no tag, no button). Then a
+# GitHub release v<version> with that version's CHANGELOG section. The prebuilt security binaries
+# it depends on (@thewrkr/security-<platform>) come from "Release security"; this stops with a
+# clear message when the versions it pins aren't on npm yet.
+# Runs only in the public repository; the private one carries this file for the export.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the GitHub release and its tag
+  id-token: write # npm provenance
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'thewrkr/wrkr'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Which version, and is it new?
+        id: v
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if npm view "thewrkr@$v" version > /dev/null 2>&1; then
+            echo "new=false" >> "$GITHUB_OUTPUT"; echo "thewrkr@$v is already on npm"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"; echo "thewrkr@$v is new"
+          fi
+
+      - name: The security binaries it pins are on npm
+        if: steps.v.outputs.new == 'true'
+        run: |
+          node -e '
+            const { execSync } = require("child_process");
+            const deps = require("./package.json").optionalDependencies || {};
+            const missing = Object.entries(deps).filter(([n]) => n.startsWith("@thewrkr/")).filter(([n, s]) => {
+              try { execSync(`npm view ${n}@${s} version`, { stdio: "pipe" }); return false; } catch { return true; }
+            }).map(([n, s]) => `${n}@${s}`);
+            if (missing.length) { console.error(`Not on npm yet: ${missing.join(", ")}. Run "Release security" with publish on first.`); process.exit(1); }'
+
+      - name: Check the package (every file the CLI reaches is shipped)
+        if: steps.v.outputs.new == 'true'
+        run: node infra/prepublish-check.mjs
+
+      - name: Publish
+        if: steps.v.outputs.new == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          if gh release view "v$V" > /dev/null 2>&1; then echo "release v$V exists"; exit 0; fi
+          npm view "thewrkr@$V" version > /dev/null 2>&1 || { echo "thewrkr@$V is not on npm: no release"; exit 0; }
+          awk -v h="## $V" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "thewrkr $V" > notes.md
+          gh release create "v$V" --target "$GITHUB_SHA" --title "thewrkr $V" --notes-file notes.md
