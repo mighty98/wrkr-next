@@ -1,6 +1,6 @@
 {
   "name": "thewrkr",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "the wrkr: code review, test & verify, security, accessibility and agent readiness, on your laptop, in CI and in your coding agent (MCP). One command: wrkr.",
   "license": "Apache-2.0",
   "author": "The wrkr Authors",
@@ -108,6 +108,8 @@
     "cli/bin/*.js",
     "cli/githost/*.js",
     "cli/verify/*.js",
+    "cli/verify/drivers/*.js",
+    "cli/wcag22.json",
     "ci/",
     "!cli/ai/fake-acp-agent.mjs",
     "!cli/githost/mock-hosts.js"
@@ -116,7 +118,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "npm run test:cli && npm run test:githost && npm run test:agent && npm run test:statemap && npm run test:fix && npm run test:fix-agent && npm run test:mcp && npm run test:ws5",
+    "test": "npm run test:cli && npm run test:pack && npm run test:githost && npm run test:agent && npm run test:statemap && npm run test:fix && npm run test:fix-agent && npm run test:mcp && npm run test:ws5",
     "wrkr": "node cli/wrkr.js",
     "browsers": "node cli/accessibility.js install-browser",
     "test:cli": "node cli/test.mjs",
@@ -134,11 +136,12 @@
     "test:mcp": "node --test cli/mcp.test.mjs",
     "test:worlds": "node --test --test-concurrency=4 engine/worlds-*/test/*.test.mjs",
     "test:world-e2e": "WRKR_WORLD_E2E=1 node --test cli/verify/world-e2e.test.mjs",
-    "test:ws5": "node --test engine/config/test/config.test.mjs cli/ai/ai.test.mjs cli/wrkr.test.mjs cli/pr-surface.test.mjs cli/action.test.mjs cli/verify/verify.test.mjs cli/verify/world.test.mjs cli/rules.test.mjs cli/hooks.test.mjs cli/preview.test.mjs cli/linters.test.mjs cli/root-cause.test.mjs cli/githost/http.test.mjs cli/ai/allow.test.mjs cli/walkthrough.test.mjs cli/friction.test.mjs cli/verify/walk.test.mjs",
+    "test:ws5": "node --test engine/config/test/config.test.mjs cli/ai/ai.test.mjs cli/wrkr.test.mjs cli/pr-surface.test.mjs cli/action.test.mjs cli/verify/verify.test.mjs cli/verify/world.test.mjs cli/rules.test.mjs cli/hooks.test.mjs cli/preview.test.mjs cli/linters.test.mjs cli/root-cause.test.mjs cli/githost/http.test.mjs cli/ai/allow.test.mjs cli/walkthrough.test.mjs cli/friction.test.mjs cli/verify/walk.test.mjs cli/finding-ref.test.mjs report/rules.test.mjs",
     "test:review": "npm test --prefix engine/review",
     "test:security": "npm test --prefix engine/security",
     "test:security-engine": "cargo test --manifest-path engine/security/crate/Cargo.toml",
-    "ci-templates": "node infra/ci-templates.mjs"
+    "ci-templates": "node infra/ci-templates.mjs",
+    "test:pack": "node --test infra/pack-closure.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.4.0",

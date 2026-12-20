@@ -27,6 +27,12 @@ export function baseRef(root, given, env = process.env) {
 }
 
 /**
+ * wrkr's own output, never part of the change: .wrkr/ (runs, repros) and wrkr-report/ (the
+ * accessibility and agent reports, which `wrkr a11y` writes into the project by default).
+ */
+export const ownOutput = (p) => p.startsWith('.wrkr/') || p.startsWith('wrkr-report/');
+
+/**
  * The change: { base, mergeBase, head, files: [{ path, status }], diff, message }.
  * Head is the working tree (committed or not); the diff is against where it left the base.
  */
@@ -38,11 +44,11 @@ export function changes(root, given, { maxDiff = 80_000 } = {}) {
   const mergeBase = one(root, ['merge-base', base, 'HEAD']);
   if (!mergeBase) throw new Error(`${base} and HEAD share no history`);
   const files = (git(root, ['diff', '--name-status', '--no-renames', mergeBase]) ?? '').split('\n').filter(Boolean).map((l) => { const [status, ...p] = l.split('\t'); return { path: p.join('\t'), status }; });
-  for (const p of (git(root, ['ls-files', '--others', '--exclude-standard']) ?? '').split('\n').filter(Boolean)) if (!p.startsWith('.wrkr/')) files.push({ path: p, status: 'A' });
-  let diff = git(root, ['diff', '--unified=3', mergeBase, '--', '.', ':(exclude).wrkr']) ?? '';
+  for (const p of (git(root, ['ls-files', '--others', '--exclude-standard']) ?? '').split('\n').filter(Boolean)) if (!ownOutput(p)) files.push({ path: p, status: 'A' });
+  let diff = git(root, ['diff', '--unified=3', mergeBase, '--', '.', ':(exclude).wrkr', ':(exclude)wrkr-report']) ?? '';
   if (diff.length > maxDiff) diff = `${diff.slice(0, maxDiff)}\n… (diff cut at ${maxDiff} characters)`;
   const message = one(root, ['log', '--format=%s%n%n%b', `${mergeBase}..HEAD`]);
-  return { base, mergeBase, head: one(root, ['rev-parse', 'HEAD']), files: files.filter((f) => !f.path.startsWith('.wrkr/')), diff, message };
+  return { base, mergeBase, head: one(root, ['rev-parse', 'HEAD']), files: files.filter((f) => !ownOutput(f.path)), diff, message };
 }
 
 const LOCKS = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'];

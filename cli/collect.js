@@ -160,7 +160,7 @@ function describeInPage([MARK, PROPS, EXCERPT, SHAPE_NODES, targets]) {
     return p.length - q.length;
   };
   els.map((x, i) => [x, i]).sort(([a], [b]) => cmp(a, b)).forEach(([x], i) => { x.order = i; });
-  const axeMeta = window.axe ? Object.fromEntries(window.axe.getRules().map((r) => [r.ruleId, { help: r.help, description: r.description, helpUrl: r.helpUrl }])) : {};
+  const axeMeta = { ...(window.axe ? Object.fromEntries(window.axe.getRules().map((r) => [r.ruleId, { help: r.help, description: r.description, helpUrl: r.helpUrl }])) : {}), ...(window.__wrkr.ibmMeta ?? {}) };
   return { findings: out, elements: els, checkErrors: window.__wrkr.checkErrors ?? [], axeMeta, axeVersion: window.axe?.version ?? null, title: document.title };
 }
 

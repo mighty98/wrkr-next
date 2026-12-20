@@ -99,6 +99,13 @@ async function runIbm(page) {
       const kind = outcome === 'FAIL' && !held.includes(r.ruleId) ? 'fail' : 'review';
       if (have.some((f) => f.el === el && f.sc.some((s) => sc.includes(s)) && (f.kind === 'fail' || kind === 'review'))) continue;
       out.push({ rule: `ibm/${r.ruleId}`, kind, sc, el });
+      // The rule's own words, as axe's are kept: its title, why this element, and the help page.
+      const meta = (window.__wrkr.ibmMeta ??= {});
+      if (!meta[`ibm/${r.ruleId}`]) {
+        const eng = checker.engine ?? checker;
+        const said = (f) => { try { const v = f(); return typeof v === 'string' && v && !v.startsWith(r.ruleId) ? v : null; } catch { return null; } };
+        meta[`ibm/${r.ruleId}`] = { help: said(() => eng.getMessage(r.ruleId, 'group')), description: typeof r.message === 'string' ? r.message : null, helpUrl: said(() => eng.getHelp(r.ruleId, r.reasonId)) };
+      }
     }
     window.__wrkr.findings.push(...out);
   }, held);

@@ -217,7 +217,10 @@ export function findFinding(root, id0) {
   if (check) return { area: 'agent-readiness', finding: check, report: agent };
   for (const area of ['review', 'security', 'verify']) {
     const r = readLatest(root, area);
-    const x = (r?.result?.findings ?? []).find((y) => y.id === id || prefixed(area, y.id) === id);
+    const list = r?.result?.findings ?? [];
+    // exact, or the shortened id the CLI lists print, when only one finding starts with it
+    const starts = list.filter((y) => y.id.startsWith(id) || prefixed(area, y.id).startsWith(id));
+    const x = list.find((y) => y.id === id || prefixed(area, y.id) === id) ?? (starts.length === 1 ? starts[0] : null);
     if (x) return { area, finding: x, report: r };
   }
   return null;
@@ -240,7 +243,7 @@ function explainText(hit) {
   if (hit.area === 'agent-readiness') {
     return [`Agent readiness check ${f.id}: ${f.title}`, f.status ? `Status: ${f.status}${f.points ? ` (${f.points.earned}/${f.points.max} points)` : ''}` : `Across states: ${f.mean}% (short in ${f.failingIn}/${f.states})`, ...(f.evidence ?? []).slice(0, 8).map((e) => `- ${e}`), f.fix ? `How to fix: ${f.fix}` : null].filter(Boolean).join('\n');
   }
-  return [`[${f.severity ?? 'info'}] ${f.title ?? f.rule}${f.file ? ` in ${f.file}${f.line ? `:${f.line}` : ''}` : ''}`, f.message, f.cwe ? `CWE: ${f.cwe}` : null, f.evidence ? `Evidence: ${f.evidence}` : null, f.fix?.description ? `How to fix: ${f.fix.description}` : null, f.fix?.patch ? 'A patch is available: fix_finding with this id.' : null].filter(Boolean).join('\n');
+  return [`[${f.severity ?? 'info'}] ${f.title ?? f.rule}${f.file ? ` in ${f.file}${f.line ? `:${f.line}` : ''}` : ''}`, f.message, f.cwe ? `CWE: ${f.cwe}` : null, f.evidence ? `Evidence: ${f.evidence}` : null, f.fix?.description && f.fix.description !== (f.title ?? f.rule) ? `How to fix: ${f.fix.description}` : null, f.fix?.patch ? 'A patch is available: fix_finding with this id.' : null].filter(Boolean).join('\n');
 }
 
 // ---- the tools ----

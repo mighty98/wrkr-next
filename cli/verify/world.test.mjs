@@ -45,6 +45,8 @@ test('world: Docker is found through WRKR_DOCKER; without an engine, verify says
     writeFileSync(join(dir, 'Dockerfile'), 'CMD ["node","server.js"]\n');
     assert.deepEqual(worldAvailability(dir, { env: {}, docker: { cmd: 'docker', args: [], version: '29' } }), { ok: true, docker: { cmd: 'docker', args: [], version: '29' }, entry: 'server.js' });
     assert.match(worldAvailability(dir, { env: { WRKR_VERIFY_WORLD: 'off' }, docker: { cmd: 'docker', args: [], version: '29' } }).why, /turned off/);
+    // the npm package has no worlds runtime: say so and run the screen diff, never crash on the import
+    assert.match(worldAvailability(dir, { env: {}, docker: { cmd: 'docker', args: [], version: '29' }, runtime: () => false }).why, /not part of this install/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

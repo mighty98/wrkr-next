@@ -286,6 +286,10 @@ export function exitFor(rs, { ci = !!process.env.CI, named = [], failOn = {} } =
   return 0;
 }
 
+// The id as a list prints it: the check, then enough of the rest to type (agent-readiness ids are
+// words like "llms-txt", kept whole; hashes are cut to 8). `wrkr fix/explain` take it as is.
+export const shortRef = (id) => { const i = id.indexOf(':'); if (i < 0) return id.slice(0, 12); const rest = id.slice(i + 1); return `${id.slice(0, i)}:${/^[0-9a-f]+$/i.test(rest) ? rest.slice(0, 8) : rest}`; };
+
 function printRuns(rs, opts, ai) {
   if (opts.json) { out(JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1)); return; }
   if (opts.sarif) { out(JSON.stringify(toSarif(rs), null, 1)); return; }
@@ -307,7 +311,8 @@ function printRuns(rs, opts, ai) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  all.slice(0, 15).forEach((f, i) => out(`${String(i + 1).padStart(3)}. [${f.severity}] ${NAMES[f.check] ?? f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''}, ${f.how_checked})` : f.url ? ` (${f.url})` : ''}  id ${f.id.slice(0, 16)}`));
+  runsMod.rememberList(process.cwd(), all.map((f) => f.id));
+  all.slice(0, 15).forEach((f, i) => out(`${String(i + 1).padStart(3)}. [${f.severity}] ${NAMES[f.check] ?? f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''}, ${f.how_checked})` : f.url ? ` (${f.url})` : ''}  id ${shortRef(f.id)}`));
   if (all.length > 15) out(`  ... and ${all.length - 15} more (--json for all)`);
   if (learned) out(`${learned} skipped: they match what this repository learned from dismissals (wrkr learnings).`);
   const usd = rs.reduce((s, r) => s + (r.cost?.usd ?? 0), 0);
@@ -378,9 +383,21 @@ async function enabledChecks() {
 }
 
 // ---- act on a finding ----
+// A number is the one in the list just printed (the last `wrkr check`, `wrkr review`, ...);
+// an id may be the shortened one those lists print. Both resolve to the full id here.
 async function resolveId(id) {
-  if (!/^\d+$/.test(id)) return id;
-  const { latestFindings } = await import('./runs.js');
+  const { latestFindings, lastList, matchId } = await import('./runs.js');
+  if (!/^\d+$/.test(id)) {
+    const m = matchId(latestFindings(process.cwd()), id);
+    if (m.ambiguous) fail(`${id} matches ${m.ambiguous} findings: give more of the id`);
+    return m.id ?? id;
+  }
+  const shown = lastList(process.cwd());
+  if (shown) {
+    const pick = shown[Number(id) - 1];
+    if (!pick) fail(`there is no finding number ${id} in the list just shown (${shown.length} there)`);
+    return pick;
+  }
   const order = ['critical', 'high', 'medium', 'low', 'info'];
   const all = latestFindings(process.cwd()).filter((f) => f.state === 'open');
   (await import('./root-cause.js')).mergeRootCauses([{ findings: all }]); // numbered as wrkr check lists them

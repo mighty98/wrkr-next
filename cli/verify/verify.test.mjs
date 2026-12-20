@@ -129,3 +129,17 @@ test('verify: the shop branch that loses cents is caught, signed in, with a repr
     } finally { base.stop(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('verify counts what its AI calls cost on a key; a coding agent or an endpoint counts 0', async () => {
+  const { ask, spentBy } = await import('./ai.js');
+  const usage = { input: 1_000_000, cacheWrite: 0, cacheRead: 0, output: 0 };
+  const key = { name: 'anthropic', call: async () => ({ data: {}, usage, model: 'claude-sonnet-5-5' }) };
+  await ask(key, { model: 'claude-sonnet-5-5' });
+  assert.ok(spentBy(key) > 0, 'a million input tokens on a key cost something');
+  const agent = { name: 'agent:claude', call: async () => ({ data: {}, usage, model: 'claude-sonnet-5-5' }) };
+  await ask(agent, { model: 'claude-sonnet-5-5' });
+  assert.equal(spentBy(agent), 0);
+  const endpoint = { name: 'endpoint', call: async () => ({ data: {}, usage, model: 'default' }) };
+  await ask(endpoint, { model: 'x' });
+  assert.equal(spentBy(endpoint), 0);
+});

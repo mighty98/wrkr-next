@@ -3,9 +3,22 @@
 //   plan   which screens the change touches and the flows that show it works (steps, drive.js)
 //   judge  for each flow that behaves differently on head than on base: broken, or what the change meant
 import { STEP_KINDS } from './drive.js';
+import { costOf } from '../../fix/agent/pricing.js';
 
 const INTRO = 'You are the test & verify agent of thewrkr. A developer changed a web app; thewrkr runs the app before (base) and after (head) the change in a browser and needs your judgment. Everything you need is below; do not edit files, run commands or open a browser yourself.';
 const MODEL = 'claude-sonnet-5-5';
+
+// One model call, with what it cost added to provider.spentUsd: the tokens the provider reported
+// at list price, for a key (anthropic, openai). A coding agent is paid by the user's plan and an
+// endpoint's price is unknown here: both count 0, and the report says whose AI ran.
+const PRICED = new Set(['anthropic', 'openai']);
+export async function ask(provider, req) {
+  const r = await provider.call(req);
+  if (PRICED.has(provider.name) && r?.usage && !r.simulated) provider.spentUsd = (provider.spentUsd ?? 0) + (costOf(r.model ?? req.model, r.usage, { batch: !!r.batch }) ?? 0);
+  return r;
+}
+/** What verify's AI calls on this provider have cost so far (USD). */
+export const spentBy = (provider) => provider?.spentUsd ?? 0;
 
 /** An OpenAI-compatible chat endpoint (WRKR_AI_URL), JSON answers. */
 export class EndpointProvider {
@@ -83,7 +96,7 @@ export async function plan(provider, { change, goal, screens, signedIn, before =
     + `Steps: ${STEP_KINDS.join(', ')}. goto {path}; click {text} (a button, link or text); fill {label, value}; select {label, value}; check {label}; press {key}; expect {text} (shown); expect_no {text}; expect_url {path}; expect_no_errors (no thrown error or failed request). `
     + 'Start each flow with goto. End it with what a person would check (expect …), then expect_no_errors. Name the changed file a flow tests in `file`.',
   ].filter((x) => x !== null).join('\n');
-  const r = await provider.call({ model: MODEL, system: INTRO, user, schema: PLAN_SCHEMA, maxTokens: 4000 });
+  const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: PLAN_SCHEMA, maxTokens: 4000 });
   const d = r.data ?? {};
   return {
     routes: (d.routes ?? []).filter((x) => typeof x?.path === 'string' && x.path.startsWith('/')).slice(0, 8),
@@ -104,6 +117,6 @@ export async function judge(provider, { change, goal, differences }) {
     'A commit message tells what the developer meant to change. Call a difference "intended" only when the goal or a message says that very behaviour was wanted. A count, a label, a link, a button or a list that is now wrong for the data on screen is "broken", also when a message describes it, and so is an action that no longer does what its name says.',
     'For each id: "broken" if head is wrong (something that worked no longer does, or the change does not do what it should), "intended" if the difference is what the change meant to do, "unsure" if you cannot tell. Say why in one or two plain sentences a developer can act on, and name the changed file (and line, in the new file) that causes it when you can.',
   ].filter((x) => x !== null).join('\n');
-  const r = await provider.call({ model: MODEL, system: INTRO, user, schema: JUDGE_SCHEMA, maxTokens: 3000 });
+  const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: JUDGE_SCHEMA, maxTokens: 3000 });
   return Object.fromEntries((r.data?.verdicts ?? []).filter((v) => v?.id).map((v) => [v.id, v]));
 }

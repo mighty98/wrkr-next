@@ -25,9 +25,9 @@ test('action.yml: the one Action, with the upload input; every input it reads ex
   assert.equal(a.inputs.upload.default, 'false');
   for (const m of text.matchAll(/inputs\.([a-z-]+)/g)) assert.ok(a.inputs[m[1]], `inputs.${m[1]} is declared`);
   assert.match(JSON.stringify(a.runs.steps), /ci\/run-wrkr\.sh/);
-  // The older accessibility action still works from its new place.
+  // The older accessibility action still works from its new place (it runs the accessibility CLI).
   const old = parse(readFileSync(join(ROOT, 'actions', 'accessibility', 'action.yml'), 'utf8'));
-  assert.match(JSON.stringify(old.runs.steps), /action_path }}\/\.\.\/\.\.\/cli\/wrkr\.js/);
+  assert.match(JSON.stringify(old.runs.steps), /action_path }}\/\.\.\/\.\.\/cli\/accessibility\.js/);
 });
 
 test('CI templates: ci/ equals what wrkr init writes; one job running wrkr check --post with the upload setting', () => {
