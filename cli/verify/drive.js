@@ -4,18 +4,23 @@ import { observe } from '../../engine/flows/observe.js';
 import { fresh, act, goalMet, mark, effects } from '../../engine/flows/page.js';
 import { pointer, replayStages } from '../../engine/flows/discover.js';
 import { fillBaseline, valueFor } from '../../engine/flows/forms.js';
+import { near } from './outside.js';
 
 export const VIEWPORT = { width: 1280, height: 900 };
 const LOAD_MS = 30_000;
 
-/** A side of the comparison: { name, url, storageState? } → a browser context factory with the engine's observer. */
-export function side(browser, { name, url, storageState = null }) {
-  const origin = new URL(url).origin;
+/**
+ * A side of the comparison: { name, url, storageState? } → a browser context factory with the engine's observer.
+ * outside: what stands between an app on this machine and servers elsewhere (outside.js).
+ */
+export function side(browser, { name, url, storageState = null, outside = null }) {
+  const origin = new URL(url).origin, guard = outside && near(new URL(url).hostname) ? outside : null;
   return {
     name, url, origin,
     async context() {
-      const c = await browser.newContext({ viewport: VIEWPORT, ...(storageState ? { storageState } : {}) });
+      const c = await browser.newContext({ viewport: VIEWPORT, ...(storageState ? { storageState } : {}), ...(guard ? { serviceWorkers: 'block' } : {}) });
       await observe(c);
+      if (guard) await guard.guard(c, origin);
       return c;
     },
     at: (path) => new URL(path, url).href,
@@ -25,8 +30,10 @@ export function side(browser, { name, url, storageState = null }) {
 /** Watch a page for what goes wrong: thrown errors, console errors, failed or refused requests of the app's own origin. */
 export function watch(page, origin) {
   const w = { thrown: [], console: [], failed: [] };
-  page.on('pageerror', (e) => w.thrown.push(String(e.message ?? e).slice(0, 300)));
-  page.on('console', (m) => { if (m.type() === 'error') w.console.push(m.text().slice(0, 300)); });
+  // a request held back by outside.js is not the app's mistake
+  const held = (t) => /ERR_BLOCKED_BY_CLIENT|Failed to fetch|Network ?Error/i.test(t);
+  page.on('pageerror', (e) => { const t = String(e.message ?? e); if (!held(t)) w.thrown.push(t.slice(0, 300)); });
+  page.on('console', (m) => { if (m.type() === 'error' && !held(m.text())) w.console.push(m.text().slice(0, 300)); });
   page.on('response', (r) => {
     try {
       if (r.status() >= 400 && new URL(r.url()).origin === origin && !/favicon/.test(r.url())) w.failed.push(`${r.request().method()} ${new URL(r.url()).pathname} → ${r.status()}`);

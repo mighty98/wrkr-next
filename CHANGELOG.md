@@ -2,6 +2,21 @@
 
 All notable changes to the wrkr are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.0.2 (2026-12-23)
+
+A safety fix. If you use `wrkr verify`, please update.
+
+`wrkr verify` presses the buttons of your app on two versions. In 1.0.1 and earlier, when an app on your computer talked
+to a server elsewhere (a hosted API, perhaps production), those presses could change real data there. We found it
+ourselves and know of nobody it happened to.
+
+- Requests that do more than read no longer leave your computer when the app under test runs on it. They are held, and
+  the report lists them. This covers web requests, beacons and sockets. GraphQL queries still pass; mutations do not.
+- What the app reads elsewhere is fetched once and given to both versions, so data that changes meanwhile is not
+  reported as a difference.
+- Two things to know. A sign-in you configured is still sent. And an app that you point `--url` at on another computer is
+  not guarded: verify then works on that app as it is.
+
 ## 1.0.1 (2026-12-20)
 
 Fixes from installing 1.0.0 from npm and running every command on a small app with planted bugs.
