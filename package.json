@@ -1,6 +1,6 @@
 {
   "name": "thewrkr",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "the wrkr: code review, test & verify, security, accessibility and agent readiness, on your laptop, in CI and in your coding agent (MCP). One command: wrkr.",
   "license": "Apache-2.0",
   "author": "The wrkr Authors",

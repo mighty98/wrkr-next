@@ -26,6 +26,7 @@ import { side, load, signIn, runTask, runSteps, taskSteps } from './drive.js';
 import { plan as aiPlan, judge as aiJudge, spentBy } from './ai.js';
 import { writeRepro } from './repro.js';
 import { newProblems } from './own-address.js';
+import { Outside } from './outside.js';
 import { explore, differences as walkDifferences, cached, actionSteps, severityOf } from './walk.js';
 import { detectSurfaces, surfacesSummary } from './surfaces.js';
 import { verifyCliSurfaces } from './drivers/run-cli.js';
@@ -144,8 +145,9 @@ export async function verifyLocal(opts) {
         }
       }
     }
-    const H = side(browser, { name: 'head', url: headUrl, storageState: states.head });
-    const B = baseUrl ? side(browser, { name: 'base', url: baseUrl, storageState: states.base }) : null;
+    const outside = new Outside();
+    const H = side(browser, { name: 'head', url: headUrl, storageState: states.head, outside });
+    const B = baseUrl ? side(browser, { name: 'base', url: baseUrl, storageState: states.base, outside }) : null;
     const np = (b, h) => newProblems(b, h, { b: B?.origin, h: H.origin }); // each side's own address blanked: they run on different ports
 
     // ---- the screens ----
@@ -217,7 +219,7 @@ export async function verifyLocal(opts) {
         // Signed out too, when the app has a sign-in: the sign-in page, the sign-up link and what a visitor sees
         // are states only a signed-out walk reaches.
         if (login && route === chosen[0]) {
-          const anon = (s) => side(browser, { name: s.name, url: s.url });
+          const anon = (s) => side(browser, { name: s.name, url: s.url, outside });
         const A = { b: anon(B), h: anon(H) };
           const cacheA = cached(root, change.mergeBase, `${route}|signed out`);
           let recA = cacheA?.read();
@@ -319,6 +321,8 @@ export async function verifyLocal(opts) {
         url: d.route, repro, evidence: { steps: d.steps, base: d.base, head: d.head, ...(d.words ? { words: d.words } : {}) },
       });
     }
+    const held = outside.note();
+    if (held) { notes.push(held); log(`verify: ${held}`); }
     const secs = Math.round((Date.now() - t0) / 1000);
     log(`verify: ${flows.length} flows on ${chosen.length} screen${chosen.length === 1 ? '' : 's'}, ${findings.length} problem${findings.length === 1 ? '' : 's'} (${secs} s)`);
     return {
@@ -344,7 +348,7 @@ export async function rerun({ file, url, login = null, launch = defaultLaunch })
   const browser = await launch();
   try {
     const storageState = login ? await signIn(browser, { url, ...login }) : null;
-    const s = side(browser, { name: 'app', url, storageState });
+    const s = side(browser, { name: 'app', url, storageState, outside: new Outside() });
     const res = await runSteps(s, r.steps, { start: r.route ?? '/' });
     const note = r.signedIn && !login ? 'This flow ran signed in: set WRKR_VERIFY_LOGIN_PATH, WRKR_VERIFY_USER and WRKR_VERIFY_PASSWORD and run it again.' : null;
     return { name: r.name, expected: r.expected, ...res, outcome: outcome(res), note };
