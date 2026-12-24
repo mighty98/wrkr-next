@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { CommunicationsWorld } from "@thewrkr/worlds-boundary/core/communications"
 import {
 	FIDELITY,
 	WORLD_API_VERSION,
@@ -85,45 +84,3 @@ test("claim fidelity rejects a weaker boundary", () => {
 	)
 })
 
-test("email and SMS stay isolated by world and use virtual time", () => {
-	const first = new CommunicationsWorld({ worldId: "world-a" })
-	const second = new CommunicationsWorld({ worldId: "world-b" })
-	const email = first.mailbox("Admin User")
-	const phone = first.phone("Admin User")
-	assert.notEqual(email, second.mailbox("Admin User"))
-	assert.notEqual(phone, second.phone("Admin User"))
-
-	first.setFault({
-		channel: "email",
-		recipient: email,
-		outcome: "delivered",
-		delayMs: 5_000,
-	})
-	const pending = first.sendEmail({
-		from: "product@pw.invalid",
-		to: email,
-		subject: "Your code",
-		text: "Code 123456 expires soon",
-	})
-	first.sendSms({ from: "product", to: phone, text: "Code 654321" })
-	assert.equal(pending.status, "pending")
-	assert.equal(first.extractOtp({ channel: "email", recipient: email }), "123456")
-	assert.equal(first.extractOtp({ channel: "sms", recipient: phone }), "654321")
-	first.advance(5_000)
-	assert.equal(first.messages({ channel: "email" })[0].status, "delivered")
-	assert.equal(second.messages().length, 0)
-})
-
-test("communications faults model rejection without external delivery", () => {
-	const world = new CommunicationsWorld({ worldId: "world-fault" })
-	const phone = world.phone("member")
-	world.setFault({
-		channel: "sms",
-		recipient: phone,
-		outcome: "rejected",
-		callbacks: 0,
-	})
-	const message = world.sendSms({ from: "product", to: phone, text: "hello" })
-	assert.equal(message.status, "rejected")
-	assert.equal(message.worldId, "world-fault")
-})

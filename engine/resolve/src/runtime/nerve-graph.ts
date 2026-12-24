@@ -3661,9 +3661,12 @@ async function linkSymbolReferences(nodes: Map<string, NerveNode>, edges: Map<st
       // (`Contract.method`). The declaration module exports `Contract`, not a
       // separate runtime symbol for every interface member, so retain that
       // exact declaration anchor without widening to sibling exports.
-      const targets = candidates.filter(({ location }) => location?.exportedName === reference.imported
-        || (reference.imported !== "default" && location?.symbol === reference.imported)
-        || Boolean(location?.exportedName && reference.imported.startsWith(`${location.exportedName}.`)));
+      // A class member that has its own symbol (`Service.find`) is that symbol; its
+      // class also matches as an anchor and must not make the member ambiguous.
+      const exact = candidates.filter(({ location }) => location?.exportedName === reference.imported
+        || (reference.imported !== "default" && location?.symbol === reference.imported));
+      const targets = exact.length ? exact
+        : candidates.filter(({ location }) => Boolean(location?.exportedName && reference.imported.startsWith(`${location.exportedName}.`)));
       if (targets.length === 1) addEdge(edges, "references", targets[0]!.id, consumer.id, path, "static", undefined, reference.sites);
       else {
         // A missing external declaration is not a missing dependency. The

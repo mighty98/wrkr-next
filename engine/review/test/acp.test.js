@@ -15,7 +15,7 @@ const fakeCmd = `"${process.execPath}" "${FAKE}"`;
 
 function cleanEnv(extra) {
   const env = { ...process.env, ...extra };
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_API_KEY', 'WRKR_AGENT', 'WRKR_AI']) delete env[k];
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_AGENT', 'WRKR_AI']) delete env[k];
   env.WRKR_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-cfg-'));
   return { ...env, ...extra };
 }
@@ -101,24 +101,8 @@ test('an agent that is not signed in gives one plain instruction, not a stack tr
   const env = cleanEnv({ WRKR_AGENT_CMD: fakeCmd, FAKE_MODE: 'auth' });
   const r = run(['--base', 'main'], env, repo);
   assert.equal(r.code, 2);
-  assert.match(r.err, /not signed in: run `wrkr-review setup` and pick Sign in, then try again/);
+  assert.match(r.err, /not signed in: sign in to it the usual way, then try again/);
   assert.doesNotMatch(r.err, /at .*\.js:\d+/);
-});
-
-test('setup --use saves the choice outside the repo; ai shows it in one line', () => {
-  const env = cleanEnv({});
-  const s = run(['setup', '--use', 'none'], env, os.tmpdir());
-  assert.equal(s.code, 0, s.err);
-  assert.match(s.out, /Who should run the AI/);
-  assert.match(s.out, /Use my own API key/);
-  assert.match(s.out, /Use thewrkr Cloud/);
-  const saved = JSON.parse(fs.readFileSync(path.join(env.WRKR_CONFIG_DIR, 'settings.json'), 'utf8'));
-  assert.deepEqual(saved.ai, { mode: 'none' });
-  const g = run(['setup', '--use', 'claude'], env, os.tmpdir());
-  assert.equal(g.code, 0);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(env.WRKR_CONFIG_DIR, 'settings.json'), 'utf8')).ai, { mode: 'agent', agent: 'claude' });
-  const st = run(['ai'], env, os.tmpdir());
-  assert.match(st.out, /^AI: Claude Code on this computer/);
 });
 
 test('MCP-style: with no AI at all, the context pack tells the calling agent to do the review', async () => {
@@ -127,6 +111,6 @@ test('MCP-style: with no AI at all, the context pack tells the calling agent to 
   const pack = await contextOnly({ repo, base: 'main' });
   assert.equal(pack.schema, 'wrkr.context/v1');
   assert.ok(pack.prompt.includes('range(len(xs) - 1)'));
-  assert.ok(pack.output_schema.properties.findings);
+  assert.ok(pack.output_schema.properties.suspicions);
   void execFileSync;
 });

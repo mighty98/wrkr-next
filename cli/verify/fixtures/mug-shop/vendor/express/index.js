@@ -1,0 +1,5 @@
+import{createServer}from'node:http';import{readFileSync,existsSync,statSync}from'node:fs';import{join}from'node:path';
+const express=()=>{const hs=[];const add=(p,h)=>hs.push([typeof p==='string'?p:'/',h||p]);return{get:(p,h)=>add(p,h),post:(p,...l)=>l.forEach(h=>add(p,(q,r,n)=>q.method==='POST'?h(q,r,n):n())),use:add,listen:(port)=>createServer((q,r)=>{const u=new URL(q.url,'http://x');q.query=Object.fromEntries(u.searchParams);r.json=o=>{r.setHeader('content-type','application/json');r.end(JSON.stringify(o))};let i=0;const next=()=>{const h=hs[i++];if(!h){r.statusCode=404;return r.end('no')}if(h[0]!=='/'&&!u.pathname.startsWith(h[0]))return next();q.sub=u.pathname.slice(h[0]==='/'?0:h[0].length);h[1](q,r,next)};next()}).listen(port)}};
+express.static=(d)=>(q,r,n)=>{let f=join(d,q.sub==='/'?'index.html':q.sub);if(!existsSync(f)||statSync(f).isDirectory())return n();r.setHeader('content-type',f.endsWith('.js')?'text/javascript':'text/html; charset=utf-8');r.end(readFileSync(f))};
+express.json=()=>(q,r,n)=>{let t='';q.on('data',b=>t+=b);q.on('end',()=>{q.body=t?JSON.parse(t):{};n()})};
+export default express;

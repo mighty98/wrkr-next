@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The mug shop: checkout</title>
+<style>body{font:16px/1.5 sans-serif;margin:40px;max-width:420px}button,.pay{display:inline-block;font:inherit;border:1px solid #111;background:#fff;color:#111;padding:10px 16px;margin:6px 6px 6px 0;cursor:pointer}</style></head>
+<body><main>
+<h1>One good mug</h1>
+<p>$19.00 each. Mugs: <b id="mugs">1</b></p>
+<p><button id="more">One mug more</button><button id="voucher">Use voucher MUG10</button></p>
+<fieldset><legend>Pay with</legend><label><input type="radio" name="card" value="good" checked> Good card</label> <label><input type="radio" name="card" value="bad"> Bad card</label></fieldset>
+<p><button class="pay" id="pay">Pay $19.00</button></p>
+<p id="told" role="status"></p>
+<h2>Your bank</h2><p id="bank">Nothing yet</p>
+<p><a href="/about">About this shop</a></p>
+</main>
+<script type="module">
+import { pay, change } from '/src/shop.js';
+import { paid } from '/src/paid.js';
+const $ = (id) => document.getElementById(id), shop = { sum: 1900, mugs: 1, due: [] }, bank = [];
+const draw = () => { $('mugs').textContent = shop.mugs; $('pay').textContent = 'Pay $' + (shop.sum / 100).toFixed(2); $('bank').textContent = bank.length ? bank.map((c) => '-$' + (c / 100).toFixed(2)).join(' ') : 'Nothing yet'; };
+$('more').onclick = () => { change(shop, shop.mugs + 1); draw(); };
+$('voucher').onclick = () => { shop.voucher = true; change(shop, shop.mugs); draw(); };
+$('pay').onclick = () => {
+  const good = document.querySelector('[name=card]:checked').value === 'good';
+  const ok = pay(shop, { charge: (sum) => good && bank.push(sum) > 0 });
+  if (ok) paid(shop.sum);
+  $('told').textContent = ok ? 'Paid. The mug is on its way.' : 'Card declined. Try another one.'; draw();
+};
+</script></body></html>

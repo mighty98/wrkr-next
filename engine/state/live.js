@@ -14,11 +14,9 @@
 //      held; they are then released one at a time, and each change of the
 //      accessibility structure on the way is a PARTIAL state; SETTLED is the
 //      last answer applied and the page's work drained.
-// Timers and frames run on Playwright's clock, paused from the start, and are
-// run forward (clock.runFor) instead of waited for; requests, script loads
-// and channel messages are counted (probe.js, the page's request events), so
-// drained is one observation of nothing pending: never a quiet spell by the
-// wall clock.
+// Time and waiting are the stage's (stage.js): timers and frames run on a
+// paused clock, what is pending is counted, and drained is one observation of
+// nothing pending: never a quiet spell by the wall clock.
 //
 // What a cold load of the same world would hold that a swap can't:
 //   - data the app loaded while it booted (a store filled once): the bodies
@@ -39,6 +37,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { applyWorld, structureOf, postWorld, plantedFor, plantedPath, CONTEXT } from './render.js';
 import { clientNavigate, bootFor } from './serverdata.js';
+import { Stage, pauseTime } from './stage.js';
 
 // The default renderer; WRKR_RENDERER=cold renders every state in a fresh context.
 export const LIVE = (process.env.WRKR_RENDERER ?? 'session') !== 'cold';
@@ -58,26 +57,16 @@ const IN_PLACE = process.env.WRKR_SESSION_IN_PLACE !== '0';
 // Sessions kept open at once (each is a page: about 100-150 MB).
 const MAX_SESSIONS = Number(process.env.WRKR_SESSIONS ?? 4);
 const LOAD_TIMEOUT_MS = 30000;
-// A session's question to its page, answered in this long or the page is stuck (Session.#ev).
-const EVAL_MS = 10000;
 // A held answer released, settled in this long or left (Session.state).
 const RELEASE_MS = 5000;
 // A picture of a session's page, at most this long (Session.shot).
 const SHOT_MS = 5000;
-// Run-time ceilings of one drain: clock time run forward, and real time for
-// requests and scripts the page is still receiving.
-const CLOCK_CEILING_MS = 10000;
-const REAL_CEILING_MS = 10000;
-const CLOCK_STEP_MS = 1000;
-const IO_PAUSE_MS = 4;
-const IO_STALL_MS = 20, STALL_STEP_MS = 100;
 // Route announcers: SvelteKit, Next (app and pages), Nuxt, Gatsby.
 const ANNOUNCERS = '#svelte-announcer, next-route-announcer, #__next-route-announcer__, .nuxt-route-announcer, #gatsby-announcer';
 // Where a session waits between states: no route of any app.
 const AWAY = '__wrkr-away';
 
 const sha = (s) => createHash('sha1').update(s).digest('hex');
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Records the probe keeps per page, cleared between states.
 const CLEAR_PROBE = () => {
@@ -158,8 +147,10 @@ async function navigateTo(page, href) {
   }, href).catch(() => {});
 }
 
-class Session {
+class Session extends Stage {
   constructor(owner, route) {
+    super();
+    this.onClock = (ms) => { owner.stats.clockMs += ms; };
     this.owner = owner;
     this.r = owner.r;
     this.route = route;
@@ -210,24 +201,12 @@ class Session {
     this.owner.stats.boots++;
     const t0 = Date.now();
     const context = this.context = await (await this.r._browser()).newContext(CONTEXT);
-    // (The clock before the probe: the probe counts the clock's timers.)
-    await context.clock.install();
-    // (On the paused clock, Date.now and performance.now don't move, and a
-    // loop that runs until some time has passed (a scheduler's time slice, a
-    // busy wait) never ends: the page stops answering. Each read moves them
-    // on 0.05 ms, the same in every run; timers don't fire, as the clock's
-    // own time stays.)
-    await context.addInitScript(() => {
-      let reads = 0;
-      const pnow = performance.now.bind(performance), dnow = Date.now;
-      performance.now = () => pnow() + ++reads * 0.05;
-      Date.now = () => dnow() + Math.floor(++reads * 0.05);
-    });
-    // (Idle callbacks are pending work on this fake clock: probe.js.)
-    await context.addInitScript(() => { window.__wrkrCountIdle = true; });
+    // (The clock before the probe: what is pending is counted on the clock's timers.)
+    await pauseTime(context);
     // Requests never answered (a loading variant): pending in the page for
     // good, unless the app gives up on them.
-    const never = this.never = new Set();
+    const { never } = this;
+    never.clear();
     this.live = { world, tags: null, hold: null, never: (q, endpoint) => { never.add(q); this.asked.add(endpoint); this.served.set(endpoint, this.owner.bodyHash(this.live.world, endpoint)); } };
     this.held = [];
     this.holding = false;
@@ -249,8 +228,8 @@ class Session {
     };
     this.applied = await applyWorld(context, this.origin, world, { asset: (r) => this.r._asset(r), live: this.live });
     lap('boot.context');
-    const page = this.page = await context.newPage();
-    await page.clock.pauseAt(Date.now() + 1000);
+    const page = await context.newPage();
+    await this.attach(context, page);
     // A full navigation the app starts itself (location.href = ...) would
     // replace the document: answered "No Content", its target one of the
     // state's links (as render.js does).
@@ -266,24 +245,7 @@ class Session {
       return r.fallback();
     });
     this.documents = new Set();
-    this.inflight = { scripts: 0 };
-    const scriptDone = (q) => { if (q.resourceType() === 'script') this.inflight.scripts = Math.max(0, this.inflight.scripts - 1); };
-    page.on('request', (q) => { if (q.resourceType() === 'document') this.documents.add(q.url()); if (q.resourceType() === 'script') this.inflight.scripts++; });
-    page.on('requestfinished', scriptDone);
-    page.on('requestfailed', (q) => { scriptDone(q); never.delete(q); });
-    // Coverage per state: precise counts, reset by every take.
-    const cdp = this.cdp = await context.newCDPSession(page);
-    this.scripts = new Map();
-    cdp.on('Debugger.scriptParsed', (e) => { if (e.url) this.scripts.set(e.scriptId, { url: e.url, source: null }); });
-    await cdp.send('Debugger.enable');
-    // (Enabled for the scripts it parses, not to stop in them: a debugger
-    // statement in the app, or a pause on an exception, would hold the page
-    // for good, every evaluate in it waiting: a Mealie render hung after its
-    // partial state's structure until the render ceiling.)
-    await cdp.send('Debugger.setSkipAllPauses', { skip: true }).catch(() => {});
-    cdp.on('Debugger.paused', () => cdp.send('Debugger.resume').catch(() => {}));
-    await cdp.send('Profiler.enable');
-    await cdp.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+    page.on('request', (q) => { if (q.resourceType() === 'document') this.documents.add(q.url()); });
     this.away = this.awayFor(world);
     const urls = this.bootUrlsFor(world);
     const known = this.owner.bootsAt.get(urls.join(' '));
@@ -328,8 +290,7 @@ class Session {
     this.holding = false;
     this.departed.length = 0;
     const planted = plantedFor(world, this.origin);
-    await this.cdp.send('Storage.clearDataForOrigin', { origin: this.origin, storageTypes: 'all' }).catch(() => {});
-    await this.context.clearCookies().catch(() => {});
+    await this.wipe(this.origin);
     if (planted.cookies.length) await this.context.addCookies(planted.cookies).catch(() => {});
     this.applied.reset();
     this.planted = planted.globals;
@@ -413,7 +374,7 @@ class Session {
 
   // Precise coverage since the last take, as render.js measures it.
   async take() {
-    const { result } = await this.cdp.send('Profiler.takePreciseCoverage').catch((e) => { if (process.env.WRKR_DEBUG) console.log(`    live: coverage not taken (${e.message.slice(0, 120)})`); return { result: [] }; });
+    const result = await this.coverage().catch((e) => { if (process.env.WRKR_DEBUG) console.log(`    live: coverage not taken (${e.message.slice(0, 120)})`); return []; });
     const out = [];
     for (const s of result) {
       const script = this.scripts.get(s.scriptId);
@@ -431,76 +392,11 @@ class Session {
     return out;
   }
 
-  // A question to the page, answered in EVAL_MS or not at all: a page whose
-  // main thread is stuck (a loop that waits on the time) answers nothing, and
-  // the session would wait for good. Unanswered, the page is closed and the
-  // session marked stuck: its render fails and is rendered again.
-  // The clock run forward `ms`, in EVAL_MS or the page is stuck: running it
-  // runs the page's timers in the page, and timers that set each other for
-  // good never let it return (a Mealie render hung "after release", in the
-  // drain that follows, until the render ceiling: twice in one gate run).
-  async #run(ms) {
-    this.lastLap = `clock at ${new Date().toISOString().slice(11, 19)}`;
-    let timer;
-    const late = new Promise((_, reject) => { timer = setTimeout(() => {
-      this.stuck = true;
-      this.page?.close().catch(() => {});
-      reject(new Error('page stopped answering (its clock)'));
-    }, EVAL_MS); });
-    await Promise.race([this.page.clock.runFor(ms).catch(() => {}), late]).finally(() => clearTimeout(timer));
-  }
-
-  #ev(fn, arg) {
-    let timer;
-    const late = new Promise((_, reject) => { timer = setTimeout(() => {
-      this.stuck = true;
-      this.page?.close().catch(() => {});
-      reject(new Error('page stopped answering'));
-    }, EVAL_MS); });
-    return Promise.race([this.page.evaluate(fn, arg), late]).finally(() => clearTimeout(timer));
-  }
-
-  // Run the page's work out: timers and frames on the clock, requests,
-  // script loads and channel messages as the browser delivers them. With
-  // `holding`, answers the engine holds (and never sends) don't count.
-  // False if the ceilings were reached first.
-  async drain(holding) {
-    const page = this.page;
-    let clock = 0;
-    let last = '', since = Date.now();
-    const end = Date.now() + REAL_CEILING_MS;
-    while (Date.now() < end) {
-      const p = await this.#ev(() => window.__wrkrState?.pending ?? null).catch(() => null);
-      if (!p) return !page.isClosed() && (await this.#ev(() => document.readyState === 'complete').catch(() => false));
-      const outstanding = (holding ? this.held.length : 0) + this.never.size;
-      const io = p.requests > outstanding || this.inflight.scripts > 0;
-      // (Idle also means no service worker of the page's is still on its
-      // way to controlling it: the app waits on that, a promise no counter
-      // sees.)
-      if (!io && p.timers === 0 && p.frames === 0 && p.messages === 0) {
-        if (!(await this.#ev(SW_SETTLING).catch(() => false))) return true;
-        await pause(IO_PAUSE_MS);
-        continue;
-      }
-      const now = `${p.requests} ${p.timers} ${p.frames} ${p.messages} ${this.inflight.scripts}`;
-      if (now !== last) (last = now), (since = Date.now());
-      if (!io && clock < CLOCK_CEILING_MS) {
-        // (Work only on the clock: run it forward.)
-        await this.#run(CLOCK_STEP_MS);
-        clock += CLOCK_STEP_MS;
-        this.owner.stats.clockMs += CLOCK_STEP_MS;
-      } else if (!io) return false;
-      else if ((p.timers || p.frames) && clock < CLOCK_CEILING_MS && Date.now() - since >= IO_STALL_MS) {
-        // (A request that waits on the page's own timers, as a mock service
-        // worker's delay() answered by the page: time goes on, as in a cold load.)
-        await this.#run(STALL_STEP_MS);
-        clock += STALL_STEP_MS;
-        this.owner.stats.clockMs += STALL_STEP_MS;
-        since = Date.now();
-      } else await pause(IO_PAUSE_MS);
-    }
-    if (process.env.WRKR_DEBUG) console.log(`    live: not drained at ${page.url()}`);
-    return false;
+  // The page's work run out (stage.js). With `holding`, answers the engine
+  // holds (and never sends) don't count; a service worker of the page's on
+  // its way to controlling it does: the app waits on that.
+  drain(holding) {
+    return super.drain({ held: () => (holding ? this.held.length : 0), settling: () => this.ev(SW_SETTLING).catch(() => false) });
   }
 
   // One state of `world` on this page: { settled, phases }.
@@ -531,10 +427,10 @@ class Session {
       lap('away.drain');
     }
     await this.take();
-    await this.#ev(CLEAR_PROBE).catch(() => {});
+    await this.ev(CLEAR_PROBE).catch(() => {});
     this.applied.reset();
     lap('reset');
-    const awayText = phases ? await this.#ev(() => document.body?.innerText ?? '').catch(() => '') : null;
+    const awayText = phases ? await this.ev(() => document.body?.innerText ?? '').catch(() => '') : null;
     this.holding = phases;
     if (world.serverData) await frameworkNavigate(page, world.serverData.channel, this.origin + route);
     else await navigateTo(page, this.origin + route);
@@ -550,7 +446,7 @@ class Session {
       // navigation, which a cold load never has: out of the page while it
       // is measured, back after. A server-data world's cold load navigates
       // client-side too, and has it.)
-      if (!world.serverData) await this.#ev((sel) => { window.__wrkrAnnouncers = [...document.querySelectorAll(sel)].map((e) => [e, e.parentNode, e.nextSibling]); for (const [e] of window.__wrkrAnnouncers) e.remove(); }, ANNOUNCERS).catch(() => {});
+      if (!world.serverData) await this.ev((sel) => { window.__wrkrAnnouncers = [...document.querySelectorAll(sel)].map((e) => [e, e.parentNode, e.nextSibling]); for (const [e] of window.__wrkrAnnouncers) e.remove(); }, ANNOUNCERS).catch(() => {});
       const m = await this.r._measure(page, {
         route, world, complete, coverage: [...this.bootCoverage, ...deltas], documents: this.documents,
         seen: new Set([...this.bootSeen, ...this.applied.seen]), routed: new Set([...this.routedEver, ...this.applied.routed]),
@@ -559,7 +455,7 @@ class Session {
         shoot: () => this.shot(), onLap: (k) => { this.lastLap = `m.${k} (${phase}) at ${new Date().toISOString().slice(11, 19)}`; },
       });
       tm = Date.now();
-      await this.#ev(() => { for (const [e, parent, next] of window.__wrkrAnnouncers ?? []) parent?.insertBefore(e, next?.parentNode === parent ? next : null); }).catch(() => {});
+      await this.ev(() => { for (const [e, parent, next] of window.__wrkrAnnouncers ?? []) parent?.insertBefore(e, next?.parentNode === parent ? next : null); }).catch(() => {});
       m.phase = phase;
       // (A loading or partial state is pictured when it is new: it can't be
       // opened again later to take one.)
@@ -578,7 +474,7 @@ class Session {
       // (A page still showing the waiting page's text hasn't rendered the
       // route yet: what's there is left from before, not a loading state a
       // cold load would show. Not measured.)
-      const leftOver = async () => (await this.#ev(() => document.body?.innerText ?? '').catch(() => '')) === awayText;
+      const leftOver = async () => (await this.ev(() => document.body?.innerText ?? '').catch(() => '')) === awayText;
       if (this.held.length && !(await leftOver())) {
         out.phases.push(await measure('loading', complete, false));
         this.owner.stats.loading++;

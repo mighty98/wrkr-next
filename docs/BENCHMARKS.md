@@ -309,9 +309,6 @@ node bench/independent/run.js all wrkr,axe,htmlcs,ibm
 node bench/independent/report.js
 ```
 
-A public example: [docs/demo/w3c-bad/report.html](demo/w3c-bad/report.html) is the wrkr report on
-the 5 W3C BAD pages (see [demo](#7-demo-reports)).
-
 ---
 
 ## 3. Real websites: precision (50 pages, v0.6.1 vs v0.7)
@@ -483,7 +480,7 @@ timing was not measured.
 | The wrkr v0.7, 50 pages, 3 jobs in parallel | median 101 s, p90 303 s; 13 pages with a check over its 120 s budget | [RESULTS-v0.7.md "Run time"](../bench/realsites/RESULTS-v0.7.md) (`3094fa4`) |
 | The wrkr v0.7 speed build, 50 pages, one job at a time | **median 56 s**, p90 238 s; 11 pages over a budget | RESULTS-v0.7.md "Speed follow-up" (`00cf235`) |
 | A/B on 25 pages, previous build vs speed build, interleaved under the same load | CPU time −23% (4,194 s → 3,236 s), wall time −16% (2,610 s → 2,181 s); median page ~57 s for both | [ab-speed.json](../bench/realsites/ab-speed.json) (`ef79254`) |
-| W3C BAD, 5 pages, one job (this report's demo, 2026-10-25) | 74 s total, 16 s for the home page | [docs/demo/w3c-bad/report.json](demo/w3c-bad/report.json) |
+| W3C BAD, 5 pages, one job (this report's demo, 2026-10-25) | 74 s total, 16 s for the home page | section 7 |
 
 - The A/B shows the speed build cuts CPU on heavy pages (0.48–0.68× on five of them); small pages are
   unchanged. Most of the 101 s → 56 s change is one job instead of three, not the speed commit.
@@ -521,17 +518,15 @@ with machine load (noted in cli/STATES-PROOF.md, "Regression").
 
 ## 7. Demo reports
 
-- [docs/demo/w3c-bad/report.html](demo/w3c-bad/report.html): the wrkr on the 5 W3C BAD pages, offline
+- The wrkr on the 5 W3C BAD pages, offline
   mirror. The wrkr 0.0.1, checker 0.7.0, axe-core 4.14.0, main `e08475f`, 2026-10-25. 5/5 pages, no check
   errors, **93 failures and 84 review items** (76 components). The fails: 46 images without alt, 24
   unnamed form controls / links / selects (4.1.2), 12 contrast, 10 small crowded targets, 7 link names
   (2.4.4), 1 missing `lang`.
-- [docs/demo/rw-react-states/report.html](demo/rw-react-states/report.html): `wrkr scan --explore`
-  on React RealWorld with no backend, checker 0.7.0, 2026-10-25. 81/81 states on 9 routes, all
+- `wrkr scan --explore` on React RealWorld with no backend, checker 0.7.0, 2026-10-25. 81/81 states on 9 routes, all
   re-opened to their recorded structure; **157 failures, 254 review items, 87 components**; 72 min 45 s
   on a loaded machine. 98 of the 157 failures are one component repeated in a synthesized
   50-comment state. Under the v0.7 gate most of the state-only defects in §4 are review, not fail.
-  Details: [docs/demo/README.md](demo/README.md).
 
 Reproduce the W3C BAD demo:
 
@@ -542,9 +537,6 @@ node builder/static-server.mjs bench/independent/w3c-bad/site/www.w3.org 4280
 ```bash
 node cli/accessibility.js scan http://127.0.0.1:4280/WAI/demos/bad/before/home.html http://127.0.0.1:4280/WAI/demos/bad/before/news.html http://127.0.0.1:4280/WAI/demos/bad/before/tickets.html http://127.0.0.1:4280/WAI/demos/bad/before/survey.html http://127.0.0.1:4280/WAI/demos/bad/before/template.html --out docs/demo/w3c-bad --fail-on none
 ```
-
-(The published copy had its local store path replaced with `.wrkr` and was re-rendered with
-`wrkr render`; nothing else was changed.)
 
 ---
 

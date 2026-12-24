@@ -25,7 +25,7 @@ function diffOf(repo) { return g(repo, 'diff', 'main', 'feature'); }
 
 function noAiEnv() {
   const saved = {};
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_API_KEY', 'WRKR_AGENT', 'WRKR_AGENT_CMD', 'WRKR_AI']) { saved[k] = process.env[k]; delete process.env[k]; }
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_AGENT', 'WRKR_AGENT_CMD', 'WRKR_AI']) { saved[k] = process.env[k]; delete process.env[k]; }
   process.env.WRKR_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-cfg-'));
   return () => { for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v; };
 }
@@ -78,14 +78,13 @@ test('review({ root, base }) reviews the branch, as the CLI does', async () => {
   } finally { restore(); }
 });
 
-test('ai option: agent, key, endpoint, none; credits and nonsense are refused in plain words', () => {
+test('ai option: agent, key, endpoint, none; nonsense is refused in plain words', () => {
   assert.deepEqual(lib.aiEnv('agent:claude'), { env: { WRKR_AGENT: 'claude' } });
   assert.deepEqual(lib.aiEnv({ agent: 'codex' }), { env: { WRKR_AGENT: 'codex' } });
   assert.equal(lib.aiEnv({ key: 'k' }).env.ANTHROPIC_API_KEY, 'k');
   assert.equal(lib.aiEnv('endpoint:http://x/v1').env.ANTHROPIC_BASE_URL, 'http://x/v1');
   assert.equal(lib.aiEnv('none').noLlm, true);
   assert.equal(lib.aiEnv('auto'), null);
-  assert.throws(() => lib.aiEnv('credits'), /Cloud/);
   assert.throws(() => lib.aiEnv('magic'), /unknown/);
 });
 
@@ -109,7 +108,7 @@ test('review({ diff, ai: { agentCmd } }) runs the AI on an ACP agent end to end:
 test('CLI --json prints wrkr.report/v1 (the wrkr CLI contract: --json --path --base)', () => {
   const repo = makeRepo(BASE, HEAD);
   const env = { ...process.env, WRKR_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-cfg-')) };
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_API_KEY', 'WRKR_AGENT', 'WRKR_AGENT_CMD', 'WRKR_AI']) delete env[k];
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_AGENT', 'WRKR_AGENT_CMD', 'WRKR_AI']) delete env[k];
   const r = spawnSync(process.execPath, [CLI, '--json', '--path', repo, '--base', 'main', '--no-llm'], { cwd: os.tmpdir(), env, encoding: 'utf8', input: '' });
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
   const j = JSON.parse(r.stdout);
@@ -125,14 +124,9 @@ test('the validator refuses what is not a report, with reasons', () => {
   for (const re of [/huge/, /findings\[0\]\.id/, /findings\[0\]\.severity/, /findings\[0\]\.title/]) assert.ok(errs.some((e) => re.test(e)), `${re} in ${errs.join('; ')}`);
 });
 
-test('one schema: the package copy equals the repository schema; report.js equals the security package copy', () => {
+test('one schema: the package copy equals the repository schema', () => {
   const read = (p) => fs.readFileSync(path.join(PKG, p), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(read('schema/wrkr-report-v1.json'), read('../config/schema/wrkr-report-v1.json'));
-  const sec = path.join(PKG, '../security');
-  if (fs.existsSync(sec)) {
-    assert.equal(read('../security/schema/wrkr-report-v1.json'), read('../config/schema/wrkr-report-v1.json'));
-    assert.equal(read('../security/lib/report.mjs'), read('src/report.js'));
-  }
 });
 
 // Real Claude Code over ACP (`--agent claude`): runs only when asked, because it needs a signed-in

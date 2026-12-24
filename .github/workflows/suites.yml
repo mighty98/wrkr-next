@@ -1,0 +1,63 @@
+# The test suites of this repository, on every push to a fork: what a change has to keep working.
+# It runs in forks only, where the work happens before it comes here. No secret and no AI is used, and its token can
+# only read. Each suite is a job of its own, so that one failing hides nothing of the others.
+name: Suites
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suites-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    name: ${{ matrix.name }}
+    if: github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: graph
+            run: node --test engine/graph/*.test.mjs
+          - name: review, without an AI
+            run: npm run test:review && node --test engine/reading/test/*.test.js
+          - name: verify
+            browser: true
+            run: node --test --test-concurrency=2 $(ls cli/verify/*.test.mjs cli/verify/drivers/*.test.mjs | grep -v mug-shop)
+          # the whole product on one small shop: four bugs, each found once, and nothing on the same change without them
+          - name: mug shop
+            browser: true
+            run: node --test cli/verify/mug-shop.test.mjs
+          - name: security and secrets
+            run: npm run test:security && node --test engine/secrets/*.test.mjs
+          - name: command line and fix
+            browser: true
+            run: npm run test:cli && npm run test:fix && npm run test:fix-agent && node --test --test-concurrency=2 cli/*.test.mjs cli/ai/*.test.mjs cli/githost/*.test.mjs fix/*.test.mjs report/*.test.mjs infra/*.test.mjs
+          - name: accessibility
+            browser: true
+            run: node --test --test-concurrency=2 engine/*.test.mjs engine/state/*.test.mjs engine/agent/*.test.mjs engine/config/test/*.test.mjs
+          - name: worlds
+            run: npm run test:worlds
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - if: matrix.browser
+        run: npx playwright install --with-deps chromium
+      # (some suites make small git repositories and commit in them)
+      - run: git config --global user.name trial && git config --global user.email trial@example.invalid && git config --global init.defaultBranch main
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}

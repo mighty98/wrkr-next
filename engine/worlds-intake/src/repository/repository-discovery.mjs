@@ -477,7 +477,7 @@ function pythonScriptEntries(source) {
 function parsePython(file, source, runtimeCandidates, buildCandidates, startCandidates, stateCandidates, boundaries, uncertainties, pythonRequirements, hasProjectInDirectory, hasUvLock) {
   const isProject = file.endsWith('pyproject.toml');
   // A requirements-only repository is a legitimate Python project. When a
-  // pyproject exists beside it, however, it is one runtime—not two competing
+  // pyproject exists beside it, however, it is one runtime, not two competing
   // source roots.
   if (isProject || !hasProjectInDirectory) runtimeCandidates.push({ id: `python:${file}`, runtime: 'python', confidence: isProject ? 'high' : 'medium', evidence: [{ path: file, digest: sha(source) }] });
   if (file.endsWith('pyproject.toml')) {

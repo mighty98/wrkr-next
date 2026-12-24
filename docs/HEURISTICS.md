@@ -1,9 +1,8 @@
 # Heuristics register
 
-This page covers the accessibility checks and, in a section below, `wrkr verify`. It is not complete:
-code review, security and fix have word lists and chosen numbers of their own that are
-not written down here yet. An earlier version of this page said that every heuristic in the code was
-listed. That was wrong.
+This page covers the accessibility checks and `wrkr verify`. It is not complete: code review, security
+and fix have word lists and chosen numbers of their own that are not written down here yet. An earlier
+version of this page said that every heuristic in the code was listed. That was wrong.
 
 The wrkr's rule: a **fail** must rest on a specification (WCAG success criterion, ACT rule, HTML or
 ECMAScript spec, W3C accname) or on a direct measurement in a real browser. Anything that rests on
@@ -123,6 +122,13 @@ svg-img-alt, td-headers-attr: each 1-4 ACT cases, too few for the bar). Rules th
 real sites and have no ACT rule (table-without-headers 3/3, placeholder-only-label, aria references)
 still lack the evidence: review. Per-rule counts: RESULTS-v0.7.md "Pooled-evidence gate".
 
+ACT part refreshed in this repository: `node bench/act/run-act.js wrkr && node bench/act/policy.mjs`
+recounts each rule's ACT evidence from a full run and applies the same rule; real-site and
+independent evidence are kept as stored (their data sets live with the original bench). A check
+shaped on ACT's own cases records its ACT hits as `fitted`, which count for nothing:
+image-of-text, and keyboard-trap-cycle (focus cycling among controls, written from ACT 80af7b's
+examples), which stays review until it is measured elsewhere.
+
 ## State engine heuristics (engine/state/)
 
 | ID | Where | What | Replacement |
@@ -155,29 +161,71 @@ Tab presses per cycle 400, invalid scenarios per form 6, watch with no input 10 
 wait for focus-shown content to go away in the keyboard tour), Orca Tab steps 150 and line-by-line
 steps 250, opening an explored state 3 attempts, one page state in the bench runner 20 min.
 
-## Verify (cli/verify/walk.js)
+## Test & verify, in the browser (cli/verify/)
 
-`wrkr verify` compares two running versions of an app, so a finding rests on a difference that was seen
-twice. What it presses, and how serious it calls a difference, still rests on these guesses. We want them
-gone: what to press should follow from the changed code and from what the page is seen to do.
+What is wrong is never decided by these: a finding is a difference between two running versions that shows again when the
+same steps are done twice more on both, in windows nobody has used. These decide where to look, in what order, and when
+to stop.
 
 | ID | Where | What | Effect |
 |---|---|---|---|
-| V1 | `RISKY` | A list of words (delete, remove, log out, reset, ...) | Controls with such a name are not pressed, so a break behind them can be missed; a dangerous control with another name is pressed |
-| V2 | `WORDS` | A list of words (save, add, pay, order, ...) | Used only when no action was seen to write anything: a difference after such a control is called high instead of medium |
-| V3 | `candidates`, `pickDiverse` | Links first, then controls, then toggles; one of each kind before a second; at most 18 from a page | What is tried before time runs out |
-| V4 | sample values | "Sample item 1" for text, small numbers, the first choice of a list | What is typed; a break that shows only with other values is missed |
-| V5 | `explore` | 60 actions or 150 s for a screen (signed out: 30 actions or 90 s) | Where it stops looking |
+| V1 | held.js | Numbers and lengths the changed code holds count as none, one or many, and as below, at or above a number the change names; a text counts as itself when the code says it more than once, else as data | When a state is new and worth going on from. Two states taken for one are not both looked at |
+| V2 | reach.js | What was done before is done again where it meets something it has not met: two things that were not together before (pairs, not all combinations), or one more kind of thing the app keeps. Of those equally near to the change, the one that meets most that is new for the work it takes | A break that needs three independent things at once can be missed |
+| V3 | reach.js | 30 tries in a row with nothing new end that kind of action, for as long as it has the same reason to be done (the number measured for reveal.js) | The same |
+| V4 | reach.js `sample`, `offers` | What is typed: values that can be told apart, those the change names, and up to 20 entries of each table it looks things up in; a field too short for that is filled whole | A break behind another value is missed |
+| V5 | data.js | A folder git ignores that holds code (js, ts, css, html, wasm and the like) was made by a tool from the sources of the change; neither version gets it unless the app does not come up without, and then both get the same, and that is said | A change that only shows in such code is not seen; the note says so |
+| V6 | reach.js | What has no known way to the change is done again too, when nothing better is left of the work | Costs time, up to the limit. Whether it finds anything the known ways do not is being measured (`walks` and `first_seen` in the result) |
+| V7 | reach.js | Order: what the graph says leads to the change, the shortest way first; then what has no known way, on the page where the change is most at work before the others | What stands last is what the limit cuts off |
+| V8 | walk.js `gather` | Differences from the same changed line and of the same kind (text missing, new or other; controls; address; request; error) are one finding with the other places under it | Two breaks one line causes in the same way are told as one, with both places |
 
-## Code review (engine/review)
+What is not seen: on Windows and macOS, a file outside the project that both versions write to and no settings file names
+(on Linux the system tells). A server both use is found by its open connections, when the walk begins and when it ends:
+one that is opened and closed again in between is missed.
 
-Known so far, not complete: a finding the model gives a confidence under 0.4 is dropped, and a hint from a
-linter counts for a change up to two lines away.
+A server both versions share that this project has allowed to be changed (`verify: { may_write: [...] }`, addresses on
+this machine only): what one version does the other finds there. A difference counts when one version shows it in all of
+its runs and the other in none. So what a version saved itself is compared, and a number both of them raise (likes on
+one article) is not.
+
+Limits, said in the notes when they cut something off:
+
+- 5 changed pages are walked. 300 units of work a walk (an action 1, opening a page 4), a third of that signed out.
+- By the clock, so a slow machine sees less: 300 s a walk, 60 s to confirm what it found.
+- 256 MB of data git ignores is copied.
+- 2 times the same action may bring a page down; then it is not done again.
+
+Limits that are not said, because nothing is held against a page for them, or they only bound one look: a page that does
+not answer for 10 s is given up, one action may take 90 s with all its waits. What is waited for longer than
+10 s is not waited for again; two versions that wait for different answers are not compared (that is said), two that wait
+for the same, or that go on moving by their own clock, are. After an action the page's clock goes on to the next mark, 20 s apart, and stands still
+while a server or the browser is at work; what nobody has been at work on for a quarter of a second waits for the clock.
+200 runs of one changed place are looked at an action, 400 parts of one value, two wrappers of a library around a
+function; a worker silent for 3 s is not waited for again; 2,000 timers fire in one go.
+
+## What is hidden from an AI (engine/secrets)
+
+This is still decided by names, not by what a value is used for; that is to be replaced. Until then, when unsure, it is
+hidden: a value under a name that speaks of a password, secret, token, key or the like goes out as a word in brackets,
+whatever it looks like. No word in the value, no length and no measure of randomness lets it go out.
+
+| ID | Where | What | Effect |
+|---|---|---|---|
+| S1 | index.js `setting` | Which names hold a secret: the words of formats.json `setting`, and what the last word of the name is about (`SECRET_NAME` holds a name) | A secret under a name that does not say so goes out, unless its form is a published one or it stands in an address or after `Bearer` or `Basic` |
+| S2 | index.js `held` | Shown all the same: true, false and nothing; a reference such as `${DB_PASSWORD}`; a sentence under a name that goes on after the word (`invalidPasswordMessage`) | A pass phrase under such a name goes out |
+| S3 | index.js `held` | `key` alone and `KEY_MAX` are what lists have too: there only a value that looks random is hidden | A weak key under the name `key` goes out |
+| S4 | index.js `plainWord`, `refers` | A hidden value that is a plain word or a name as well is hidden where it stands, not everywhere in the file | The same weak password in a comment goes out |
+
+Measured on 2.28 million lines of six public projects (24 December 2026): 7,787 lines changed, 3,844 of them
+translations. Before, when the look of a value decided, it was 577. Nearly all of the difference is needless, and it is
+the price of the rule.
+
+What is reported as a secret is decided by a list of its own (formats.json `assigned`, `random`, `placeholders`).
 
 ## Run-time budgets (cost bounds, not decisions)
 
 | Name | Value | Where |
 |---|---|---|
+| MOST_PARKED | 3 pairs | cli/verify/reach.js: windows left standing at places of the app that are not done with, so that nobody has to go there again; only while 1 GB and room for another pair stay free. The order and the count of the work are the same with none |
 | SETTLE_BUDGET_MS | 2000 | engine/idle.js: longest wait for a page to finish reacting to input (v0.7: only work caused by the input counts) |
 | OP_BUDGET_MS | 5000 | engine/check.js: one screenshot or similar browser operation |
 | CHECK_BUDGET_MS | 120000 | engine/check.js: one check on one page |

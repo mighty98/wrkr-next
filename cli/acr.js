@@ -1,7 +1,6 @@
 // The accessibility conformance report (ACR, VPAT 2.5 WCAG layout) for `wrkr report`, from the
-// findings of the latest accessibility run. The same rules as the cloud report (thewrkr: src/app/vpat.ts):
-// automated checks show failures and cannot prove criteria that need a person, so those rows say
-// "Not Evaluated", and "Supports" is only given for criteria every proof method of which is automatable.
+// findings of the latest accessibility run. Automated checks show failures and
+// cannot prove criteria that need a person, so those rows say "Not Evaluated", and "Supports" is only given for criteria every proof method of which is automatable.
 import { readFileSync } from 'node:fs';
 
 const LEDGER = JSON.parse(readFileSync(new URL('./wcag22.json', import.meta.url), 'utf8'));

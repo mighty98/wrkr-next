@@ -1,0 +1,69 @@
+{
+ "id": "GHSA-7rjr-3q55-vv33",
+ "summary": "Incomplete fix for Apache Log4j vulnerability",
+ "aliases": [
+  "CVE-2021-45046"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "Maven",
+    "name": "org.apache.logging.log4j:log4j-core"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "2.13.0"
+      },
+      {
+       "fixed": "2.16.0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "package": {
+    "ecosystem": "Maven",
+    "name": "org.apache.logging.log4j:log4j-core"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "2.4.0"
+      },
+      {
+       "fixed": "2.12.2"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "package": {
+    "ecosystem": "Maven",
+    "name": "org.apache.logging.log4j:log4j-core"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "2.3.1"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "CRITICAL"
+ }
+}

@@ -2,7 +2,8 @@
 //
 // One path for the command line and the MCP tool `fix`:
 //   1. the finding (an id from the latest reports, or every finding of a report.json);
-//   2. a patch from the user's own AI: their coding agent over ACP first (--agent claude), else
+//   2. a patch: the one the finding came with, else (or when that fails its proof) one from the
+//      user's own AI: their coding agent over ACP first (--agent claude), else
 //      their key or endpoint. The model gets the finding and the files and answers with exact
 //      edits plus, when it can, a small test that shows the problem;
 //   3. proof, on a copy of the repository (the working tree is never touched here):
@@ -10,16 +11,18 @@
 //        - security: the finding fires on a scan of the copy before, and not after,
 //        - the build and the typecheck (when the project has them) are green after, as before;
 //      a failed proof goes back to the model once, with what failed;
-//   4. one of three labels: proven, generated but not proven (with why), or suggestion (no
-//      patch: the advice only);
-//   5. the diff; the caller applies it to the working tree only after a yes (or --yes in CI,
-//      which applies proven fixes only).
+//   4. one of three labels: proven, with its diff; no proven fix, with why (what was tried is thrown
+//      away: a patch nobody could prove is not offered); or suggestion (the advice only);
+//   5. the caller applies a diff to the working tree only after a yes (or --yes in CI).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { learn, learnEnv, restore as putBack } from '../engine/secrets/index.js';
+import { copyRepo, removeCopy } from './copy.js';
+import { projectChecks, pythonBin, run, runSuite, show, suiteWorse } from './suite.js';
 
-export const LABEL = { proven: 'proven', unproven: 'generated but not proven', suggestion: 'suggestion' };
+export const LABEL = { proven: 'proven', unproven: 'no proven fix', suggestion: 'suggestion' };
 const CODE_AREAS = ['review', 'security', 'verify'];
 
 // ---------------------------------------------------------------- findings
@@ -95,49 +98,6 @@ export function groupDependencies(items) {
 /** Does any part of the finding (every advisory of a grouped dependency) still fire? */
 export function firing(finding, findings) { return (finding.group ?? [finding]).some((f) => stillThere(f, findings)); }
 
-// ---------------------------------------------------------------- running things
-
-function run(cmd, args, { cwd, timeoutMs = 10 * 60_000, env } = {}) {
-  const shell = process.platform === 'win32' && /^(npm|npx|pnpm|yarn)$/.test(cmd);
-  const t0 = Date.now();
-  // A test runner's own context (NODE_TEST_CONTEXT) would make a child `node --test` report to it and exit 0.
-  const e = { ...process.env, CI: '1', FORCE_COLOR: '0', ...env };
-  delete e.NODE_TEST_CONTEXT;
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: timeoutMs, shell, windowsHide: true, env: e, maxBuffer: 64 * 1024 * 1024 });
-  const out = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`;
-  return { code: r.status ?? (r.error ? 127 : 1), out: out.slice(-6000), ms: Date.now() - t0 };
-}
-
-const show = (cmd, args) => [cmd, ...args].join(' ');
-
-/** The project's own build and typecheck, if it has them. */
-export function projectChecks(dir) {
-  const checks = [];
-  let pkg = null;
-  try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); } catch { /* not node */ }
-  const s = pkg?.scripts ?? {};
-  if (s.build) checks.push({ name: 'build', cmd: 'npm', args: ['run', 'build', '--silent'] });
-  if (s.typecheck) checks.push({ name: 'typecheck', cmd: 'npm', args: ['run', 'typecheck', '--silent'] });
-  else if (fs.existsSync(path.join(dir, 'tsconfig.json'))) {
-    const tsc = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc');
-    if (fs.existsSync(tsc)) checks.push({ name: 'typecheck', cmd: process.execPath, args: [tsc, '--noEmit', '-p', '.'] });
-  }
-  if (!checks.some((c) => c.name === 'build') && !pkg) {
-    const py = fs.readdirSync(dir).filter((f) => f.endsWith('.py'));
-    if (py.length) checks.push({ name: 'build', cmd: pythonBin(), args: ['-m', 'py_compile', ...py] });
-  }
-  return checks;
-}
-
-let pyCache;
-function pythonBin() {
-  if (pyCache) return pyCache;
-  for (const c of process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']) {
-    if (spawnSync(c, ['--version'], { encoding: 'utf8', windowsHide: true }).status === 0) return (pyCache = c);
-  }
-  return (pyCache = 'python3');
-}
-
 /** How a repro test file is run: chosen by its extension, never a command from the model. */
 export function testCommand(file, dir) {
   if (/\.(mjs|cjs|js)$/.test(file)) return { cmd: process.execPath, args: ['--test', file] };
@@ -147,90 +107,6 @@ export function testCommand(file, dir) {
     return hasPytest ? { cmd: py, args: ['-m', 'pytest', '-q', file] } : { cmd: py, args: [file] };
   }
   return null;
-}
-
-// ---------------------------------------------------------------- the test suite
-
-/** The project's whole test suite, if it has one: npm test, or pytest. */
-export function suiteCommand(dir) {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    if (pkg.scripts?.test && !/no test specified/.test(pkg.scripts.test)) return { cmd: 'npm', args: ['test', '--silent'], kind: 'npm' };
-  } catch { /* not node */ }
-  const has = (f) => fs.existsSync(path.join(dir, f));
-  const pyTests = has('pytest.ini') || has('tests') || has('test') && fs.readdirSync(path.join(dir, 'test')).some((f) => f.endsWith('.py'))
-    || fs.readdirSync(dir).some((f) => /^test_.*\.py$|_test\.py$/.test(f)) || (has('pyproject.toml') && /\[tool\.pytest/.test(fs.readFileSync(path.join(dir, 'pyproject.toml'), 'utf8')));
-  if (pyTests) return { cmd: pythonBin(), args: ['-m', 'pytest', '-q', '-rf', '-p', 'no:cacheprovider'], kind: 'pytest' };
-  return null;
-}
-
-/** Counts and the names of failing tests, from node:test (TAP or spec), pytest, jest/vitest or mocha output. */
-export function suiteCounts(out) {
-  const n = (re) => { let v = null; for (const m of out.matchAll(re)) v = Number(m[1]); return v; };
-  const failing = new Set();
-  for (const m of out.matchAll(/^not ok \d+ - (.+)$/gm)) failing.add(m[1].trim());
-  for (const m of out.matchAll(/^FAILED (\S+)/gm)) failing.add(m[1].trim());
-  for (const m of out.matchAll(/^\s*✖ (.+?)(?: \(\d|$)/gm)) failing.add(m[1].trim());
-  for (const m of out.matchAll(/^\s*(?:✕|×) (.+?)(?: \(\d|$)/gm)) failing.add(m[1].trim());
-  const passed = n(/^# pass (\d+)/gm) ?? n(/ℹ pass (\d+)/gm) ?? n(/(\d+) passed/g) ?? n(/(\d+) passing/g);
-  const failed = n(/^# fail (\d+)/gm) ?? n(/ℹ fail (\d+)/gm) ?? n(/(\d+) failed/g) ?? n(/(\d+) failing/g) ?? (passed != null ? failing.size : null);
-  return { passed, failed, failing };
-}
-
-export function runSuite(dir) {
-  const c = suiteCommand(dir);
-  if (!c) return null;
-  const r = run(c.cmd, c.args, { cwd: dir, timeoutMs: 20 * 60_000 });
-  return { ...suiteCounts(r.out), code: r.code, cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), out: r.out };
-}
-
-/** Tests unchanged or better: nothing that passed before fails now, and no fewer pass. */
-export function suiteWorse(before, after) {
-  if (!before || !after) return null;
-  const newFail = [...after.failing].filter((t) => !before.failing.has(t));
-  if (newFail.length) return `${newFail.length} test(s) fail now that passed before: ${newFail.slice(0, 5).join('; ')}`;
-  if (before.passed != null && after.passed != null && after.passed < before.passed) return `${before.passed - after.passed} fewer test(s) pass (${before.passed} → ${after.passed})`;
-  if (before.failed != null && after.failed != null && after.failed > before.failed) return `${after.failed - before.failed} more test(s) fail (${before.failed} → ${after.failed})`;
-  if (before.code === 0 && after.code !== 0 && after.passed == null) return 'the test suite passed before and fails now';
-  return null;
-}
-
-// ---------------------------------------------------------------- the copy
-
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.wrkr', 'dist', 'build', '.next', '.nuxt', 'coverage', '__pycache__', '.venv', 'venv']);
-
-function listFiles(root) {
-  const g = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
-  if (g.status === 0) return g.stdout.split('\0').filter((f) => f && !f.split('/').some((p) => SKIP_DIRS.has(p)) && fs.existsSync(path.join(root, f)));
-  const out = [];
-  const walk = (rel) => {
-    for (const e of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(r); } else if (e.isFile()) out.push(r);
-    }
-  };
-  walk('');
-  return out;
-}
-
-/** A copy of the repository's files (node_modules linked, not copied). */
-export function copyRepo(root, dest = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-fix-'))) {
-  const files = listFiles(root);
-  for (const f of files) {
-    const to = path.join(dest, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(path.join(root, f), to);
-  }
-  const nm = path.join(root, 'node_modules');
-  if (fs.existsSync(nm)) fs.symlinkSync(nm, path.join(dest, 'node_modules'), 'junction');
-  return { dir: dest, files };
-}
-
-/** Remove a copy: the node_modules link first, so nothing is deleted through it. */
-export function removeCopy(dir) {
-  const nm = path.join(dir, 'node_modules');
-  try { if (fs.lstatSync(nm).isSymbolicLink()) fs.unlinkSync(nm); } catch { /* none */ }
-  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 // ---------------------------------------------------------------- the model
@@ -256,7 +132,7 @@ const SCHEMA = {
 const MAX_FILE = 60_000;
 
 function readSome(dir, rel) {
-  try { const s = fs.readFileSync(path.join(dir, rel), 'utf8'); return s.length > MAX_FILE ? `${s.slice(0, MAX_FILE)}\n… (cut at ${MAX_FILE} characters)` : s; } catch { return null; }
+  try { const s = fs.readFileSync(path.join(dir, rel), 'utf8'); learn(s); return s.length > MAX_FILE ? `${s.slice(0, MAX_FILE)}\n… (cut at ${MAX_FILE} characters)` : s; } catch { return null; }
 }
 
 function findingText(area, f) {
@@ -353,7 +229,7 @@ export async function modelFor(ai, { cwd, log = () => {} } = {}) {
   }
   if (ai?.source === 'key' || ai?.source === 'endpoint') {
     const llm = await import('#review/src/model/llm.js');
-    if (ai.source === 'endpoint' && ai.endpoint) { process.env.ANTHROPIC_BASE_URL = ai.endpoint; llm.resetClient(); }
+    if (ai.source === 'endpoint') llm.useEndpoint(ai.endpoint); else llm.resetClient();
     const ledger = new llm.Ledger();
     const model = process.env.WRKR_FIX_MODEL || 'claude-opus-5-5';
     return {
@@ -406,6 +282,21 @@ export function applyEdits(dir, edits) {
   return { changed };
 }
 
+/** Apply a unified diff to the copy; the same answer as applyEdits. */
+export function applyDiff(dir, diff) {
+  const git = (args) => spawnSync('git', ['-c', 'core.autocrlf=false', 'apply', '--recount', '--unidiff-zero', ...args, '-'], { cwd: dir, encoding: 'utf8', windowsHide: true, input: diff.endsWith('\n') ? diff : `${diff}\n`, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) } });
+  const list = git(['--numstat']);
+  const files = (list.stdout ?? '').split('\n').filter(Boolean).map((l) => l.split('\t')[2]);
+  if (list.status !== 0 || !files.length) return { error: `the patch cannot be read: ${(list.stderr ?? '').trim().split('\n')[0]}` };
+  const outside = files.find((f) => !inside(dir, f) || f.split('/').some((x) => x === '.git' || x === 'node_modules'));
+  if (outside) return { error: `the patch names a file outside the repository: ${outside}` };
+  const read = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : null);
+  const before = files.map(read);
+  const r = git([]);
+  if (r.status !== 0) return { error: `the patch does not apply: ${(r.stderr ?? '').trim().split('\n')[0]}` };
+  return { changed: Object.fromEntries(files.map((f, i) => [f, [before[i], read(f)]])) };
+}
+
 /** A unified diff (git apply format) of changed files: { rel: [before|null, after] }. */
 export function unifiedDiff(changed) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-diff-'));
@@ -415,8 +306,8 @@ export function unifiedDiff(changed) {
       const a = path.join(tmp, 'a', rel), b = path.join(tmp, 'b', rel);
       fs.mkdirSync(path.dirname(a), { recursive: true }); fs.mkdirSync(path.dirname(b), { recursive: true });
       if (before != null) fs.writeFileSync(a, before);
-      fs.writeFileSync(b, after);
-      const r = spawnSync('git', ['-c', 'core.autocrlf=false', 'diff', '--no-index', '--no-color', '--no-prefix', '--', before != null ? `a/${rel}` : '/dev/null', `b/${rel}`], { cwd: tmp, encoding: 'utf8', windowsHide: true });
+      if (after != null) fs.writeFileSync(b, after);
+      const r = spawnSync('git', ['-c', 'core.autocrlf=false', 'diff', '--no-index', '--no-color', '--no-prefix', '--', before != null ? `a/${rel}` : '/dev/null', after != null ? `b/${rel}` : '/dev/null'], { cwd: tmp, encoding: 'utf8', windowsHide: true });
       out += r.stdout ?? '';
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
@@ -425,13 +316,16 @@ export function unifiedDiff(changed) {
 
 // ---------------------------------------------------------------- proof
 
-/** Is the finding still reported? Same id, or the same problem in the same place. */
+/**
+ * Is the finding still reported? An id is made of the rule, the file and the code it is about, not of
+ * the line, so it stays when lines move. (A finding that comes back under a new id, its code merely
+ * rewritten, is a new finding of the changed copy, and those fail the proof too.)
+ */
 export function stillThere(f0, findings) {
   return findings.some((f) => {
-    if (f.id && f.id === f0.id) return true;
     if (f0.dependency && f.dependency) return f.dependency.package === f0.dependency.package && f.dependency.advisory === f0.dependency.advisory;
-    if (f.rule !== f0.rule || f.file !== f0.file) return false;
-    return f0.line == null || f.line == null || Math.abs(f.line - f0.line) <= 5;
+    if (f0.id && f.id) return f.id === f0.id;
+    return f.rule === f0.rule && f.file === f0.file;
   });
 }
 
@@ -476,7 +370,7 @@ async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = 
       steps.push({ name: 'repro', result: 'none', detail: 'the model wrote no test' });
     }
     // The fix.
-    const er = applyEdits(dir, answer.edits);
+    const er = answer.diff ? applyDiff(dir, answer.diff) : applyEdits(dir, putBack(answer.edits));   // what was taken out before it was shown goes back in
     if (er.error) return fail(er.error);
     for (const [rel, v] of Object.entries(er.changed)) changedAll[rel] = changedAll[rel] ? [changedAll[rel][0], v[1]] : v;
     let reproOk = false;
@@ -531,14 +425,17 @@ async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = 
 
 /**
  * Fix one finding. Returns
- *   { id, area, title, label, why, explanation, diff, changed: {rel: [before, after]}, steps, attempts, model }
+ *   { id, area, title, label, why, explanation, diff, changed: {rel: [before, after]}, steps, attempts }
+ * with a diff only when it is proven.
  * Nothing is written to `root`; see applyFix.
  */
 export async function fixOne({ root, area, finding, model, scan, log = () => {}, attempts: maxAttempts = 2, extraChecks = null, suite = true }) {
   const base = { id: finding.id, area, title: finding.title ?? finding.rule ?? 'finding', file: finding.file ?? null, line: finding.line ?? null };
   const advice = finding.fix?.description ?? finding.message ?? '';
   if (!isCodeArea(area)) return { ...base, label: LABEL.suggestion, why: `${area} findings are fixed by their own fixer`, explanation: advice, diff: '', steps: [] };
-  if (!model) return { ...base, label: LABEL.suggestion, why: 'no AI is set up to write the patch (use --agent claude, or set a key or endpoint: wrkr ai)', explanation: advice, diff: '', steps: [] };
+  const own = finding.fix?.patch ?? null;
+  if (!model && !own) return { ...base, label: LABEL.suggestion, why: 'no AI is set up to write the patch. Sign in to your coding agent (`wrkr ai signin claude`) or set ANTHROPIC_API_KEY, then run wrkr fix again', explanation: advice, diff: '', steps: [] };
+  learnEnv(root);
   const copy = copyRepo(root);
   try {
     // Baseline on the untouched copy: build and typecheck, and (security) that the finding fires.
@@ -554,6 +451,15 @@ export async function fixOne({ root, area, finding, model, scan, log = () => {},
       else { scanBefore = r.findings; preSteps.push({ name: 'scan before', result: 'reported, as expected', detail: `${r.findings.length} finding(s) in all` }); }
     }
     let feedback = null, last = null;
+    // The patch the finding came with costs nothing to try. (A review finding needs a test that shows
+    // the problem, which only a model can write.)
+    if (own && (area === 'security' || !model)) {
+      const p = await prove({ dir: copy.dir, area, finding, answer: { diff: own, test: null }, baseline, scan, scanBefore, suiteBefore });
+      for (const s of p.steps) log(`  ${s.name}: ${s.result}`);
+      if (p.proven) return done(base, { explanation: advice }, p, preSteps, 0);
+      if (!model) return none(base, { explanation: advice }, p, preSteps, 0);
+      feedback = `the patch the checking tool proposed failed: ${p.why}`;
+    }
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       log(`  asking ${model.label} for a patch${attempt > 1 ? ' again (the first did not pass)' : ''}…`);
       const answer = await model.ask(buildPrompt({ area, finding, dir: copy.dir, files: copy.files, feedback }));
@@ -563,19 +469,19 @@ export async function fixOne({ root, area, finding, model, scan, log = () => {},
       const p = await prove({ dir: copy.dir, area, finding, answer, baseline, scan, scanBefore, suiteBefore });
       last = { answer, p };
       for (const s of p.steps) log(`  ${s.name}: ${s.result}`);
-      if (p.ok && p.proven) return done(base, answer, p, preSteps, attempt, LABEL.proven, null);
-      if (p.ok && attempt === maxAttempts) return done(base, answer, p, preSteps, attempt, LABEL.unproven, p.why);
+      if (p.proven) return done(base, answer, p, preSteps, attempt);
       feedback = p.why;
       log(`  not proven: ${String(p.why).split('\n')[0]}`);
     }
-    // Every attempt failed its proof: keep the last patch as not proven, with why.
-    const { answer, p } = last;
-    if (!Object.keys(p.changed).length) return { ...base, label: LABEL.suggestion, why: p.why, explanation: answer.explanation || advice, diff: '', steps: [...preSteps, ...p.steps], attempts: maxAttempts };
-    return done(base, answer, p, preSteps, maxAttempts, LABEL.unproven, p.why);
+    return none(base, last.answer, last.p, preSteps, maxAttempts);
   } finally { removeCopy(copy.dir); }
 
-  function done(b, answer, p, preSteps, attempt, label, why) {
-    return { ...b, label, why, explanation: answer.explanation, diff: unifiedDiff(p.changed), changed: p.changed, test: answer.test?.file ?? null, steps: [...preSteps, ...p.steps], attempts: attempt };
+  function done(b, answer, p, before, attempts) {
+    return { ...b, label: LABEL.proven, why: null, explanation: answer.explanation, diff: unifiedDiff(p.changed), changed: p.changed, test: answer.test?.file ?? null, steps: [...before, ...p.steps], attempts };
+  }
+  // What was tried did not pass: it is not offered, only why, and what to do about the finding.
+  function none(b, answer, p, before, attempts) {
+    return { ...b, label: LABEL.unproven, why: p.why, explanation: advice || answer.explanation, diff: '', steps: [...before, ...p.steps], attempts };
   }
 }
 
@@ -596,7 +502,7 @@ export function applyFix(root, fix, { eol = false } = {}) {
   for (const [rel, [, after]] of Object.entries(fix.changed)) {
     const p = path.join(root, rel);
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, crlf[rel] ? lf(after).replace(/\n/g, '\r\n') : after);
+    if (after == null) fs.rmSync(p, { force: true }); else fs.writeFileSync(p, crlf[rel] ? lf(after).replace(/\n/g, '\r\n') : after);
   }
   return { ok: true, files: Object.keys(fix.changed) };
 }
@@ -606,7 +512,7 @@ export function fixText(fx, { diff = true } = {}) {
   const L = [`${fx.label.toUpperCase()}: ${fx.title}${fx.file ? ` (${fx.file}${fx.line ? `:${fx.line}` : ''})` : ''}  id: ${fx.id}`];
   if (fx.explanation) L.push(fx.explanation);
   for (const s of fx.steps ?? []) L.push(`  - ${s.name}: ${s.result}${s.detail && !/\n/.test(s.detail) ? ` (${s.detail})` : ''}`);
-  if (fx.why && fx.label !== LABEL.proven) L.push(`  why not proven: ${String(fx.why).split('\n')[0]}`);
+  if (fx.why && fx.label !== LABEL.proven) L.push(`  why not: ${String(fx.why).split('\n')[0]}`);
   if (diff && fx.diff) L.push('', fx.diff.trimEnd());
   return L.join('\n');
 }

@@ -1,0 +1,32 @@
+{
+ "id": "GHSA-69ch-w2m2-3vjp",
+ "summary": "golang.org/x/text/language Denial of service via crafted Accept-Language header",
+ "aliases": [
+  "CVE-2022-32149",
+  "GO-2022-1059"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "Go",
+    "name": "golang.org/x/text"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "0.3.8"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "HIGH"
+ }
+}

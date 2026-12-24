@@ -2,7 +2,7 @@
 //
 // GODMODE-PLAN Phase 1c wiring: joins the dynamic engine's output (which routes
 // it REACHED) to the static denominator (which routes EXIST) and prints
-// "reached X of Y; here are the Z we missed" — the miss-nothing number, per app,
+// "reached X of Y; here are the Z we missed": the miss-nothing number, per app,
 // from the URL alone.
 //
 // Reached = each kept state's `at` (where the page ended up after client
@@ -510,7 +510,7 @@ if (process.argv[1]?.endsWith('coverage-from-run.mjs')) {
     console.log(`  engine-controlled ${o.engineControlled.reachedCount} + live data ${live.length} = ${o.all.reachedCount}/${o.all.total}`);
     console.log(`\nREACHED (${o.all.reachedRoutes.length}): ${o.all.reachedRoutes.join(', ') || '(none)'}`);
     if (live.length) console.log(`  live data, not engine-controlled (shown from data the engine didn't make): ${live.join(', ')}`);
-    console.log(`\nUNREACHED (${o.all.unreached.length}) — named gap:`);
+    console.log(`\nUNREACHED (${o.all.unreached.length}), named gap:`);
     for (const r of o.all.unreached) console.log(`  ${r}`);
     if (o.brokenOnly.length) {
       console.log(`

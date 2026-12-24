@@ -1,4 +1,6 @@
-# The wrkr CLI
+# The accessibility commands of the wrkr
+
+The other checks, and what stays on your computer: the root [README.md](../README.md) and `wrkr --help`.
 
 One command checks a site or a UI repo and writes three reports: a self-contained HTML report with
 evidence, JSON, and SARIF (for GitHub code scanning). Each run is compared with the previous one
@@ -16,7 +18,7 @@ After `npm link` (or a global install) the command is just `wrkr`.
 
 Requirements: Node.js 22 or later and a Chromium browser. The wrkr finds one itself (`engine/browser.js`):
 the build its Playwright wants, a compatible cached build or the system Chrome/Edge, else it installs
-that build once (`npx thewrkr install-browser` does it ahead of time). If none can be had, the command
+that build once (`wrkr install-browser` does it ahead of time). If none can be had, the command
 stops before scanning and says so (exit 2). Install and quickstart: the root README.md.
 
 ## Commands
@@ -34,12 +36,12 @@ wrkr fix <repo-dir> [options]         write source fixes, prove them on a rebuil
 | Option | Meaning |
 |---|---|
 | `--pages N` | Check up to N pages: the URLs given, then same-origin pages they link to (breadth first, `#fragment` ignored, non-HTML responses skipped). Default: the number of URLs given. |
-| `--out DIR` | Where reports go (default `./wrkr-report`): `report.html`, `report.json`, `report.sarif`, `evidence/*.jpg`. |
+| `--out DIR` | Where reports go (default `.wrkr/accessibility`, which git ignores): `report.html`, `report.json`, `report.sarif`, `evidence/*.jpg`. |
 | `--format LIST` | `html,json,sarif` (default all three). |
 | `--viewport WxH` | Viewport in CSS px (default `1280x800`). The checker also tests 320 px reflow and a 375 px phone viewport itself. |
 | `--fail-on fail\|review\|none` | Exit 1 when findings of that kind exist (default `fail`). |
 | `--new-only` | With `--fail-on`, count only new and regressed findings: lets CI block regressions while old debt is worked down. |
-| `--store DIR` | Memory for delta runs (default `<repo>/.wrkr` for a local repo, else `./.wrkr`). Commit it, cache it in CI, or keep it local. |
+| `--store DIR` | Memory for delta runs (default `<repo>/.wrkr` for a local repo, else `./.wrkr`). Kept on this computer; git ignores it. |
 | `--repo X` | Git URL or local path. Built offline in gVisor by `builder/` (see `builder/MATRIX.md`), served on `127.0.0.1:--port`. A local path is cloned, so its committed `HEAD` is scanned. Needs Docker + runsc (in WSL on Windows). |
 | `--port N`, `--name NAME` | Port and sandbox name for `--repo` (the builder caches clone, install and recipe per name). |
 | `--explore` | Explore the app's states first (`engine/state/explore.js`: routes × signed in/out × response variants, served from synthesized data), then check every kept state. See [Explored states](#explored-states). |
@@ -246,31 +248,6 @@ At 375 px wide.
 
 ![Report on a phone](docs/phone.png)
 
-## GitHub Action
-
-`action.yml` (repository root) runs on the customer's runner, free:
-
-```yaml
-on: [pull_request]
-permissions: { contents: read, security-events: write }
-jobs:
-  a11y:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: thewrkr/wrkr@v1
-        with:
-          url: ${{ steps.preview.outputs.url }}   # or: repo: .
-          pages: 20
-          fail-on: fail
-          new-only: true
-```
-
-It installs the wrkr and Chromium, restores the store from the Actions cache (falling back to the
-default branch's), scans, writes a job summary table, saves the store, uploads `wrkr-report/` as
-an artifact and `report.sarif` to code scanning, then applies `fail-on`. `repo:` mode needs Docker
-with the gVisor runtime on the runner (self-hosted, or install runsc first).
-
 ## Fixing
 
 ```bash
@@ -280,7 +257,7 @@ node cli/accessibility.js fix ./my-app
 Builds and scans the working tree (uncommitted changes included), maps each finding to the source
 line that renders it, writes fixes for the rule families where a correct fix doesn't depend on what
 the content means, applies them to a fresh copy, rebuilds and re-scans, and keeps a fix only when
-its finding is gone and no page got a new or extra finding. Output in `./wrkr-fix/`: `fixes.patch`
+its finding is gone and no page got a new or extra finding. Output in `.wrkr/fix/`: `fixes.patch`
 (proven only), `suggestions.patch` (never applied), `FIXES.md`, `fixes.json`, `evidence/`. Details,
 the per-family rules and the proof: [fix/README.md](../fix/README.md).
 
@@ -292,24 +269,6 @@ the per-family rules and the proof: [fix/README.md](../fix/README.md).
 | `--apply` | Also apply the proven fixes to the working tree. |
 | `--max-isolation N` | When the whole set regresses, measure at most N patch units alone (default 15). |
 | `--keep-work` | Keep the built copies under `<out>/work`. |
-
-GitHub Action, on pull requests (install the app's dependencies first):
-
-```yaml
-permissions: { contents: write, pull-requests: write, security-events: write }
-steps:
-  - uses: actions/checkout@v4
-  - run: npm ci
-  - uses: thewrkr/wrkr@v1
-    with:
-      url: ${{ steps.preview.outputs.url }}
-      fix: pr            # or: comment
-```
-
-`fix: pr` pushes the proven patch to `wrkr/fix-pr-<n>` and opens (or updates) a pull request into
-the pull request's branch, with `FIXES.md` as its body; the evidence is the `wrkr-fix` workflow
-artifact. Pull requests from forks get a comment instead (the token can't push there). `fix: comment`
-posts the proven patch and the suggestions as a comment.
 
 ## Proof runs
 

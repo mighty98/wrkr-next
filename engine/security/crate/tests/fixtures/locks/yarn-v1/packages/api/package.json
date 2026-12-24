@@ -1,0 +1,1 @@
+{ "name": "@shop/api", "version": "1.0.0", "dependencies": { "ms": "^2.1.3", "forked": "acme/forked#v1.0.0" } }

@@ -14,7 +14,6 @@ engine/decide/model-*/
 engine/decide/.venv-*/
 .jobs/
 wrkr-fix/
-api/.data/
 bench/independent/results/*/wrkr-cli/evidence/
 
 .statemap-cache/
@@ -36,3 +35,4 @@ docs/internal/
 
 # Rust build output
 target/
+bench-work/

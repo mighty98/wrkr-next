@@ -1,0 +1,8 @@
+[versions]
+log4j = "2.14.1"
+gson = { strictly = "2.11.0" }
+
+[libraries]
+log4j-core = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4j" }
+gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
+managed = { module = "org.springframework:spring-core" }

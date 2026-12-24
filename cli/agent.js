@@ -26,17 +26,17 @@ Options
   --generate-files D  write drafts of llms.txt, robots-ai.txt (a robots.txt section for AI agents)
                       and mcp.json (an MCP server card) into D, from what the run learned
   --min-score N       exit 1 when the score is below N (CI gate)
-  --out DIR           write agent-readiness.json there (default ./wrkr-report)
+  --out DIR           write agent-readiness.json there (default .wrkr/accessibility)
   --json              print the JSON result instead of text
   --verbose           every check's evidence, every state's action space
 
 Exit codes: 0 ok, 1 below --min-score, 2 usage or run error.`;
 
-export async function agentCommand(rest, opts, { usage }) {
+export async function agentCommand(rest, opts, { usage, onReport }) {
   const log = opts.quiet || opts.json ? () => {} : (s) => console.error(s);
   const { agentReadiness } = await import('../engine/agent/run.js');
   const { renderText } = await import('../engine/agent/report.js');
-  const outDir = resolve(opts.out ?? 'wrkr-report');
+  const outDir = resolve(opts.out ?? join('.wrkr', 'accessibility'));
   let statesFile = opts.explored ? resolve(opts.explored) : null;
   const urls = rest;
   for (const u of urls) { try { new URL(u); } catch { usage(`not a URL: ${u}`); } }
@@ -65,6 +65,7 @@ export async function agentCommand(rest, opts, { usage }) {
   mkdirSync(outDir, { recursive: true });
   const file = join(outDir, 'agent-readiness.json');
   writeFileSync(file, JSON.stringify(r, null, 1));
+  try { await onReport?.('agent_readiness', r, outDir, opts); } catch (e) { console.error(`wrkr: could not record the run: ${e.message}`); }
   console.log(opts.json ? JSON.stringify(r, null, 1) : `${renderText(r, { verbose: !!opts.verbose })}\n\nwritten: ${file}`);
   if (opts.ard) {
     const { ardOf } = await import('../engine/agent/ard.js');

@@ -3,6 +3,7 @@
 //   - the same line reported by more than one check (review + verify, review + security, …)
 // The group becomes one finding: the strongest one (highest severity, then review, security, verify,
 // …), titled with how many flows it breaks, listing every other finding as evidence (`related`).
+// What a person can see happen (a flow) stands before the call that shows it.
 // The others stay in their run with `merged_into` (counts per check stay true; lists and the PR
 // surface show them once). Two different review findings on one line are not merged: only verify
 // repeats itself per flow, and only across checks is "same line" taken as "same problem".
@@ -10,12 +11,33 @@ const SEV = ['critical', 'high', 'medium', 'low', 'info'];
 const PREF = ['review', 'security', 'verify', 'accessibility', 'agent_readiness', 'agent-readiness'];
 const LABEL = { review: 'Code review', security: 'Security', verify: 'Test & verify', accessibility: 'Accessibility', agent_readiness: 'Agent readiness', 'agent-readiness': 'Agent readiness' };
 
-const rank = (f) => SEV.indexOf(f.severity ?? 'info') * 10 + (PREF.indexOf(f.check) < 0 ? 9 : PREF.indexOf(f.check));
+const rank = (f) => SEV.indexOf(f.severity ?? 'info') * 100 + (PREF.indexOf(f.check) < 0 ? 9 : PREF.indexOf(f.check)) * 10 + (/call$/.test(f.rule ?? '') ? 1 : 0);
 // What a broken flow is called, for the evidence list.
 const flowName = (f) => String(f.title ?? '').replace(/^Broken:\s*/i, '').replace(/^Changed:\s*/i, '');
 
+/**
+ * The same thing said of several elements of one page (each button without a visible focus): one
+ * finding with its places. Told apart by where they are only: the check, the rule, the words and the
+ * page are the same.
+ */
+function mergePlaces(runs) {
+  let merged = 0;
+  const first = new Map();
+  for (const r of runs) for (const f of r.findings ?? []) {
+    if ((f.check ?? r.check) !== 'accessibility' || f.dismissed || f.merged_into) continue;
+    const k = JSON.stringify([f.rule, f.severity, f.title, f.url ?? f.route ?? f.file ?? null]), one = first.get(k);
+    if (!one) { first.set(k, f); continue; }
+    (one.places ??= [one.id]).push(f.id);
+    f.merged_into = one.id;
+    merged++;
+  }
+  for (const f of first.values()) if (f.places) f.title = `${f.title} (${f.places.length} places)`;
+  return merged;
+}
+
 /** Mutates the runs' findings; returns the number of findings merged into another. */
 export function mergeRootCauses(runs) {
+  const places = mergePlaces(runs);
   const groups = new Map();
   for (const r of runs) for (const f of r.findings ?? []) {
     if (!f.file || !f.line || f.dismissed || f.merged_into) continue;
@@ -53,7 +75,7 @@ export function mergeRootCauses(runs) {
     if (flows.length) primary.message = `${primary.message ? `${primary.message}\n\n` : ''}Broken in test & verify: ${primary.broken_flows.join('; ')}.`;
     for (const f of rest) { f.merged_into = primary.id; merged++; }
   }
-  return merged;
+  return merged + places;
 }
 
 /** The findings to list (not dismissed, not merged into another). */

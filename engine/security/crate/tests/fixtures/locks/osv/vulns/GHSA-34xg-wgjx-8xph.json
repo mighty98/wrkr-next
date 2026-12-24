@@ -1,0 +1,31 @@
+{
+ "id": "GHSA-34xg-wgjx-8xph",
+ "summary": "guzzlehttp/psr7 has Host Confusion via Authority Reinterpretation",
+ "aliases": [
+  "CVE-2026-48998"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "Packagist",
+    "name": "guzzlehttp/psr7"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "2.10.2"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "MODERATE"
+ }
+}

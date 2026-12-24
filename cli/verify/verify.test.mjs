@@ -53,31 +53,29 @@ test('repro: steps as JSON and as a Playwright test', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('verify_change: local by default, the Cloud only when asked', async () => {
+test('verify_change: runs here, with or without an app to start', async () => {
   const { makeTools } = await import('../mcp-tools.js');
   const dir = mkdtempSync(join(tmpdir(), 'wrkr-vtool-'));
   try {
     makeShop(dir);
     const calls = [];
     const deps = {
-      root: dir, env: {}, log: () => {}, hasCloud: () => false,
+      root: dir, env: {}, log: () => {},
       resolveAi: async () => ({ source: 'none', label: 'no AI' }),
       verify: async (o) => { calls.push(o); return { target: { base: 'main' }, compared: true, screens: ['/'], flows: [{ name: 'x' }], findings: [{ id: 'abc123def456', severity: 'high', title: 'Broken: add to cart', message: 'm', file: 'public/format.js' }], notes: [] }; },
       browser: async () => ({ ok: true }),
       record: async () => {},
     };
     const t = makeTools(deps).find((x) => x.name === 'verify_change');
+    // No app and no world: verify still checks the code itself (no start passed on).
     const none = await t.run({});
-    assert.ok(none.isError);
-    assert.match(none.content[0].text, /Give start/);
+    assert.ok(!none.isError, none.content[0].text);
+    assert.equal(calls[0].start, undefined);
     const r = await t.run({ start: 'node server.js', goal: 'prices with separators' });
     assert.ok(!r.isError, r.content[0].text);
-    assert.equal(calls[0].start, 'node server.js');
-    assert.equal(calls[0].goal, 'prices with separators');
+    assert.equal(calls[1].start, 'node server.js');
+    assert.equal(calls[1].goal, 'prices with separators');
     assert.match(r.content[0].text, /id: verify:abc123def456/);
-    const cloud = await t.run({ where: 'cloud' });
-    assert.ok(cloud.isError);
-    assert.match(cloud.content[0].text, /wrkr Cloud/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -142,4 +140,30 @@ test('verify counts what its AI calls cost on a key; a coding agent or an endpoi
   const endpoint = { name: 'endpoint', call: async () => ({ data: {}, usage, model: 'default' }) };
   await ask(endpoint, { model: 'x' });
   assert.equal(spentBy(endpoint), 0);
+});
+
+// One reading, then proof: what it suspects is run on both versions, code at once, a page when the walk is done.
+test('verify proves what the reading suspects, and says nothing of what a run cleared', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 600_000 }, async () => {
+  const { verifyLocal } = await import('./index.js');
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-shop-'));
+  const at = { file: 'public/format.js', line: 2, kind: 'breaks', severity: 'high', why: 'A price of $12.50 is shown as $13.00.' };
+  const code = (holds) => ({ kind: 'code', code: "const { formatPrice } = load('public/format.js'); return formatPrice(1250);", must: 'The cents stay.', holds });
+  const page = { kind: 'page', path: '/', steps: [], must: 'The mug costs $12.50.', holds: "result.text.includes('$12.50')" };
+  let verdicts;
+  try {
+    makeShop(dir);
+    const read = async (prove) => {
+      const list = await prove([{ ...at, title: 'Prices lose their cents', test: code("result === '$12.50'") }, { ...at, title: 'The page shows whole dollars', test: page }, { ...at, title: 'The dollar sign is gone', test: code("result.startsWith('$')") }, { ...at, title: 'Nobody could test this', test: null }]);
+      verdicts = list.map((s) => s.proof?.verdict ?? null);
+      return { findings: list };
+    };
+    const r = await verifyLocal({ root: dir, start: 'node server.js', read });
+    assert.deepEqual(verdicts, ['broken', 'broken', 'cleared', null]);
+    const proven = r.findings.filter((f) => f.rule === 'verify/proven');
+    assert.deepEqual(proven.map((f) => f.title), ['Prices lose their cents', 'The page shows whole dollars']);
+    assert.match(proven[0].message, /The cents stay\. It was so before the change and is not now/);
+    // a reading that fails takes nothing else away
+    const sad = await verifyLocal({ root: dir, start: 'node server.js', read: async () => { throw new Error('nobody answered'); } });
+    assert.ok(sad.findings.length && sad.notes.some((n) => /not read by the AI \(nobody answered\)/.test(n)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

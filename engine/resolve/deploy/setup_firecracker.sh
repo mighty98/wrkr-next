@@ -9,7 +9,7 @@ DEST=/var/lib/resolve
 mkdir -p "$DEST" "$DEST/run"
 
 echo ">> preflight: KVM must be present"
-[[ -e /dev/kvm ]] || { echo "FATAL: no /dev/kvm — not a virt-capable host"; exit 1; }
+[[ -e /dev/kvm ]] || { echo "FATAL: no /dev/kvm: not a virt-capable host"; exit 1; }
 
 echo ">> installing deps (criu, tools)"
 apt-get update -y

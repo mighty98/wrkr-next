@@ -91,6 +91,16 @@ pub enum Kind {
     Dependency,
 }
 
+/// A stretch of source the engine picked for a reader (the AI triage, a reviewer): the whole
+/// function a step sits in, the route's annotations and middleware, the class it belongs to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Span {
+    pub file: String,
+    pub start: u32,
+    pub end: u32,
+    pub why: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Step {
     pub file: String,
@@ -119,6 +129,22 @@ pub struct DependencyInfo {
     /// Where your code calls them (file:line).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_sites: Vec<String>,
+    /// Other files that bring in the same version: projects whose version `manifest` sets (a Maven
+    /// parent, NuGet central versions), or other lock files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_in: Vec<String>,
+}
+
+/// Dependencies that were found but not checked, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Unchecked {
+    /// The manifest or lock file that names them.
+    pub file: String,
+    pub ecosystem: String,
+    pub reason: String,
+    /// The packages concerned; empty when the reason speaks about the whole file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,9 +179,19 @@ pub struct Finding {
     pub fix: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dependency: Option<DependencyInfo>,
-    /// Filled by the optional AI triage step (`npx thewrkr security --ai`).
+    /// Filled by the optional AI triage step (`wrkr security --ai`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai: Option<serde_json::Value>,
+    /// The code a reader needs to judge this finding, picked by the engine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<Span>,
+}
+
+impl Report {
+    /// Questions the AI answered with a named problem: shown apart from the findings.
+    pub fn worth_checking(&self) -> impl Iterator<Item = &Finding> {
+        self.questions.iter().filter(|q| q.ai.is_some())
+    }
 }
 
 impl Finding {
@@ -193,9 +229,20 @@ pub struct Report {
     /// Dependency advisories whose package is never imported, dev-only, or otherwise
     /// not reachable from shipped code. Kept out of the main list on purpose.
     pub unreachable: Vec<Finding>,
+    /// Good habits whose absence opens nothing by itself (`rules::hardening`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hardening: Vec<Finding>,
+    /// Checks only a reader can settle, each with the code it needs: who may use this request
+    /// handler, and on whose record? The AI triage answers them and keeps the ones where it names
+    /// a problem: a list to check, apart from the findings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Finding>,
     /// Findings the optional AI triage judged false positives (kept for audit, not shown by default).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dismissed: Vec<Finding>,
+    /// Dependencies found but not checked for known vulnerabilities, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked: Vec<Unchecked>,
     pub stats: Stats,
     pub cost: Cost,
     pub notes: Vec<String>,

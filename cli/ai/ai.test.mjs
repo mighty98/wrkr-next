@@ -7,8 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectAgents, bundledClaude } from './detect.js';
 import { resolveAi, parseAiFlag, childEnv, AiError } from './resolve.js';
-import { allowed } from './policy.js';
-import { readSettings } from './settings.js';
+import { writeSettings } from './settings.js';
 import { signIn } from './acp.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'wrkr-ai-'));
@@ -60,7 +59,7 @@ test('the Claude desktop app\'s own claude.exe is found when claude is not on PA
 
 const env0 = (dir, extra = {}) => ({ WRKR_CONFIG_DIR: dir, ...extra });
 
-test('auto order: agent, then key, then endpoint, then credits, then none', async () => {
+test('auto order: agent, then key, then endpoint, then none', async () => {
   const dir = tmp();
   const agents = detectAgents(machine().deps);
   assert.equal((await resolveAi({ agents, env: env0(dir, { ANTHROPIC_API_KEY: 'x' }) })).agent, 'claude');
@@ -82,55 +81,20 @@ test('Claude Code whose only credential is ANTHROPIC_API_KEY is not a signed-in 
   assert.equal(r.source, 'key');
 });
 
-test('credits are never used without a first-time yes', async () => {
+test('wrkr ai use <agent>: that one is picked when it is signed in, else the first that is', async () => {
   const dir = tmp();
-  const none = detectAgents(machine({ claude: null, codex: null }).deps);
-  // Logged in, not interactive: not used, never asked.
-  let asked = 0;
-  const ask = async () => { asked++; return false; };
-  const a = await resolveAi({ agents: none, env: env0(dir), loggedIn: true, interactive: false, ask });
-  assert.equal(a.source, 'none');
-  assert.equal(asked, 0);
-  assert.match(a.skipped.join(' '), /not used until you say yes/);
-  // Asked by name without a yes: exit 2, still not used.
-  await assert.rejects(resolveAi({ flag: parseAiFlag('credits'), agents: none, env: env0(dir), loggedIn: true }), (e) => e instanceof AiError && e.exitCode === 2);
-  // Interactive: asked once; no is remembered and not asked again.
-  assert.equal((await resolveAi({ agents: none, env: env0(dir), loggedIn: true, interactive: true, ask })).source, 'none');
-  assert.equal(asked, 1);
-  assert.equal(readSettings(env0(dir)).credits.consent, 'no');
-  await resolveAi({ agents: none, env: env0(dir), loggedIn: true, interactive: true, ask });
-  assert.equal(asked, 1);
-  // A yes (another user) is remembered and used from then on.
-  const dir2 = tmp();
-  const yes = await resolveAi({ agents: none, env: env0(dir2), loggedIn: true, interactive: true, ask: async () => true });
-  assert.equal(yes.source, 'credits');
-  assert.equal((await resolveAi({ agents: none, env: env0(dir2), loggedIn: true, interactive: false })).source, 'credits');
-  assert.deepEqual(childEnv(yes, 'tok'), { WRKR_AI: 'cloud', WRKR_API_KEY: 'tok' });
-});
-
-test('org policy: a source it rules out is skipped in auto, and exit 2 with the admin\'s words when asked for', async () => {
-  const dir = tmp();
-  const policy = { version: 3, local: { sources: ['endpoint', 'none'] }, message: 'Acme: use llm.acme.internal only.' };
-  const agents = detectAgents(machine().deps);
-  const env = env0(dir, { ANTHROPIC_API_KEY: 'x', WRKR_AI_URL: 'https://llm.acme.internal/v1' });
-  const r = await resolveAi({ agents, env, policy, loggedIn: true });
-  assert.equal(r.source, 'endpoint');
-  for (const flag of ['credits', 'key', 'agent:claude']) {
-    await assert.rejects(resolveAi({ flag: parseAiFlag(flag), agents, env, policy, loggedIn: true }), (e) => {
-      assert.equal(e.exitCode, 2);
-      assert.match(e.message, /Acme: use llm\.acme\.internal only\./);
-      assert.match(e.message, /does not allow/);
-      return true;
-    });
-  }
-  assert.equal(allowed({ local: { sources: ['agent'], agents: ['claude'] } }, { source: 'agent', agent: 'codex' }).ok, false);
-  assert.equal(allowed(null, { source: 'credits' }).ok, true);
+  writeSettings({ ai: { agent: 'codex' } }, env0(dir));
+  assert.equal(resolveAi({ agents: detectAgents(machine({ codex: 'signed-in' }).deps), env: env0(dir) }).agent, 'codex');
+  assert.equal(resolveAi({ agents: detectAgents(machine().deps), env: env0(dir) }).agent, 'claude');
+  // What the repository's .wrkr.yml names comes first.
+  assert.equal(resolveAi({ agents: detectAgents(machine({ codex: 'signed-in' }).deps), env: env0(dir), config: { agent: 'claude' } }).agent, 'claude');
 });
 
 test('asking for an agent that is not signed in says how to sign in (exit 2)', async () => {
   const agents = detectAgents(machine().deps);
-  await assert.rejects(resolveAi({ flag: parseAiFlag('agent:codex'), agents, env: env0(tmp()) }), /not signed in: run `wrkr ai signin codex`/);
+  assert.throws(() => resolveAi({ flag: parseAiFlag('agent:codex'), agents, env: env0(tmp()) }), /not signed in: run `wrkr ai signin codex`/);
   assert.throws(() => parseAiFlag('magic'), AiError);
+  assert.throws(() => parseAiFlag('credits'), AiError);
 });
 
 test('Sign in runs ACP authenticate with the agent\'s own method', async () => {

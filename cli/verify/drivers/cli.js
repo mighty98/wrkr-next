@@ -1,11 +1,11 @@
-// CLI surface driver — multi-surface phase 2 (MULTI-SURFACE-DESIGN).
+// CLI surface driver, multi-surface phase 2 (MULTI-SURFACE-DESIGN).
 //
 // Run a repo's CLI (package.json#bin) on BASE and HEAD with the same invocations and
 // report where head breaks what base did. This is the surface Bruno's r01/r02
-// regressions live on — structurally unreachable while verify drives only web/api,
+// regressions live on, structurally unreachable while verify drives only web/api,
 // which is why the Bruno bench caught 3/17 (17.6%). The driver is conservative: it
 // flags only HARD regressions (head exits non-zero where base exited 0, prints an
-// error base did not, or hangs), never cosmetic output changes — preserving the
+// error base did not, or hangs), never cosmetic output changes, preserving the
 // bench's 0-false-alarm property (a `--help`/`--version` edit must not cry wolf).
 //
 // Invocations are side-effect-free by construction: `--version`, `--help`, and each
@@ -29,7 +29,7 @@ export function normalize(s) {
 }
 
 // One invocation → one observation. `launch` is the ecosystem's run command
-// ({ cmd, baseArgs }) — e.g. node {cmd:'node',baseArgs:['bin/x.js']}, rust {cmd:'cargo',
+// ({ cmd, baseArgs }), e.g. node {cmd:'node',baseArgs:['bin/x.js']}, rust {cmd:'cargo',
 // baseArgs:['run','--bin','x','--']}, go {cmd:'go',baseArgs:['run','./cmd/x']}. `run` is
 // injectable for tests; the default spawns `cmd baseArgs… argv…` in `dir`.
 function runOne(dir, launch, argv, run) {

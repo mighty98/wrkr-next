@@ -7,10 +7,10 @@
 
 import { spawn } from "node:child_process";
 import { findBinary, notFoundMessage } from "./binary.mjs";
-import { assertReport } from "./report.mjs";
+import { assertReport } from "../../review/src/report.js";
 
 export { findBinary } from "./binary.mjs";
-export { validateReport, assertReport, reportSchema, REPORT_SCHEMA_ID } from "./report.mjs";
+export { validateReport, assertReport, reportSchema, REPORT_SCHEMA_ID } from "../../review/src/report.js";
 
 export function scan({ path = ".", base, diff, pr, offline, args = [], env } = {}) {
   const found = findBinary();

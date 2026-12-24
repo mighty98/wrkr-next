@@ -1,0 +1,108 @@
+// Running a project's own tests and reading what the runner says: the one place for it, used by the
+// proof of code fixes (code.js) and of page fixes (agent/gates.js).
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** Run a program with arguments, or (args null) a command line as a person types it. */
+export function run(cmd, args, { cwd, timeoutMs = 10 * 60_000, env } = {}) {
+  const shell = !args || (process.platform === 'win32' && /^(npm|npx|pnpm|yarn)$/.test(cmd));
+  const t0 = Date.now();
+  // A test runner's own context (NODE_TEST_CONTEXT) would make a child `node --test` report to it and exit 0.
+  const e = { ...process.env, CI: '1', FORCE_COLOR: '0', ...env };
+  delete e.NODE_TEST_CONTEXT;
+  const r = spawnSync(cmd, args ?? [], { cwd, encoding: 'utf8', timeout: timeoutMs, shell, windowsHide: true, env: e, maxBuffer: 64 * 1024 * 1024 });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`;
+  return { code: r.status ?? (r.error ? 127 : 1), out, ms: Date.now() - t0, ...(r.signal && { killed: r.signal }) };
+}
+
+export const show = (cmd, args) => [cmd, ...args].join(' ');
+
+let pyCache;
+export function pythonBin() {
+  if (pyCache) return pyCache;
+  for (const c of process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']) {
+    if (spawnSync(c, ['--version'], { encoding: 'utf8', windowsHide: true }).status === 0) return (pyCache = c);
+  }
+  return (pyCache = 'python3');
+}
+
+const scriptsOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).scripts ?? {}; } catch { return null; } };
+
+/** The project's build, as a command line. */
+export const buildCommand = (dir) => (scriptsOf(dir)?.build ? 'npm run build' : null);
+
+/** The project's own build and typecheck, if it has them. */
+export function projectChecks(dir) {
+  const checks = [];
+  const s = scriptsOf(dir);
+  if (s?.build) checks.push({ name: 'build', cmd: 'npm', args: ['run', 'build', '--silent'] });
+  if (s?.typecheck) checks.push({ name: 'typecheck', cmd: 'npm', args: ['run', 'typecheck', '--silent'] });
+  else if (fs.existsSync(path.join(dir, 'tsconfig.json'))) {
+    const tsc = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc');
+    if (fs.existsSync(tsc)) checks.push({ name: 'typecheck', cmd: process.execPath, args: [tsc, '--noEmit', '-p', '.'] });
+  }
+  if (!s) {
+    const py = fs.readdirSync(dir).filter((f) => f.endsWith('.py'));
+    if (py.length) checks.push({ name: 'build', cmd: pythonBin(), args: ['-m', 'py_compile', ...py] });
+  }
+  return checks;
+}
+
+/** The project's whole test suite, if it has one: npm test, or pytest. */
+export function suiteCommand(dir) {
+  const test = scriptsOf(dir)?.test;
+  if (test && !/no test specified/.test(test)) return { cmd: 'npm', args: ['test', '--silent'], kind: 'npm' };
+  const has = (f) => fs.existsSync(path.join(dir, f));
+  const pyTests = has('pytest.ini') || has('tests') || has('test') && fs.readdirSync(path.join(dir, 'test')).some((f) => f.endsWith('.py'))
+    || fs.readdirSync(dir).some((f) => /^test_.*\.py$|_test\.py$/.test(f)) || (has('pyproject.toml') && /\[tool\.pytest/.test(fs.readFileSync(path.join(dir, 'pyproject.toml'), 'utf8')));
+  if (pyTests) return { cmd: pythonBin(), args: ['-m', 'pytest', '-q', '-rf', '-p', 'no:cacheprovider'], kind: 'pytest' };
+  return null;
+}
+
+// A line that names a failing test: vitest, jest, mocha, node:test (TAP and spec), playwright and its
+// GitHub reporter, pytest.
+const FAILING = [
+  /^\s*(?:FAIL|×|✗|✕|✘|✖)\s+(.+?)(?:\s+\(?\d[\d.]*m?s\)?)?\s*$/,
+  /^\s*●\s+(.+›.+?)\s*$/,
+  /^\s*not ok \d+ - (.+?)\s*$/,
+  /^\s*\d+\) \[[\w-]+\] › (.+?)\s*$/,
+  /^::error\b.*?title=\[[\w-]+\] › (.+?)(?:,line=\d+.*)?::/,
+  /^FAILED (\S+)/,
+];
+
+/** What a test run printed: { passed, failed, failing: names }. A count the runner did not print is null. */
+export function readRun(out) {
+  const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
+  const failing = new Set();
+  for (const line of plain.split(/\r?\n/)) {
+    const m = FAILING.map((re) => re.exec(line)).find(Boolean);
+    const name = m?.[1].replace(/\s*\(\d+ tests? \| \d+ failed\).*$/, '').replace(/\s*─+$/, '').trim();
+    // (node:test heads its list of failures with "✖ failing tests:")
+    if (name && name !== 'failing tests:') failing.add(name);
+  }
+  const last = (re) => { let v = null; for (const m of plain.matchAll(re)) v = Number(m[1]); return v; };
+  const passed = last(/^# pass (\d+)/gm) ?? last(/ℹ pass (\d+)/gm) ?? last(/(\d+) passed/g) ?? last(/(\d+) passing/g);
+  const failed = last(/^# fail (\d+)/gm) ?? last(/ℹ fail (\d+)/gm) ?? last(/(\d+) failed/g) ?? last(/(\d+) failing/g) ?? (passed != null ? failing.size : null);
+  return { passed, failed, failing };
+}
+
+export function runSuite(dir) {
+  const c = suiteCommand(dir);
+  if (!c) return null;
+  const r = run(c.cmd, c.args, { cwd: dir, timeoutMs: 20 * 60_000 });
+  return { ...readRun(r.out), code: r.code, cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), out: r.out };
+}
+
+/** Tests unchanged or better: nothing that passed before fails now, and no fewer pass. null, or what is worse. */
+export function suiteWorse(before, after) {
+  if (!before || !after) return null;
+  const was = new Set(before.failing);
+  const newFail = [...(after.failing ?? [])].filter((t) => !was.has(t));
+  if (newFail.length) return `${newFail.length} test(s) fail now that passed before: ${newFail.slice(0, 5).join('; ')}`;
+  if (before.passed != null && after.passed != null && after.passed < before.passed) return `${before.passed - after.passed} fewer test(s) pass (${before.passed} → ${after.passed})`;
+  if (before.failed != null && after.failed != null && after.failed > before.failed) return `${after.failed - before.failed} more test(s) fail (${before.failed} → ${after.failed})`;
+  if (before.code === 0 && after.code !== 0) return 'the test suite passed before and fails now';
+  return null;
+}
+

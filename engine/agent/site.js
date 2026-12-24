@@ -25,7 +25,7 @@ export function registryFor(base, env = process.env) {
   return set || MCP_REGISTRY;
 }
 
-export const UA = 'wrkr-agent-readiness/1 (+https://wrkr.com/agent-readiness)';
+export const UA = 'wrkr-agent-readiness/1 (+https://github.com/thewrkr/wrkr)';
 const TIMEOUT_MS = 8000;
 const MAX_BYTES = 2 * 1024 * 1024;
 

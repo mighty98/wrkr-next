@@ -160,9 +160,7 @@ static LINE_RULES: &[Rule] = &[
         title: "v-html renders raw HTML", message: "v-html inserts the value as HTML with no escaping. If it holds user input, it runs as script in the visitor's browser." },
     Rule { id: "xss", kinds: &[K::Svelte], re: r"\{@html\s+[^}]+\}", unless: None, severity: None, confidence: Confidence::Suspected,
         title: "{@html} renders raw HTML", message: "{@html ...} inserts the value as HTML with no escaping. If it holds user input, it runs as script in the visitor's browser." },
-    Rule { id: "reverse-tabnabbing", kinds: &[K::Html, K::Vue, K::Svelte], re: r#"(?i)<a\s[^>]*target\s*=\s*["']_blank["'][^>]*>"#, unless: Some(r"(?i)rel\s*=\s*[\x22'][^\x22']*noopener|rel\s*=\s*[\x22'][^\x22']*noreferrer"), severity: None, confidence: Confidence::Reachable,
-        title: "Link opens a new tab without rel=noopener", message: "The opened page can reach back through window.opener and send this tab to a phishing page." },
-    Rule { id: "xss", kinds: &[K::Html, K::Vue, K::Svelte], re: r#"(?i)\b(href|src|action)\s*=\s*["']\s*javascript:"#, unless: Some(r#"(?i)javascript:\s*(void\(0\)|;)?\s*["']"#), severity: Some(Severity::Low), confidence: Confidence::Suspected,
+    Rule { id: "xss", kinds: &[K::Html, K::Vue, K::Svelte], re: r#"(?i)\b(href|src|action)\s*=\s*["']\s*javascript:"#, unless: Some(r#"(?i)javascript:\s*(void\s*\(\s*0\s*\))?\s*;?\s*["']"#), severity: Some(Severity::Low), confidence: Confidence::Suspected,
         title: "javascript: URL in markup", message: "A javascript: URL runs script when used; with dynamic values it becomes XSS." },
     // Perl
     Rule { id: "command-injection", kinds: &[K::Perl], re: r#"(\bsystem\s*\(?\s*"[^"]*\$|\bexec\s*\(?\s*"[^"]*\$|`[^`]*\$[A-Za-z_{]|\bqx\s*[{(/][^})/]*\$|\bopen\s*\(?\s*\w*\s*,?\s*"[^"]*\$[^"]*\|")"#, unless: None, severity: None, confidence: Confidence::Suspected,
@@ -478,6 +476,7 @@ pub fn scan(root: &Path, files: &[PathBuf], include_tests: bool) -> (Vec<Finding
                         fix: r.fix.into(),
                         dependency: None,
                         ai: None,
+                    context: vec![],
                     };
                     f.compute_risk();
                     f
@@ -507,6 +506,13 @@ mod tests {
             let _ = rules::rule(id);
         }
         let _ = compiled();
+    }
+
+    #[test]
+    fn javascript_url_placeholders_are_not_xss() {
+        let src = "<a href=\"javascript:void(0);\">a</a>\n<a href=\"javascript:void(0)\">b</a>\n<a href=\"javascript:;\">c</a>\n<a href='javascript: void( 0 ) ;'>d</a>\n<a href=\"javascript:alert(document.cookie)\">e</a>\n";
+        let hits: Vec<u32> = rules_hit(K::Html, src).into_iter().filter(|(r, _)| *r == "xss").map(|(_, l)| l).collect();
+        assert_eq!(hits, vec![5]);
     }
 
     #[test]
@@ -585,7 +591,6 @@ mod tests {
         assert!(h.contains(&("code-injection", 2)) && h.contains(&("command-injection", 3)) && !h.contains(&("command-injection", 4)) && h.contains(&("world-writable", 5)), "{h:?}");
         assert!(rules_hit(K::Vue, "<div v-html=\"comment.body\"></div>").contains(&("xss", 1)));
         assert!(rules_hit(K::Svelte, "<p>{@html bio}</p>").contains(&("xss", 1)));
-        assert!(rules_hit(K::Html, "<a href=\"x\" target=\"_blank\">x</a>").contains(&("reverse-tabnabbing", 1)));
         assert!(rules_hit(K::Html, "<a href=\"x\" target=\"_blank\" rel=\"noopener\">x</a>").is_empty());
     }
 

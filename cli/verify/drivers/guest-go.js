@@ -1,0 +1,134 @@
+// Building the Go guest: it is compiled into the package it calls, through the build's overlay, so nothing is written
+// into the project. The overlay adds the guest, a table of what the package gives, and the implementations the guest
+// writes for the interfaces that are asked for; it leaves the package's own tests out. It also puts questions into the
+// standard library: what time is it, may this file be written, may this address be called, may this program start.
+
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { read } from '../../../engine/graph/go.mjs';
+import { scratch } from './scratch.js';
+
+const GUEST = fileURLToPath(new URL('./guest.go', import.meta.url));
+
+/** Run a program; { status, out, err }. */
+const run = (command, args, { cwd, input = '', env = {}, ms = 300_000 } = {}) => new Promise((done) => {
+  const child = spawn(command, args, { cwd, windowsHide: true, env: { ...process.env, ...env } });
+  let out = '', err = '';
+  const timer = setTimeout(() => child.kill('SIGKILL'), ms);
+  child.stdout.on('data', (c) => { out += c; });
+  child.stderr.on('data', (c) => { err += c; });
+  child.on('error', (e) => { clearTimeout(timer); done({ status: null, out, err: String(e.message) }); });
+  child.on('close', (status) => { clearTimeout(timer); done({ status, out, err }); });
+  child.stdin.on('error', () => {});
+  child.stdin.end(input);
+});
+// (Nothing is fetched: what the project needs is there, or it cannot be built.)
+const ENV = { GOPROXY: 'off', GOFLAGS: '', GOTOOLCHAIN: 'local' };
+const go = (args, cwd, input) => run('go', args, { cwd, input, env: ENV });
+
+// Functions of the standard library that change files or start programs, each with the parameters that say what.
+const ASK = { OpenFile: [0], Mkdir: [0], Remove: [0], RemoveAll: [0], Rename: [0, 1], Truncate: [0], Symlink: [1], Link: [1], Chmod: [0], Chown: [0], Lchown: [0], Chtimes: [0], StartProcess: [0] };
+
+/** The standard library with its questions: { path in GOROOT: path of the copy }. Kept, as it is the same for a toolchain. */
+let library;
+async function standard(cwd) {
+  const [version, root] = (await go(['env', 'GOVERSION', 'GOROOT'], cwd)).out.trim().split(/\r?\n/);
+  if (!root) return null;
+  const at = join(tmpdir(), `wrkr-go-${createHash('sha1').update(`${version} ${root} ${readFileSync(fileURLToPath(import.meta.url))}`).digest('hex').slice(0, 12)}`), map = {};
+  mkdirSync(at, { recursive: true });
+  const put = (pkg, name, text) => { const to = join(at, `${pkg}-${name}`); if (!existsSync(to)) writeFileSync(to, text); map[join(root, 'src', pkg, name)] = to; };
+  const files = (pkg) => readdirSync(join(root, 'src', pkg)).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map((f) => [f, readFileSync(join(root, 'src', pkg, f), 'utf8')]);
+  const found = new Set();
+  for (const [name, text] of files('os')) {
+    const asked = text.replace(/^func (\w+)\(([^)]*)\) (error|\(\*\w+, error\)) \{/gm, (all, fn, params, gives) => {
+      if (!ASK[fn]) return all;
+      found.add(fn);
+      const names = params.split(',').map((p) => p.trim().split(' ')[0]), nil = gives === 'error' ? '' : 'nil, ';
+      const when = fn === 'OpenFile' ? `${names[1]}&(O_WRONLY|O_RDWR|O_CREATE|O_TRUNC|O_APPEND) != 0 && ` : '';
+      return `${all}\n${ASK[fn].map((i) => `\tif ${when}WrkrMay != nil && !WrkrMay("${fn === 'StartProcess' ? 'start' : 'write'}", ${names[i]}) {\n\t\treturn ${nil}&PathError{Op: "${fn.toLowerCase()}", Path: ${names[i]}, Err: ErrPermission}\n\t}\n`).join('')}`;
+    });
+    if (asked !== text) put('os', name, asked);
+  }
+  put('os', 'wrkr.go', 'package os\n\n// Asked before a file is changed or a program started.\nvar WrkrMay func(op, path string) bool\n');
+  for (const [name, text] of files('net')) {
+    const asked = text.replace(/^func \(d \*Dialer\) DialContext\(ctx context\.Context, network, address string\) \(Conn, error\) \{/m, (all) => { found.add('DialContext'); return `${all}\n\tif WrkrMay != nil && !WrkrMay(address) {\n\t\treturn nil, &OpError{Op: "dial", Net: network, Err: errors.New("connection refused (no network while the wrkr calls code)")}\n\t}\n`; });
+    if (asked !== text) put('net', name, /^\s*"errors"$/m.test(asked) ? asked : asked.replace(/^import \(/m, 'import (\n\t"errors"'));
+  }
+  put('net', 'wrkr.go', 'package net\n\n// Asked before a connection is made.\nvar WrkrMay func(address string) bool\n');
+  for (const [name, text] of files('time')) {
+    const asked = text.replace(/^func Now\(\) Time \{/m, (all) => { found.add('Now'); return `${all}\n\tif WrkrNow != 0 {\n\t\treturn Unix(0, WrkrNow)\n\t}\n`; });
+    if (asked !== text) put('time', name, asked);
+  }
+  put('time', 'wrkr.go', `package time\n\n// The time it is, while it stands still.\nvar WrkrNow int64 = ${BigInt(Date.UTC(2025, 0, 15, 12)) * 1_000_000n}\n`);
+  const lost = [...Object.keys(ASK), 'DialContext', 'Now'].filter((f) => !found.has(f));
+  if (lost.length) throw new Error(`this version of Go (${version}) is not known: ${lost.join(', ')}`);
+  return map;
+}
+
+const HTTP = `
+import (
+	wfmt "fmt"
+	whttp "net/http"
+	whttptest "net/http/httptest"
+	wreflect "reflect"
+	wstrings "strings"
+)
+
+func init() {
+	text := func(m wrkrMap, k, or string) string { if s, ok := m[k].(string); ok && s != "" { return s }; return or }
+	request := wreflect.TypeOf(whttp.Request{})
+	wrkrShapes[request] = wrkrMap{"t": wrkrMap{"fields": 1, "sure": 1}, "k": wrkrMap{"Method": wrkrMap{"t": wrkrMap{"string": 1, "sure": 1}}, "URL": wrkrMap{"t": wrkrMap{"string": 1, "sure": 1}}, "Body": wrkrMap{"t": wrkrMap{"string": 1, "sure": 1}}}}
+	wrkrExamples[request] = func(x interface{}) interface{} {
+		m, _ := wrkrFields(x)
+		method := wstrings.ToUpper(text(m, "Method", "GET"))
+		switch method { case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS": default: method = "GET" }
+		r := whttptest.NewRequest(method, "/", wstrings.NewReader(text(m, "Body", "")))
+		if u, err := r.URL.Parse("/" + wstrings.TrimPrefix(text(m, "URL", ""), "/")); err == nil { r.URL = u; r.RequestURI = u.String() }
+		return *r
+	}
+	writer := wreflect.TypeOf((*whttp.ResponseWriter)(nil)).Elem()
+	wrkrShapes[writer] = wrkrMap{"t": wrkrMap{"boolean": 1, "sure": 1}}
+	wrkrExamples[writer] = func(interface{}) interface{} { return whttptest.NewRecorder() }
+	_ = wfmt.Sprint
+}
+`;
+
+/**
+ * The guest for the package of one file, as a program: its path. Throws when the package does not build.
+ */
+export async function buildGo(root, file) {
+  const dir = resolve(root, dirname(file));
+  const listed = await go(['list', '-e', '-json=Name,GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles', '.'], dir);
+  let about;
+  try { about = JSON.parse(listed.out); } catch { throw new Error(`go list: ${listed.err.trim().split('\n')[0] || 'nothing'}`); }
+  if (!about.Name) throw new Error(listed.err.trim().split('\n')[0] || 'no Go package here');
+  library ||= standard(dir);
+  const replace = { ...await library };
+  const mods = await Promise.all([...about.GoFiles ?? [], ...about.CgoFiles ?? []].map((f) => read(f, readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n'))));
+  const main = about.Name === 'main', open = (n) => (main ? n !== 'main' && n !== 'init' && n !== '_' : /^\p{Lu}/u.test(n));
+  const fns = mods.flatMap((m) => m.fns).filter((f) => open(f.name) && !f.tps?.length), types = mods.flatMap((m) => m.classes).filter((c) => c.kind !== 'interface' && open(c.name) && !c.tps?.length && !c.name.includes('<'));
+  const at = scratch('guest-go');
+  const add = (name, text) => { const to = join(at, `${name}.go`); writeFileSync(to, text.replace(/^package guest$/m, `package ${about.Name}`)); replace[join(dir, `wrkr_${name}_test.go`)] = to; };
+  add('guest', readFileSync(GUEST, 'utf8'));
+  add('table', `package guest\n\nimport wreflect "reflect"\n\nfunc init() {\n${fns.map((f) => `\twrkrFuncs[${JSON.stringify(f.name)}] = ${f.name}\n`).join('')}${types.map((t) => `\twrkrTypes[${JSON.stringify(t.name)}] = wreflect.TypeOf((*${t.name})(nil)).Elem()\n`).join('')}\t_ = wreflect.TypeOf\n}\n`);
+  if (about.Imports?.includes('net/http')) add('http', `package guest\n${HTTP}`);
+  for (const f of [...about.TestGoFiles ?? [], ...about.XTestGoFiles ?? []]) replace[join(dir, f)] = '';
+  const build = async (name) => {
+    const overlay = join(at, 'overlay.json'), program = join(at, process.platform === 'win32' ? `${name}.exe` : name);
+    writeFileSync(overlay, JSON.stringify({ Replace: replace }));
+    const r = await go(['test', '-c', '-vet=off', '-o', program, `-overlay=${overlay}`, '.'], dir);
+    if (r.status !== 0) throw new Error(r.err.split('\n').filter((l) => l && !l.startsWith('#')).slice(0, 2).join('; ') || 'it does not build');
+    return program;
+  };
+  const program = await build('guest');
+  // The interfaces its functions ask for, implemented by the guest itself; without them it still does the rest.
+  const said = await run(program, [], { cwd: root, input: `${JSON.stringify({ root })}\n{"stubs":true}\n`, ms: 30_000 });
+  const stubs = said.out.split('\n').map((l) => { try { return JSON.parse(l).stubs; } catch { return null; } }).find(Boolean);
+  if (!stubs?.includes('\ntype wrkrStub')) return program;
+  add('stubs', stubs);
+  try { return await build('guest2'); } catch (e) { if (process.env.WRKR_DEBUG) console.error(`stubs: ${e.message}`); return program; }
+}

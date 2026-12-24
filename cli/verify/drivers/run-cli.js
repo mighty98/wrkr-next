@@ -1,7 +1,7 @@
-// CLI surface runner — integrates the CLI driver (cli.js) into verify: check out the
+// CLI surface runner, integrates the CLI driver (cli.js) into verify: check out the
 // base, drive every CLI surface the change touches on base and head, and return
 // findings. Diff-guided (only CLI workspaces with a changed file are driven) so a
-// web/api-only repo pays nothing — the existing verify paths are untouched when there
+// web/api-only repo pays nothing, the existing verify paths are untouched when there
 // is no touched CLI surface. Additive and best-effort: a failure here never blocks the
 // web/api verdict.
 

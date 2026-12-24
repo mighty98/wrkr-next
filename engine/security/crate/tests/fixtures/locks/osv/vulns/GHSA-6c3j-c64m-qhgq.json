@@ -1,0 +1,53 @@
+{
+ "id": "GHSA-6c3j-c64m-qhgq",
+ "summary": "XSS in jQuery as used in Drupal, Backdrop CMS, and other products",
+ "aliases": [
+  "CVE-2019-11358",
+  "DRUPAL-CORE-2019-006",
+  "PYSEC-2026-628",
+  "SNYK-JS-JQUERY-174006"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "npm",
+    "name": "jquery"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "1.1.4"
+      },
+      {
+       "fixed": "3.4.0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "package": {
+    "ecosystem": "NuGet",
+    "name": "jQuery"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "1.1.4"
+      },
+      {
+       "fixed": "3.4.0"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "MODERATE"
+ }
+}

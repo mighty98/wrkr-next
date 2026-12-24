@@ -1,7 +1,7 @@
 {
   "name": "@thewrkr/security",
   "version": "1.0.0",
-  "description": "the wrkr security: real, exploitable issues in your repo or PR, with no key. Prebuilt engine for Linux, macOS and Windows (no Rust needed); optional AI triage with your own Anthropic key or wrkr Cloud.",
+  "description": "the wrkr security: real, exploitable issues in your repo or PR, with no key. Prebuilt engine for Linux, macOS and Windows (no Rust needed); optional AI triage with your own key or coding agent.",
   "type": "module",
   "license": "Apache-2.0",
   "bin": {
@@ -10,13 +10,11 @@
   },
   "exports": {
     ".": "./lib/index.mjs",
-    "./schema/wrkr-report-v1.json": "./schema/wrkr-report-v1.json",
     "./package.json": "./package.json"
   },
   "files": [
     "bin",
     "lib",
-    "schema",
     "README.md",
     "LICENSE",
     "NOTICE"

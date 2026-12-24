@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runReview } from '../surface/cli.js';
+import { restore } from '../../../secrets/index.js';
 import { callJSON, Ledger, DEFAULT_MODELS, hasAI, setAgentCwd } from '../model/llm.js';
 import { git } from '../source/git.js';
 
@@ -70,13 +71,13 @@ export async function ask(args) {
   const request = args.request || {};
   const kind = ['explain', 'fix', 'ask', 'describe'].includes(request.kind) ? request.kind : 'ask';
   const ledger = new Ledger();
-  if (!hasAI()) return { schema: 'wrkr.ask/v1', kind, error: 'no AI is set up (an agent, a key or the wrkr credits)' };
+  if (!hasAI()) return { schema: 'wrkr.ask/v1', kind, error: 'no AI is set up (a coding agent or a key)' };
   const r = await runReview({ ...args, noLlm: true, includePacks: true }, { log: () => {} });
   const root = r.repo;
   setAgentCwd(root);
   const f = request.finding || null;
   const question = String(request.question || '').slice(0, 4000);
-  const model = DEFAULT_MODELS.check;
+  const model = DEFAULT_MODELS.talk;
   const out = { schema: 'wrkr.ask/v1', kind };
 
   if (kind === 'describe') {
@@ -101,7 +102,7 @@ export async function ask(args) {
     let fix = json.fix;
     // A fix must replace real lines of the head file.
     if (fix && (!code?.lines || fix.start_line < 1 || fix.end_line < fix.start_line || fix.end_line > code.lines.length)) fix = null;
-    if (fix) fix = { file: f.file, start_line: fix.start_line, end_line: fix.end_line, original: code.lines.slice(fix.start_line - 1, fix.end_line).join('\n'), replacement: fix.replacement.replace(/\n$/, '') };
+    if (fix) fix = { file: f.file, start_line: fix.start_line, end_line: fix.end_line, original: code.lines.slice(fix.start_line - 1, fix.end_line).join('\n'), replacement: restore(fix.replacement).replace(/\n$/, '') };
     if (fix && fix.original === fix.replacement) fix = null;
     return { ...out, answer: json.answer, fix, cost: ledger.summary() };
   }

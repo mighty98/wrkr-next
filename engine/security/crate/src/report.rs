@@ -2,6 +2,29 @@ use crate::model::*;
 use crate::rules;
 use serde_json::{json, Value};
 
+/// What was not checked, one line per reason: the files (yours before test ones), then the packages.
+pub fn unchecked(list: &[Unchecked]) -> Vec<String> {
+    let some = |v: &[&str], n: usize| if v.len() > n { format!("{} and {} more", v[..n].join(", "), v.len() - n) } else { v.join(", ") };
+    let mut reasons: Vec<&str> = vec![];
+    for u in list {
+        if !reasons.contains(&u.reason.as_str()) {
+            reasons.push(&u.reason);
+        }
+    }
+    let line = |why: &&str| {
+        let of: Vec<&Unchecked> = list.iter().filter(|u| u.reason == **why).collect();
+        let mut files: Vec<&str> = of.iter().map(|u| u.file.as_str()).collect();
+        files.sort_by_key(|f| (crate::is_test_path(f), f.matches('/').count(), *f));
+        files.dedup();
+        let mut packages: Vec<&str> = of.iter().flat_map(|u| u.packages.iter().map(|p| p.as_str())).collect();
+        packages.sort();
+        packages.dedup();
+        let names = if packages.is_empty() { String::new() } else { format!(" ({}: {})", if packages.len() == 1 { "1 package".to_string() } else { format!("{} packages", packages.len()) }, some(&packages, 8)) };
+        format!("{}: {why}{names}", some(&files, 3))
+    };
+    reasons.iter().map(line).collect()
+}
+
 pub fn text(r: &Report, color: bool) -> String {
     let (b, d, red, yel, cy, rs) = if color { ("\x1b[1m", "\x1b[2m", "\x1b[31m", "\x1b[33m", "\x1b[36m", "\x1b[0m") } else { ("", "", "", "", "", "") };
     let mut s = String::new();
@@ -27,12 +50,28 @@ pub fn text(r: &Report, color: bool) -> String {
         s.push_str(&format!("   Fix:    {}\n", f.fix));
         if let Some(ai) = &f.ai {
             if let Some(v) = ai.get("verdict").and_then(|v| v.as_str()) {
-                s.push_str(&format!("   AI:     {} — {}\n", v, ai.get("reason").and_then(|x| x.as_str()).unwrap_or("")));
+                s.push_str(&format!("   AI:     {}: {}\n", v, ai.get("reason").and_then(|x| x.as_str()).unwrap_or("")));
             }
         }
     }
+    let check: Vec<&Finding> = r.worth_checking().collect();
+    if !check.is_empty() {
+        s.push_str(&format!("\n{b}Worth checking{rs} {d}who can reach what: the AI's reading, right a little more than half the time{rs}\n"));
+        for q in &check {
+            s.push_str(&format!("  {}:{}  {}\n    {d}{}{rs}\n", q.file, q.line, q.title, q.message));
+        }
+    }
+    if !r.hardening.is_empty() {
+        s.push_str(&format!("\n{d}{} hardening tips (containers, build pipelines), nothing an attacker reaches by itself: listed with --json.{rs}\n", r.hardening.len()));
+    }
     if !r.unreachable.is_empty() {
-        s.push_str(&format!("\n{d}{} dependency advisories not reachable from shipped code (dev-only or never imported) — listed with --json / --show-unreachable.{rs}\n", r.unreachable.len()));
+        s.push_str(&format!("\n{d}{} dependency advisories not reachable from shipped code (dev-only or never imported), listed with --json / --show-unreachable.{rs}\n", r.unreachable.len()));
+    }
+    if !r.unchecked.is_empty() {
+        s.push_str(&format!("\n{b}Dependencies not checked for known vulnerabilities{rs}\n"));
+        for l in unchecked(&r.unchecked) {
+            s.push_str(&format!("  - {l}\n"));
+        }
     }
     for n in &r.notes {
         s.push_str(&format!("{d}note: {n}{rs}\n"));
@@ -69,12 +108,26 @@ pub fn markdown(r: &Report) -> String {
             s.push_str(&format!("| {} | {} | `{}:{}` | {} |\n", f.severity.as_str(), f.title.replace('|', "\\|"), f.file, f.line, f.confidence.as_str()));
         }
     }
+    let check: Vec<&Finding> = r.worth_checking().collect();
+    if !check.is_empty() {
+        s.push_str(&format!("\n<details><summary>{} questions for you: who may do this?</summary>\n\nThe AI read each request handler and was not sure about these.\n\n", check.len()));
+        for q in &check {
+            s.push_str(&format!("- `{}:{}` **{}**: {}\n", q.file, q.line, q.title, q.message));
+        }
+        s.push_str("\n</details>\n");
+    }
     if !r.unreachable.is_empty() {
         s.push_str(&format!("\n<details><summary>{} dependency advisories not reachable from shipped code</summary>\n\n", r.unreachable.len()));
         for f in &r.unreachable {
-            s.push_str(&format!("- {} — {}\n", f.title, f.message));
+            s.push_str(&format!("- {}: {}\n", f.title, f.message));
         }
         s.push_str("\n</details>\n");
+    }
+    if !r.unchecked.is_empty() {
+        s.push_str("\n**Dependencies not checked for known vulnerabilities**\n\n");
+        for l in unchecked(&r.unchecked) {
+            s.push_str(&format!("- {l}\n"));
+        }
     }
     s.push_str(&format!("\n<sub>{} files · {} ms · AI cost ${:.4}</sub>\n", r.stats.files_scanned, r.stats.elapsed_ms, r.cost.usd));
     s
@@ -126,7 +179,7 @@ pub fn sarif(r: &Report) -> Value {
                 "shortDescription": {"text": title},
                 "fullDescription": {"text": what},
                 "help": {"text": fix, "markdown": fix},
-                "helpUri": "https://thewrkr.com/security",
+                "helpUri": "https://github.com/thewrkr/wrkr",
                 "properties": {"tags": tags, "security-severity": sec_score(sev), "precision": "high"}
             })
         })
@@ -165,6 +218,10 @@ pub fn sarif(r: &Report) -> Value {
         "runs": [{
             "tool": {"driver": {"name": "wrkr-security", "fullName": "the wrkr security", "version": r.version, "informationUri": "https://thewrkr.com", "rules": rules_json}},
             "automationDetails": {"id": format!("wrkr-security/{}", r.mode)},
+            "invocations": [{
+                "executionSuccessful": true,
+                "toolExecutionNotifications": unchecked(&r.unchecked).iter().map(|l| json!({"level": "warning", "message": {"text": format!("Dependencies not checked for known vulnerabilities: {l}")}})).collect::<Vec<_>>()
+            }],
             "results": results
         }]
     })

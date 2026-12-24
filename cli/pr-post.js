@@ -5,13 +5,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createHost, detectHost, describeHost } from './githost/index.js';
+import { createHost, detectHost, describeHost, withGhToken } from './githost/index.js';
 
 const MARK = 'wrkr-a11y:state';
 const STATE_RE = /<!-- wrkr-a11y:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr-a11y:state (\{.*?\})\)/s;
 const MAX = 60000; // under every host's comment limit (GitHub 65536, Bitbucket and Azure DevOps larger)
 
-/** Which findings trip fail-on (same rule as the GitHub Action's "Apply fail-on" step). */
+/** Which findings trip fail-on (the same rule as the scan's --fail-on). */
 export function tripping(report, failOn = 'fail', newOnly = false) {
   if (failOn === 'none') return [];
   return report.findings.filter((f) => (!newOnly || f.delta === 'new' || f.delta === 'regressed') && (failOn === 'review' || f.kind === 'fail'));
@@ -69,16 +69,16 @@ function runUrl(env) {
 export async function postToPr(opts = {}, deps = {}) {
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((m) => console.log(m));
-  const dir = resolve(opts.dir ?? 'wrkr-report');
+  const dir = resolve(opts.dir ?? join('.wrkr', 'accessibility'));
   const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
   const failOn = opts.failOn ?? 'fail', newOnly = !!opts.newOnly;
   let host = deps.host, number = opts.pr ? Number(opts.pr) : null;
   if (!host) {
     let remoteUrl = deps.remoteUrl;
     if (remoteUrl === undefined) { const r = spawnSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }); remoteUrl = r.status === 0 ? r.stdout.trim() : null; }
-    const d = detectHost(opts.host ? { ...env, WRKR_GIT_HOST: opts.host } : env, { remoteUrl, pr: opts.pr });
+    const d = withGhToken(detectHost(opts.host ? { ...env, WRKR_GIT_HOST: opts.host } : env, { remoteUrl, pr: opts.pr }));
     log(`wrkr: ${describeHost(d)}`);
-    if (!d?.number) { log('wrkr: not a pull request build (no PR number); nothing posted'); return tripping(report, failOn, newOnly).length ? 1 : 0; }
+    if (!d?.number) { log('wrkr: not a pull request build (no PR number: give --pr N); nothing posted'); return tripping(report, failOn, newOnly).length ? 1 : 0; }
     host = createHost(d); number = d.number;
   }
   const fixDir = opts.fixes ? resolve(opts.fixes) : null;

@@ -3,7 +3,9 @@
 // per line on the agent's stdin/stdout. No API key: the agent's own sign-in and
 // plan pay for the model. We ask for text only and refuse every tool permission
 // except reading files inside the repo, so a review can never change the code.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { stopNow } from '../../../processes.js';
+import { NOTE, hide, learn } from '../../../secrets/index.js';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -108,8 +110,9 @@ export class AcpAgent {
     });
   }
 
-  trace(from, m) { if (this.transcript) fs.appendFileSync(this.transcript, JSON.stringify({ t: new Date().toISOString(), from, ...m }) + '\n'); }
-  send(m) { this.trace('wrkr', m); this.proc.stdin.write(JSON.stringify(m) + '\n'); }
+  trace(from, m) { if (this.transcript) fs.appendFileSync(this.transcript, JSON.stringify({ t: new Date().toISOString(), from, ...(from === 'agent' ? hide(m) : m) }) + '\n'); }
+  // everything a coding agent is told, its files as well, goes without the secrets in it
+  send(message) { const m = hide(message); this.trace('wrkr', m); this.proc.stdin.write(JSON.stringify(m) + '\n'); }
 
   onMessage(m) {
     if (m.id !== undefined && !m.method) {
@@ -147,6 +150,7 @@ export class AcpAgent {
       if (!p.startsWith(this.cwd)) return fail('only files inside the repository can be read');
       try {
         let text = fs.readFileSync(p, 'utf8');
+        learn(text);   // a piece of it may be all that is asked for
         const { line, limit } = m.params || {};
         if (line || limit) { const ls = text.split('\n'); const s = Math.max(0, (line || 1) - 1); text = ls.slice(s, limit ? s + limit : undefined).join('\n'); }
         return reply({ content: text });
@@ -155,43 +159,23 @@ export class AcpAgent {
     return fail(`${m.method} is not offered by thewrkr`);
   }
 
-  /** One prompt in a fresh session; returns the agent's full text answer. */
-  async prompt(text, opts = {}) {
-    const sessionId = await this.newSession(opts);
-    try { return await this.promptIn(sessionId, text); } finally { this.sessions.delete(sessionId); }
-  }
-
-  /**
-   * A session the caller keeps for several turns (a review's deep pass, then its
-   * skeptic pass in the same conversation). mcpServers: stdio MCP servers the
-   * agent may call (thewrkr's read-only graph tools). model: a value from the
-   * agent's own model choice, applied when the agent offers one.
-   */
-  async newSession({ mcpServers = [], model = process.env.WRKR_AGENT_MODEL } = {}) {
+  /** One prompt in a fresh session; returns the agent's full text answer. model: a value from the agent's own choice, applied when it offers one. */
+  async prompt(text, { model = process.env.WRKR_AGENT_MODEL } = {}) {
     await this.start();
-    const ns = await this.request('session/new', { cwd: this.cwd, mcpServers });
+    const ns = await this.request('session/new', { cwd: this.cwd, mcpServers: [] });
     const { sessionId } = ns;
     const pickOpt = (ns?.configOptions || []).find((o) => o.category === 'model' || o.id === 'model');
     if (model && pickOpt && pickOpt.currentValue !== model && (pickOpt.options || []).some((o) => o.value === model)) {
       try { await this.request('session/set_config_option', { sessionId, configId: pickOpt.id, value: model }); pickOpt.currentValue = model; } catch { /* keep the agent's default */ }
     }
     this.noteModel(ns);
-    const sessionModel = this.model;
-    this.sessions.set(sessionId, { text: '', usage: null, tools: 0, model: sessionModel });
-    return sessionId;
-  }
-
-  /** One more turn in a session from newSession(). */
-  async promptIn(sessionId, text) {
-    const s = this.sessions.get(sessionId) || { usage: null, tools: 0 };
-    s.text = ''; const toolsBefore = s.tools;
+    const s = { text: '', usage: null, tools: 0, model: this.model }, t0 = Date.now();
     this.sessions.set(sessionId, s);
-    const t0 = Date.now();
-    const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
-    return { text: s.text, stopReason: r?.stopReason, usage: s.usage || r?.usage || null, ms: Date.now() - t0, model: s.model || this.model, tools: s.tools - toolsBefore };
+    try {
+      const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${NOTE}\n\n${text}` }] });
+      return { text: s.text, stopReason: r?.stopReason, usage: s.usage || r?.usage || null, ms: Date.now() - t0, model: s.model || this.model, tools: s.tools };
+    } finally { this.sessions.delete(sessionId); }
   }
-
-  endSession(sessionId) { this.sessions.delete(sessionId); }
 
   noteModel(ns) {
     // The model the agent runs, when it says (Claude Code's adapter reports models.currentModelId).
@@ -216,7 +200,7 @@ export class AcpAgent {
     try { this.proc?.stdin.end(); } catch { /* gone */ }
     // On Windows the agent may run under a shell (shell: true); kill() would stop only the shell
     // and leave the agent holding its folder. Stop the whole tree.
-    if (process.platform === 'win32' && this.proc?.pid && this.proc.exitCode === null) { try { execFileSync('taskkill', ['/pid', String(this.proc.pid), '/T', '/F'], { stdio: 'ignore' }); return; } catch { /* already gone */ } }
+    if (process.platform === 'win32' && this.proc?.pid && this.proc.exitCode === null) { stopNow(this.proc.pid); return; }
     try { this.proc?.kill(); } catch { /* gone */ }
   }
 }

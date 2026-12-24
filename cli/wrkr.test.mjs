@@ -1,11 +1,10 @@
-// Rows 5.1, 5.3, 5.4, 5.5 (docs/flows.md section 5) as tests of the real `wrkr` command against a
-// fake wrkr Cloud on 127.0.0.1 (device login, policy, uploads). No AI is spent: --ai none.
+// The real `wrkr` command, end to end. No AI is spent: --ai none.
 //   node --test cli/wrkr.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,14 +15,14 @@ import { validateReport } from '#config/report.js';
 const CLI = fileURLToPath(new URL('./wrkr.js', import.meta.url));
 const tmp = (p = 'wrkr-cli-') => mkdtempSync(join(tmpdir(), p));
 
-// Only node and git on PATH: no wrkr-review, no wrkr-security, nothing else.
+// Only node and git on PATH, nothing else.
 const gitDir = (() => { const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['git'], { encoding: 'utf8' }); return dirname(r.stdout.split(/\r?\n/)[0].trim()); })();
 const BARE_PATH = [dirname(process.execPath), gitDir].join(process.platform === 'win32' ? ';' : ':');
 
 function cleanEnv(extra = {}) {
   const e = {};
   for (const k of ['SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'PATHEXT']) if (process.env[k]) e[k] = process.env[k];
-  return { ...e, PATH: BARE_PATH, Path: BARE_PATH, WRKR_NO_REGISTRY: '1', WRKR_TOKEN_STORE: 'file', ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', WRKR_API_KEY: '', WRKR_AI_URL: '', ...extra };
+  return { ...e, PATH: BARE_PATH, Path: BARE_PATH, ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', WRKR_AI_URL: '', ...extra };
 }
 
 function wrkr(args, { cwd, env, bin = CLI, timeout = 120000 } = {}) {
@@ -41,35 +40,7 @@ function gitRepo() {
   return d;
 }
 
-// A fake wrkr Cloud: device login, policy, uploads (deduplicated by Idempotency-Key).
-function fakeCloud({ policy = null } = {}) {
-  const st = { uploads: new Map(), polls: 0, policy, requests: [] };
-  const server = createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', () => {
-      const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-      st.requests.push(`${req.method} ${req.url}`);
-      const auth = req.headers.authorization;
-      if (req.url === '/v1/device/code') return send(200, { device_code: 'dc-1', user_code: 'WRKR-1234', verification_uri: 'http://127.0.0.1/device', verification_uri_complete: 'http://127.0.0.1/device?code=WRKR-1234', interval: 1, expires_in: 60 });
-      if (req.url === '/v1/device/token') return ++st.polls < 2 ? send(400, { error: 'authorization_pending' }) : send(200, { access_token: 'tok-acme', org: { id: 'o1', name: 'Acme' }, user: { email: 'dev@acme.test' } });
-      if (auth !== 'Bearer tok-acme') return send(401, { type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'no key' });
-      if (req.url === '/v1/policy') return st.policy ? send(200, st.policy) : send(404, { title: 'Not found' });
-      if (req.url === '/v1/uploads' && req.method === 'POST') {
-        const key = req.headers['idempotency-key'];
-        const r = JSON.parse(body);
-        if (!r.ai?.source) return send(422, { title: 'ai.source is required' });
-        if (st.uploads.has(key)) return send(200, { id: st.uploads.get(key).rid });
-        st.uploads.set(key, { rid: `up-${st.uploads.size + 1}`, at: Date.now(), report: r });
-        return send(201, { id: `up-${st.uploads.size}` });
-      }
-      return send(404, { title: 'Not found' });
-    });
-  });
-  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ st, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() })));
-}
-
-test('5.1 wrkr --help lists exactly the commands of section 4.4', () => {
+test('wrkr --help lists exactly the commands there are', () => {
   const usage = HELP.split('\nFlags')[0];
   const listed = new Set();
   for (const line of usage.split('\n')) {
@@ -77,12 +48,12 @@ test('5.1 wrkr --help lists exactly the commands of section 4.4', () => {
     if (!m) continue;
     for (const c of (m[1] ?? '').split('|').map((s) => s.trim()).filter(Boolean)) listed.add(c);
   }
-  const spec = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'login', 'logout', 'sync', 'mcp', 'config', 'doctor', 'hook']; // agent-readiness folds into `accessibility --agents` (alias kept); ui removed (headless)
+  const spec = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'mcp', 'config', 'doctor', 'hook', 'ui', 'status', 'stop', 'resume']; // agent-readiness folds into `accessibility --agents` (alias kept); ui: the local page (2026-12-20), with its background runs
   assert.deepEqual([...listed].sort(), [...spec].sort());
   assert.deepEqual([...COMMANDS].sort(), [...spec].sort());
   assert.match(HELP, /alias a11y/);
   assert.match(HELP, /alias agents/);
-  assert.match(HELP, /--ai auto\|agent\[:name\]\|key\|endpoint\[:url\]\|credits\|none/);
+  assert.match(HELP, /--ai auto\|agent\[:name\]\|key\|endpoint\[:url\]\|none/);
   assert.match(HELP, /Exit codes: 0 pass, 1 blocking findings, 2 could not run/);
 });
 
@@ -106,7 +77,7 @@ test('wrkr scan produces an accessibility report (wrkr.report/v1)', async () => 
   } finally { site.close(); }
 });
 
-test('5.1 wrkr review works with nothing on PATH (the @thewrkr/review npm dependency), and writes wrkr.report/v1', async () => {
+test('wrkr review works with nothing on PATH (the review engine is in this package), and writes wrkr.report/v1', async () => {
   const repo = gitRepo();
   const cfg = tmp();
   const r = await wrkr(['review', '--ai', 'none', '--json'], { cwd: repo, env: cleanEnv({ WRKR_CONFIG_DIR: cfg }) });
@@ -122,69 +93,7 @@ test('5.1 wrkr review works with nothing on PATH (the @thewrkr/review npm depend
   assert.ok(existsSync(join(repo, '.wrkr', 'runs', `${run.id}.json`)));
 });
 
-test('5.3 a source the org policy rules out: exit 2 with the admin\'s message', async () => {
-  const cloud = await fakeCloud({ policy: { version: 2, local: { sources: ['endpoint', 'none'] }, message: 'Acme policy: only llm.acme.internal.' } });
-  try {
-    const repo = gitRepo();
-    const env = cleanEnv({ WRKR_CONFIG_DIR: tmp(), WRKR_API_URL: cloud.url, WRKR_API_KEY: 'tok-acme' });
-    const r = await wrkr(['review', '--ai', 'credits'], { cwd: repo, env });
-    assert.equal(r.code, 2, r.stdout + r.stderr);
-    assert.match(r.stderr, /Acme policy: only llm\.acme\.internal\. Your org's AI policy does not allow the wrkr Cloud credits/);
-    const k = await wrkr(['review', '--ai', 'key'], { cwd: repo, env: { ...env, ANTHROPIC_API_KEY: 'sk-test-not-used' } });
-    assert.equal(k.code, 2);
-    assert.match(k.stderr, /does not allow your own API key/);
-    assert.ok(cloud.st.requests.includes('GET /v1/policy'));
-    assert.equal(cloud.st.uploads.size, 0);
-  } finally { cloud.close(); }
-});
-
-test('5.4 wrkr login (device code), then a run is in the org history within 10 s, labelled; sync of 40 old runs is idempotent', async () => {
-  const cloud = await fakeCloud();
-  try {
-    const repo = gitRepo();
-    const cfg = tmp();
-    const env = cleanEnv({ WRKR_CONFIG_DIR: cfg, WRKR_API_URL: cloud.url });
-    const l = await wrkr(['login', '--no-open'], { cwd: repo, env });
-    assert.equal(l.code, 0, l.stderr);
-    assert.match(l.stderr, /enter the code WRKR-1234/);
-    assert.match(l.stdout, /Logged in to .* \(org Acme\)/);
-    const cred = JSON.parse(readFileSync(join(cfg, 'credentials.json'), 'utf8'));
-    assert.equal(cred.org.name, 'Acme');
-    // A check after login: synced on its own.
-    const r = await wrkr(['review', '--ai', 'none', '--json'], { cwd: repo, env });
-    assert.ok(r.code === 0 || r.code === 1, r.stderr);
-    const run = JSON.parse(r.stdout).runs[0];
-    assert.ok(cloud.st.uploads.has(run.id), 'uploaded with its run id as the Idempotency-Key');
-    assert.ok(cloud.st.uploads.get(run.id).at - Date.parse(run.created_at) < 10000, 'in the history within 10 s of the run');
-    const up = cloud.st.uploads.get(run.id).report;
-    assert.equal(up.ai.source, 'none');
-    assert.equal(up.ai.label, 'no AI: the checks that need none, and a hand-off pack');
-    assert.equal(up.provenance.where, 'laptop');
-    assert.equal(up.raw, undefined);
-    // 40 older runs, then sync twice: 41 in the history, never more.
-    for (let i = 0; i < 40; i++) saveRun(repo, makeRun({ root: repo, check: 'security', raw: { findings: [] } }));
-    const s1 = await wrkr(['sync'], { cwd: repo, env });
-    assert.equal(s1.code, 0, s1.stderr);
-    assert.match(s1.stdout, /Synced 40 runs; 1 already there/);
-    assert.equal(cloud.st.uploads.size, 41);
-    const s2 = await wrkr(['sync'], { cwd: repo, env });
-    assert.match(s2.stdout, /Synced 0 runs; 41 already there/);
-    const s3 = await wrkr(['sync', '--force'], { cwd: repo, env });
-    assert.equal(s3.code, 0);
-    assert.equal(cloud.st.uploads.size, 41);
-    // sync: false in .wrkr.yml: nothing goes up on its own.
-    writeFileSync(join(repo, '.wrkr.yml'), 'version: 1\nsync: false\n');
-    const before = cloud.st.uploads.size;
-    await wrkr(['review', '--ai', 'none', '--json'], { cwd: repo, env });
-    assert.equal(cloud.st.uploads.size, before);
-    // logout forgets the token.
-    const o = await wrkr(['logout'], { cwd: repo, env });
-    assert.match(o.stdout, /Logged out/);
-    assert.equal(existsSync(join(cfg, 'credentials.json')), false);
-  } finally { cloud.close(); }
-});
-
-test('5.2 wrkr config check and migrate', async () => {
+test('wrkr config check and migrate', async () => {
   const d = tmp();
   writeFileSync(join(d, '.wrkr.yml'), 'url: http://localhost:3000\nfail_on: review\nsecurity:\n  fail_on: high\n  dependencies: false\n');
   const c = await wrkr(['config', 'check'], { cwd: d, env: cleanEnv({ WRKR_CONFIG_DIR: d }) });
@@ -199,7 +108,7 @@ test('5.2 wrkr config check and migrate', async () => {
   assert.match(c2.stdout, /ok \(version 1\)/);
 });
 
-test('5.5 check_change returns findings with file and line; with no AI the review is a hand-off pack', async () => {
+test('check_change returns findings with file and line; with no AI the review is a hand-off pack', async () => {
   const { makeTools } = await import('./mcp-tools.js');
   const root = tmp();
   const report = (check) => ({ schema: 'wrkr.report/v1', check, findings: [{ id: `${check}:1`, severity: 'high', title: 'SQL built from input', file: 'app.js', line: 6, fix: { description: 'Use a parameter.' } }] });
@@ -208,7 +117,7 @@ test('5.5 check_change returns findings with file and line; with no AI the revie
     root, env: {},
     resolveAi: async () => (source === 'none' ? { source: 'none', label: 'no AI', env: { WRKR_AI: 'none' } } : { source: 'agent', agent: 'claude', label: 'Claude Code', env: { WRKR_AI: 'agent', WRKR_AGENT: 'claude' } }),
     exec: async (bin, args) => (args[1] === 'context' || args[0] === 'context' ? { code: 0, stdout: JSON.stringify({ prompt: 'the diff', instructions: 'review it', output_schema: {} }), stderr: '' } : { code: 0, stdout: JSON.stringify(report(bin.includes('security') ? 'security' : 'review')), stderr: '' }),
-    findBin: (n) => `/bin/${n}`, handToCaller: true, log: () => {},
+    findPackageBin: (area) => `/bin/wrkr-${area}`, handToCaller: true, log: () => {},
   };
   const t = makeTools(deps).find((x) => x.name === 'check_change');
   const r = await t.run({});
@@ -223,39 +132,15 @@ test('5.5 check_change returns findings with file and line; with no AI the revie
   assert.equal(hd.checks.review.status, 'handed to you');
 });
 
-test('wrkr init --agents writes .wrkr.yml (version 1), the CI file and an AGENTS.md block', async () => {
+test('wrkr init --agents writes .wrkr.yml (version 1) and an AGENTS.md block, no CI file', async () => {
   const repo = gitRepo();
   const r = await wrkr(['init', '--agents'], { cwd: repo, env: cleanEnv({ WRKR_CONFIG_DIR: tmp() }) });
   assert.equal(r.code, 0, r.stderr);
   assert.match(readFileSync(join(repo, '.wrkr.yml'), 'utf8'), /^version: 1$/m);
   assert.match(readFileSync(join(repo, 'AGENTS.md'), 'utf8'), /wrkr:start[\s\S]*check_change[\s\S]*wrkr:end/);
-  assert.ok(readdirSync(join(repo, '.github', 'workflows')).includes('wrkr.yml'));
+  assert.equal(existsSync(join(repo, '.github')), false);
   const again = await wrkr(['init', '--agents'], { cwd: repo, env: cleanEnv({ WRKR_CONFIG_DIR: tmp() }) });
   assert.match(again.stdout, /kept AGENTS.md/);
-});
-
-test('5.4 wrkr login reads the wrkr Cloud\'s problem+json device-token answers (and RFC 8628 strings)', async () => {
-  const { deviceLogin } = await import('./login.js');
-  const cfg = tmp();
-  const env = { ...cleanEnv({ WRKR_CONFIG_DIR: cfg }) };
-  const json = (status, body) => ({ ok: status < 300, status, headers: new Map([['content-type', 'application/problem+json']]), text: async () => JSON.stringify(body), json: async () => body });
-  const run = async (answers) => {
-    let polls = 0;
-    const fetchImpl = async (url) => {
-      if (url.endsWith('/v1/device/code')) return json(200, { device_code: 'dc', user_code: 'U-1', verification_uri: 'http://x/device', interval: 1, expires_in: 60 });
-      return answers[Math.min(polls++, answers.length - 1)];
-    };
-    return deviceLogin({ api: 'http://x', env, fetchImpl, sleep: async () => {}, open: () => false });
-  };
-  // The exact body thewrkr main (7e16a1b) sends while waiting, then the token.
-  const pending = json(400, { status: 400, code: 'authorization_pending', error: { code: 'authorization_pending', message: 'Waiting for approval.' } });
-  const slow = json(400, { status: 400, code: 'slow_down', error: { code: 'slow_down', message: 'Poll slower.' } });
-  const ok = json(200, { access_token: 'tok', org: { id: 'o', name: 'Acme' } });
-  const r = await run([pending, slow, pending, ok]);
-  assert.equal(r.org.name, 'Acme');
-  await assert.rejects(run([pending, json(400, { status: 400, code: 'access_denied', error: { code: 'access_denied', message: 'Denied.' } })]), /turned down/);
-  await assert.rejects(run([json(400, { error: 'expired_token' })]), /expired/);
-  await assert.rejects(run([json(500, { status: 500, error: { code: 'internal', message: 'Database down.' } })]), /500 \(internal: Database down\.\)/);
 });
 
 test('wrkr report: a conformance report that fails what failed, and never claims what only a person can confirm', () => {

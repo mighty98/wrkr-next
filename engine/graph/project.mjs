@@ -1,0 +1,94 @@
+// The code graph of a git repository: its files at a commit, or as they are on disk now, and the
+// facts already read from them, kept beside the project in .wrkr/graph (never in git). A file's facts
+// are kept under the id of its text, so only what changed since is read again, on any branch.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openGraph } from './index.mjs';
+import { isConfig, isPage, languageOf } from './load.mjs';
+
+const MAX = 1024 * 1024 * 1024;
+/** Longer than anything a person wrote: bundles and data. */
+export const LONG = 400_000;
+/** The working copy, with what is not committed yet, in place of a commit. */
+export const WORKTREE = 'WORKTREE';
+
+const git = (root, args, options = {}) => execFileSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: root, maxBuffer: MAX, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...options });
+const lines = (root, args) => { try { return git(root, args).toString('utf8').split('\n'); } catch { return []; } };
+const list = (root, args) => { try { return git(root, args).toString('utf8').split('\0').filter(Boolean); } catch { return []; } };
+
+/** Every file at `ref` with the id of its content; a file changed on disk has no id yet. */
+export function treeOf(root, ref) {
+  if (ref !== WORKTREE) return list(root, ['ls-tree', '-r', '-z', ref]).map((l) => /^\d+ blob ([0-9a-f]+)\t([^]*)$/.exec(l)).filter(Boolean).map((m) => ({ path: m[2], id: m[1] }));
+  const out = new Map(list(root, ['ls-files', '-s', '-z']).map((l) => /^\d+ ([0-9a-f]+) \d\t([^]*)$/.exec(l)).filter(Boolean).map((m) => [m[2], { path: m[2], id: m[1] }]));
+  for (const p of list(root, ['diff', '--name-only', '-z'])) out.set(p, { path: p });
+  for (const p of list(root, ['ls-files', '--deleted', '-z'])) out.delete(p);
+  for (const p of list(root, ['ls-files', '--others', '--exclude-standard', '-z'])) out.set(p, { path: p });
+  return [...out.values()];
+}
+
+/** How large every file at a commit is: Map path -> { id, size }. */
+export const sizesOf = (root, ref) => new Map(list(root, ['ls-tree', '-r', '-l', '-z', ref]).map((l) => /^\d+ blob ([0-9a-f]+) +(\d+)\t([^]*)$/.exec(l)).filter(Boolean).map((m) => [m[3], { id: m[1], size: +m[2] }]));
+
+/** The text of many files at a commit, in one git call: Map path -> text; their ids go into `ids`. Without a commit, `paths` are ids. */
+export function readMany(root, ref, paths, ids = null) {
+  const out = new Map(), ask = paths.filter((p) => !p.includes('\n'));
+  if (!ask.length) return out;
+  const buf = git(root, ['cat-file', '--batch'], { input: ask.map((p) => `${ref ? `${ref}:` : ''}${p}\n`).join('') });
+  let at = 0;
+  for (const p of ask) {
+    const eol = buf.indexOf(10, at), head = buf.toString('utf8', at, eol);
+    at = eol + 1;
+    const m = /^([0-9a-f]+) (\w+) (\d+)$/.exec(head);
+    if (!m) continue; // "<name> missing"
+    if (m[2] === 'blob') { out.set(p, buf.toString('utf8', at, at + +m[3])); ids?.set(p, m[1]); }
+    at += +m[3] + 1;
+  }
+  return out;
+}
+
+/** The text of files as they are on disk. */
+export const readNow = (root) => (paths) => new Map(paths.map((p) => { try { return [p, readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n')]; } catch { return null; } }).filter(Boolean));
+
+/** Texts by the id of their content, in one git call: Map id -> text. */
+export const readIds = (root, ids) => readMany(root, null, ids);
+
+/** What names a commit's whole content, or null for the working copy. */
+export const treeIdOf = (root, ref) => { try { return git(root, ['rev-parse', `${ref}^{tree}`]).toString('utf8').trim(); } catch { return null; } };
+
+/** What is another file at `head` than at `base`: Map path -> { path, id? }, null for one that is gone. A renamed file is one gone and one new. */
+export function changedBetween(root, base, head) {
+  const out = new Map(), now = head === WORKTREE, l = list(root, ['diff', '--raw', '--no-renames', '--no-abbrev', '-z', base, ...(now ? [] : [head]), '--']);
+  for (let i = 0; i + 1 < l.length; i += 2) { const [, , , id, how] = l[i].split(' '), path = l[i + 1]; out.set(path, how === 'D' ? null : { path, ...(/^0+$/.test(id) ? {} : { id }) }); }
+  if (now) for (const path of list(root, ['ls-files', '--others', '--exclude-standard', '-z'])) out.set(path, { path });
+  return out;
+}
+
+/** Files at a commit, or as they are on disk, that have one of these words somewhere. */
+export const filesWith = (root, ref, words, spec = '.') => {
+  const now = ref === WORKTREE, l = list(root, ['grep', '-l', '-z', '-w', '-F', '-I', ...(now ? ['--untracked'] : []), ...words.flatMap((w) => ['-e', w]), ...(now ? [] : [ref]), '--', spec]);
+  return now ? l : l.map((x) => x.slice(ref.length + 1));
+};
+
+/** Which files at a commit, or as they are on disk, write each of these words: Map word -> Set of paths. */
+export function writers(root, ref, words) {
+  const now = ref === WORKTREE, out = new Map(words.map((w) => [w, new Set()]));
+  for (const line of now ? lines(root, ['grep', '-o', '-I', '-z', '-w', '-F', '--untracked', ...words.flatMap((w) => ['-e', w])]) : lines(root, ['grep', '-o', '-I', '-z', '-w', '-F', ...words.flatMap((w) => ['-e', w]), ref])) {
+    const at = line.indexOf('\0');
+    if (at > 0) out.get(line.slice(at + 1))?.add(line.slice(now ? 0 : ref.length + 1, at));
+  }
+  return out;
+}
+
+/** The folder the facts of a project are kept in. */
+export function storeOf(root) {
+  const dir = join(root, '.wrkr', 'graph');
+  // (Its own rule, so that it stays out of git where `wrkr init` never ran.)
+  try { mkdirSync(dir, { recursive: true }); if (!existsSync(join(dir, '.gitignore'))) writeFileSync(join(dir, '.gitignore'), '*\n'); return dir; } catch { return null; /* a read-only checkout: read everything each time */ }
+}
+
+/** Open the graph of a repository at a commit, or of the working copy. */
+export function openProject(root, ref = WORKTREE) {
+  const files = treeOf(root, ref).filter((f) => languageOf(f.path) || isConfig(f.path) || isPage(f.path));
+  return openGraph(files, { store: storeOf(root), read: ref === WORKTREE ? readNow(root) : (paths) => readMany(root, ref, paths), limit: LONG });
+}

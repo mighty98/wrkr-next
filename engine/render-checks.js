@@ -31,6 +31,7 @@ const push = (page, finding, selectorAttr, value) => page.evaluate(([f, attr, v]
 // hidden, covered by an overlay) has no foreground pixels and is not measured;
 // a region that changes on its own between captures (animation) can't be
 // measured and is skipped.
+const STILL = 24;
 export async function contrastOnPixels(page) {
   const items = await page.evaluate(() => {
     const parse = (c) => (c.match(/[\d.]+/g) ?? []).map(Number);
@@ -116,6 +117,10 @@ export async function contrastOnPixels(page) {
       if (on) el?.style.setProperty('color', 'transparent', 'important'), el?.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
       else el?.style.removeProperty('color'), el?.style.removeProperty('-webkit-text-fill-color');
     }
+    // (Painted before the next capture: a capture taken at once showed the frame before the
+    // change, so the text hidden in "painted again", and every item over a gradient or an image
+    // was refused as "changed between captures", unmeasured: ACT afw4f7's gradient case.)
+    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   }, [ids, on]);
   const view = await page.evaluate(() => ({ w: document.documentElement.clientWidth, h: innerHeight, y: scrollY }));
   // Text decorations (underlines) take the text colour but are not
@@ -132,10 +137,20 @@ export async function contrastOnPixels(page) {
     else groups.push({ y: it.box.y, fits: fitsView, items: [it] });
   }
   const measure = (it, A, B, A2, ox, oy) => {
-    // The item's region must be the same in both painted captures.
+    // The item's background must be the same in both painted captures: nothing moved between
+    // them (an animation, a carousel). Its glyph pixels (where the text-hidden capture differs)
+    // are left out: after the colour is toggled, text over a gradient repaints with other
+    // antialiasing (ACT afw4f7's gradient case: a red channel 198 then 142 at a glyph's edge),
+    // and exact equality over the whole region left every such item unmeasured. STILL: a few
+    // levels of raster noise.
     for (let y = it.box.y - oy; y < it.box.y - oy + it.box.height; y++) {
       const i0 = (y * A.width + it.box.x - ox) * 4;
-      if (!A.data.subarray(i0, i0 + it.box.width * 4).equals(A2.data.subarray(i0, i0 + it.box.width * 4))) return null;
+      const a = A.data.subarray(i0, i0 + it.box.width * 4), a2 = A2.data.subarray(i0, i0 + it.box.width * 4), b = B.data.subarray(i0, i0 + it.box.width * 4);
+      if (a.equals(a2)) continue;
+      for (let k = 0; k < a.length; k += 4) {
+        const glyph = a[k] !== b[k] || a[k + 1] !== b[k + 1] || a[k + 2] !== b[k + 2] || a2[k] !== b[k] || a2[k + 1] !== b[k + 1] || a2[k + 2] !== b[k + 2];
+        if (!glyph && (Math.abs(a[k] - a2[k]) > STILL || Math.abs(a[k + 1] - a2[k + 1]) > STILL || Math.abs(a[k + 2] - a2[k + 2]) > STILL)) return null;
+      }
     }
     const cssL = it.color ? lum(it.color, 0) : null;
     let worst = Infinity;
@@ -192,7 +207,11 @@ export async function contrastOnPixels(page) {
         const worst = measure(it, A, B, A2, box.x, box.y);
         if (process.env.WRKR_DEBUG) console.log('item', JSON.stringify(it.text), worst?.toFixed(2), it.color);
         const need = it.large ? 3 : 4.5;
-        if (worst !== null && worst < need) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)` }, 'data-wrkr-px', it.id);
+        // (Enhanced contrast, 1.4.6 AAA, from the same measurement: 7:1, 4.5:1 for large text.
+        // Text below the minimum fails both; text between the two fails only the enhanced.)
+        const needAAA = it.large ? 4.5 : 7;
+        if (worst !== null && worst < need) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)` }, 'data-wrkr-px', it.id);
+        else if (worst !== null && worst < needAAA) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
         // Measured and enough: check.js drops axe's "incomplete" (it can't
         // read text over a background image) for this element.
         else if (worst !== null && worst !== Infinity) await page.evaluate(([id, w]) => document.querySelector(`[data-wrkr-px="${id}"]`)?.setAttribute('data-wrkr-px-pass', w), [it.id, worst.toFixed(2)]);
@@ -660,8 +679,10 @@ export async function layerFocus(page) {
         const total = await probe.evaluate((layerPath) => {
           const layer = document.querySelector(layerPath);
           const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
-          [...(layer?.querySelectorAll(FOCUSABLE) ?? [])].filter((e) => e.checkVisibility?.()).forEach((e, k) => e.setAttribute('data-wrkr-lc', String(k)));
-          window.__wrkrReached = new Set();
+          // A disabled control is meant to be skipped by Tab (it takes no input), so it is not owed focus.
+          [...(layer?.querySelectorAll(FOCUSABLE) ?? [])].filter((e) => e.checkVisibility?.() && !e.matches(':disabled') && !e.closest('[inert]')).forEach((e, k) => e.setAttribute('data-wrkr-lc', String(k)));
+          // The control focus is already on (the layer moved it there on open) is reached.
+          window.__wrkrReached = new Set([document.activeElement?.getAttribute?.('data-wrkr-lc')].filter((k) => k != null));
           document.addEventListener('focusin', (e) => { const k = e.target?.getAttribute?.('data-wrkr-lc'); if (k !== null && k !== undefined) window.__wrkrReached.add(k); }, true);
           const all = [...document.querySelectorAll(FOCUSABLE)].filter((e) => e.checkVisibility?.());
           const inLayer = all.filter((e) => layer?.contains(e));
@@ -1404,11 +1425,21 @@ export async function characterKeyShortcuts(page) {
   const cdp = await page.context().newCDPSession(page);
   let listens = false;
   try {
+    // (Not the engine's own idle tracker's listener, idle.js wrkrIdleInput, on every page: it
+    // made this probe press 46 keys everywhere, the slowest check at 515 ms a page on ACT's
+    // cases. Told apart by where its function is defined.)
+    let own = null;
+    const { result: fn } = await cdp.send('Runtime.evaluate', { expression: 'window.__wrkrIdle?.input' });
+    if (fn?.objectId) {
+      const { internalProperties } = await cdp.send('Runtime.getProperties', { objectId: fn.objectId, ownProperties: true });
+      own = internalProperties?.find((p) => p.name === '[[FunctionLocation]]')?.value?.value ?? null;
+    }
+    const ours = (l) => own && l.scriptId === own.scriptId && l.lineNumber === own.lineNumber && l.columnNumber === own.columnNumber;
     for (const expr of ['document', 'window', 'document.body']) {
       const { result } = await cdp.send('Runtime.evaluate', { expression: expr });
       if (!result?.objectId) continue;
       const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
-      if (listeners.some((l) => /^key(down|press|up)$/.test(l.type))) { listens = true; break; }
+      if (listeners.some((l) => /^key(down|press|up)$/.test(l.type) && !ours(l))) { listens = true; break; }
     }
   } catch { listens = true; } finally { await cdp.detach().catch(() => {}); }
   if (!listens) return;

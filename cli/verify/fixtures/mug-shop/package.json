@@ -1,0 +1,8 @@
+{
+  "name": "mug-shop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "node server.js" },
+  "dependencies": { "express": "file:vendor/express", "pg": "file:vendor/pg" }
+}

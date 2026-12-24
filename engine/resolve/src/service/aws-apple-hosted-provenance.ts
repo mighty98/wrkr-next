@@ -75,7 +75,7 @@ export async function verifyAwsAppleHostedProvenance(input: {
   const quoteDigest = digest(quote, 'AWS quote'), settlementDigest = digest(settlement, 'AWS settlement');
   if (d.provider !== 'aws-ec2-mac' || !['macos-desktop','ios-simulator'].includes(String(d.surface)) || d.status !== 'settled'
     || typeof d.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(d.id) || d.id !== d.attemptId
-    || typeof d.sourceId !== 'string' || !/^github-[1-9][0-9]*$/u.test(d.sourceId)
+    || typeof d.sourceId !== 'string' || !/^source-[a-f0-9]{24}$/u.test(d.sourceId)
     || typeof d.revision !== 'string' || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(d.revision)
     || typeof d.sourceAccessRef !== 'string' || !d.sourceAccessRef || !Number.isSafeInteger(d.grantGeneration) || (d.grantGeneration as number) < 1
     || [d.caseDigest, d.graphDigest].some(v => typeof v !== 'string' || !/^[a-f0-9]{64}$/u.test(v))

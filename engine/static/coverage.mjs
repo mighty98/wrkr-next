@@ -2,8 +2,8 @@
 //
 // GODMODE-PLAN Phase 1c. Compares the static route DENOMINATOR (every route the
 // app defines, from extract-routes) against the routes the dynamic engine
-// actually REACHED, and reports: coverage %, which routes were reached, and —
-// the honest part — exactly which routes were NOT reached. That named-gap list
+// actually REACHED, and reports: coverage %, which routes were reached, and
+// the honest part: exactly which routes were NOT reached. That named-gap list
 // is the "miss nothing" proof: not a hope, a measured number with the residual
 // spelled out.
 //
@@ -58,7 +58,7 @@ export const normalizePath = (u, basePath = '') => {
   if (!s) return '';
   try { if (/^https?:/i.test(s)) { const url = new URL(s); s = url.pathname + (url.hash || ''); } } catch {}
   // Hash-router: the route IS the URL fragment, so "/_/#/collections" and
-  // "/react-admin-demo/#/orders" are the routes "/collections" and "/orders" — the
+  // "/react-admin-demo/#/orders" are the routes "/collections" and "/orders": the
   // served base path ("/_/", "/react-admin-demo/") is not part of the route. Taking
   // everything after the first "#" drops that base and also covers "/#/foo"/"#/foo".
   const h = s.indexOf('#');
@@ -119,10 +119,10 @@ if (process.argv[1]?.endsWith('coverage.mjs')) {
   extractRoutes(url).then(({ routes, parameterized }) => {
     const rep = coverageReport({ denominator: [...routes, ...parameterized], reached });
     console.log(`Denominator: ${rep.total} routes  |  Reached: ${rep.reachedCount}  |  Coverage: ${rep.coveragePct}%`);
-    console.log(`\nUNREACHED (${rep.unreached.length}) — the named gap ("miss nothing" residual):`);
+    console.log(`\nUNREACHED (${rep.unreached.length}), the named gap ("miss nothing" residual):`);
     for (const r of rep.unreached) console.log(`  ${r}`);
     if (rep.unmatchedReached.length) {
-      console.log(`\nReached but not in the static denominator (${rep.unmatchedReached.length}) — dynamic/unknown routes to inspect:`);
+      console.log(`\nReached but not in the static denominator (${rep.unmatchedReached.length}), dynamic/unknown routes to inspect:`);
       for (const r of rep.unmatchedReached) console.log(`  ${r}`);
     }
   }).catch((e) => { console.error('failed:', e.message || e); process.exit(1); });

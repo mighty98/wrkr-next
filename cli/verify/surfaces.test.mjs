@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { detectSurfaces, webGuiApiSurfaces, surfacesSummary } from './surfaces.js';
+import { detectSurfaces, webGuiApiSurfaces, surfacesSummary, appToStart } from './surfaces.js';
+import { kept } from './apps.js';
 
 const write = (dir, name, body) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), body); };
 const pkgJSON = (dir, obj) => write(dir, 'package.json', JSON.stringify(obj, null, 2));
@@ -64,4 +65,34 @@ test('surfacesSummary: counts driven vs not, names non-node ecosystems', () => {
   assert.match(line, /driven/);
   assert.match(line, /rust/);
   assert.match(line, /go/);
+});
+
+test('the app to start is the one with the change, else one that uses it, never a desktop app', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wrkr-start-'));
+  try {
+    pkgJSON(root, { name: 'mono', private: true, workspaces: ['packages/*'] });
+    pkgJSON(join(root, 'packages', 'admin'), { name: '@m/admin', dependencies: { react: '^18' }, scripts: { start: 'vite' } });
+    pkgJSON(join(root, 'packages', 'shop'), { name: '@m/shop', dependencies: { vue: '^3', '@m/cart': '*' }, scripts: { dev: 'vite' } });
+    pkgJSON(join(root, 'packages', 'cart'), { name: '@m/cart', main: 'i.js', dependencies: { '@m/money': '*' } });
+    pkgJSON(join(root, 'packages', 'money'), { name: '@m/money', main: 'i.js' });
+    pkgJSON(join(root, 'packages', 'alone'), { name: '@m/alone', main: 'i.js' });
+    pkgJSON(join(root, 'packages', 'desk'), { name: '@m/desk', main: 'm.js', dependencies: { electron: '^30', react: '^18' }, scripts: { dev: 'electron .' } });
+    const surfaces = detectSurfaces(root), app = (...files) => { const a = appToStart(root, surfaces, files); return a && [a.workspace, a.start]; };
+    assert.deepEqual(app('packages/admin/src/a.js'), ['@m/admin', 'npm run start']);
+    assert.deepEqual(app('packages/money/i.js'), ['@m/shop', 'npm run dev']);
+    assert.equal(app('packages/alone/i.js'), null);
+    assert.equal(app('packages/desk/m.js'), null);
+    assert.deepEqual(appToStart(root, surfaces, ['packages/shop/a.vue']).others, ['@m/admin']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('settings that lead to data on another computer are named, what is here or only a web address is not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wrkr-kept-'));
+  try {
+    write(root, '.env', 'DATABASE_URL=postgres://u:p@db.example.com:5432/shop\nREDIS_URL="redis://localhost:6379"\nSITE=https://example.com\nMAIL=https://key:secret@mail.example.com\n');
+    write(root, '.env.local', 'QUEUE=amqp://127.0.0.1\n');
+    write(root, '.env.example', 'OTHER_URL=postgres://u:p@db.example.com/x\n');
+    assert.deepEqual(kept([root], {}).sort(), ['DATABASE_URL', 'MAIL']);
+    assert.deepEqual(kept([], { CACHE: 'rediss://cache.example.com', EDITOR: 'vim' }), ['CACHE']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -1,5 +1,5 @@
 // Thin, synchronous git helpers. Everything the reviewer knows about the repo
-// comes from git, so the same code runs locally, in CI and in the cloud runner.
+// comes from git, so the same code runs locally and in CI.
 import { execFileSync, execFile } from 'node:child_process';
 
 const MAX = 512 * 1024 * 1024;
@@ -14,7 +14,11 @@ export function git(repo, args, { allowFail = false, input } = {}) {
   }
 }
 
+// The empty tree: a review against it reads every file as new (a whole review, not a change).
+export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
 export function revParse(repo, ref) {
+  if (ref === EMPTY_TREE) return EMPTY_TREE;
   const out = git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowFail: true });
   return out ? out.trim() : null;
 }
@@ -56,44 +60,9 @@ export function showFile(repo, ref, path) {
   return git(repo, ['show', `${ref}:${path}`], { allowFail: true });
 }
 
-/** Blob ids for many paths at a ref, used as content-addressed cache keys. */
-export function blobIds(repo, ref, paths) {
-  const out = new Map();
-  if (!paths.length) return out;
-  const res = git(repo, ['ls-tree', ref === 'WORKTREE' ? 'HEAD' : ref, '--', ...paths], { allowFail: true }) || '';
-  for (const line of res.split('\n')) {
-    const m = /^\d+ blob ([0-9a-f]+)\t(.*)$/.exec(line);
-    if (m) out.set(m[2], m[1]);
-  }
-  return out;
-}
-
 export function listFiles(repo, ref) {
   const out = ref === 'WORKTREE' ? git(repo, ['ls-files']) : git(repo, ['ls-tree', '-r', '--name-only', ref]);
   return out.split('\n').filter(Boolean);
-}
-
-/**
- * Word search across the tree at `ref` (or the working tree). Returns [{file, line, text}].
- * git grep on a commit reads objects directly, so no checkout is needed.
- */
-export function grepWord(repo, ref, word, { pathspecs = [], maxHits = 400 } = {}) {
-  const args = ['grep', '-n', '-w', '-F', '-I', '--full-name', '-e', word];
-  if (ref && ref !== 'WORKTREE') args.push(ref);
-  args.push('--', ...(pathspecs.length ? pathspecs : ['.']));
-  const out = git(repo, args, { allowFail: true });
-  if (!out) return [];
-  const hits = [];
-  for (const raw of out.split(/\r?\n/)) {
-    if (!raw) continue;
-    let line = raw.replace(/\r$/, '');
-    if (ref && ref !== 'WORKTREE' && line.startsWith(ref + ':')) line = line.slice(ref.length + 1);
-    const m = /^(.*?):(\d+):(.*)$/.exec(line);
-    if (!m) continue;
-    hits.push({ file: m[1], line: +m[2], text: m[3] });
-    if (hits.length > maxHits) break;
-  }
-  return hits;
 }
 
 /** One async git grep for many words; returns raw hit lines [{file, line, text}]. */
@@ -104,6 +73,8 @@ export function grepMany(repo, ref, words, pathspecs = [], { word = true } = {})
   args.push('--', ...(pathspecs.length ? pathspecs : ['.']));
   return new Promise((resolve) => {
     execFile('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: MAX }, (err, stdout) => {
+      // (1 is that nothing was found)
+      if (err && err.code !== 1 && !fixed) { resolve(grepMany(repo, ref, words, pathspecs, { word, fixed: true })); return; }
       const hits = [];
       for (const raw of (stdout || '').split(/\r?\n/)) {
         if (!raw) continue;
@@ -145,6 +116,11 @@ export function coChange(repo, ref, files, { commits = 400, minCount = 2, limit 
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
     .map(([k, c]) => { const [file, other] = k.split('\u0000'); return { file, with: other, count: c }; });
+}
+
+/** What the commits say below their first line, the oldest first. */
+export function commitBodies(repo, base, head) {
+  return (git(repo, ['log', '--reverse', '--format=%b', `${base}..${head === 'WORKTREE' ? 'HEAD' : head}`], { allowFail: true }) || '').trim();
 }
 
 export function commitSubjects(repo, base, head, max = 20) {

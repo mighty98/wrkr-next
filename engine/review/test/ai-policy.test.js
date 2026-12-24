@@ -16,7 +16,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(here, '..', 'bin', 'wrkr-review.js');
 const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' });
 
-const KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'ANTHROPIC_BASE_URL', 'WRKR_AI_URL', 'WRKR_AGENT', 'WRKR_AGENT_CMD', 'WRKR_AI', 'WRKR_AI_ALLOW', 'WRKR_AI_AGENTS', 'WRKR_API_KEY'];
+const KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'ANTHROPIC_BASE_URL', 'WRKR_AI_URL', 'WRKR_AGENT', 'WRKR_AGENT_CMD', 'WRKR_AI', 'WRKR_AI_ALLOW', 'WRKR_AI_AGENTS'];
 function withEnv(env, fn) {
   const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
   for (const k of KEYS) delete process.env[k];
@@ -27,17 +27,17 @@ function withEnv(env, fn) {
 test('no policy set: everything is allowed, as before', () => {
   withEnv({ ANTHROPIC_API_KEY: 'sk-x', WRKR_AGENT: 'claude' }, () => {
     assert.deepEqual(aiPolicy(), { sources: null, agents: null });
-    assert.ok(allows('key') && allows('agent') && allows('credits') && agentAllowed('codex'));
+    assert.ok(allows('key') && allows('agent') && allows('endpoint') && agentAllowed('codex'));
     assert.equal(allowedText(), 'any AI source');
     assert.ok(hasKey() && agentMode() && hasAI());
   });
 });
 
 test('agent-only: a key in the environment is not a key; asking for one by name is an error naming what is allowed', () => {
-  withEnv({ WRKR_AI_ALLOW: 'agent', ANTHROPIC_API_KEY: 'sk-x', WRKR_API_KEY: 'k' }, () => {
+  withEnv({ WRKR_AI_ALLOW: 'agent', ANTHROPIC_API_KEY: 'sk-x' }, () => {
     assert.equal(hasKey(), false);
     assert.throws(() => getClient(), (e) => e instanceof PolicyError && e.exitCode === 2 && e.message === 'The AI policy for this repository does not allow your own API key. Allowed: your coding agent, or no AI.');
-    assert.throws(() => requireAllowed('credits'), /does not allow the wrkr Cloud credits/);
+    assert.throws(() => requireAllowed('endpoint'), /does not allow your own model endpoint/);
     const env = { WRKR_AI_ALLOW: 'agent', ANTHROPIC_API_KEY: 'sk-x', OPENAI_API_KEY: 'sk-y', WRKR_AI_URL: 'https://x.test/v1' };
     applyAiPolicy(env);
     assert.deepEqual(env, { WRKR_AI_ALLOW: 'agent' }, 'auto: what is ruled out is taken out of the environment');
@@ -63,9 +63,11 @@ test('the CLI named a source (WRKR_AI): it must be allowed, and only it stays', 
   applyAiPolicy(env);
   assert.equal(env.ANTHROPIC_BASE_URL, 'https://llm.acme.internal/v1');
   assert.equal(env.WRKR_AGENT, undefined);
-  assert.equal(env.ANTHROPIC_API_KEY, 'none', 'an endpoint never gets the user\'s own key when keys are not allowed');
+  assert.equal(env.ANTHROPIC_API_KEY, 'none', 'an endpoint never gets the key for Anthropic');
+  const own = { WRKR_AI: 'endpoint', WRKR_AI_URL: 'https://llm.acme.internal/v1', WRKR_AI_KEY: 'k-acme', ANTHROPIC_API_KEY: 'sk-secret' };
+  applyAiPolicy(own);
+  assert.equal(own.ANTHROPIC_API_KEY, 'k-acme', 'it gets its own key');
   assert.throws(() => applyAiPolicy({ WRKR_AI: 'key', WRKR_AI_ALLOW: 'endpoint', ANTHROPIC_API_KEY: 'sk' }), /does not allow your own API key/);
-  assert.throws(() => applyAiPolicy({ WRKR_AI: 'cloud', WRKR_AI_ALLOW: 'agent' }), /does not allow the wrkr Cloud credits/);
   const none = { WRKR_AI: 'none', ANTHROPIC_API_KEY: 'sk', WRKR_AGENT: 'claude', WRKR_AI_ALLOW: 'agent' };
   applyAiPolicy(none);
   assert.deepEqual(none, { WRKR_AI: 'none', WRKR_AI_ALLOW: 'agent' }, 'no AI is always allowed and takes everything out');
@@ -99,11 +101,8 @@ test('wrkr-review CLI: --agent outside the policy and WRKR_AI=key outside it are
   const b = cli([], { WRKR_AI: 'key', WRKR_AI_ALLOW: 'agent', ANTHROPIC_API_KEY: 'sk-ant-not-real' });
   assert.equal(b.status, 2, b.stdout + b.stderr);
   assert.match(b.stderr, /does not allow your own API key/);
-  const c = cli(['--cloud'], { WRKR_AI_ALLOW: 'agent' });
-  assert.equal(c.status, 2, c.stdout + c.stderr);
-  assert.match(c.stderr, /does not allow the wrkr Cloud credits/);
   // Auto with only a disallowed key in the environment: runs, with no AI and no network.
-  const d = cli([], { WRKR_AI_ALLOW: 'agent', ANTHROPIC_API_KEY: 'sk-ant-not-real', WRKR_API_KEY: 'k' });
+  const d = cli([], { WRKR_AI_ALLOW: 'agent', ANTHROPIC_API_KEY: 'sk-ant-not-real' });
   assert.equal(d.status, 0, d.stdout + d.stderr);
   assert.equal(JSON.parse(d.stdout).ai.source, 'none');
 });

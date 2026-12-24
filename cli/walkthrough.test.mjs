@@ -1,5 +1,5 @@
 // The walkthrough in the one PR summary and learning from dismissals (.wrkr/learnings.json), for the
-// CLI, the Action and the CI templates. The same rules and output as the wrkr Cloud's PR surface.
+// command line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,7 +34,7 @@ const report = (findings = []) => ({
 
 const repo = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-learn-'));
 
-test('walkthrough: the same overview, file lines and risk areas as the Cloud, in the summary before the checks', () => {
+test('walkthrough: the same overview, file lines and risk areas in the summary before the checks', () => {
   const w = walkthroughOf(report());
   assert.equal(w.overview, 'Adds a lookup of orders by user id. Serves the orders at GET /users/:id/orders.');
   assert.deepEqual(w.files.map((f) => [f.path, f.added, f.removed, f.change]), [

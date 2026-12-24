@@ -1,7 +1,7 @@
 {
   "name": "@thewrkr/review",
   "version": "1.0.0",
-  "description": "the wrkr review: AI code review on every pull request — line by line with graph context, blast radius, bloat detection, verified vs suspected findings, exact cost per review.",
+  "description": "The code review engine behind `wrkr review`: line by line with graph context, blast radius, verified and suspected findings, exact cost per review. Part of the thewrkr package.",
   "type": "module",
   "license": "Apache-2.0",
   "main": "./src/index.js",
@@ -17,9 +17,6 @@
     "bin",
     "src",
     "schema",
-    "action.yml",
-    "ci",
-    "docs",
     "README.md",
     "LICENSE",
     "NOTICE"
@@ -35,15 +32,12 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "tree-sitter-wasms": "^0.1.13",
     "web-tree-sitter": "^0.22.6",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
+    "yaml": "^2.9.1"
   },
   "keywords": [
     "code-review",
     "ai",
     "pull-request",
-    "github-action",
-    "mcp",
     "claude",
     "blast-radius",
     "sarif"

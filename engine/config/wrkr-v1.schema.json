@@ -2,22 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://thewrkr.com/schema/wrkr-v1.json",
   "title": "the wrkr: .wrkr.yml, version 1",
-  "description": "Settings for the wrkr in a repository. Every key is optional; zero config is the default. The cloud reads this file from the pull request's base branch.",
+  "description": "Settings for the wrkr in a repository. Every key is optional; zero config is the default.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "version": { "const": 1, "description": "Always 1." },
     "ai": {
       "type": "object",
-      "description": "Who runs the AI for local runs. The cloud's AI is set by the org admin.",
+      "description": "Who runs the AI.",
       "additionalProperties": false,
       "properties": {
-        "source": { "enum": ["auto", "agent", "key", "endpoint", "credits", "none"], "default": "auto" },
+        "source": { "enum": ["auto", "agent", "key", "endpoint", "none"], "default": "auto" },
         "allow": {
           "type": "array",
-          "description": "Which AI sources may run for this repository: on laptops, in CI and in coding agents. In CI the copy on the pull request's base branch counts, so a pull request cannot loosen it. An org AI policy (Enterprise) overrides it. Running with no AI is always allowed.",
-          "items": { "enum": ["agent", "key", "endpoint", "credits"] },
-          "default": ["agent", "key", "endpoint", "credits"]
+          "description": "Which AI sources may run for this repository: on your computer, in CI and in coding agents. In CI the copy on the pull request's base branch counts, so a pull request cannot loosen it. Running with no AI is always allowed.",
+          "items": { "enum": ["agent", "key", "endpoint"] },
+          "default": ["agent", "key", "endpoint"]
         },
         "agents": {
           "type": "array",
@@ -51,21 +51,13 @@
       "properties": {
         "enabled": { "type": "boolean", "default": true },
         "fail_on": { "$ref": "#/$defs/severity_gate", "default": "high" },
-        "lens": { "type": "boolean", "default": false },
+        "show": { "enum": ["brief", "all"], "default": "brief", "description": "How much of a review you see. brief: what gives somebody a wrong result, and how many less important things there are. all: those too, on their lines." },
         "instructions": { "type": "string" },
         "rules": { "type": "array", "items": { "type": "string" }, "description": "Extra instructions for the reviewer, one per item." },
         "ignore_paths": { "type": "array", "items": { "type": "string" }, "description": "Paths never reviewed (on top of paths.ignore)." },
-        "min_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "min_severity": { "enum": ["info", "low", "medium", "high", "critical"] },
         "max_findings": { "type": "integer", "minimum": 0 },
-        "bloat": { "type": "boolean" },
-        "skeptic": { "type": "boolean" },
-        "checker": { "enum": ["turn", "fresh"] },
-        "effort": { "enum": ["low", "medium", "high"] },
-        "context_tokens": { "type": "integer", "minimum": 1000 },
-        "unit_tokens": { "type": "integer", "minimum": 1000 },
-        "verify_command": { "type": "string", "description": "A command that runs a reproducing test, e.g. pytest -x {file}." },
-        "bin": { "type": "string", "description": "Path of a wrkr-review program to use instead of the bundled one." }
+        "effort": { "enum": ["low", "medium", "high"] }
       }
     },
     "security": {
@@ -93,8 +85,7 @@
         "ignore_paths": { "type": "array", "items": { "type": "string" } },
         "disable_rules": { "type": "array", "items": { "type": "string" } },
         "min_severity": { "enum": ["info", "low", "medium", "high", "critical"] },
-        "include_tests": { "type": "boolean" },
-        "bin": { "type": "string" }
+        "include_tests": { "type": "boolean" }
       }
     },
     "accessibility": {
@@ -105,7 +96,7 @@
         "urls": { "type": "array", "items": { "type": "string" }, "description": "Pages to check: absolute URLs, or paths relative to the preview URL." },
         "app": { "type": "string", "description": "A folder with the built site, served by the wrkr when no URL is given." },
         "pages": { "type": "integer", "minimum": 1 },
-        "standard": { "enum": ["wcag22-aa", "wcag22-a", "wcag21-aa"], "default": "wcag22-aa" },
+        "standard": { "enum": ["wcag22-aa", "wcag22-a", "wcag22-aaa", "wcag21-aa"], "default": "wcag22-aa", "description": "Conformance target: findings of a level above it are reported and never counted by fail_on." },
         "fail_on": { "enum": ["critical", "serious", "moderate", "minor", "fail", "review", "never"], "default": "serious" }
       }
     },
@@ -122,11 +113,17 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": true }
+        "enabled": { "type": "boolean", "default": true },
+        "fail_on": { "$ref": "#/$defs/severity_gate", "default": "high" },
+        "may_write": {
+          "description": "Servers on this machine that both versions of the app may change data on, though they share them: http://localhost:3999",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9+.-]*://(localhost|127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/?$" },
+          "default": []
+        }
       }
     },
-    "where": { "enum": ["auto", "local", "cloud"], "default": "auto", "description": "Where checks run: here, in the wrkr Cloud, or the cloud when a key is set and the target can be reached from it." },
-    "sync": { "type": "boolean", "default": true, "description": "Upload results to your org's history when logged in." }
+    "scope": { "enum": ["auto", "change", "whole"], "default": "auto", "description": "What the checks look at: the change (compared with the base branch), the whole project, or auto: the change on a pull request, in a hook or when there are changes here; the whole project on the default branch, on a schedule or when nothing changed. --scope and --only override it for one run." }
   },
   "$defs": {
     "severity_gate": { "enum": ["info", "low", "medium", "high", "critical", "never"] }

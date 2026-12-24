@@ -1,0 +1,31 @@
+{
+ "id": "GHSA-hj48-42vr-x3v9",
+ "summary": "Regular Expression Denial of Service in path-parse",
+ "aliases": [
+  "CVE-2021-23343"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "npm",
+    "name": "path-parse"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.0.7"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "MODERATE"
+ }
+}

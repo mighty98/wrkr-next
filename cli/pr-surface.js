@@ -1,10 +1,11 @@
-// The one PR surface (flows.md 4.3) for `wrkr check --post`, the Action and the CI templates:
+// The one PR surface, for `--post` (wrkr review --pr 12 --post, or in your own CI):
 // exactly one status named "the wrkr", one summary comment edited in place, and inline comments
 // across checks (highest severity first, at most pr.max_inline, never the same finding twice).
 // Works on every git host through cli/githost (the host's own token; nothing goes to the wrkr).
 import { spawnSync } from 'node:child_process';
-import { createHost, detectHost, describeHost } from './githost/index.js';
+import { createHost, detectHost, describeHost, withGhToken } from './githost/index.js';
 import { walkthroughMarkdown, assessmentLine } from './walkthrough.js';
+import { QUESTIONS, notListedLine, questionLines, uncheckedLines } from './runs.js';
 
 const MARK = 'wrkr:state';
 const STATE_RE = /<!-- wrkr:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr:state (\{.*?\})\)/s;
@@ -32,11 +33,36 @@ export function inlineCandidates(runs, { changed = null, max = 10 } = {}) {
   return all.slice(0, max);
 }
 
-export function inlineBody(f, { html = true } = {}) {
+/** A fix that replaces some whole lines, read from its patch: { start, end, text }; null when it is anything else. */
+export function replaced(patch) {
+  const hunks = String(patch ?? '').split(/^(?=@@ )/m).filter((h) => h.startsWith('@@ '));
+  if (hunks.length !== 1) return null;
+  const [head, ...body] = hunks[0].replace(/\n$/, '').split('\n'), at = /^@@ -(\d+)/.exec(head);
+  const lines = body.filter((l) => !l.startsWith('\\')), from = lines.findIndex((l) => /^[-+]/.test(l)), to = lines.findLastIndex((l) => /^[-+]/.test(l));
+  if (!at || from < 0) return null;
+  const mid = lines.slice(from, to + 1), old = mid.filter((l) => !l.startsWith('+')), now = mid.filter((l) => !l.startsWith('-'));
+  if (!old.length) return null;   // only adds lines: there is nothing to put the suggestion on
+  const start = +at[1] + from;
+  return { start, end: start + old.length - 1, text: now.map((l) => l.slice(1)).join('\n') };
+}
+
+/** One finding as a line comment for a host: { path, line, startLine?, body, plain }; plain is for a host that refuses the lines. */
+export function inlineComment(f, { html = true, suggestion = 'plain' } = {}) {
+  const plain = { path: f.file, line: f.line, body: inlineBody(f, { html }) }, s = suggestion === 'plain' ? null : replaced(f.fix?.patch);
+  if (!s || f.line < s.start || f.line > s.end) return plain;
+  const fence = '`'.repeat(Math.max(3, ...(s.text.match(/`{3,}/g) ?? []).map((x) => x.length + 1)));
+  const says = suggestion === 'gitlab' ? `suggestion:-${f.line - s.start}+${s.end - f.line}` : 'suggestion';
+  const body = inlineBody(f, { html, fix: `${fence}${says}\n${s.text}\n${fence}` });
+  // GitLab counts from the line the comment is on; the others put the comment on the lines themselves
+  return suggestion === 'gitlab' ? { ...plain, body, plain } : { path: f.file, line: s.end, ...(s.end > s.start ? { startLine: s.start } : {}), body, plain };
+}
+
+export function inlineBody(f, { html = true, fix = null } = {}) {
   const L = [`**${LABEL[f.check] ?? f.check}** (${f.severity}): ${f.title}`];
   if (f.message) L.push('', f.message);
   if (f.related?.length) L.push('', 'Same cause:', ...f.related.map((x) => `- ${LABEL[x.check] ?? x.check}: ${x.title}${x.url ? ` (${x.url})` : ''}`));
-  if (f.fix?.patch) L.push('', 'Fix:', '```diff', f.fix.patch.trim(), '```');
+  if (fix) L.push('', 'Suggested change. Nobody has tested it yet:', '', fix);
+  else if (f.fix?.patch) L.push('', 'Fix:', '```diff', f.fix.patch.trim(), '```');
   else if (f.fix?.description) L.push('', `Fix: ${f.fix.description}`);
   L.push('', html ? `<sub>${f.how_checked ?? ''}</sub> <!-- wrkr:finding ${f.id} -->` : `[//]: # (wrkr:finding ${f.id})`);
   return L.join('\n');
@@ -66,6 +92,15 @@ export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['rev
     if (rest.length > 100) L.push('', `…and ${rest.length - 100} more in this build's report.`);
     if (html) L.push('', '</details>');
   }
+  const less = runs.flatMap((r) => r.less ?? []);
+  if (less.length) L.push('', ...(html ? ['<details><summary><b>Less important</b></summary>', ''] : ['### Less important', '']), ...less.map((f) => `- ${esc(`${f.title} (${f.file}:${f.line}): ${f.message}`)}`), ...(html ? ['', '</details>'] : []));
+  const small = runs.reduce((n, r) => n + (r.summary.less_important ?? 0), 0);
+  if (small) L.push('', notListedLine(small));
+  // (asked, not claimed: they stay in the summary and never become a comment on a line)
+  const asked = runs.flatMap((r) => questionLines(r.details?.questions));
+  if (asked.length) L.push('', ...(html ? [`<details><summary><b>${QUESTIONS}</b></summary>`, ''] : [`### ${QUESTIONS}`, '']), ...asked.map((q) => `- ${esc(q)}`), ...(html ? ['', '</details>'] : []));
+  const gaps = runs.flatMap((r) => uncheckedLines(r.details?.unchecked));
+  if (gaps.length) L.push('', '**Dependencies not checked for known vulnerabilities**', '', ...gaps.map((g) => `- ${esc(g)}`));
   const learned = runs.flatMap((r) => r.findings).filter((f) => f.learned).length;
   if (learned) L.push('', `${learned} finding${learned === 1 ? ' is' : 's are'} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (\`wrkr learnings\`, .wrkr/learnings.json).`);
   L.push('', `${html ? '<sub>' : '*'}One comment, updated on every push.${runUrl ? ` [Build](${runUrl}).` : ''} Settings: .wrkr.yml (pr.block_on, pr.max_inline).${html ? '</sub>' : '*'}`);
@@ -97,9 +132,9 @@ export async function postSurface(runs, opts = {}, deps = {}) {
   if (!host) {
     let remoteUrl = deps.remoteUrl;
     if (remoteUrl === undefined) { const r = spawnSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }); remoteUrl = r.status === 0 ? r.stdout.trim() : null; }
-    const d = detectHost(opts.host ? { ...env, WRKR_GIT_HOST: opts.host } : env, { remoteUrl, pr: opts.pr });
+    const d = withGhToken(detectHost(opts.host ? { ...env, WRKR_GIT_HOST: opts.host } : env, { remoteUrl, pr: opts.pr }));
     log(`wrkr: ${describeHost(d)}`);
-    if (!d?.number) { log('wrkr: not a pull request build (no PR number); nothing posted'); return { posted: false, conclusion: c.conclusion, inline: 0 }; }
+    if (!d?.number) { log('wrkr: not a pull request build (no PR number: give --pr N); nothing posted'); return { posted: false, conclusion: c.conclusion, inline: 0 }; }
     host = createHost(d); number = d.number;
   }
   const info = await host.getPr(number);
@@ -115,7 +150,7 @@ export async function postSurface(runs, opts = {}, deps = {}) {
       for (const b of await host.inlineBodies(number)) for (const m of String(b).matchAll(FINDING_RE)) already.add(m[1]);
       const fresh = picks.filter((f) => !already.has(f.id));
       if (fresh.length) {
-        const r = await host.postInline(number, info, fresh.map((f) => ({ path: f.file, line: f.line, body: inlineBody(f, { html }) })), '');
+        const r = await host.postInline(number, info, fresh.map((f) => inlineComment(f, { html, suggestion: host.flavor?.suggestion })), '');
         postedInline = r?.posted ?? fresh.length;
       }
     }

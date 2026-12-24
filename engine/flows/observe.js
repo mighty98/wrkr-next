@@ -39,6 +39,37 @@ export const PATH_FN = `(el) => {
   return parts.join(' > ');
 }`;
 
+const VISIBLE_FN = `(el) => {
+    if (!el.isConnected || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }`;
+
+// The same paths, where many are asked for at once and the page stands still meanwhile: the numbers of an element's
+// children are counted once, not once for each child. Kept for one turn of the page only.
+const PATHS_FN = `(() => {
+  let known = null;
+  const numbers = (parent) => {
+    let m = known.get(parent);
+    if (!m) { const n = {}; m = new Map(); for (const c of parent.children) { const t = c.localName; m.set(c, n[t] = (n[t] ?? 0) + 1); } m.n = n; known.set(parent, m); }
+    return m;
+  };
+  return (el) => {
+    if (!known) { known = new Map(); queueMicrotask(() => { known = null; }); }
+    const parts = [];
+    for (let e = el; e && e.nodeType === 1 && parts.length < 12; e = e.parentElement) {
+      const id = e.getAttribute('id');
+      if (id) { parts.unshift(e.localName + '#' + CSS.escape(id)); break; }
+      const m = e.parentElement && numbers(e.parentElement);
+      parts.unshift(m && m.n[e.localName] > 1 ? e.localName + ':nth-of-type(' + m.get(e) + ')' : e.localName);
+    }
+    return parts.join(' > ');
+  };
+})()`;
+
+/** Only what an element is called and whether it can be seen, for who does not need the record of what came and went. */
+export const EYES_SCRIPT = `window.__flows ??= { pathOf: ${PATHS_FN}, isVisible: ${VISIBLE_FN} };`;
+
 export const OBSERVER_SCRIPT = `(() => {
   if (window.__flows) return;
   const pathOf = ${PATH_FN};
@@ -59,11 +90,7 @@ export const OBSERVER_SCRIPT = `(() => {
     for (const n of el.childNodes) if (n.nodeType === 3) s += n.data;
     return s.replace(/\\s+/g, ' ').trim();
   };
-  const isVisible = (el) => {
-    if (!el.isConnected || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
+  const isVisible = ${VISIBLE_FN};
   F.isVisible = isVisible;
   F.ownText = ownText;
   // element -> { since, text, path }

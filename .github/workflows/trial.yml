@@ -1,0 +1,108 @@
+# A round of `wrkr verify` over real apps with known changes: does it notice the bugs, and is it quiet on the rest?
+# Started by hand. Give it one or more versions and, if wanted, the cases; it shares the cases out over up to 20 jobs
+# and ends with one table (on the page of the run, and as the artifact "table"). What the cases are: trial/verify/README.md.
+#
+# It uses no secret and no AI, and its token can only read. The apps are cloned from their own repositories while it runs.
+name: Trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: 'Versions, comma separated: full commits (40 characters), branches or tags of this repository, or npm:<version>'
+        required: true
+        default: 'npm:1.0.2,main'
+      only:
+        description: 'Cases, comma separated: <app> or <app>:<case>+<case> (nothing: all)'
+        required: false
+        default: ''
+
+run-name: Trial of ${{ inputs.versions }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      versions: ${{ steps.plan.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Share the cases out
+        id: plan
+        env:
+          VERSIONS: ${{ inputs.versions }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          node trial/verify/run.mjs --plan 20 --versions "$VERSIONS" --only "$ONLY" > plan.json
+          echo "jobs=$(node -p 'JSON.stringify(require("./plan.json").jobs)')" >> "$GITHUB_OUTPUT"
+          echo "versions=$(node -p 'require("./plan.json").versions.join()')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan.json
+
+  play:
+    name: ${{ matrix.job }} ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # (its own limit is below the job's, so that what was played by then is still kept)
+      - name: Play the cases
+        timeout-minutes: 340
+        env:
+          VERSIONS: ${{ needs.plan.outputs.versions }}
+          ONLY: ${{ matrix.only }}
+        run: node trial/verify/run.mjs --versions "$VERSIONS" --only "$ONLY" --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.job }}
+          path: out/
+          if-no-files-found: warn
+
+  table:
+    needs: [plan, play]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: got
+      # (every case of the plan is in the table: one whose job died is there as not finished)
+      - name: One table of all jobs
+        run: |
+          files=$(find got -path 'got/results-*' -name results.json | sort | paste -sd, -)
+          node trial/verify/run.mjs --table "${files:-none}" --due got/plan/plan.json --out table
+          cat table/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: table
+          path: table/

@@ -292,10 +292,10 @@
   "wrkr/contrast-on-pixels": {
    "fail": true,
    "basis": "pooled",
-   "TP": 31,
+   "TP": 34,
    "FP": 0,
    "wilson": [
-    0.89,
+    0.898,
     1
    ],
    "evidence": {
@@ -304,7 +304,7 @@
      "FP": 0
     },
     "act": {
-     "TP": 1,
+     "TP": 4,
      "FP": 0
     },
     "independent": {
@@ -663,10 +663,10 @@
   "wrkr/keyboard-trap": {
    "fail": true,
    "basis": "act",
-   "TP": 3,
+   "TP": 2,
    "FP": 0,
    "wilson": [
-    0.438,
+    0.342,
     1
    ],
    "evidence": {
@@ -675,7 +675,7 @@
      "FP": 0
     },
     "act": {
-     "TP": 2,
+     "TP": 1,
      "FP": 0
     },
     "independent": {
@@ -2455,21 +2455,15 @@
   },
   "ibm/aria_hidden_nontabbable": {
    "fail": false,
-   "basis": "pooled",
-   "TP": 5,
-   "FP": 1,
-   "wilson": [
-    0.436,
-    0.97
-   ],
+   "basis": "unmeasured",
    "evidence": {
     "realSites": {
      "TP": 0,
      "FP": 0
     },
     "act": {
-     "TP": 5,
-     "FP": 1
+     "TP": 0,
+     "FP": 0
     },
     "independent": {
      "TP": 0,
@@ -2695,13 +2689,7 @@
   },
   "ibm/element_lang_valid": {
    "fail": false,
-   "basis": "pooled",
-   "TP": 0,
-   "FP": 1,
-   "wilson": [
-    0,
-    0.793
-   ],
+   "basis": "unmeasured",
    "evidence": {
     "realSites": {
      "TP": 0,
@@ -2709,7 +2697,7 @@
     },
     "act": {
      "TP": 0,
-     "FP": 1
+     "FP": 0
     },
     "independent": {
      "TP": 0,
@@ -2769,10 +2757,10 @@
    "fail": false,
    "basis": "pooled",
    "TP": 3,
-   "FP": 3,
+   "FP": 2,
    "wilson": [
-    0.188,
-    0.812
+    0.231,
+    0.882
    ],
    "evidence": {
     "realSites": {
@@ -2781,7 +2769,7 @@
     },
     "act": {
      "TP": 0,
-     "FP": 1
+     "FP": 0
     },
     "independent": {
      "TP": 0,
@@ -2815,13 +2803,7 @@
   },
   "ibm/html_lang_valid": {
    "fail": false,
-   "basis": "pooled",
-   "TP": 0,
-   "FP": 1,
-   "wilson": [
-    0,
-    0.793
-   ],
+   "basis": "unmeasured",
    "evidence": {
     "realSites": {
      "TP": 0,
@@ -2829,7 +2811,7 @@
     },
     "act": {
      "TP": 0,
-     "FP": 1
+     "FP": 0
     },
     "independent": {
      "TP": 0,
@@ -3045,10 +3027,10 @@
    "fail": false,
    "basis": "pooled",
    "TP": 3,
-   "FP": 3,
+   "FP": 1,
    "wilson": [
-    0.188,
-    0.812
+    0.301,
+    0.954
    ],
    "evidence": {
     "realSites": {
@@ -3057,7 +3039,7 @@
     },
     "act": {
      "TP": 0,
-     "FP": 2
+     "FP": 0
     },
     "independent": {
      "TP": 0,
@@ -3249,10 +3231,10 @@
    "fail": false,
    "basis": "pooled",
    "TP": 1,
-   "FP": 4,
+   "FP": 3,
    "wilson": [
-    0.036,
-    0.624
+    0.046,
+    0.699
    ],
    "evidence": {
     "realSites": {
@@ -3261,7 +3243,119 @@
     },
     "act": {
      "TP": 0,
-     "FP": 1
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/color-contrast-enhanced": {
+   "fail": true,
+   "basis": "pooled",
+   "TP": 9,
+   "FP": 0,
+   "wilson": [
+    0.701,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 9,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "axe/meta-refresh-no-exceptions": {
+   "fail": false,
+   "basis": "pooled",
+   "TP": 2,
+   "FP": 0,
+   "wilson": [
+    0.342,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 2,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/contrast-enhanced-on-pixels": {
+   "fail": true,
+   "basis": "act",
+   "TP": 2,
+   "FP": 0,
+   "wilson": [
+    0.342,
+    1
+   ],
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 2,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/image-text-not-in-alt": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0
+    },
+    "independent": {
+     "TP": 0,
+     "FP": 0
+    }
+   }
+  },
+  "wrkr/keyboard-trap-cycle": {
+   "fail": false,
+   "basis": "unmeasured",
+   "evidence": {
+    "realSites": {
+     "TP": 0,
+     "FP": 0
+    },
+    "act": {
+     "TP": 0,
+     "FP": 0,
+     "fitted": {
+      "TP": 4,
+      "FP": 0
+     }
     },
     "independent": {
      "TP": 0,
@@ -3270,5 +3364,6 @@
    }
   }
  },
- "basis": "pooled: real sites + W3C ACT (rule-mapped) + independent benchmarks (documented elements); fixtures excluded"
+ "basis": "pooled: real sites + W3C ACT (rule-mapped) + independent benchmarks (documented elements); fixtures excluded",
+ "act": "ACT evidence refreshed by node bench/act/policy.mjs from a 955-case run"
 }

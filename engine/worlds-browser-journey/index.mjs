@@ -151,8 +151,10 @@ async function executeAction(state, action, baseUrl) {
         await page.reload({ waitUntil: 'domcontentloaded', timeout: budget(state, 20_000) });
         return null;
     }
+    // On the way through another site (a sign-in, a payment) what that site shows counts too: the guard only lets the
+    // reviewed ones in. An address is always one of the product's own.
     if (action.action === "observe")
-        return { name: action.name, matched: await observeBrowser(page, action.expectation, baseUrl, state.deadline()).then(observation => observation.matched), expectation: structuredClone(action.expectation), path: sameOriginPath(page.url(), baseUrl) };
+        return { name: action.name, matched: await observeBrowser(page, action.expectation, action.expectation.kind === 'url-path' ? baseUrl : page.url(), state.deadline()).then(observation => observation.matched), expectation: structuredClone(action.expectation), path: sameOriginPath(page.url(), baseUrl) };
     if (action.action === "hover") {
         await page.getByRole(action.role, { name: action.name, exact: true }).hover({ timeout: budget(state, 10_000) });
         return null;

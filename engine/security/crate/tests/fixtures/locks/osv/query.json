@@ -1,0 +1,56 @@
+{
+ "Go/github.com/dgrijalva/jwt-go@3.2.0+incompatible": [
+  "GHSA-w73w-5m7g-f7qc"
+ ],
+ "Go/golang.org/x/net@0.38.0": [
+  "GHSA-5cv4-jp36-h3mw"
+ ],
+ "Go/golang.org/x/text@0.3.7": [
+  "GHSA-69ch-w2m2-3vjp"
+ ],
+ "Maven/commons-io:commons-io@2.6": [
+  "GHSA-78wr-2p64-hpwj"
+ ],
+ "Maven/org.apache.logging.log4j:log4j-core@2.14.1": [
+  "GHSA-7rjr-3q55-vv33"
+ ],
+ "Maven/org.postgresql:postgresql@42.7.7": [
+  "GHSA-98qh-xjc8-98pq"
+ ],
+ "NuGet/Newtonsoft.Json@12.0.3": [
+  "GHSA-5crp-9r3c-p9vr"
+ ],
+ "NuGet/jQuery@3.3.1": [
+  "GHSA-6c3j-c64m-qhgq"
+ ],
+ "Packagist/guzzlehttp/psr7@1.7.0": [
+  "GHSA-34xg-wgjx-8xph"
+ ],
+ "PyPI/Jinja2@2.11.2": [
+  "GHSA-cpwx-vrp4-4pq7"
+ ],
+ "PyPI/jinja2@2.11.2": [
+  "GHSA-cpwx-vrp4-4pq7"
+ ],
+ "PyPI/requests@2.32.4": [
+  "GHSA-gc5v-m9x4-r6x2"
+ ],
+ "RubyGems/nokogiri@1.18.9": [
+  "GHSA-c4rq-3m3g-8wgx"
+ ],
+ "RubyGems/rack@2.2.2": [
+  "GHSA-wq4h-7r42-5hrr"
+ ],
+ "crates.io/smallvec@1.6.0": [
+  "GHSA-43w2-9j62-hq99"
+ ],
+ "npm/minimist@1.2.5": [
+  "GHSA-xvch-5gv4-984h"
+ ],
+ "npm/path-parse@1.0.6": [
+  "GHSA-hj48-42vr-x3v9"
+ ],
+ "npm/pnpm@11.0.0": [
+  "GHSA-5wx6-mg75-v57r"
+ ]
+}

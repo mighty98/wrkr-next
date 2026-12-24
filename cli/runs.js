@@ -1,13 +1,15 @@
-// Every check's result as one envelope, wrkr.report/v1, kept in .wrkr/runs/<id>.json and the
-// unit of `wrkr sync` (POST /v1/uploads). Findings carry file, line, severity, how it was checked
+// Every check's result as one envelope, wrkr.report/v1, kept in .wrkr/runs/<id>.json.
+// Findings carry file, line, severity, how it was checked
 // and a fix when there is one; snippets are cut to 5 lines and whole files are never included.
+import { hide } from '../engine/secrets/index.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { addLearning, applyLearnings, readLearnings } from './learnings.js';
+import { addLearning, applyLearnings, deleteLearning, readLearnings } from './learnings.js';
 import { walkthroughOf, assessmentOf } from './walkthrough.js';
 import { ensureWrkrIgnore } from './trust.js';
+import { inStandard } from './findings.js';
 
 export const SCHEMA = 'wrkr.report/v1';
 export const CHECKS = ['review', 'security', 'accessibility', 'agent-readiness', 'verify'];
@@ -39,6 +41,7 @@ function codeFindings(check, data) {
     severity: SEVERITIES.includes(f.severity) ? f.severity : 'info',
     title: f.title ?? f.rule ?? 'finding',
     message: f.message ?? f.body ?? f.description ?? '',
+    ...(check === 'review' && f.kind ? { kind: f.kind } : {}),
     how_checked: f.how_checked ?? f.status ?? (typeof f.confidence === 'string' ? f.confidence : f.verified ? 'verified' : 'suspected'),
     ...(f.rule ? { rule: f.rule } : {}),
     ...(f.fix ? { fix: Object.fromEntries(Object.entries({ description: f.fix.description, patch: f.fix.patch }).filter(([, v]) => typeof v === 'string')) } : {}),
@@ -50,7 +53,7 @@ function codeFindings(check, data) {
   }));
 }
 
-function a11yFindings(report) {
+function a11yFindings(report, standard) {
   return (report?.findings ?? []).map((f) => ({
     id: prefixed('accessibility', f.fingerprint),
     tool_id: f.fingerprint,
@@ -64,6 +67,8 @@ function a11yFindings(report) {
     message: `${f.kind === 'fail' ? 'Fails' : 'Review against'} WCAG ${(f.sc ?? []).join(', ') || '(best practice)'}: ${f.locator}`,
     how_checked: f.kind === 'fail' ? 'measured in a browser' : 'needs a person to confirm',
     kind: f.kind,
+    ...(f.level ? { level: f.level } : {}),
+    ...(inStandard(f.level, standard) ? {} : { above_standard: true }),
     ...(snip(f.evidence?.excerpt) ? { snippet: snip(f.evidence.excerpt) } : {}),
   }));
 }
@@ -77,10 +82,54 @@ function agentFindings(r) {
 
 const rank = (s) => SEVERITIES.indexOf(s);
 
+/**
+ * What the security check could not look at (details.unchecked of its report: { file, ecosystem,
+ * reason, packages }), one line per reason. Nothing found and nothing looked at are not the same.
+ */
+export function uncheckedLines(list) {
+  const some = (v, n) => (v.length > n ? `${v.slice(0, n).join(', ')} and ${v.length - n} more` : v.join(', '));
+  const by = new Map();
+  for (const u of Array.isArray(list) ? list : []) {
+    const e = by.get(u.reason) ?? by.set(u.reason, { files: new Set(), packages: new Set() }).get(u.reason);
+    e.files.add(u.file);
+    for (const p of u.packages ?? []) e.packages.add(p);
+  }
+  return [...by].map(([why, e]) => `${some([...e.files], 3)}: ${why}${e.packages.size ? ` (${e.packages.size} package${e.packages.size === 1 ? '' : 's'}: ${some([...e.packages].sort(), 8)})` : ''}`);
+}
+
+/** Some of the review's AI calls failed (when all did, there is no review: cli/mcp-tools.js). */
+export const notListedLine = (n) => `${n} less important thing${n === 1 ? '' : 's'} in the review ${n === 1 ? 'is' : 'are'} not listed: nothing breaks. See ${n === 1 ? 'it' : 'them'} with --show all, or "show: all" under review in .wrkr.yml.`;
+export const aiFailedLine = (f) => `${f.failed} of ${f.calls} AI calls failed (${f.error}): part of the change may not have been reviewed.`;
+
+/** Known vulnerabilities in packages the code never imports: not problems, but not hidden either. '' when none. */
+export function unusedLine(list) {
+  const n = Array.isArray(list) ? list.length : 0;
+  if (!n) return '';
+  const packages = [...new Set(list.map((f) => String(f.title).split(':')[0]))];
+  return `Not counted: ${n} known vulnerabilit${n === 1 ? 'y' : 'ies'} in packages your code never imports (${packages.slice(0, 5).join(', ')}${packages.length > 5 ? `, and ${packages.length - 5} more` : ''}). --json lists them.`;
+}
+
+const at = (f) => (f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : '');
+/** What neither the reading of the code nor a run settled, each with why: for a person to look at, never findings. */
+export const questionLines = (list) => (list ?? []).map((q) => `${q.title}${at(q)}: ${q.message}`);
+export const QUESTIONS = 'Not settled (nobody could tell from the code or a run; please look)';
+/** Settings that would make an attack harder: advice, not problems. One line per kind. */
+export function adviceLines(list) {
+  const by = new Map();
+  for (const f of list ?? []) by.set(f.title, [...(by.get(f.title) ?? []), `${f.file}${f.line ? `:${f.line}` : ''}`]);
+  return [...by].map(([title, places]) => `${title} (${places.slice(0, 3).join(', ')}${places.length > 3 ? ` and ${places.length - 3} more` : ''})`);
+}
+export const ADVICE = 'Advice (hardening; not counted as problems)';
+/** What the reading dropped, so that nothing is gone without a word. '' when nothing was. */
+export const droppedLine = (list) => (list?.length ? `Dropped: ${list.length} the engine named and the reading of the code found harmless (${[...new Set(list.map((f) => f.title))].slice(0, 4).join(', ')}). --json says why for each.` : '');
+/** What an AI did with the findings, and how far its reading of the request handlers got; '' when there was none. */
+export const accessLine = (details) => (details?.notes ?? []).filter((n) => /^(findings:|access:|AI triage stopped)/.test(n)).join('\n');
+
 /** Is a finding blocking under this check's fail_on (from .wrkr.yml)? */
 export function blocks(f, failOn) {
-  if (!failOn || failOn === 'never') return false;
+  if (!failOn || failOn === 'never' || (f.check === 'review' && f.kind === 'less')) return false;
   if (f.check === 'accessibility') {
+    if (f.above_standard) return false;
     if (failOn === 'fail') return f.kind === 'fail';
     if (failOn === 'review') return true;
     const want = IMPACT[failOn];
@@ -91,55 +140,73 @@ export function blocks(f, failOn) {
 
 /**
  * Build one wrkr.report/v1 envelope (schema: engine/config/schema/wrkr-report-v1.json, the same
- * as @thewrkr/review's). raw is what the tool gave (kept in .wrkr/raw, never uploaded).
+ * as the review engine's). raw is what the tool gave (kept in .wrkr/raw).
  * check: review | security | accessibility | agent_readiness (or agent-readiness) | verify.
  * status (internal): pass | fail | skipped | error; result: pass | fail | neutral.
  */
-export function makeRun({ root, check, raw, ai = { source: 'none' }, where = process.env.CI ? 'ci' : 'laptop', failOn = 'never', pr = null, base = null, url = null, cost = null, status, note: note0, noAi = false }) {
-  const note = note0 ?? (noAi ? 'AI review not run (no AI); only secrets and eval were checked' : undefined);
+export function makeRun({ root, check, raw, ai = { source: 'none' }, where = process.env.CI ? 'ci' : 'laptop', failOn = 'never', standard = 'wcag22-aa', pr = null, base = null, url = null, cost = null, status, note: note0, noAi = false }) {
+  const note = note0 ?? (noAi ? 'AI review not run (no AI); only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks' : undefined);
   const name = check === 'agent_readiness' ? 'agent-readiness' : check;
   let findings = [];
   if (name === 'review' || name === 'security' || name === 'verify') findings = codeFindings(name, raw);
-  else if (name === 'accessibility') findings = a11yFindings(raw?.report ?? raw);
+  else if (name === 'accessibility') findings = a11yFindings(raw?.report ?? raw, standard);
   else if (name === 'agent-readiness') findings = agentFindings(raw?.result ?? raw);
   // What this repository learned from dismissals (.wrkr/learnings.json): matching findings arrive dismissed.
   const learned = root ? applyLearnings(findings, readLearnings(root)) : 0;
   const open = findings.filter((f) => !f.dismissed);
   const by = Object.fromEntries(SEVERITIES.map((s) => [s, open.filter((f) => f.severity === s).length]).filter(([, n]) => n));
   const blocking = open.filter((f) => blocks(f, failOn)).length;
+  const less = (name === 'security' ? (raw?.details?.hardening ?? []).filter((f) => f.ai) : []).map((f) => ({ file: f.file, line: f.line, title: f.title, message: f.message }));
+  const notListed = name === 'review' && raw?.details?.show === 'brief' ? raw.details.less_important ?? 0 : 0;   // the less important things of a review: how many, not which
   const walkthrough = name === 'review' ? walkthroughOf(raw) : null;
   const assessment = name === 'review' ? assessmentOf(raw) : null;
+  const place = (f) => ({ id: f.id, title: f.title, file: f.file ?? null, line: f.line ?? null });
+  const security = name === 'security' ? {
+    questions: (raw?.details?.questions ?? []).filter((q) => q.ai).map((q) => ({ ...place(q), message: q.message, ...(q.ai.confidence != null ? { confidence: q.ai.confidence } : {}) })),
+    advice: (raw?.details?.hardening ?? []).filter((f) => !f.ai).map(place),
+    dropped: (raw?.details?.dismissed ?? []).map((f) => ({ ...place(f), why: f.ai?.run ?? f.ai?.reason ?? null, ...(f.ai?.stopped_by ? { stopped_by: f.ai.stopped_by } : {}) })), notes: raw?.details?.notes ?? [],
+  } : {};
+  const kept = Object.fromEntries(Object.entries(security).filter(([, v]) => v.length));
+  const unchecked = name === 'security' ? raw?.details?.unchecked ?? [] : [];
+  const aiFailed = name === 'review' ? raw?.details?.ai_failed ?? null : null;
+  const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = (name === 'review' ? raw?.details?.first_look : name === 'verify' ? raw?.first_look : null) ?? null;
+  const unused = name === 'security' ? (raw?.details?.unreachable ?? []).map((f) => ({ id: f.id, title: f.title, file: f.file ?? null, severity: f.severity })) : [];
+  // verify that never ran the change has not verified it: say so wherever "nothing found" would stand
+  const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': 'your change was never run by this check', unseen: 'your change was not seen running in the browser' }[raw?.exercised?.state] ?? (raw?.read_only ? `checked read only: ${raw.read_only}` : undefined) : undefined;
   const st = status ?? (blocking ? 'fail' : noAi ? 'skipped' : 'pass');
   const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${name}-${randomBytes(3).toString('hex')}`;
   const repo = repoInfo(root);
   const src = SOURCES.includes(ai.source) ? ai.source : 'none';
   const score = name === 'agent-readiness' ? (raw?.result?.score ?? raw?.score) : undefined;
-  return {
+  // kept, posted and sent to a server: no secret of the code or of a page in it
+  return hide({
     schema: SCHEMA, id, check: name,
     tool: { name: 'thewrkr', version: VERSION },
     target: { path: root, repo: repo.remote, base: base ?? raw?.target?.base ?? null, head: repo.sha, pr: pr ?? null, url: url ?? raw?.target?.url ?? null },
     created_at: new Date().toISOString(),
-    result: st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
+    result: unproven ? 'neutral' : st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
     summary: {
-      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}` : 'nothing found'),
+      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${name === 'verify' && raw?.read_only ? ', checked read only' : ''}` : unproven ? `nothing found, but ${unproven}` : 'nothing found'),
       findings: open.length, bySeverity: by, blocking, fail_on: failOn, status: st,
-      ...(note ? { note } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}),
+      ...(note ? { note } : {}), ...(unproven ? { unproven } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(notListed ? { less_important: notListed } : {}),
     },
     findings,
+    ...(less.length ? { less } : {}),
     ...(walkthrough ? { walkthrough } : {}),
     ...(assessment ? { assessment } : {}),
+    ...(unchecked.length || unused.length || aiFailed || apart || alone || first || raw?.screens_not_checked || Object.keys(kept).length ? { details: { ...kept, ...(aiFailed ? { ai_failed: aiFailed } : {}), ...(apart ? { sides_not_compared: apart } : {}), ...(alone ? { others_not_checked: alone } : {}), ...(first ? { first_look: first } : {}), ...(unchecked.length ? { unchecked } : {}), ...(unused.length ? { unreachable: unused } : {}), ...(raw?.screens_not_checked ? { screens_not_checked: raw.screens_not_checked } : {}) } } : {}),
     ai: { source: src, agent: ai.agent ?? null, model: ai.model ?? null, label: ai.label ?? (src === 'none' ? 'no AI' : src) },
-    cost: { usd: cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0, paid_by: src === 'credits' ? 'the wrkr credits' : src === 'agent' ? 'your plan' : src === 'key' || src === 'endpoint' ? 'your key' : 'nobody' },
+    cost: { usd: cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0, paid_by: src === 'agent' ? 'your plan' : src === 'key' || src === 'endpoint' ? 'your key' : 'nobody' },
     provenance: { where, branch: repo.branch },
-  };
+  });
 }
-const SOURCES = ['agent', 'key', 'endpoint', 'credits', 'none'];
+const SOURCES = ['agent', 'key', 'endpoint', 'none'];
 
 export function saveRun(root, run, raw) {
   ensureWrkrIgnore(root);
   mkdirSync(runsDir(root), { recursive: true });
   writeFileSync(join(runsDir(root), `${run.id}.json`), JSON.stringify(run, null, 1));
-  if (raw !== undefined) { mkdirSync(join(root, '.wrkr', 'raw'), { recursive: true }); writeFileSync(join(root, '.wrkr', 'raw', `${run.id}.json`), JSON.stringify(raw)); }
+  if (raw !== undefined) { mkdirSync(join(root, '.wrkr', 'raw'), { recursive: true }); writeFileSync(join(root, '.wrkr', 'raw', `${run.id}.json`), JSON.stringify(hide(raw))); }
   return run;
 }
 
@@ -153,8 +220,10 @@ export function listRuns(root) {
 export function latestFindings(root) {
   const latest = {};
   for (const r of listRuns(root)) if (r.summary.status !== 'skipped') latest[r.check] = r;
-  const dismissed = readDismissed(root);
-  return Object.values(latest).flatMap((r) => r.findings.map((f) => ({ check: r.check, ...f, run: r.id, state: dismissed[f.id] || f.dismissed ? 'dismissed' : 'open', ...(dismissed[f.id] ? { dismissed: dismissed[f.id] } : {}) })));
+  const dismissed = readDismissed(root), known = new Set(readLearnings(root).map((l) => l.id));
+  // (Dismissed because of a learning that somebody took back since: open again.)
+  const off = (f) => dismissed[f.id] || (f.dismissed && !(f.learned && !known.has(f.learned.id)));
+  return Object.values(latest).flatMap((r) => r.findings.map((f) => ({ check: r.check, ...f, run: r.id, state: off(f) ? 'dismissed' : 'open', ...(dismissed[f.id] ? { dismissed: dismissed[f.id] } : {}) })));
 }
 
 // The findings a person was just shown, in order, so `wrkr fix 2` means the second one on screen.
@@ -190,10 +259,23 @@ export function dismiss(root, id, reason, { by = null } = {}) {
   return { ...all[id], learning };
 }
 
+/** Taken back: it is a problem again, and what was learned from it is forgotten. */
+export function reopen(root, id) {
+  const all = readDismissed(root), finding = latestFindings(root).find((f) => f.id === id);
+  delete all[id];
+  writeFileSync(dismissedFile(root), JSON.stringify(all, null, 1));
+  for (const l of readLearnings(root)) if (l.fingerprint === id || l.id === finding?.learned?.id) deleteLearning(root, l.id);
+}
+
 /** One-line summary of a run, for people. */
 export function runLine(r) {
   const name = { review: 'Code review', security: 'Security', accessibility: 'Accessibility', 'agent-readiness': 'Agent readiness', verify: 'Test & verify' }[r.check] ?? r.check;
   if (r.summary.status === 'skipped' || r.summary.status === 'error') return `${name}: ${r.summary.status === 'skipped' ? 'skipped' : 'could not run'}${r.summary.note ? `: ${r.summary.note}` : ''}`;
-  const by = SEVERITIES.slice().reverse().filter((s) => r.summary.bySeverity[s]).map((s) => `${r.summary.bySeverity[s]} ${s}`).join(', ');
-  return `${name}: ${r.summary.findings ? `${r.summary.findings} problem${r.summary.findings === 1 ? '' : 's'} (${by})` : 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}`;
+  // as listed: what was joined to another finding is not counted again, only said when that one is another check's
+  const all = r.findings?.filter((f) => !f.dismissed), ids = new Set(all?.map((f) => f.id)), mine = all?.filter((f) => !f.merged_into), away = all?.filter((f) => f.merged_into && !ids.has(f.merged_into)).length ?? 0;
+  const joined = all && mine.length < all.length, n = joined ? mine.length : r.summary.findings, count = joined ? Object.groupBy(mine, (f) => f.severity) : r.summary.bySeverity;
+  const by = SEVERITIES.slice().reverse().filter((s) => count[s]).map((s) => `${count[s].length ?? count[s]} ${s}`).join(', ');
+  const found = [n ? `${n} problem${n === 1 ? '' : 's'} (${by})` : '', away ? `${away} ${n ? 'more' : `problem${away === 1 ? '' : 's'}`} joined to what another check found` : ''].filter(Boolean).join(', ');
+  const gaps = r.details?.unchecked?.length ? ', some dependencies not checked' : '';
+  return `${name}: ${found ? found : r.summary.unproven ? `nothing found, but ${r.summary.unproven}` : 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
 }

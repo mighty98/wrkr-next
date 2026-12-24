@@ -1,4 +1,4 @@
-// Ecosystem registry — makes the surface engine handle EVERY product type, not just
+// Ecosystem registry, makes the surface engine handle EVERY product type, not just
 // JS/Node. verify's value is "see every surface of every product": the drive/diff/
 // report logic (surfaces.js, drivers/cli.js, drivers/library.js) is language-agnostic,
 // and this file is the ONLY place a language lives. Each ecosystem says, from a dir's
@@ -11,7 +11,7 @@
 // which were JS-only before.
 //
 // Detection is lightweight and conservative (manifest presence + a marker/name), not a
-// full manifest parser — enough to know a surface exists and how to run it.
+// full manifest parser, enough to know a surface exists and how to run it.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';

@@ -26,22 +26,23 @@ test('outside: only what reads may go out; a GraphQL query reads though it is se
   assert.ok(!reads('POST', JSON.stringify({ extensions: { persistedQuery: {} } })), 'a stored query does not say what it is');
 });
 
-const PAGE = (api) => `<!doctype html><title>Likes</title><h1>Posts</h1><p id="count">...</p><button id="like">Like</button><button id="chat">Chat</button><p id="said"></p>
-<script src="/app.js"></script><script>const API = ${JSON.stringify(api)}, out = (o) => fetch(API + '/like', { method: 'POST', body: JSON.stringify(o) }).catch(() => {});
+const PAGE = (api, n) => `<!doctype html><title>Likes</title><h1>Posts</h1><p id="count">...</p><button id="like">Like</button><p id="said"></p>
+<script src="/app.js"></script><script>const API = ${JSON.stringify(api)};
 fetch(API + '/count').then((r) => r.json()).then((d) => { document.getElementById('count').textContent = d.n + ' likes'; });
-const ws = new WebSocket(API.replace('http', 'ws') + '/live');
-document.getElementById('like').onclick = () => { out(like(7)); navigator.sendBeacon(API + '/beacon', 'x'); document.getElementById('said').textContent = words(); };
-document.getElementById('chat').onclick = () => { ws.send('hello'); document.getElementById('said').textContent = 'Sent'; };
+document.getElementById('like').onclick = () => { fetch(API + '/like', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(like(${n})) }).catch(() => {}); document.getElementById('said').textContent = 'Thank you'; };
+// a statistics script: a new number in every report
+document.addEventListener('click', () => { fetch(API.replace(/:\\d+$/, ':9') + '/collect?n=' + performance.now(), { method: 'POST' }).catch(() => {}); });
 </script>`;
 
-test('outside: nothing that changes data reaches another server; what was held is told; live data is no difference', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 300_000 }, async (t) => {
+test('outside: a write to another server is held, compared between the versions and told; live data is no difference', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 300_000 }, async (t) => {
   const ip = Object.values(networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
   if (!ip) return t.skip('no network address to stand for another machine');
-  const { WebSocketServer } = await import('ws').then((m) => ({ WebSocketServer: m.WebSocketServer ?? m.default?.Server }), () => ({}));
   const got = [];
   let n = 0;
-  const api = createServer((rq, rs) => { got.push(`${rq.method} ${rq.url}`); rs.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }).end(JSON.stringify({ n: ++n })); });
-  if (WebSocketServer) new WebSocketServer({ server: api }).on('connection', (s) => { got.push('OPEN /live'); s.on('message', (m) => got.push(`SAID ${m}`)); });
+  const api = createServer((rq, rs) => {
+    got.push(`${rq.method} ${rq.url}`);
+    rs.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }).end(JSON.stringify({ n: ++n }));
+  });
   await new Promise((ok) => api.listen(0, '0.0.0.0', ok));
   const at = `http://${ip}:${api.address().port}`;
   const run = async (head) => {
@@ -49,8 +50,8 @@ test('outside: nothing that changes data reaches another server; what was held i
     try {
       mkdirSync(join(dir, 'public'));
       writeFileSync(join(dir, 'server.js'), "const fs = require('fs'), path = require('path');\nrequire('http').createServer((q, s) => { const f = path.join('public', q.url === '/' ? 'index.html' : q.url); if (!fs.existsSync(f)) return s.writeHead(404).end(); s.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html' }).end(fs.readFileSync(f)); }).listen(process.env.PORT, () => console.log('http://localhost:' + process.env.PORT));\n");
-      writeFileSync(join(dir, 'public/index.html'), PAGE(at));
-      writeFileSync(join(dir, 'public/app.js'), "function like(id) { return { id }; }\nfunction words() { return 'Thank you'; }\n");
+      writeFileSync(join(dir, 'public/index.html'), PAGE(at, 7));
+      writeFileSync(join(dir, 'public/app.js'), 'function like(id) {\n  return { post: id, liked: true };\n}\n');
       git('init', '-qb', 'base0'); git('add', '-A'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'work');
       writeFileSync(join(dir, 'public/app.js'), head);
       git('commit', '-qam', 'two');
@@ -58,12 +59,41 @@ test('outside: nothing that changes data reaches another server; what was held i
     } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
   };
   try {
-    const same = await run("function words() { return 'Thank you'; }\nfunction like(id) { return { id: id }; }\n");
+    const same = await run('function like(id) {\n  const liked = true;\n  return { liked, post: id };\n}\n');
     assert.deepEqual(same.findings.map((f) => f.title), []);
-    assert.match(same.notes.join(' '), /requests that do more than read were not sent \([^)]*POST [^)]*\/like/);
-    const broken = await run("function like(id) { return { id }; }\nfunction words() { return ''; }\n");
-    assert.ok(broken.findings.length > 0, 'a real break is still found');
-    const seen = [...new Set(got)].sort();
-    assert.deepEqual(seen, WebSocketServer ? ['GET /count', 'OPEN /live'] : ['GET /count'], 'the other server saw only reads');
-  } finally { api.closeAllConnections?.(); api.close(); }
+    assert.equal(same.exercised.state, 'ran');
+    assert.match(same.notes.join(' '), /requests that do more than read were not sent \(POST [^)]*\/like[,)]/);
+    const broken = await run('function like(id) {\n  return { post: id, liked: false };\n}\n');
+    assert.equal(broken.findings.length, 1);
+    assert.match(broken.findings[0].message, /tries to send POST .*\/like \{"liked":false,"post":7\} \(base: POST .*\/like \{"liked":true,"post":7\}\)/);
+    const words = await run('function like(id) {\n  setTimeout(() => { document.getElementById("said").textContent = "Thanks a lot"; }, 0);\n  return { post: id, liked: true };\n}\n');
+    assert.equal(words.findings.length, 1, 'reports that never repeat do not hide a changed screen');
+    assert.doesNotMatch(words.findings[0].message, /collect/);
+    assert.ok(got.length > 0 && got.every((x) => /^GET \/count$/.test(x)), `the other server saw ${[...new Set(got)].join(', ')}`);
+  } finally { api.close(); }
+});
+
+test('outside: a socket of the app works on every visit, in order; into one that is not ours to change nothing is said', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 60_000 }, async () => {
+  const { createHash } = await import('node:crypto'), { chromium } = await import('playwright'), { launchOptions } = await import('../../engine/browser.js');
+  const { side } = await import('./drive.js'), { Outside } = await import('./outside.js');
+  let heard = 0;
+  const server = createServer((q, r) => r.setHeader('content-type', 'text/html').end(`<!doctype html><script>const got = [], w = new WebSocket('ws://' + location.host + '/talk'); w.onmessage = (e) => got.push(e.data); w.onopen = () => { got.push('open'); w.send('hello'); };</script>`));
+  server.on('upgrade', (q, socket) => {
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(`${q.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')}\r\n\r\n`);
+    for (const x of 'abcd') socket.write(Buffer.from([0x81, 1, x.charCodeAt(0)]));
+    socket.on('data', (d) => { if ((d[0] & 15) === 1) heard++; });
+    socket.on('error', () => {});
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const browser = await chromium.launch(launchOptions({ headless: true }));
+  try {
+    for (const ours of [true, false]) {
+      heard = 0;
+      const outside = new Outside(), v = await side(browser, { name: 'app', url: `http://127.0.0.1:${server.address().port}/`, ours, outside }).window(), got = [];
+      for (let i = 0; i < 5; i++) { await v.goto('/'); await v.page.waitForFunction(() => got.length === 5, null, { timeout: 5000 }).catch(() => {}); got.push(await v.ev(() => got.join(' '))); }
+      assert.deepEqual(got, Array(5).fill('open a b c d'));
+      assert.equal(heard, ours ? 5 : 0);
+      assert.deepEqual(outside.tried(v.context), ours ? [] : ['SEND app/talk']);
+    }
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 });

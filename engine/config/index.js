@@ -1,21 +1,22 @@
-// @thewrkr/config: the one reader of .wrkr.yml (version 1), used by the CLI, review,
-// security and the server.
+// @thewrkr/config: the one reader of .wrkr.yml (version 1), used by the CLI, review
+// and security.
 //   loadConfig(root)      find and read .wrkr.yml / .wrkr.yaml / .wrkr.json / .github/wrkr.yml
 //   parseConfig(text)     { config, effective, dialect, warnings, errors }
 //   migrate(text)         the same settings written as version 1
+//   setConfig(root, path, value)  write one setting, with the file's comments kept
 //   validate(value)       problems against the JSON Schema (wrkr-v1.schema.json)
 // A real YAML parser (indentation matters: `security:\n  fail_on: high` is security's
 // fail_on, never a top-level one). Old formats are still read, with a deprecation warning:
-//   flat     the accessibility CLI's `url: ...`, `fail_on: fail`, `mode: cloud`, `review_bin: ...`
+//   flat     the accessibility CLI's `url: ...`, `fail_on: fail`, `pages: ...`
 //   review   the review tool's `review:` keys (minSeverity, skeptic, ignore, verify, ...)
 //   security the security tool's `security:` keys (ignore paths, dependencies: false, ...)
-import { readFileSync, existsSync } from 'node:fs';
+// Settings that no longer exist (sync, upload, where, ...) are taken out first, with one warning.
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import YAML from 'yaml';
 
 export const SCHEMA = JSON.parse(readFileSync(new URL('./wrkr-v1.schema.json', import.meta.url), 'utf8'));
-export const SCHEMA_URL = SCHEMA.$id;
 export const FILES = ['.wrkr.yml', '.wrkr.yaml', '.wrkr.json', '.github/wrkr.yml'];
 export const CHECKS = ['review', 'security', 'accessibility', 'agent_readiness', 'verify'];
 
@@ -87,9 +88,34 @@ export function withDefaults(cfg = {}) {
   return out;
 }
 
+// ---- settings that are gone ----
+
+const GONE = ['sync', 'upload', 'where', 'mode', 'review_bin', 'security_bin', 'review.bin', 'security.bin',
+  ...['min_confidence', 'bloat', 'skeptic', 'lens', 'checker', 'context_tokens', 'unit_tokens', 'verify_command'].map((k) => `review.${k}`)];
+
+/** The file without the settings that no longer exist: { data, gone: ['sync', 'ai.source: credits', ...] }. */
+export function dropGone(data) {
+  const gone = [];
+  if (typeOf(data) !== 'object') return { data, gone };
+  const out = structuredClone(data);
+  for (const name of GONE) {
+    const path = name.split('.');
+    const o = path.length > 1 ? out[path[0]] : out;
+    if (typeOf(o) === 'object' && path.at(-1) in o) { gone.push(name); delete o[path.at(-1)]; }
+  }
+  if (typeOf(out.ai) === 'object') {
+    if (out.ai.source === 'credits') { gone.push('ai.source: credits'); delete out.ai.source; }
+    if (Array.isArray(out.ai.allow) && out.ai.allow.includes('credits')) { gone.push('ai.allow: credits'); out.ai.allow = out.ai.allow.filter((s) => s !== 'credits'); }
+  }
+  return { data: out, gone };
+}
+
+/** One line for all of them. */
+const goneLine = (gone) => `${gone.join(', ')}: ${gone.length === 1 ? 'this setting is' : 'these settings are'} gone and ignored (the wrkr runs on your computer only); delete ${gone.length === 1 ? 'it' : 'them'}`;
+
 // ---- old formats ----
 
-const FLAT = ['url', 'app', 'pages', 'fail_on', 'mode', 'review_bin', 'security_bin'];
+const FLAT = ['url', 'app', 'pages', 'fail_on'];
 const camelToSnake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`).replace(/-/g, '_');
 const REVIEW_LEGACY = ['min_confidence', 'min_severity', 'max_findings', 'ignore', 'bloat', 'skeptic', 'lens', 'checker', 'effort', 'context_tokens', 'unit_tokens', 'fail_on', 'rules', 'verify'];
 const SECURITY_LEGACY = ['ignore', 'disable_rules', 'min_severity', 'fail_on', 'include_tests', 'dependencies', 'secrets'];
@@ -102,7 +128,7 @@ function reviewFromLegacy(src, unmapped, prefix) {
     const k = camelToSnake(k0);
     if (k === 'ignore') r.ignore_paths = v;
     else if (k === 'fail_on') r.fail_on = gate(v);
-    else if (k === 'verify') { if (v == null) continue; r.verify_command = typeof v === 'string' ? v : v.command; }
+    else if (k === 'verify' || GONE.includes(`review.${k}`)) unmapped.push(`${prefix}${k0}`); // what it set is no longer there
     else if (v1[k]) r[k] = v;
     else unmapped.push(`${prefix}${k0}`);
   }
@@ -156,12 +182,9 @@ export function fromLegacy(data) {
       else if (k === 'app') put('accessibility', { app: String(v) });
       else if (k === 'pages') put('accessibility', { pages: Number(v) });
       else if (k === 'fail_on') put('accessibility', { fail_on: gate(v) });
-      else if (k === 'mode') out.where = v;
-      else if (k === 'review_bin') put('review', { bin: String(v) });
-      else if (k === 'security_bin') put('security', { bin: String(v) });
     } else if (k === 'review' && typeOf(v) === 'object') put('review', reviewFromLegacy(v, unmapped, 'review.'));
     else if (k === 'security' && typeOf(v) === 'object') put('security', securityFromLegacy(v, unmapped));
-    else if (k === 'verify' && typeOf(v) === 'object' && 'command' in v) put('review', { verify_command: v.command });
+    else if (k === 'verify' && typeOf(v) === 'object' && 'command' in v) continue;
     else if (k in SCHEMA.properties) out[k] = typeOf(v) === 'object' && typeOf(out[k]) === 'object' ? { ...out[k], ...v } : v;
     else if (REVIEW_LEGACY.includes(camelToSnake(k))) put('review', reviewFromLegacy({ [k]: v }, unmapped, ''));
     else unmapped.push(k);
@@ -208,6 +231,9 @@ export function parseConfig(text, { file = '.wrkr.yml' } = {}) {
     data = doc.errors.length ? {} : doc.toJS() ?? {};
   }
   if (typeOf(data) !== 'object') { errors.push({ line: 1, message: `${file} must be a set of keys (got ${typeOf(data)})` }); data = {}; }
+  const old = dropGone(data);
+  data = old.data;
+  if (old.gone.length) warnings.push({ line: doc ? lineOf(doc, lc, old.gone[0].split(':')[0].split('.')) : null, message: goneLine(old.gone) });
   const dialect = detectDialect(data);
   let config = data;
   if (dialect !== 'v1' && dialect !== 'empty') {
@@ -281,6 +307,35 @@ export function loadConfig(root, { ref = process.env.WRKR_CONFIG_REF || null } =
   return parseConfig(readFileSync(file, 'utf8'), { file });
 }
 
+/**
+ * Write one setting into the repository's file, which is made when there is none. Comments and order stay.
+ * value null: the setting goes, and the default counts again. Never writes a file it could not read back.
+ */
+export function setConfig(root, path, value) {
+  const file = findConfigFile(root) ?? join(root, FILES[0]);
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : '# Settings for the wrkr in this repository. Every key is optional.\nversion: 1\n';
+  const before = parseConfig(text, { file });
+  if (before.dialect !== 'v1') throw new Error(`${file} has no "version: 1": run \`wrkr config migrate\` once, then settings can be changed here`);
+  if (value !== null) {
+    const wrong = validate(path.reduceRight((inner, key) => ({ [key]: inner }), value)).find((p) => p.path.length);
+    if (wrong) throw new Error(wrong.message);
+  }
+  let next;
+  if (/\.json$/i.test(file)) {
+    const data = JSON.parse(text), last = path.at(-1);
+    const at = path.slice(0, -1).reduce((o, k) => (o[k] ??= {}), data);
+    if (value === null) delete at[last]; else at[last] = value;
+    next = `${JSON.stringify(data, null, 2)}\n`;
+  } else {
+    const doc = YAML.parseDocument(text);
+    if (doc.errors.length) throw new Error(before.errors[0].message);
+    if (value === null) doc.deleteIn(path); else doc.setIn(path, value);
+    next = doc.toString();
+  }
+  writeFileSync(file, next);
+  return parseConfig(next, { file });
+}
+
 function loadConfigAt(root, ref) {
   const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
   if (git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).status !== 0) {
@@ -295,7 +350,7 @@ function loadConfigAt(root, ref) {
 
 // ---- the AI policy a repository sets ----
 
-export const AI_SOURCES = ['agent', 'key', 'endpoint', 'credits'];
+export const AI_SOURCES = ['agent', 'key', 'endpoint'];
 
 /**
  * The file's AI rules: { sources, agents|null }. sources never lists 'none' (no AI is always
@@ -325,7 +380,7 @@ function aiConflicts(cfg) {
 
 // ---- writing ----
 
-const ORDER = ['version', 'ai', 'pr', 'paths', 'review', 'security', 'accessibility', 'agent_readiness', 'verify', 'where', 'sync'];
+const ORDER = ['version', 'ai', 'pr', 'paths', 'review', 'security', 'accessibility', 'agent_readiness', 'verify', 'scope'];
 
 /** A version 1 config as YAML text, in the schema's key order. */
 export function toYaml(cfg, { header = '' } = {}) {
@@ -333,7 +388,7 @@ export function toYaml(cfg, { header = '' } = {}) {
   for (const k of ORDER) if (k in cfg) sorted[k] = cfg[k];
   for (const k of Object.keys(cfg)) if (!(k in sorted)) sorted[k] = cfg[k];
   const body = YAML.stringify(sorted, { lineWidth: 0, flowCollectionPadding: false });
-  return `# yaml-language-server: $schema=${SCHEMA_URL}\n${header}${body}`;
+  return `${header}${body}`;
 }
 
 /**
@@ -343,10 +398,10 @@ export function toYaml(cfg, { header = '' } = {}) {
 export function migrate(text, { file = '.wrkr.yml' } = {}) {
   const r = parseConfig(text, { file });
   if (r.dialect === 'v1' || r.dialect === 'empty') return { changed: false, dialect: r.dialect, text, unmapped: [], errors: r.errors };
-  const data = /\.json$/i.test(file) ? JSON.parse(text) : YAML.parse(text);
+  const { data, gone } = dropGone(/\.json$/i.test(file) ? JSON.parse(text) : YAML.parse(text));
   const m = fromLegacy(data);
   const header = `# Rewritten as version 1 by \`wrkr config migrate\` (it was the ${r.dialect} format).\n`;
-  return { changed: true, dialect: r.dialect, text: toYaml(m.config, { header }), config: m.config, unmapped: m.unmapped, errors: r.errors };
+  return { changed: true, dialect: r.dialect, text: toYaml(m.config, { header }), config: m.config, unmapped: [...gone, ...m.unmapped], errors: r.errors };
 }
 
 /** The fail_on of a check from an effective config ('never' when the check is off). */

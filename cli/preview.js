@@ -1,6 +1,6 @@
 // Preview URLs of a pull request, found with no config, so accessibility, agent readiness and test &
 // verify run on PRs out of the box. In order:
-//   1. given: --url / WRKR_PREVIEW_URL (the Action's `url`)
+//   1. given: --url / WRKR_PREVIEW_URL (you set it)
 //   2. GitHub deployments of the PR's head commit (Vercel, Netlify, Render, Cloudflare Pages, Railway
 //      and most hosts post them): the newest successful status's environment_url; production
 //      environments skipped

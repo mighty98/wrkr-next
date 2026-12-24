@@ -20,6 +20,7 @@
 //           (ANTHROPIC_API_KEY, BYOK; WRKR_AGENT_MODEL).
 // Safety: a task never types into a password field, and runs only on mocked
 // states (explored worlds) or a local address unless --allow-live is given.
+import { sending } from '../secrets/index.js';
 import { agentFacts } from './facts.js';
 
 export const MAX_STEPS = 12;
@@ -161,7 +162,7 @@ async function runClaude(page, task) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { status: 'skipped', why: 'no ANTHROPIC_API_KEY in .env (BYOK)' };
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  const client = new Anthropic({ apiKey: key });
+  const client = new Anthropic({ apiKey: key, fetch: sending });
   const model = process.env.WRKR_AGENT_MODEL || 'claude-haiku-5-5';
   const steps = [];
   const messages = [];

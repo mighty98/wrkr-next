@@ -1,0 +1,4 @@
+paths:
+  /users/{name}:
+    get:
+      operationId: pyops.sql_paths.lookup

@@ -13,7 +13,8 @@ impl Lang {
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
-            "java" => Some(Lang::Java),
+            // a JSP is a Java method with markup around it (see jsp_view)
+            "java" | "jsp" | "jspf" => Some(Lang::Java),
             // JSX is legal in .js files, so JS goes through the TSX grammar.
             "js" | "mjs" | "cjs" | "jsx" => Some(Lang::JavaScript),
             "ts" | "mts" | "cts" => Some(Lang::TypeScript),
@@ -52,6 +53,65 @@ impl Lang {
 /// Vue, Svelte and HTML files hold code in <script> blocks.
 pub fn is_component(path: &Path) -> bool {
     matches!(path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("vue" | "svelte" | "html" | "htm"))
+}
+
+pub fn is_jsp(path: &Path) -> bool {
+    matches!(path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("jsp" | "jspf"))
+}
+
+/// The Java the server makes of a JSP, line for line: scriptlets as they are, `<%= x %>` as
+/// `out.print(x);`, and `${param.x}`, which prints a request parameter as it came. (An expression
+/// inside a tag library's tag, `<c:out value="${param.x}"/>`, is the tag's to write.)
+pub fn jsp_view(src: &str) -> String {
+    let mut out = String::from("class JspPage { void service(HttpServletRequest request, HttpServletResponse response, HttpSession session, JspWriter out, ServletContext application) throws Exception { ");
+    let blank = |out: &mut String, s: &str| out.extend(s.chars().filter(|c| *c == '\n'));
+    let mut rest = src;
+    // the tag being read, when inside one
+    let mut tag: Option<String> = None;
+    while !rest.is_empty() {
+        if let Some(code) = rest.strip_prefix("<%") {
+            let comment = code.starts_with("--");
+            let end = code.find(if comment { "--%>" } else { "%>" }).unwrap_or(code.len());
+            let body = &code[..end];
+            match body.chars().next() {
+                Some('=') => {
+                    out.push_str(" out.print(");
+                    out.push_str(&body[1..]);
+                    out.push_str("); ");
+                }
+                Some('-' | '@' | '!') => blank(&mut out, body),
+                _ => {
+                    out.push_str(body);
+                    out.push(' ');
+                }
+            }
+            rest = code.get(end + if comment { 4 } else { 2 }..).unwrap_or("");
+            continue;
+        }
+        if let Some(el) = rest.strip_prefix("${") {
+            let end = el.find('}').unwrap_or(el.len());
+            let library = tag.as_deref().and_then(|t| t.split(char::is_whitespace).next()).map_or(false, |name| name.contains(':'));
+            let name = el[..end].trim().strip_prefix("param").map(|p| p.trim_matches(|c: char| ".[]'\"".contains(c)));
+            if let Some(p) = name.filter(|p| !library && !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')) {
+                out.push_str(&format!(" out.print(request.getParameter(\"{p}\")); "));
+            }
+            rest = el.get(end + 1..).unwrap_or("");
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or(' ');
+        match (c, tag.as_mut()) {
+            ('<', _) => tag = Some(String::new()),
+            ('>', _) => tag = None,
+            (_, Some(t)) => t.push(c),
+            _ => {}
+        }
+        if c == '\n' {
+            out.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out.push_str(" }}");
+    out
 }
 
 /// Keep only what is inside <script> ... </script> (JSON/template scripts excluded);

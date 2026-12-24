@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { parseConfig, migrate, validate, loadConfig, withDefaults, failOn, SCHEMA } from '../index.js';
 
 const EXAMPLE = `version: 1
-ai:                      # local runs only; cloud source is set by the org admin
-  source: auto           # auto | agent | key | endpoint | credits | none
+ai:
+  source: auto           # auto | agent | key | endpoint | none
   agent: claude          # claude | codex | gemini | opencode | copilot
   endpoint: https://llm.internal/v1
 pr:
@@ -21,7 +21,7 @@ paths:
 review:
   enabled: true
   fail_on: high          # info | low | medium | high | critical | never
-  lens: false
+  show: brief            # brief | all
   instructions: "We use Result types, not exceptions."
 security:
   enabled: true
@@ -39,11 +39,10 @@ agent_readiness:
   url: https://staging.acme.dev
   min_score: 70
 verify:
-  enabled: true          # cloud only
-sync: true               # upload results when logged in
+  enabled: true
 `;
 
-test('the example in docs/flows.md 4.2 validates with no warnings', () => {
+test('a full example validates with no warnings', () => {
   const r = parseConfig(EXAMPLE);
   assert.equal(r.dialect, 'v1');
   assert.deepEqual(r.errors, []);
@@ -89,9 +88,6 @@ url: http://localhost:5173
 app: dist
 pages: 5
 fail_on: review
-mode: local
-review_bin: /opt/wrkr-review
-security_bin: ./bin/wrkr-security
 `;
 const LEGACY_REVIEW = `review:
   minSeverity: medium
@@ -122,11 +118,11 @@ test('old formats are read with a deprecation warning', () => {
   }
 });
 
-test('legacy files migrate losslessly to version 1', () => {
+test('legacy files migrate to version 1', () => {
   const all = `${LEGACY_FLAT}${LEGACY_REVIEW}${LEGACY_SECURITY}`;
   const m = migrate(all);
   assert.equal(m.changed, true);
-  assert.deepEqual(m.unmapped, []);
+  assert.deepEqual(m.unmapped.sort(), ['review.contextTokens', 'review.minConfidence', 'review.skeptic', 'review.verify'], 'what is gone is named');
   const after = parseConfig(m.text);
   assert.equal(after.dialect, 'v1');
   assert.deepEqual(after.errors, []);
@@ -138,18 +134,14 @@ test('legacy files migrate losslessly to version 1', () => {
   assert.equal(e.accessibility.app, 'dist');
   assert.equal(e.accessibility.pages, 5);
   assert.equal(e.accessibility.fail_on, 'review');
-  assert.equal(e.where, 'local');
-  assert.equal(e.review.bin, '/opt/wrkr-review');
-  assert.equal(e.security.bin, './bin/wrkr-security');
   // review
   assert.equal(e.review.min_severity, 'medium');
-  assert.equal(e.review.min_confidence, 0.6);
-  assert.equal(e.review.skeptic, false);
   assert.deepEqual(e.review.ignore_paths, ['vendor/**']);
   assert.deepEqual(e.review.rules, ['All SQL goes through db/query.ts']);
   assert.equal(e.review.fail_on, 'never');
-  assert.equal(e.review.verify_command, 'pytest -x {file}');
-  assert.equal(e.review.context_tokens, 30000);
+  // settings of a review that no longer exists do not come along
+  for (const k of ['min_confidence', 'skeptic', 'verify_command', 'context_tokens']) assert.ok(!(k in e.review), k);
+  assert.equal(e.review.show, 'brief');
   // security
   assert.deepEqual(e.security.ignore_paths, ['vendor/', '**/generated/**']);
   assert.deepEqual(e.security.disable_rules, ['weak-hash']);
@@ -169,7 +161,25 @@ test('defaults come from the schema; empty file is all defaults', () => {
   assert.deepEqual(r.effective, withDefaults({}));
   assert.equal(r.effective.pr.max_inline, 10);
   assert.equal(r.effective.review.fail_on, 'high');
-  assert.equal(r.effective.sync, true);
+});
+
+test('settings that are gone (sync, upload, where, ...) break nothing: one line says they are ignored', () => {
+  const r = parseConfig('version: 1\nai:\n  source: credits\n  allow: [agent, credits]\nreview:\n  fail_on: low\n  bin: /opt/x\nwhere: cloud\nsync: true\nupload: true\n');
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.warnings.length, 1, JSON.stringify(r.warnings));
+  assert.match(r.warnings[0].message, /^sync, upload, where, review\.bin, ai\.source: credits, ai\.allow: credits: these settings are gone and ignored/);
+  assert.equal(r.warnings[0].line, 9);
+  assert.equal(r.effective.review.fail_on, 'low');
+  assert.equal(r.effective.ai.source, 'auto');
+  assert.deepEqual(aiPolicy(r.effective).sources, ['agent']);
+  for (const k of ['sync', 'upload', 'where']) assert.equal(k in r.effective, false, k);
+  // Alone: the rest of the file is the defaults. A list that allowed only credits still allows nothing else.
+  assert.match(parseConfig('version: 1\nsync: false\n').warnings[0].message, /^sync: this setting is gone and ignored/);
+  assert.deepEqual(aiPolicy(parseConfig('version: 1\nai:\n  allow: [credits]\n').effective).sources, []);
+  // An old flat file: migrate leaves them out and says so.
+  const m = migrate('url: http://localhost:3000\nmode: cloud\nsecurity_bin: ./x\n');
+  assert.deepEqual(m.unmapped, ['mode', 'security_bin']);
+  assert.doesNotMatch(m.text, /cloud|\.\/x/);
 });
 
 test('loadConfig finds .wrkr.yml and reads .wrkr.json', () => {
@@ -195,7 +205,7 @@ import { execFileSync } from 'node:child_process';
 
 test('ai.allow defaults to every source; ai.agents to any agent', () => {
   assert.deepEqual(aiPolicy(parseConfig('').effective), { sources: AI_SOURCES, agents: null });
-  assert.deepEqual(parseConfig('').effective.ai.allow, ['agent', 'key', 'endpoint', 'credits']);
+  assert.deepEqual(parseConfig('').effective.ai.allow, ['agent', 'key', 'endpoint']);
 });
 
 test('ai.allow: [agent] with ai.agents: [claude, codex] is an agent-only policy', () => {
@@ -235,8 +245,8 @@ test('loadConfig({ ref }) reads the file as committed at a git ref, not the work
   writeFileSync(join(d, '.wrkr.yml'), 'version: 1\nai:\n  allow: [agent]\n');
   git('add', '.'); git('commit', '-q', '-m', 'base');
   // The pull request loosens it in its own copy.
-  writeFileSync(join(d, '.wrkr.yml'), 'version: 1\nai:\n  allow: [agent, key, credits]\n');
-  assert.deepEqual(aiPolicy(loadConfig(d, { ref: null }).effective).sources, ['agent', 'key', 'credits']);
+  writeFileSync(join(d, '.wrkr.yml'), 'version: 1\nai:\n  allow: [agent, key]\n');
+  assert.deepEqual(aiPolicy(loadConfig(d, { ref: null }).effective).sources, ['agent', 'key']);
   const base = loadConfig(d, { ref: 'main' });
   assert.equal(base.ref, 'main');
   assert.deepEqual(aiPolicy(base.effective).sources, ['agent']);

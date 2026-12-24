@@ -91,7 +91,7 @@ test('wrkr fix --pr: a branch with the proven fix is pushed and a pull request o
   assert.equal(r.pr.number, 3);
   assert.equal(opened[0].b.base, 'change');
   assert.equal(opened[0].b.head, r.branch);
-  assert.match(opened[0].b.body, /Proven: lastN drops the newest value/);
+  assert.match(opened[0].b.body, /### lastN drops the newest value/);
   assert.match(opened[0].b.body, /repro before: failed, as it should/);
   // The branch is on the remote with the fix and its test; the user's checkout is unchanged.
   const remoteFile = git(bare, ['show', `${r.branch}:src/stats.js`]);
@@ -132,6 +132,9 @@ test('dependency versions: npm keeps ^ and ~, requirements, Cargo, go.mod; unkno
   ]);
   assert.deepEqual(edits.map((e) => e.replace), ['"lodash": "^4.17.21"', '"minimist": "1.2.6"', 'requests[socks]==2.31.0', 'hyper = { version = "0.14.10"', 'time = "0.2.23"', '\tgolang.org/x/net v0.17.0']);
   assert.deepEqual(skipped, ['left-pad: its entry in package.json could not be found to edit']);
+  const lock = bumpEdits(dir, [{ manifest: 'package-lock.json', ecosystem: 'npm', package: 'lodash', version: '4.17.15', fixed_in: '4.18.0' }]);
+  assert.deepEqual(lock.edits, []);
+  assert.match(lock.skipped[0], /its version is in package-lock\.json, which your package manager writes: npm install lodash@4\.18\.0/);
 });
 
 test('dependency upgrades: one fix per ecosystem to the nearest safe version, proven by the re-scan and the tests', async () => {

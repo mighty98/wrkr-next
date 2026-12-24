@@ -5,6 +5,7 @@
 // A hook that is already there is kept and run first (renamed <hook>.pre-wrkr; uninstall puts it
 // back). Skip once: git commit/push --no-verify. A line that must stay: add `wrkr:allow-secret`.
 // Gitleaks, when installed, adds its rules to ours.
+import { find } from '../engine/secrets/index.js';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, chmodSync } from 'node:fs';
 import { join, resolve, isAbsolute } from 'node:path';
@@ -18,21 +19,6 @@ const git = (cwd, args, input) => { const r = spawnSync('git', args, { cwd, enco
 
 // ---- secrets ----
 
-// Known token shapes (no entropy guessing: a hook that cries wolf gets --no-verify'd).
-export const SECRET_RULES = [
-  { id: 'anthropic-key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
-  { id: 'openai-key', re: /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}/ },
-  { id: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{30,}/ },
-  { id: 'github-pat', re: /\bgithub_pat_[A-Za-z0-9_]{40,}/ },
-  { id: 'gitlab-token', re: /\bglpat-[A-Za-z0-9_-]{20,}/ },
-  { id: 'aws-access-key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
-  { id: 'google-api-key', re: /\bAIza[0-9A-Za-z_-]{35}\b/ },
-  { id: 'slack-token', re: /\bxox[abposr]-[A-Za-z0-9-]{10,}/ },
-  { id: 'stripe-key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/ },
-  { id: 'wrkr-key', re: /\bwrkr_(?:live|sk)_[A-Za-z0-9]{16,}/ },
-  { id: 'npm-token', re: /\bnpm_[A-Za-z0-9]{36}\b/ },
-  { id: 'private-key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-];
 const ALLOW = /wrkr:allow-secret/;
 // Files that hold secrets by design: committing one with values is the leak.
 const SECRET_FILES = /(^|\/)\.env(\.[\w-]+)?$/;
@@ -44,7 +30,8 @@ const mask = (s) => (s.length <= 10 ? '****' : `${s.slice(0, 6)}…${s.slice(-2)
 export function secretsInDiff(diff, { commit = null } = {}) {
   const out = [];
   let file = null, line = 0;
-  for (const l of diff.split('\n')) {
+  const lines = diff.split('\n');
+  for (const [i, l] of lines.entries()) {
     if (l.startsWith('+++ ')) { file = l.slice(4).replace(/^b\//, '').trim(); if (file === '/dev/null') file = null; continue; }
     const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l);
     if (h) { line = Number(h[1]); continue; }
@@ -52,7 +39,9 @@ export function secretsInDiff(diff, { commit = null } = {}) {
     if (l.startsWith('+')) {
       const text = l.slice(1);
       if (!ALLOW.test(text)) {
-        for (const r of SECRET_RULES) { const m = r.re.exec(text); if (m) { out.push({ rule: r.id, file, line, match: mask(m[0]), ...(commit ? { commit } : {}) }); break; } }
+        // Known shapes only (engine/secrets), no guessing from the look of a value: a hook that cries wolf gets --no-verify'd.
+        const s = find(`${text}\n${(lines[i + 1] ?? '').replace(/^\+/, '')}`).find((x) => x.line === 1 && x.id);
+        if (s) out.push({ rule: s.id, file, line, match: mask(s.value), ...(commit ? { commit } : {}) });
         if (SECRET_FILES.test(file) && !EXAMPLE.test(file) && /^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*\S{8,}/.test(text) && !out.some((o) => o.file === file && o.line === line)) out.push({ rule: 'env-file-value', file, line, match: `${text.split('=')[0].trim()}=…`, ...(commit ? { commit } : {}) });
       }
       line++;

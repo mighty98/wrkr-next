@@ -1,8 +1,11 @@
 // wrkr fix on code review and security findings (fix/code.js), with a scripted model and a
 // stand-in scanner; the real run (local Claude Code over ACP, the real security engine) is
 // fix/code-accept.mjs.
+import { spawnSync } from 'node:child_process';
+import { hide } from '../engine/secrets/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +26,7 @@ function scripted(...answers) {
 async function fakeScan(dir) {
   const findings = [];
   const users = path.join(dir, 'src/users.js');
-  if (fs.existsSync(users) && /query\([^)]*\+\s*req\.query/.test(fs.readFileSync(users, 'utf8'))) findings.push({ ...FIXTURES['sql-injection'].finding, id: 'security:x1' });
+  if (fs.existsSync(users) && /query\([^)]*\+\s*req\.query/.test(fs.readFileSync(users, 'utf8'))) findings.push(FIXTURES['sql-injection'].finding);
   const pj = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   if (pj.dependencies?.lodash === '4.17.15') {
     for (const adv of ['GHSA-p6mc-m468-83gw', 'GHSA-35jh-r3h4-6jhm']) findings.push({ id: `security:${adv}`, rule: 'vulnerable-dependency', file: 'package.json', line: 1, dependency: { package: 'lodash', version: '4.17.15', manifest: 'package.json', ecosystem: 'npm', advisory: adv, fixed_in: adv.startsWith('GHSA-p6') ? '4.17.19' : '4.17.21' } });
@@ -55,6 +58,17 @@ test('off-by-one: the test fails before and passes after, build green: proven; t
   assert.equal(applyFix(dir, r).ok, false, 'a second apply is refused: the files changed since');
 });
 
+test('a line with a secret in it: the model sees a word and answers with it, the file gets the secret back', async () => {
+  const dir = tmp(), fx = writeFixture('off-by-one', dir), key = ['ghp', 'a1B2'.repeat(9)].join('_'), file = path.join(dir, 'src/stats.js');
+  fs.writeFileSync(file, read(dir, 'src/stats.js').replace('i < values.length - 1; i++', `i < values.length - 1; i++ /* '${key}' */`));
+  spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'key'], { cwd: dir });
+  const model = scripted({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', find: "i < values.length - 1; i++ /* '[a GitHub token]' */", replace: "i < values.length; i++ /* '[a GitHub token]' */" }], test: LASTN_TEST });
+  hide(read(dir, 'src/stats.js'));   // (what every way to a model does)
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model });
+  assert.equal(r.label, LABEL.proven, r.why);
+  assert.ok(r.changed['src/stats.js'][1].includes(`i < values.length; i++ /* '${key}' */`));
+});
+
 test('a test that passes on the buggy code goes back to the model once; the second answer is proven', async () => {
   const dir = tmp();
   const fx = writeFixture('off-by-one', dir);
@@ -80,6 +94,7 @@ test('a patch that breaks the build is not proven, with why; no test at all is n
   const r2 = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: scripted(...[1, 2].map(() => ({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: null }))) });
   assert.equal(r2.label, LABEL.unproven);
   assert.match(r2.why, /no test showed the problem/);
+  assert.equal(r.diff + r2.diff, '', 'a patch that is not proven is not offered');
 });
 
 test('SQL injection: fires before, gone on the re-scan after, build green: proven', async () => {
@@ -147,8 +162,9 @@ test('findings of a report, versions, matching after a re-scan', () => {
   assert.deepEqual(norm[0].finding.dependency, { package: 'lodash', version: '4.17.15', advisory: 'GHSA-35jh-r3h4-6jhm', fixed_in: '4.17.21', manifest: 'package.json', ecosystem: 'npm' });
   assert.equal(newerVersion('4.17.19', '4.17.21'), '4.17.21');
   assert.equal(newerVersion('1.10.0', '1.9.9'), '1.10.0');
-  assert.ok(stillThere({ id: 'a', rule: 'sql-injection', file: 'x.js', line: 10 }, [{ id: 'b', rule: 'sql-injection', file: 'x.js', line: 12 }]));
-  assert.ok(!stillThere({ id: 'a', rule: 'sql-injection', file: 'x.js', line: 10 }, [{ id: 'b', rule: 'sql-injection', file: 'y.js', line: 10 }]));
+  assert.ok(stillThere({ id: 'a', rule: 'sql-injection', file: 'x.js', line: 10 }, [{ id: 'a', rule: 'sql-injection', file: 'x.js', line: 42 }]), 'the same finding, moved down');
+  assert.ok(!stillThere({ id: 'a', rule: 'sql-injection', file: 'x.js', line: 10 }, [{ id: 'b', rule: 'sql-injection', file: 'x.js', line: 12 }]), 'another one near it');
+  assert.ok(stillThere({ rule: 'sql-injection', file: 'x.js' }, [{ id: 'b', rule: 'sql-injection', file: 'x.js', line: 12 }]), 'a finding with no id: the rule in the file');
 });
 
 test('MCP tool `fix`: same path; a report file; apply=true applies proven fixes only', async () => {
@@ -164,7 +180,7 @@ test('MCP tool `fix`: same path; a report file; apply=true applies proven fixes 
   const fix = makeTools(deps).find((t) => t.name === 'fix');
   const r = await fix.run({ report: 'review.json', agent: 'claude', apply: true });
   assert.ok(!r.isError, r.content[0].text);
-  assert.match(r.content[0].text, /1 proven, 0 generated but not proven, 0 suggestion/);
+  assert.match(r.content[0].text, /1 proven, 0 without a proven fix, 0 suggestion/);
   assert.match(r.content[0].text, /Applied to/);
   const data = JSON.parse(r.content[1].text);
   assert.equal(data.fixes[0].label, 'proven');
@@ -204,15 +220,89 @@ test('gate: a fix that breaks a test that passed before is not proven; the suite
 });
 
 test('suite output: node:test TAP and spec, pytest, jest', async () => {
-  const { suiteCounts, suiteWorse } = await import('./code.js');
-  const tap = suiteCounts('ok 1 - a\nnot ok 2 - b thing\n# pass 1\n# fail 1\n');
+  const { readRun, suiteWorse } = await import('./suite.js');
+  const tap = readRun('ok 1 - a\nnot ok 2 - b thing\n# pass 1\n# fail 1\n');
   assert.deepEqual([tap.passed, tap.failed, [...tap.failing]], [1, 1, ['b thing']]);
-  const spec = suiteCounts('✔ a (1ms)\n✖ b thing (2ms)\nℹ pass 1\nℹ fail 1\n');
+  const spec = readRun('✔ a (1ms)\n✖ b thing (2ms)\nℹ pass 1\nℹ fail 1\n');
   assert.deepEqual([spec.passed, spec.failed, [...spec.failing]], [1, 1, ['b thing']]);
-  const py = suiteCounts('FAILED tests/test_x.py::test_b - assert 1 == 2\n1 failed, 7 passed in 0.12s\n');
+  const listed = readRun('✖ b thing (2ms)\nℹ pass 1\nℹ fail 1\n\n✖ failing tests:\n\n✖ b thing (2ms)\n');
+  assert.deepEqual([...listed.failing], ['b thing'], 'the heading of the list is not a test');
+  const py = readRun('FAILED tests/test_x.py::test_b - assert 1 == 2\n1 failed, 7 passed in 0.12s\n');
   assert.deepEqual([py.passed, py.failed, [...py.failing]], [7, 1, ['tests/test_x.py::test_b']]);
-  const jest = suiteCounts('Tests:       2 failed, 10 passed, 12 total\n');
+  const jest = readRun('Tests:       2 failed, 10 passed, 12 total\n');
   assert.deepEqual([jest.passed, jest.failed], [10, 2]);
-  assert.equal(suiteWorse(py, suiteCounts('8 passed in 0.1s\n')), null, 'better is fine');
-  assert.match(suiteWorse(py, suiteCounts('FAILED tests/test_x.py::test_c\n2 failed, 6 passed\n')), /test_c/);
+  assert.equal(suiteWorse(py, readRun('8 passed in 0.1s\n')), null, 'better is fine');
+  assert.match(suiteWorse(py, readRun('FAILED tests/test_x.py::test_c\n2 failed, 6 passed\n')), /test_c/);
+});
+
+// ---- the patch a finding came with
+
+const OWN_PATCH = `--- a/src/users.js
++++ b/src/users.js
+@@ -1,1 +1,1 @@
+-FROM
++TO
+`;
+
+test('the patch a finding came with is proven like any other, and needs no AI; one that fails is not offered', async () => {
+  const dir = tmp();
+  const fx = writeFixture('sql-injection', dir);
+  const line = read(dir, 'src/users.js').split('\n').find((l) => l.includes('req.query.name'));
+  const at = read(dir, 'src/users.js').split('\n').indexOf(line) + 1;
+  const patch = (to) => OWN_PATCH.replace('@@ -1,1 +1,1 @@', `@@ -${at},1 +${at},1 @@`).replace('-FROM', `-${line}`).replace('+TO', `+${to}`);
+  const good = line.replace(`"SELECT id, name FROM users WHERE name = '" + req.query.name + "'"`, "'SELECT id, name FROM users WHERE name = ?', [req.query.name]");
+  assert.notEqual(good, line);
+  const r = await fixOne({ root: dir, area: 'security', finding: { ...fx.finding, fix: { patch: patch(good) } }, model: null, scan: fakeScan });
+  assert.equal(r.label, LABEL.proven, r.why);
+  assert.ok(applyFix(dir, r).ok);
+  assert.ok(read(dir, 'src/users.js').includes(good));
+  const dir2 = tmp();
+  writeFixture('sql-injection', dir2);
+  const bad = await fixOne({ root: dir2, area: 'security', finding: { ...fx.finding, fix: { patch: patch(`${line} // fixed`) } }, model: null, scan: fakeScan });
+  assert.equal(bad.label, LABEL.unproven);
+  assert.match(bad.why, /still reports it/);
+  assert.equal(bad.diff, '');
+  assert.equal(bad.changed, undefined);
+  assert.ok(!read(dir2, 'src/users.js').includes('// fixed'));
+});
+
+test('MCP tool `fix_finding` with apply=true never writes a patch nobody proved', async () => {
+  const dir = tmp();
+  const fx = writeFixture('off-by-one', dir);
+  const patch = `--- a/src/stats.js\n+++ b/src/stats.js\n@@ -1,1 +1,1 @@\n-${read(dir, 'src/stats.js').split('\n')[0]}\n+${read(dir, 'src/stats.js').split('\n')[0]} // hello\n`;
+  fs.mkdirSync(path.join(dir, '.wrkr', 'latest'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.wrkr', 'latest', 'review.json'), JSON.stringify({ area: 'review', result: { findings: [{ ...fx.finding, fix: { description: 'x', patch } }] } }));
+  const before = read(dir, 'src/stats.js');
+  const deps = { root: dir, env: {}, log: () => {}, resolveAi: async () => ({ source: 'none', label: 'no AI' }), fixModel: async () => null, securityScan: async () => ({ missing: true }) };
+  const r = await makeTools(deps).find((t) => t.name === 'fix_finding').run({ id: fx.finding.id, apply: true });
+  assert.match(r.content[0].text, /NO PROVEN FIX/);
+  assert.match(r.content[0].text, /why not: no test showed the problem/);
+  assert.equal(read(dir, 'src/stats.js'), before);
+});
+
+test('a copy has the source and the local settings, not what a build wrote, and hashes the same', async () => {
+  const { copyRepo, removeCopy, sourceHash } = await import('./copy.js');
+  const { buildCopy } = await import('./prove.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-copy-'));
+  const put = (f, t) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
+  put('.gitignore', 'dist/\n.env\n'); put('build/config.js', 'module.exports = 1'); put('src/a.js', '1'); put('.env', 'KEY=x'); put('dist/index.html', 'old'); put('node_modules/dep/i.js', '1');
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: root, stdio: 'pipe' });
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'one');
+  const hash = sourceHash(root);
+  const { dir, files } = copyRepo(root);
+  const has = (f) => fs.existsSync(path.join(dir, f));
+  assert.deepEqual([has('build/config.js'), has('src/a.js'), has('.env'), has('node_modules/dep/i.js'), has('dist')], [true, true, true, true, false]);
+  assert.ok(!files.includes('.env'), 'a setting git ignores is copied, never listed to a model');
+  put('dist/more.html', 'x');
+  assert.equal(sourceHash(root), hash, 'what a build writes does not change the source');
+  put('src/a.js', '2');
+  assert.notEqual(sourceHash(root), hash);
+  // a page the repository came with is not the page a build wrote
+  fs.mkdirSync(path.join(dir, 'out')); fs.writeFileSync(path.join(dir, 'out', 'index.html'), 'kept');
+  assert.throws(() => buildCopy(dir, { build: 'node -v' }), /build failed.*wrote nothing/);
+  buildCopy(dir, { build: `node -e "require('fs').writeFileSync('out/index.html','new')"` });
+  assert.throws(() => buildCopy(dir, { build: 'node -e "process.exit(3)"' }), /build failed.*exit 3/);
+  removeCopy(dir);
+  assert.ok(fs.existsSync(path.join(root, 'node_modules/dep/i.js')), 'nothing is deleted through the link');
+  fs.rmSync(root, { recursive: true, force: true });
 });

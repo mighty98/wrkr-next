@@ -4,19 +4,24 @@
 //
 //   0. deterministic fixers (fix/fixers.js) run first; the agent only sees what they did not fix
 //   1. group: one task per (source line x rule)
-//   2. fix memory: a template proven earlier fixes the task at no model cost
+//   2. fix memory: a template proven earlier fixes the task at no model cost (measured rules only:
+//      words written for one button are not right for another because their markup is alike)
 //   3. context pack (context.js) behind a cached stable prefix (prompts.js)
 //   4. triage + plan: cheap model, structured output (easy / hard / needs-human, line ranges, risk)
 //   5. change: minimal line-range edit, validated (validate.js): parses, inside the plan
 //   6. proof happens in fix/index.js; a failed proof gets one retry with the
-//      failure fed back, on the escalation model; then it is a suggestion
+//      failure fed back, on the escalation model; then it is a suggestion. Where the check does
+//      not measure the thing itself (fixers.js `measured`: names, picture texts, roles, the
+//      language), the edit is a suggestion even when the finding is gone: nobody checked the words
 //   7. proven fixes become templates (memory.js)
+import { restore } from '../../engine/secrets/index.js';
 import { conventions } from './conventions.js';
 import { groupTasks, probeTasks, contextPack } from './context.js';
 import { systemPrompt, triageUser, changeUser, TRIAGE_SCHEMA, CHANGE_SCHEMA, MODELS } from './prompts.js';
 import { readFileSync } from 'node:fs';
 import { validateChange, colourProblemOf, blockProblemOf, plannedProblem, dropRepeatedTokens } from './validate.js';
 import { listSources } from '../source.js';
+import { measured } from '../fixers.js';
 import { tokensOf, imageTokens } from './providers.js';
 import { costOf, usd } from './pricing.js';
 import { CapReached } from './ledger.js';
@@ -46,10 +51,8 @@ export class Agent {
     for (const [why, k] of Object.entries(Object.groupBy(skipped, (x) => x.why.replace(/:.*$/, '')))) this.log(`  not eligible: ${k.length} x ${why}`);
 
     for (const t of tasks) {
-      const hit = this.memory?.match(t, ctx, (edits) => !edits.some(blockProblemOf) && (t.family !== 'contrast' || !edits.some(colourProblemOf)));
-      // (From the shared library: free for us, a model call for a BYOK run. See pricing.js billing.)
-      if (hit && hit.template.origin?.shared) this.ledger?.credit({ task: t.id, byokCost: hit.template.origin.cost ?? 0 });
-      if (hit) Object.assign(t, { source: 'memory', template: hit.template.id, edits: hit.edits, explanation: `fix memory template ${hit.template.id} (proven ${hit.template.proven}x, from ${hit.template.origin?.model ?? 'a model'} on ${hit.template.created})`, review: !!hit.template.origin?.review, status: hit.template.origin?.review ? 'review' : 'planned' });
+      const hit = measured(t.rule) && this.memory?.match(t, ctx, (edits) => !edits.some(blockProblemOf) && (t.family !== 'contrast' || !edits.some(colourProblemOf)));
+      if (hit) Object.assign(t, { source: 'memory', template: hit.template.id, edits: hit.edits, explanation: `fix memory template ${hit.template.id} (proven ${hit.template.proven}x, from ${hit.template.origin?.model ?? 'a model'} on ${hit.template.created})`, status: 'planned' });
     }
     for (const t of tasks) {
       const v = !t.source && this.memory?.verdict(verdictKey(t, this.system));
@@ -149,10 +152,10 @@ export class Agent {
     t.provider = r.provider;
     if (a.outcome === 'needs-human') { t.status = 'needs-human'; t.why = a.explanation; this.memory?.remember(verdictKey(t, this.system), { status: 'needs-human', why: t.why, model: t.model }); return false; }
     t.lastEdit = a.edits.map((e) => `${e.file} ${e.startLine}-${e.endLine}:\n${e.replacement}`).join('\n').slice(0, 1500);
-    const v = await validateChange(a.edits, t.plan.sites, t.pack.windows, { family: t.family, conv: this.conv });
+    const v = await validateChange(restore(a.edits), t.plan.sites, t.pack.windows, { family: t.family, conv: this.conv });
     if (!v.ok) { t.status = 'invalid'; t.why = `edit rejected before the build: ${v.why}`; return false; }
-    // Alt text drafted from the image is delivered only when the model is confident; otherwise it is a suggestion to review.
-    const review = t.family === 'alt' && a.altConfidence !== 'high' && v.edits.some((e) => /\balt=/.test(e.text) && !/\balt=(""|\{""\}|'')/.test(e.text));
+    // What the check cannot measure is handed over to be read, however sure the model is.
+    const review = !measured(t.rule);
     Object.assign(t, { edits: v.edits, explanation: a.explanation, altConfidence: a.altConfidence, review, status: review ? 'review' : 'planned' });
     return true;
   }
@@ -209,10 +212,10 @@ export class Agent {
         const d = out.get(f.fingerprint);
         const change = edits.map((e) => e.text.trim() || '(removed)').join(' ; ').slice(0, 300);
         out.set(f.fingerprint, {
-          // A review fix is proven like any other but delivered as a suggestion (fix/index.js).
+          // A review fix is measured like any other but delivered as a suggestion (fix/index.js).
           ...d, mode: 'auto', review: !!t.review, source: t.source, task: t.id, edits: [...edits, ...tokens.uses], at: { rel: t.rel, line: t.line, col: t.m.col },
           change, basis: t.explanation,
-          advice: t.review ? `Alt text drafted from the image by ${t.model}, which was not confident: check it says what the image means here.` : d.advice,
+          advice: t.review ? `Written by ${t.model}${t.altConfidence === 'low' ? ', which was not sure,' : ''} from the code around it${t.pack?.images?.length ? ' and a picture of it' : ''}. The finding is gone with it; whether it says what is true here, nobody checked.` : d.advice,
           detAdvice: d.advice,
         });
       }
@@ -236,7 +239,7 @@ export class Agent {
     this.log(`agent: retrying ${tasks.length} task(s) on ${this.models.escalate} with the measured failure`);
     const was = new Map(tasks.map((t) => [t, t.lastEdit]));
     await this.change(tasks, { model: this.models.escalate, effort: EFFORT.escalate, step: 'escalate', failure: (t) => ({ edit: was.get(t), why: t.firstFailure }) });
-    return tasks.filter((t) => t.status === 'planned' && t.edits !== t.prevEdits);
+    return tasks.filter((t) => ['planned', 'review'].includes(t.status) && t.edits !== t.prevEdits);
   }
 
   // After the final proof: learn templates from proven model fixes, score memory ones.
@@ -244,10 +247,11 @@ export class Agent {
     for (const t of this.tasks) {
       if (!t.edits || !['planned', 'review'].includes(t.status)) continue;
       const ok = t.findings.some((f) => proven.has(f.fingerprint));
-      t.proven = ok;
+      t.gone = ok;
+      t.proven = ok && !t.review;
       if (t.source === 'memory') this.memory?.outcome(t.template, ok);
-      else if (ok && this.memory) {
-        const tpl = this.memory.learn(t, t.edits, { model: t.model, provider: t.provider, task: t.id, cost: this.ledger.byTask().get(t.id)?.cost ?? null, review: !!t.review });
+      else if (ok && this.memory && !t.review) {
+        const tpl = this.memory.learn(t, t.edits, { model: t.model, provider: t.provider, task: t.id, cost: this.ledger.byTask().get(t.id)?.cost ?? null });
         if (tpl) t.learned = tpl.id;
       }
     }
@@ -260,7 +264,7 @@ export class Agent {
       const fixed = t.findings.filter((f) => statusOf(f.fingerprint) === 'proven').length;
       return {
         id: t.id, rule: t.rule, source: t.source ?? null, findings: t.findings.length, instances: t.instances,
-        difficulty: t.plan?.difficulty ?? null, risk: t.plan?.risk ?? null, status: t.proven ? 'proven' : t.status ?? 'not-run', why: t.proven ? null : t.why ?? null,
+        difficulty: t.plan?.difficulty ?? null, risk: t.plan?.risk ?? null, status: t.proven ? 'proven' : t.gone ? 'finding-gone' : t.status ?? 'not-run', why: t.proven ? null : t.why ?? null,
         model: t.model ?? null, retried: t.retried ?? null, firstFailure: t.firstFailure ?? null, review: !!t.review, altConfidence: t.altConfidence ?? null,
         template: t.template ?? t.learned ?? null, fixed, cost: byTask.get(t.id)?.cost ?? 0, tokens: byTask.get(t.id) ?? null,
         change: t.edits?.map((e) => `${e.rel}:${e.line}: ${e.text.trim().slice(0, 160)}`) ?? null, explanation: t.explanation ?? null,

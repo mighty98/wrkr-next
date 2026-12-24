@@ -58,7 +58,7 @@ test('cliDifferences: identical base and head → no findings (no false alarm)',
 });
 
 test('cliDifferences: a cosmetic help-text change is NOT flagged (0 false alarms)', () => {
-  // same exit codes, no new error — only stdout wording differs → not a regression
+  // same exit codes, no new error, only stdout wording differs → not a regression
   const base = [{ argv: ['--help'], exitCode: 0, stdout: 'old help', stderr: '', timedOut: false }];
   const head = [{ argv: ['--help'], exitCode: 0, stdout: 'new shinier help', stderr: '', timedOut: false }];
   assert.deepEqual(cliDifferences(base, head, { bin: 'tool' }), []);

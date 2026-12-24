@@ -20,7 +20,7 @@ export function makeContext(root, { probes = {} } = {}) {
   };
   // How many findings (instances on pages) one source tag renders.
   const renderCount = new Map();
-  const usedIds = new Set();
+  const usedIds = new Set(), idAt = new Map();
   for (const fl of index.files) for (const x of fl.text.matchAll(/\bid\s*=\s*["']([^"']+)["']/g)) usedIds.add(x[1]);
   let tokenMap = null;
   return {
@@ -40,11 +40,15 @@ export function makeContext(root, { probes = {} } = {}) {
       }
     },
     renders: (m) => Math.max(1, ...(renderCount.get(`${m.file}:${m.tag.start}`)?.values() ?? [])),
-    freshId(seed) {
+    // (One field, one new id, however many findings it has.)
+    freshId(seed, m) {
+      const at = m && `${m.file}:${m.tag.start}`;
+      if (at && idAt.has(at)) return idAt.get(at);
       const base = String(seed).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32) || 'field';
       let id = base, n = 2;
       while (usedIds.has(id)) id = `${base}-${n++}`;
       usedIds.add(id);
+      if (at) idAt.set(at, id);
       return id;
     },
     // The element as selectors see it.
@@ -71,7 +75,7 @@ export function makeContext(root, { probes = {} } = {}) {
       for (const fl of index.files) for (const t of fl.tags) if (t.name.toLowerCase() === 'html') out.push({ status: 'mapped', file: fl.file, rel: fl.rel, kind: fl.kind, tag: t, text: fl.text, ...lineOf(fl.text, t.start) });
       return out;
     },
-    // Containers named as the main content, not already a landmark.
+    // Containers called main or content (their name only: a suggestion), not already a landmark.
     mainCandidates() {
       const out = [];
       for (const fl of index.files) for (const t of fl.tags) {
@@ -148,7 +152,7 @@ function settle(fixes) {
 // Two edits of one file collide when their ranges intersect, an insertion
 // falls inside a replaced range, or two insertions at one point add the same
 // attribute.
-function overlaps(a, b) {
+export function overlaps(a, b) {
   if (a.file !== b.file) return false;
   const ins = (x) => x.start === x.end;
   const attr = (x) => /^\s*([\w:-]+)=/.exec(x.text)?.[1];

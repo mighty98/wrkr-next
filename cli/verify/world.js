@@ -8,7 +8,7 @@
 // from timing, data or the network. Without Docker, verify falls back to the screen diff (index.js) and says so.
 //
 // A local world is not a security sandbox: the service runs in ordinary containers on your Docker, with the rights
-// Docker has. Run code you don't trust in the wrkr cloud, where each world gets its own VM.
+// Docker has. Do not run code you don't trust this way.
 //
 //   1. Docker     WRKR_DOCKER (for example "wsl -d Ubuntu -- docker"), else `docker`; `version` must answer
 //   2. the entry  the Dockerfile's CMD (node <file>, python <file>, uvicorn module:app) or its go build package, or WRKR_VERIFY_ENTRY

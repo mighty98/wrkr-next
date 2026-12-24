@@ -1,0 +1,10 @@
+# pinned, the way pip-compile writes it
+-r requirements/extra.txt
+-c constraints.txt
+Jinja2==2.11.2 \
+    --hash=sha256:89aab215427ef59c34ad58735269eb58b1a5808103067f7bb9d5836c651b3bb0 \
+    --hash=sha256:f0a4641d3cf955324a89c04f3d94663aa4d638abe8f733ecd3582848e1c37035
+    # via flask
+requests[security]==2.32.4 ; python_version >= "3.8"
+flask>=1.1
+markupsafe

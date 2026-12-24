@@ -31,6 +31,6 @@ console.log(out.join('\n'));
 console.log('\n## Every failure\n\n| App | Task | Run | Verdict | Reason | wrkr check |\n|---|---|---|---|---|---|');
 for (const f of fails) {
   const ex = (f.explained ?? []).map((e) => (e.check ? `${e.check}${e.flagged ? ' (flagged)' : ' (not flagged)'}${e.weak ? ', weak' : ''}` : 'not detected')).filter((x, i, xs) => xs.indexOf(x) === i).join('; ') || 'not detected';
-  const why = [f.why, ...(f.explained ?? []).map((e) => e.why)].filter((x, i, xs) => x && xs.indexOf(x) === i).join(' — ').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 300);
+  const why = [f.why, ...(f.explained ?? []).map((e) => e.why)].filter((x, i, xs) => x && xs.indexOf(x) === i).join('; ').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 300);
   console.log(`| ${f.app} | ${f.task} | ${f.backend} | ${f.verdict} | ${why} | ${ex} |`);
 }

@@ -1,6 +1,6 @@
 // In CI on a pull request, .wrkr.yml is read from the pull request's BASE branch, never from the
 // pull request itself: a pull request cannot loosen its own rules (ai.allow above all, but also
-// fail_on and block_on). The Action and every CI template run the CLI, so this is the one place.
+// fail_on and block_on). This holds in your own CI on any git host.
 //   GitHub Actions, Gitea, Forgejo  GITHUB_BASE_REF
 //   GitLab                          CI_MERGE_REQUEST_TARGET_BRANCH_NAME
 //   Bitbucket                       BITBUCKET_PR_DESTINATION_BRANCH

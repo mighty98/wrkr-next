@@ -1,0 +1,1 @@
+{ "name": "@shop/api", "version": "1.0.0", "dependencies": { "@babel/code-frame": "^7.12.13", "@shop/ui": "workspace:*", "forked": "github:acme/forked" } }

@@ -1,0 +1,32 @@
+{
+ "id": "GHSA-gc5v-m9x4-r6x2",
+ "summary": "Requests has Insecure Temp File Reuse in its extract_zipped_paths() utility function",
+ "aliases": [
+  "CVE-2026-25645",
+  "PYSEC-2026-2275"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "PyPI",
+    "name": "requests"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "2.33.0"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "MODERATE"
+ }
+}

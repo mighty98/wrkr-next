@@ -1,3 +1,4 @@
+import { stopNow } from '../../../processes.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -58,13 +59,11 @@ export function hostBaseEnv(PATH = process.env.PATH ?? '') {
 }
 
 // Kills a detached child and its descendants. POSIX signals the process group;
-// Windows has no groups, so taskkill walks the tree.
+// Windows has no groups: the tree is walked by who is no older than its parent (engine/processes.js).
 export function killProcessTree(pid, signal = 'SIGKILL') {
   if (process.platform !== 'win32') return void process.kill(-pid, signal);
-  const result = spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true });
-  // taskkill exits 128 when the PID is gone; surface it as process.kill would.
-  if (result.status === 128) throw Object.assign(new Error('Process ' + pid + ' not found'), { code: 'ESRCH' });
-  if (result.status !== 0) throw result.error ?? new Error('taskkill failed for process ' + pid + ' (' + result.status + ')');
+  process.kill(pid, 0); // throws ESRCH when it is gone
+  stopNow(pid);
 }
 
 // Durable rename publication fsyncs the parent directory on POSIX. Windows

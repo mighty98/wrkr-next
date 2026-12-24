@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureWrkrIgnore } from './trust.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -17,7 +18,8 @@ export async function mapCommand(argv, usage) {
   if (!url || url.startsWith('--')) usage('wrkr map needs the app\'s URL: wrkr map <app-url> [--routes file] [--out dir]');
   try { new URL(url); } catch { usage(`not a URL: ${url}`); }
   const opt = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : undefined);
-  const out = opt('--out') ?? 'wrkr-map';
+  const out = opt('--out') ?? join('.wrkr', 'map');
+  if (!opt('--out')) ensureWrkrIgnore(process.cwd());
   mkdirSync(out, { recursive: true });
   let routes = opt('--routes');
   const pass = [...argv.slice(1)];

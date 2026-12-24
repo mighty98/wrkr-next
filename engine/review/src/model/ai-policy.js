@@ -1,14 +1,14 @@
-// Which AI sources this run may use: the repository's .wrkr.yml (ai.allow, ai.agents) under the
-// org's policy, decided by the wrkr CLI and passed down as
-//   WRKR_AI_ALLOW   agent,key,endpoint,credits (any subset; "none": no AI at all)
+// Which AI sources this run may use: the repository's .wrkr.yml (ai.allow, ai.agents), read by the
+// wrkr CLI and passed down as
+//   WRKR_AI_ALLOW   agent,key,endpoint (any subset; "none": no AI at all)
 //   WRKR_AI_AGENTS  claude,codex (missing: any agent)
-//   WRKR_AI         the source the CLI picked: agent | key | endpoint | cloud | none
+//   WRKR_AI         the source the CLI picked: agent | key | endpoint | none
 // Nothing set: everything is allowed, as before. The review never falls back on its own to a
 // source the policy rules out: applyAiPolicy() takes the rest out of the environment, and the
-// places that actually call an AI (llm.js getClient / the agent, cloud.js) check again.
+// places that actually call an AI (llm.js getClient / the agent) check again.
 
 const LIST = (v) => (v == null || String(v).trim() === '' ? null : String(v).split(',').map((s) => s.trim()).filter(Boolean));
-const TEXT = { agent: 'your coding agent', key: 'your own API key', endpoint: 'your own model endpoint', credits: 'the wrkr Cloud credits' };
+const TEXT = { agent: 'your coding agent', key: 'your own API key', endpoint: 'your own model endpoint' };
 
 export class PolicyError extends Error {
   constructor(message) { super(message); this.exitCode = 2; this.code = 'ai_not_allowed'; }
@@ -42,7 +42,7 @@ export function refuse(what, env = process.env) {
   return new PolicyError(`The AI policy for this repository does not allow ${what}. Allowed: ${allowedText(env)}.`);
 }
 
-/** Throw unless `source` (agent | key | endpoint | credits) may run; agent: its id. */
+/** Throw unless `source` (agent | key | endpoint) may run; agent: its id. */
 export function requireAllowed(source, agent = null, env = process.env) {
   if (!allows(source, env)) throw refuse(TEXT[source] ?? source, env);
   if (source === 'agent' && agent && !agentAllowed(agent, env)) throw refuse(`the agent ${agent}`, env);
@@ -67,10 +67,10 @@ export function applyAiPolicy(env = process.env) {
     requireAllowed('endpoint', null, env);
     drop(env, AGENT);
     if (env.WRKR_AI_URL) env.ANTHROPIC_BASE_URL = env.WRKR_AI_URL;
-    if (!allows('key', env)) drop(env, KEYS);
-    // The SDK needs some key; an endpoint without one gets a placeholder, never the user's own key when keys are not allowed.
-    if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) env.ANTHROPIC_API_KEY = 'none';
-  } else if (mode === 'cloud') { requireAllowed('credits', null, env); drop(env, [...AGENT, ...KEYS, ...ENDPOINT]); }
+    // The endpoint gets its own key (WRKR_AI_KEY), never the one for Anthropic or OpenAI. The SDK needs some key.
+    drop(env, KEYS);
+    env.ANTHROPIC_API_KEY = env.WRKR_AI_KEY || 'none';
+  }
   else if (mode === 'none') drop(env, [...AGENT, ...KEYS, ...ENDPOINT]);
   else {
     if (!allows('key', env)) drop(env, KEYS);

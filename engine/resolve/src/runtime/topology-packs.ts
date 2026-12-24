@@ -1920,6 +1920,7 @@ export function extractEcmaSymbolFacts(path: string, body: string): Pick<Topolog
     ts.forEachChild(node, collectAwaitedImports);
   };
   collectAwaitedImports(source);
+  const names = new Set(definitions.map(({ name }) => name));
   for (const definition of definitions) {
     const receivers = new Map<string, { specifier: string; imported: string }>();
     let ancestor: ts.Node | undefined = definition.node;
@@ -1958,6 +1959,10 @@ export function extractEcmaSymbolFacts(path: string, body: string): Pick<Topolog
           if (namespace?.imported === "*") importedSymbolReferences.push({ from: definition.name, specifier: namespace.specifier, imported: node.name.text, sites: sites(node) });
           const receiver = receivers.get(node.expression.text);
           if (receiver) importedSymbolReferences.push({ from: definition.name, specifier: receiver.specifier, imported: `${receiver.imported}.${node.name.text}`, sites: sites(node) });
+        } else if (node.expression.kind === ts.SyntaxKind.ThisKeyword && ancestor && ts.isClassDeclaration(ancestor) && ancestor.name) {
+          // `this.helper()`: another member of the same class
+          const target = `${ancestor.name.text}.${node.name.text}`;
+          if (target !== definition.name && names.has(target)) localSymbolReferences.push({ from: definition.name, to: target, sites: sites(node) });
         } else if (ts.isPropertyAccessExpression(node.expression) && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
           const receiver = thisReceivers?.get(node.expression.name.text);
           if (receiver) importedSymbolReferences.push({ from: definition.name, specifier: receiver.specifier, imported: `${receiver.imported}.${node.name.text}`, sites: sites(node) });

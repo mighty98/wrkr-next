@@ -17,6 +17,7 @@
 //
 // Hosts: github, gitlab, bitbucket (Cloud), bitbucket-server (Data Center/Server), azure-devops, gitea, forgejo.
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { githubHost } from './github.js';
 import { gitlabHost } from './gitlab.js';
 import { bitbucketCloudHost, bitbucketServerHost } from './bitbucket.js';
@@ -34,6 +35,16 @@ export function normalizeHost(k) {
 
 function readEvent(p) { try { return p ? JSON.parse(fs.readFileSync(p, 'utf8')) : null; } catch { return null; } }
 const num = (x) => (x === undefined || x === null || x === '' || Number.isNaN(Number(x)) ? null : Number(x));
+
+const TOKENS = { github: ['GITHUB_TOKEN', 'GH_TOKEN'], gitlab: ['GITLAB_TOKEN'], bitbucket: ['BITBUCKET_ACCESS_TOKEN'], 'azure-devops': ['SYSTEM_ACCESSTOKEN'], gitea: ['GITEA_TOKEN'], forgejo: ['FORGEJO_TOKEN', 'GITEA_TOKEN'] };
+
+/** The same, with the token the GitHub CLI (`gh`) is signed in with when no variable gives one. */
+export function withGhToken(d) {
+  if (!d || d.token || d.kind !== 'github') return d;
+  const host = d.server ? new URL(d.server).host : 'github.com';
+  const r = spawnSync('gh', ['auth', 'token', '--hostname', host], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+  return r.status === 0 && r.stdout.trim() ? { ...d, token: r.stdout.trim() } : d;
+}
 
 /** Parse a git remote URL into { kind, server, repo } (kind null when the host is not recognisable). */
 export function parseRemote(url) {
@@ -117,6 +128,8 @@ export function detectHost(env = process.env, { remoteUrl = null, pr = null } = 
     if (d.kind === 'gitlab') d.api = /\/api\/v4$/.test(u) ? u : `${u}/api/v4`;
     if (d.kind === 'bitbucket') d.api = /\/2\.0$/.test(u) ? u : 'https://api.bitbucket.org/2.0';
   }
+  // Run by hand (the host known from the remote or WRKR_GIT_HOST): the token variable of that host.
+  if (d.source !== 'ci') d.token = TOKENS[d.kind]?.map((k) => env[k]).find(Boolean);
   if (env.WRKR_GIT_REPO) d.repo = env.WRKR_GIT_REPO;
   if (pr ?? env.WRKR_PR) d.number = num(pr ?? env.WRKR_PR);
   if (env.WRKR_GIT_TOKEN) { d.token = env.WRKR_GIT_TOKEN; if (d.kind === 'azure-devops') d.authType = 'basic'; }
@@ -149,5 +162,3 @@ export function createHost(d) {
     default: throw new Error(`unsupported git host ${d.kind}`);
   }
 }
-
-export { verifyWebhook, parseWebhook, webhookHost } from './webhook.js';

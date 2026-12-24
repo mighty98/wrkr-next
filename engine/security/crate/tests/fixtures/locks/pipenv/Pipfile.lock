@@ -1,0 +1,9 @@
+{
+  "_meta": { "hash": { "sha256": "00" }, "pipfile-spec": 6, "requires": {}, "sources": [{ "name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": true }] },
+  "default": {
+    "forked": { "git": "https://github.com/acme/forked.git", "ref": "0123456789012345678901234567890123456789" },
+    "jinja2": { "hashes": [], "index": "pypi", "version": "==2.11.2" },
+    "markupsafe": { "hashes": [], "version": "==2.0.1" }
+  },
+  "develop": { "six": { "hashes": [], "index": "pypi", "version": "==1.16.0" } }
+}

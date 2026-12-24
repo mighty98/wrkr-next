@@ -104,3 +104,9 @@ test('a computed import in a reached file fails unless it is listed with a reaso
   const r = packClosure({ root, pkg, packed: new Set(['cli/wrkr.js', 'fix/code.js', 'cli/check-worker.js']) });
   assert.deepEqual(r.computed.map((c) => c.from), ['fix/code.js']);
 });
+
+test('a method called import is no import', () => {
+  const kinds = (src) => findImports(src).filter((x) => x.kind === 'computed').map((x) => x.spec);
+  assert.deepEqual(kinds('const x = { import(i, mod, put) { return this.import(i, mod); } };'), []);
+  assert.deepEqual(kinds('const x = await import(where(1));'), ['where(1']);
+});

@@ -1,0 +1,136 @@
+// Vue and Svelte files as one piece of TypeScript, line for line: the script as it is, and every expression of the page
+// part as a statement on its own line, inside the loops and slots that give it names. A button's `@click="close(tab)"`
+// is then a call like any other, and the graph needs to know nothing about either.
+
+/** The end of a JavaScript expression that starts at `i` and is closed by `close`, strings, templates and comments skipped. */
+function until(s, i, close) {
+  const open = [];
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (!open.length && c === close) return i;
+    if (c === '"' || c === "'") { for (i++; i < s.length && s[i] !== c; i++) if (s[i] === '\\') i++; continue; }
+    if (c === '`') { for (i++; i < s.length && s[i] !== '`'; i++) { if (s[i] === '\\') i++; else if (s[i] === '$' && s[i + 1] === '{') i = until(s, i + 2, '}'); } continue; }
+    if (c === '/' && s[i + 1] === '*') { i = s.indexOf('*/', i + 2); if (i < 0) return s.length; i++; continue; }
+    if (c === '/' && s[i + 1] === '/') { while (i < s.length && s[i] !== '\n') i++; continue; }
+    if (c === '(' || c === '[' || c === '{') open.push(c);
+    else if (c === ')' || c === ']' || c === '}') open.pop();
+  }
+  return s.length;
+}
+
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+const pascal = (tag) => tag.replace(/(^|-)([a-z])/g, (_, d, c) => c.toUpperCase());
+
+/** What the page part says in code. `say(offset, code)` puts code on the line of an offset. */
+function page(s, from, to, say, svelte) {
+  const up = [];   // elements that are open: { tag, ends }, `ends` how many blocks to close after it
+  const brace = (i) => { const end = until(s, i + 1, '}'); return [s.slice(i + 1, end), end + 1]; };
+  let i = from;
+  while (i < to) {
+    if (s.startsWith('<!--', i)) { const e = s.indexOf('-->', i); i = e < 0 ? to : e + 3; continue; }
+    if (s[i] === '<' && s[i + 1] === '/') {
+      const e = s.indexOf('>', i), tag = s.slice(i + 2, e).trim(), k = up.findLastIndex((x) => x.tag === tag);
+      if (k >= 0) for (const x of up.splice(k)) if (x.ends) say(i, '}'.repeat(x.ends));
+      i = e < 0 ? to : e + 1; continue;
+    }
+    const m = s[i] === '<' && /^<([A-Za-z][\w.:-]*)/.exec(s.slice(i, i + 80));
+    if (m) {
+      const tag = m[1], at = i, attrs = [];
+      let closed = false;
+      for (i += m[0].length; i < to;) {
+        if (/\s/.test(s[i])) { i++; continue; }
+        if (s[i] === '>') { i++; break; }
+        if (s[i] === '/' && s[i + 1] === '>') { closed = true; i += 2; break; }
+        if (svelte && s[i] === '{') { const p = i, [code, e] = brace(i); attrs.push({ n: '', v: code, at: p }); i = e; continue; }
+        const p = i;
+        while (i < to && !/[\s=>]/.test(s[i]) && !(s[i] === '/' && s[i + 1] === '>')) { if (s[i] === '[') i = until(s, i + 1, ']'); i++; }
+        const n = s.slice(p, i);
+        let v = null, w = i;
+        while (/\s/.test(s[w] ?? '')) w++;
+        if (s[w] === '=') {
+          i = w + 1;
+          while (/\s/.test(s[i] ?? '')) i++;
+          const q = s[i], start = i;
+          if (svelte && q === '{') { const [code, e] = brace(i); v = { code, at: start }; i = e; }
+          else if (q === '"' || q === "'") {
+            const e = svelte ? endQuote(s, i + 1, q) : s.indexOf(q, i + 1);
+            v = { text: s.slice(i + 1, e < 0 ? to : e), at: i + 1 }; i = e < 0 ? to : e + 1;
+          } else { while (i < to && !/[\s>]/.test(s[i])) i++; v = { text: s.slice(start, i), at: start }; }
+        } else if (i === p) i++;
+        attrs.push({ n, v, at: p });
+      }
+      let ends = 0;
+      const block = (o, code) => { say(o, code); ends++; };
+      if (/^[A-Z]/.test(tag) || tag.includes('.')) say(at, `;${tag};`);
+      else if (!svelte && tag.includes('-')) say(at, `;${pascal(tag)};`);
+      if (svelte) for (const a of attrs) {
+        if (!a.n) { const e = a.v.trim(); say(a.at, `;(${e.startsWith('...') ? e.slice(3) : e});`); continue; }
+        if (a.v?.code !== undefined) say(a.v.at, `;(${a.v.code});`);
+        else if (a.v?.text) for (let k = a.v.text.indexOf('{'); k >= 0; k = a.v.text.indexOf('{', k + 1)) { const e = until(a.v.text, k + 1, '}'); say(a.v.at + k, `;(${a.v.text.slice(k + 1, e)});`); k = e; }
+        else if (/^(bind|class|on|use|transition|in|out|animate):/.test(a.n) && !a.v) say(a.at, `;${a.n.split(':')[1].split('|')[0]};`);
+        if (/^(use|transition|in|out|animate):/.test(a.n) && a.v) say(a.at, `;${a.n.split(':')[1].split('|')[0]};`);
+      } else {
+        // names given by the element itself come first: they hold for its other attributes
+        for (const a of attrs) if (a.n === 'v-for' && a.v) { const f = /^\s*(\([\s\S]*?\)|[\s\S]*?)\s+(?:in|of)\s+([\s\S]*)$/.exec(a.v.text); if (f) block(a.v.at, `;for (const [${f[1].replace(/^\(([\s\S]*)\)$/, '$1')}] of (${f[2]})) {`); }
+        for (const a of attrs) if (/^(#|v-slot\b|slot-scope$)/.test(a.n) && a.v?.text.trim()) block(a.v.at, `;for (const ${/^[\s\S]*[{[]/.test(a.v.text) ? a.v.text : `[${a.v.text}]`} of []) {`);
+        for (const a of attrs) {
+          if (!a.v || !/^(@|:|\.|v-)/.test(a.n) || /^(v-for|v-slot|v-pre)\b/.test(a.n)) continue;
+          // a handler may be statements; everything else is one expression
+          say(a.v.at, /^(@|v-on:)/.test(a.n) ? `;{${/^\s*(async\s*)?(function\b|\(|[\w$]+\s*=>)/.test(a.v.text) ? `;(${a.v.text})` : a.v.text};}` : `;(${a.v.text});`);
+        }
+      }
+      if (tag === 'script' || tag === 'style') { const e = s.indexOf(`</${tag}`, i); i = e < 0 ? to : e; }
+      if (closed || VOID.has(tag)) { if (ends) say(i, '}'.repeat(ends)); } else up.push({ tag, ends });
+      continue;
+    }
+    if (!svelte && s.startsWith('{{', i)) { const e = s.indexOf('}}', i); if (e < 0) break; say(i, `;(${s.slice(i + 2, e)});`); i = e + 2; continue; }
+    if (svelte && s[i] === '{') {
+      const at = i, [code, e] = brace(i), b = /^([#:/@])(\w+)\s*([\s\S]*)$/.exec(code);
+      i = e;
+      if (!b) { say(at, `;(${code});`); continue; }
+      const [, mark, word, rest] = b;
+      if (mark === '/') { say(at, '}'); continue; }
+      if (mark === '@') { say(at, word === 'const' ? `;const ${rest};` : `;(${rest});`); continue; }
+      if (mark === ':') { const f = /^(?:if\s+)?([\s\S]*)$/.exec(rest)[1]; say(at, word === 'then' || word === 'catch' ? `}{${f ? `let ${f} = null;` : ''}` : `}{${f ? `;(${f});` : ''}`); continue; }
+      const each = word === 'each' && /^([\s\S]*?)\s+as\s+([\s\S]*)$/.exec(rest);
+      if (each) {
+        const key = /^([\s\S]*?)\s*(\(([\s\S]*)\))?\s*$/.exec(each[2]);
+        say(at, `;for (const [${key[1]}] of (${each[1]})) {${key[3] ? `;(${key[3]});` : ''}`);
+      } else if (word === 'snippet') say(at, `;function ${rest} {`);
+      else if (word === 'await') { const t = /^([\s\S]*?)(?:\s+(?:then|catch)\s+([\s\S]*))?$/.exec(rest); say(at, `;{;(${t[1]});${t[2] ? `let ${t[2]} = null;` : ''}`); }
+      else say(at, `;{;(${rest});`);
+      continue;
+    }
+    i++;
+  }
+  for (const x of up.reverse()) if (x.ends) say(to - 1, '}'.repeat(x.ends));
+}
+
+/** The closing quote of a Svelte attribute, whose text may hold `{code with "quotes"}`. */
+function endQuote(s, i, q) { for (; i < s.length && s[i] !== q; i++) if (s[i] === '{') i = until(s, i + 1, '}'); return i; }
+
+/** { text, typed }: the file as TypeScript, each piece on the line it was written on. */
+export function codeOf(path, source) {
+  const s = source.replace(/\r\n/g, '\n'), svelte = path.endsWith('.svelte'), starts = [0];
+  for (let i = s.indexOf('\n'); i >= 0; i = s.indexOf('\n', i + 1)) starts.push(i + 1);
+  const rows = starts.map(() => '');
+  const rowAt = (o) => { let a = 0, b = starts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (starts[m] <= o) a = m; else b = m - 1; } return a; };
+  const say = (o, code) => { const r = rowAt(o); code.split('\n').forEach((l, k) => { rows[Math.min(r + k, rows.length - 1)] += l; }); };
+  let typed = false, last = 0;
+  const parts = [];
+  for (const m of s.matchAll(/<(script|style)(\s[^>]*)?>([\s\S]*?)<\/\1\s*>/g)) {
+    parts.push([last, m.index]); last = m.index + m[0].length;
+    if (m[1] === 'style') continue;
+    if (/\blang\s*=\s*["']?(ts|typescript|tsx)\b/.test(m[2] ?? '')) typed = true;
+    say(m.index + m[0].indexOf('>') + 1, m[3]);
+    // the end of a script is the end of its last statement
+    say(m.index + m[0].length - 1, ';');
+  }
+  parts.push([last, s.length]);
+  if (svelte) { for (const [a, b] of parts) page(s, a, b, say, true); }
+  else { const a = /<template(\s[^>]*)?>/.exec(s), b = s.lastIndexOf('</template'); if (a && b > a.index && !/\blang\s*=\s*["']?pug/.test(a[1] ?? '')) page(s, a.index + a[0].length, b, say, false); }
+  let text = rows.join('\n');
+  // `$count` is the value of the store `count`; the runes of Svelte 5 are functions of the language
+  if (svelte) text = text.replace(/(?<![\w$.])\$(?!(?:state|derived|effect|props|bindable|inspect|host)\b)([A-Za-z_]\w*)/g, '$1');
+  return { text, typed };
+}

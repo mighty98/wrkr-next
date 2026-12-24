@@ -26,6 +26,11 @@ export const WRKR_RULES = {
     why: 'Once focus reached this element, neither Tab nor Shift+Tab moved it anywhere else.',
     fix: 'Let Tab and Shift+Tab leave the component. If a widget deliberately keeps focus (a modal dialog), it must offer a documented key (Escape) that releases it, and tell the user.',
   },
+  'wrkr/keyboard-trap-cycle': {
+    title: 'Keyboard trap: focus cycles among a few controls',
+    why: 'Tab kept going round the same few controls (their scripts hand focus to each other) and never reached the rest of the page; Shift+Tab, Escape and any key the page advises did not get out either.',
+    fix: 'Remove the scripts that move focus when these controls lose it (`onblur` handlers calling `focus()`). If a widget deliberately keeps focus (a modal dialog), mark it as one (`<dialog>` or `aria-modal="true"`), let Escape close it, and tell the user.',
+  },
   'wrkr/reflow-horizontal-scroll': {
     title: 'Content forces horizontal scrolling at 320 CSS px',
     why: 'At a 320 CSS pixel wide viewport (the width WCAG uses for 400% zoom) this element is wider than the viewport, so the page scrolls in two directions.',
@@ -35,6 +40,11 @@ export const WRKR_RULES = {
     title: 'Text contrast too low against what is actually behind it',
     why: 'The wrkr rendered the area behind the text with the text hidden and measured the contrast between the text colour and every sampled background pixel (images and gradients included). The worst ratio is below the minimum.',
     fix: 'Darken or lighten the text, or put it on a solid (or overlayed) background so that every part of it meets 4.5:1 (3:1 for large text).',
+  },
+  'wrkr/contrast-enhanced-on-pixels': {
+    title: 'Text contrast below the enhanced level (AAA) against what is behind it',
+    why: 'The wrkr rendered the area behind the text with the text hidden and measured its contrast against the background pixels (images and gradients included). It meets the minimum (AA) but not the enhanced level: 7:1, or 4.5:1 for large text.',
+    fix: 'Only if you target WCAG AAA: darken or lighten the text, or put it on a solid (or overlayed) background so that every part of it meets 7:1 (4.5:1 for large text).',
   },
   'wrkr/text-spacing-clipped': {
     title: 'Text is cut off when users increase text spacing',

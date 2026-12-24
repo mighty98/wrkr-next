@@ -1,6 +1,6 @@
-// Per-user settings of the wrkr, shared with @thewrkr/review (same file):
+// Per-user settings of the wrkr, on this computer only:
 //   ~/.config/thewrkr/settings.json   (WRKR_CONFIG_DIR overrides the folder)
-// Never in a repository. Holds choices (which agent, the yes to cloud credits), never secrets.
+// Never in a repository. Holds one choice (which coding agent, `wrkr ai use`), never secrets.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';

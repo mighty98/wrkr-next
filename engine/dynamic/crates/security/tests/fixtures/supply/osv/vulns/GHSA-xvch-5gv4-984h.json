@@ -1,8 +1,0 @@
-{
-  "id": "GHSA-xvch-5gv4-984h",
-  "summary": "Prototype Pollution in minimist",
-  "details": "Minimist before 1.2.6 is vulnerable to Prototype Pollution via file index.js, function setKey() (lines 69-95).",
-  "aliases": ["CVE-2021-44906"],
-  "affected": [{ "package": { "ecosystem": "npm", "name": "minimist" }, "ecosystem_specific": { "affected_functions": ["minimist.setKey"] }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.6" }] }] }],
-  "database_specific": { "severity": "CRITICAL" }
-}

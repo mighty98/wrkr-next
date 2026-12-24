@@ -1,7 +1,7 @@
-// Learning from dismissals (the same rules as the wrkr Cloud's src/integration/pr-surface/learnings.ts).
+// Learning from dismissals.
 // `wrkr dismiss <id> "<reason>"` teaches the repository a pattern: the check, the kind of finding (its
 // title, or its rule id for security/accessibility) and the area of the code (the file's folder).
-// Learnings live in .wrkr/learnings.json, committed with the code: the laptop, CI and the Cloud all
+// Learnings live in .wrkr/learnings.json, committed with the code: every laptop and CI
 // read the same file, a teammate reviews a new learning in the PR that adds it, and no CI cache can
 // evict it. The review engine reads the file as context; findings that still match arrive dismissed.
 import { createHash } from 'node:crypto';

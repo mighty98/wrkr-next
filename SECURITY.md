@@ -20,8 +20,8 @@ Security fixes go into the latest release. Older releases are not patched.
 
 ## Scope
 
-In scope: the wrkr command line, engine, fix agent, report generator, the scan API and web viewer in
-this repository, and the GitHub Action (`action.yml`).
+In scope: the wrkr command line, engine, fix agent, report generator, and the scan API in
+this repository.
 
 Worth knowing when you assess a report:
 
@@ -29,8 +29,8 @@ Worth knowing when you assess a report:
   answers the app's own API calls with mock data. It never signs in to a real account.
 - `--repo` builds untrusted repositories inside a gVisor sandbox (`builder/`, `infra/setup-gvisor.sh`).
   An escape from that sandbox is in scope.
-- An installed copy reads only `WRKR_*` settings from a project's `.env`, never its API keys. A model
-  key for the fix agent (BYOK) is taken from the shell environment. A path by which the wrkr could leak
+- An installed copy reads only `WRKR_*` settings from a project's `.env`, never its API keys. An AI
+  key is taken from the shell environment. A path by which the wrkr could leak
   a key (into a report, a log, a patch or a model prompt) is in scope.
 - The scan API (`api/`) refuses private and localhost addresses unless `WRKR_ALLOW_PRIVATE=1`; a way
   around that is in scope.

@@ -1,0 +1,28 @@
+GIT
+  remote: https://github.com/acme/forked.git
+  revision: 0123456789012345678901234567890123456789
+  specs:
+    forked (1.0.0)
+      rack (>= 2)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    nokogiri (1.18.9-x86_64-linux-gnu)
+      racc (~> 1.4)
+    racc (1.8.1)
+    rack (2.2.2)
+    rspec-support (3.13.2)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  forked!
+  nokogiri
+  rack (~> 2.2)
+  rspec-support
+
+BUNDLED WITH
+   2.5.9

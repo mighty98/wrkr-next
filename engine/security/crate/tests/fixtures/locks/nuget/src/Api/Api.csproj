@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- <PackageReference Include="Commented" Version="1.0.0" /> -->
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="Serilog" />
+    <PackageReference Include="Floating" Version="1.*" />
+  </ItemGroup>
+</Project>

@@ -34,15 +34,19 @@ export function githubHost({ token, repo, api = 'https://api.github.com' }) {
     async inlineBodies(n) { return (await paginate(`${R}/pulls/${n}/comments`)).map((x) => x.body || ''); },
     // comments: [{ path, line, startLine?, body }]
     async postInline(n, pr, comments, summaryText) {
-      const list = comments.map((x) => ({ path: x.path, line: x.line, side: 'RIGHT', ...(x.startLine ? { start_line: x.startLine, start_side: 'RIGHT' } : {}), body: x.body }));
+      const shape = (x) => ({ path: x.path, line: x.line, side: 'RIGHT', ...(x.startLine ? { start_line: x.startLine, start_side: 'RIGHT' } : {}), body: x.body });
+      const list = comments.map(shape);
       try {
         await c.req('POST', `${R}/pulls/${n}/reviews`, { commit_id: pr.headSha, event: 'COMMENT', body: summaryText, comments: list });
         return { posted: list.length, skipped: 0 };
       } catch (e) {
         console.log(`batch review failed (${e.message}); posting one by one`);
         let posted = 0;
-        for (const x of list) {
-          try { await c.req('POST', `${R}/pulls/${n}/comments`, { commit_id: pr.headSha, ...x }); posted++; } catch (e2) { console.log(`comment skipped: ${e2.message}`); }
+        for (const x of comments) {
+          // a suggestion must lie inside the changed lines; where it does not, the comment goes without it
+          for (const y of x.plain ? [x, x.plain] : [x]) {
+            try { await c.req('POST', `${R}/pulls/${n}/comments`, { commit_id: pr.headSha, ...shape(y) }); posted++; break; } catch (e2) { if (y !== x || !x.plain) console.log(`comment skipped: ${e2.message}`); }
+          }
         }
         return { posted, skipped: list.length - posted };
       }

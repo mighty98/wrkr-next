@@ -16,6 +16,7 @@
 // literal strings and repository identity and feed a shared library later.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { hide } from '../../engine/secrets/index.js';
 import { dirname, join } from 'node:path';
 import { readTag, lineOf } from '../source.js';
 
@@ -92,6 +93,7 @@ export class FixMemory {
       if (blocks.some((b) => b.before == null)) return null;
       tpl = { kind: 'literal', blocks };
     }
+    if (hide(JSON.stringify(tpl)) !== JSON.stringify(tpl)) return null;   // a secret is not written down
     const id = sha(`${task.rule}\u0000${JSON.stringify(tpl)}`);
     const have = this.data.templates.find((t) => t.id === id);
     if (have) { have.proven++; return have; }

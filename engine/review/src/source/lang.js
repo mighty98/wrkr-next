@@ -1,6 +1,6 @@
-// Language detection by extension, mapped to tree-sitter grammars.
-// Languages without a WASM grammar (hcl, dockerfile, sql, fsharp, haskell, r,
-// perl) and component files (vue, svelte, html) are handled in symbols.js.
+// The language of a file, by its name. Which of them the code graph reads: engine/graph/load.mjs.
+export { isGenerated, isTest } from '../../../graph/kinds.mjs';
+
 const EXT = {
   py: 'python', pyi: 'python',
   js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
@@ -36,38 +36,3 @@ export function isConfig(path) {
   return CONFIG.has(langOf(path));
 }
 
-export function isTest(path) {
-  return /(^|\/)(tests?|__tests__|spec|specs)\//i.test(path)
-    || /(^|\/)test_[^/]+\.py$/.test(path)
-    || /_test\.(go|py|rb)$/.test(path)
-    || /\.(test|spec)\.[jt]sx?$/.test(path)
-    || /_spec\.rb$/.test(path)
-    || /Tests?\.(java|kt|cs|fs)$/.test(path)
-    || /Spec\.hs$/.test(path)
-    || /\.bats$/.test(path)
-    || /(^|\/)test-[^/]+\.[rR]$/.test(path);
-}
-
-export function isGenerated(path) {
-  return /(^|\/)(node_modules|vendor|dist|build|\.next|target|__generated__|generated|obj|\.terraform|zig-cache|\.zig-cache)\//.test(path)
-    || /\.(Designer|g|g\.i)\.cs$|\.tfstate(\.backup)?$|(^|\/)packages\.lock\.json$|\.terraform\.lock\.hcl$/.test(path)
-    || /\.(min\.js|lock|map|snap)$/.test(path)
-    || /(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|go\.sum|Cargo\.lock|poetry\.lock|Gemfile\.lock)$/.test(path);
-}
-
-/** git pathspecs for files of the same language family, used to scope reference search. */
-export function pathspecsFor(lang) {
-  const fam = {
-    python: ['*.py'], javascript: ['*.js', '*.jsx', '*.mjs', '*.cjs', '*.ts', '*.tsx', '*.vue', '*.svelte'],
-    typescript: ['*.ts', '*.tsx', '*.js', '*.jsx', '*.mts', '*.vue', '*.svelte'], tsx: ['*.ts', '*.tsx', '*.js', '*.jsx'],
-    go: ['*.go'], java: ['*.java', '*.kt'], kotlin: ['*.kt', '*.java'], ruby: ['*.rb', '*.rake', '*.erb', '*.haml'],
-    rust: ['*.rs'], php: ['*.php'], c_sharp: ['*.cs', '*.cshtml', '*.razor', '*.fs'], swift: ['*.swift'], scala: ['*.scala'],
-    c: ['*.c', '*.h'], cpp: ['*.cc', '*.cpp', '*.h', '*.hpp', '*.cxx'],
-    fsharp: ['*.fs', '*.fsx', '*.fsi', '*.cs'], objc: ['*.m', '*.mm', '*.h'], zig: ['*.zig'], haskell: ['*.hs'],
-    r: ['*.R', '*.r', '*.Rmd'], perl: ['*.pl', '*.pm', '*.t'], bash: ['*.sh', '*.bash', '*.zsh', '*.bats', 'Dockerfile', '*.yml', '*.yaml', 'Makefile'],
-    hcl: ['*.tf', '*.tfvars', '*.hcl'], dockerfile: ['Dockerfile', '*.Dockerfile', '*.dockerfile', '*.yml', '*.yaml'],
-    yaml: ['*.yml', '*.yaml'], sql: ['*.sql', '*.py', '*.js', '*.ts', '*.java', '*.cs', '*.go', '*.rb', '*.php'],
-    vue: ['*.vue', '*.js', '*.ts'], svelte: ['*.svelte', '*.js', '*.ts'], html: ['*.html', '*.htm', '*.js', '*.css'], css: ['*.css', '*.scss', '*.less', '*.html', '*.vue', '*.svelte', '*.jsx', '*.tsx'],
-  }[lang];
-  return fam || [];
-}

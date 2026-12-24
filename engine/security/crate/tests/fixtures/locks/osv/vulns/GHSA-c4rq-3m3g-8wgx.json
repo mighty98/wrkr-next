@@ -1,0 +1,31 @@
+{
+ "id": "GHSA-c4rq-3m3g-8wgx",
+ "summary": "Nokogiri CSS selector tokenizer has regular expression backtracking",
+ "aliases": [
+  "CVE-2026-79770"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "RubyGems",
+    "name": "nokogiri"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "1.19.3"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "HIGH"
+ }
+}

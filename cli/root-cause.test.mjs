@@ -70,3 +70,20 @@ test('the PR surface shows the root cause once, with the same-cause evidence', (
   const md = surfaceSummary(rs, { inlined: new Set() });
   assert.equal((md.match(/public\/format\.js:2/g) ?? []).length, 1);
 });
+
+test('one hint about three buttons of a page is one finding with three places', () => {
+  const hint = { rule: 'focus-visible', severity: 'low', title: 'The focus should be visible', url: '/' };
+  const rs = [run('accessibility', [{ ...hint, id: 'accessibility:1' }, { ...hint, id: 'accessibility:2' }, { ...hint, id: 'accessibility:3' }, { ...hint, id: 'accessibility:4', url: '/cart' }])];
+  assert.equal(mergeRootCauses(rs), 2);
+  const shown = rs[0].findings.filter((f) => !f.merged_into);
+  assert.deepEqual(shown.map((f) => [f.title, f.places?.length]), [['The focus should be visible (3 places)', 3], ['The focus should be visible', undefined]]);
+});
+
+test('clicks and a call that break at the same line are one finding, told by the clicks', () => {
+  const rs = [run('verify', [
+    { id: 'verify:call', rule: 'verify/changed-call', severity: 'medium', file: 'src/shop.js', line: 2, title: 'Changed, needs a look: pay()' },
+    { id: 'verify:flow', rule: 'verify/changed-flow', severity: 'medium', file: 'src/shop.js', line: 2, title: 'Changed, needs a look: click "Pay"' },
+  ])];
+  mergeRootCauses(rs);
+  assert.equal(rs[0].findings.find((f) => !f.merged_into).id, 'verify:flow');
+});

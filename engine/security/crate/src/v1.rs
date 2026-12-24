@@ -87,7 +87,10 @@ pub fn report(r: &Report, created_at: &str) -> Value {
             "engine_schema": r.schema,
             "mode": r.mode,
             "unreachable": r.unreachable.iter().map(finding).collect::<Vec<_>>(),
+            "hardening": r.hardening.iter().map(finding).collect::<Vec<_>>(),
+            "questions": r.worth_checking().map(finding).collect::<Vec<_>>(),
             "dismissed": r.dismissed.iter().map(finding).collect::<Vec<_>>(),
+            "unchecked": r.unchecked,
             "stats": r.stats,
             "tokens": { "input": r.cost.input_tokens, "output": r.cost.output_tokens },
             "notes": r.notes,
@@ -145,7 +148,10 @@ pub fn from_value(v: Value) -> anyhow::Result<Report> {
         mode: s(&d, "mode").unwrap_or_else(|| "repo".into()),
         findings: list(v.get("findings"))?,
         unreachable: list(d.get("unreachable"))?,
+        hardening: list(d.get("hardening")).unwrap_or_default(),
+        questions: list(d.get("questions")).unwrap_or_default(),
         dismissed: list(d.get("dismissed"))?,
+        unchecked: d.get("unchecked").cloned().and_then(|x| serde_json::from_value(x).ok()).unwrap_or_default(),
         stats: d.get("stats").cloned().and_then(|x| serde_json::from_value(x).ok()).unwrap_or_default(),
         cost: Cost {
             usd: v.pointer("/cost/usd").and_then(|x| x.as_f64()).unwrap_or(0.0),
@@ -201,7 +207,7 @@ mod tests {
     fn agent_triage_names_the_agent_and_the_payer() {
         let mut r = Report {
             schema: SCHEMA.into(), tool: "wrkr-security".into(), version: "0".into(), root: ".".into(), mode: "repo".into(),
-            findings: vec![], unreachable: vec![], dismissed: vec![], stats: Stats::default(),
+            findings: vec![], unreachable: vec![], hardening: vec![], questions: vec![], dismissed: vec![], unchecked: vec![], stats: Stats::default(),
             cost: Cost { usd: 0.0, model_calls: 3, input_tokens: 0, output_tokens: 0 }, notes: vec![],
             target: Some(Target { ai_source: Some("agent".into()), ai_agent: Some("claude".into()), ..Default::default() }),
         };

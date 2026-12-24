@@ -1,0 +1,33 @@
+{
+ "id": "GHSA-w73w-5m7g-f7qc",
+ "summary": "Authorization bypass in github.com/dgrijalva/jwt-go",
+ "aliases": [
+  "CVE-2020-26160",
+  "GO-2020-0017",
+  "SNYK-GOLANG-GITHUBCOMDGRIJALVAJWTGO-596515"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "Go",
+    "name": "github.com/dgrijalva/jwt-go"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0.0.0-20150717181359-44718f8a89b0"
+      },
+      {
+       "last_affected": "3.2.0"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "HIGH"
+ }
+}

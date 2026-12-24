@@ -1,0 +1,3 @@
+name: app
+dependencies:
+  http: ^1.0.0

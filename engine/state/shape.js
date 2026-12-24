@@ -108,7 +108,16 @@ export class Shapes {
       // unknown became when the app read its length first and iterated it
       // after (Mealie's sidebar: if (!Z.value?.length) return []; [...Z.value]).
       // Iterated, it is the list.)
-      const listLike = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && Object.keys(v).every((k) => k === 'length');
+      // (Or whose only fields are indexes: the app read items[0] before it
+      // knew items, which recorded a field "0" (a string's first letter reads
+      // the same way, so the read alone says nothing), then iterated it. Kept
+      // an object, Vikunja's time entries were { "0": {...} } and every
+      // signed-in page threw "(e.items ?? []).map is not a function", 35 of
+      // 59 routes broken; read as a list on the index alone, Mealie's names
+      // read for initials became lists, 22 -> 9 of 65. Iterated, it is the
+      // list, its element what index 0 was learned to be.)
+      const listLike = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && Object.keys(v).every((k) => k === 'length' || /^\d+$/.test(k));
+      const asList = (v) => [v && typeof v === 'object' && !Array.isArray(v) && v['0'] !== undefined ? v['0'] : placeholder()];
       // (An empty object the app iterates is a list too: a contract's "any",
       // typed {}, holds nothing that says otherwise, and how the app uses it is
       // the truth for rendering. Twenty's objectRecordsPermissions, declared
@@ -117,9 +126,9 @@ export class Shapes {
       // for .map or .forEach doesn't make it a list.)
       const empty = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && !isPlaceholder(v) && Object.keys(v).length === 0;
       const listable = (v) => isPlaceholder(v) || isObjectHypothesis(v) || listLike(v) || empty(v);
-      if (!parent) { if (listable(node)) { this.byEndpoint.set(endpoint, [placeholder()]); return true; } return false; }
+      if (!parent) { if (listable(node)) { this.byEndpoint.set(endpoint, asList(node)); return true; } return false; }
       if (Array.isArray(parent[parentKey]) || !listable(parent[parentKey])) return false;
-      parent[parentKey] = [placeholder()];
+      parent[parentKey] = asList(parent[parentKey]);
       return true;
     }
     if (node === null || typeof node !== 'object' || Array.isArray(node) || prop in node) return false;

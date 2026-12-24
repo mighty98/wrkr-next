@@ -51,7 +51,8 @@ export function findImports(src) {
   }
   // import(<expression>): a path worked out at run time, which no check can follow. Strings are ""
   // in `code`, so a literal import reads import("") and anything else is computed.
-  for (const m of code.matchAll(/\bimport\(\s*(?!""\s*[,)])([^)]{0,60})/g)) out.push({ spec: m[1].trim(), kind: 'computed' });
+  // (`x.import(...)` calls a method of that name, and `import(...) {` is where one is written.)
+  for (const m of code.matchAll(/(?<![.\w$])import\(\s*(?!""\s*[,)])([^)]{0,60})/g)) if (!/^[^()]*\)\s*\{/.test(code.slice(m.index + 7, m.index + 200))) out.push({ spec: m[1].trim(), kind: 'computed' });
   return out;
 }
 

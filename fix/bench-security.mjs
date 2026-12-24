@@ -21,7 +21,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import '../engine/env.js';
-import { fixOne, modelFor, findingsOf, LABEL, copyRepo, removeCopy } from './code.js';
+import { copyRepo, removeCopy } from './copy.js';
+import { fixOne, modelFor, findingsOf, LABEL } from './code.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -49,6 +50,10 @@ const merging = flag('merge');
 const detectOnly = flag('detect-only'); // CVE commits: scan the parents, no fixes
 const model = merging || detectOnly ? null : await modelFor(ai, { cwd: out, log });
 if (!merging && !detectOnly && !model) { log('no model'); process.exit(2); }
+// What the model cost (0 over ACP: the plan pays); --max-usd stops before going past, --ledger appends each case.
+const spentNow = () => (model?.cost?.() ?? 0);
+const maxUsd = Number(arg('max-usd', Infinity));
+const ledgerFile = arg('ledger', null);
 const results = { started: new Date().toISOString(), ai: model?.label ?? arg('ai-label', 'Claude Code over ACP'), python: null, cves: null };
 
 // --merge: the summary of the shard files already in <out>, no runs.
@@ -141,6 +146,8 @@ if (arg('python') && !merging) {
   const rows = [...done];
   for (const n of cases.slice(0, limit)) {
     if (done.some((r) => r.case === n)) continue;
+    if (spentNow() >= maxUsd) { log(`stopping: $${spentNow().toFixed(2)} spent, --max-usd ${maxUsd}`); break; }
+    const before = spentNow();
     const list = byCase.get(n);
     const f = list.length === 1 ? list[0] : { ...list[0], id: `case-${n}`, title: `${list.length} findings in ${list[0].file}`, group: list };
     const mini = copyRepo(all.dir);
@@ -150,6 +157,9 @@ if (arg('python') && !merging) {
     log(`\n[${rows.length + 1}/${Math.min(cases.length, limit)}] ${f.file}: ${list.map((x) => `${x.rule}:${x.line}`).join(', ')} (expected: ${exp ? (exp.vulnerable ? `vulnerable, ${exp.category}` : `not vulnerable, ${exp.category}`) : 'unknown'})`);
     const row = await fixFinding(mini.dir, f);
     row.case = n; row.expected = exp ?? null; row.findings = list.length; row.rules = [...new Set(list.map((x) => x.rule))];
+    row.usd = +(spentNow() - before).toFixed(4);
+    if (ledgerFile && row.usd) fs.appendFileSync(ledgerFile, `${JSON.stringify({ at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), usd: row.usd, what: `security fix bench ${path.basename(out)} case ${n} (${model.label})` })}\n`);
+    log(`  $${row.usd.toFixed(3)} (total $${spentNow().toFixed(2)})`);
     delete row.changed;
     rows.push(row);
     removeCopy(mini.dir);

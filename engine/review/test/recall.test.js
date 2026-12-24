@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { vote } from '../src/core/review.js';
 import { makeRepo } from './helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,58 +16,59 @@ const HEAD = { 'a.py': 'def total(xs):\n    s = 0\n    for i in range(len(xs) - 
 
 function env(extra) {
   const e = { ...process.env };
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_API_KEY', 'WRKR_AGENT', 'WRKR_AI']) delete e[k];
-  return { ...e, WRKR_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-cfg-')), WRKR_NO_REGISTRY: '1', WRKR_AGENT_CMD: `"${process.execPath}" "${FAKE}"`, FAKE_MODE: 'ok', FAKE_FILE: 'a.py', FAKE_LINE: '3', ...extra };
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'WRKR_AGENT', 'WRKR_AI']) delete e[k];
+  return { ...e, WRKR_CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-cfg-')), WRKR_AGENT_CMD: `"${process.execPath}" "${FAKE}"`, FAKE_MODE: 'ok', FAKE_FILE: 'a.py', FAKE_LINE: '3', ...extra };
 }
 const run = (args, e, cwd) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd, env: e, encoding: 'utf8' }); return { code: r.status, out: r.stdout, err: r.stderr }; };
 
-test('vote: a finding two passes raise is agreed (most confident copy kept); the rest go to the validator', () => {
-  const f = (o) => ({ file: 'a.py', line: 10, title: 'Off-by-one drops the last item', why: 'range stops early', confidence: 0.6, verdict: 'uncertain', ...o });
-  const { agreed, single } = vote([
-    [f({}), f({ line: 40, title: 'Unrelated null check', why: 'x may be None' })],
-    [f({ line: 12, confidence: 0.8 })],
-    [f({ file: 'b.py', line: 10 })],
-  ]);
-  assert.equal(agreed.length, 1);
-  assert.equal(agreed[0].confidence, 0.8);
-  assert.equal(agreed[0].votes, 2);
-  assert.equal(agreed[0].verdict, 'confirmed');
-  assert.deepEqual(single.map((x) => `${x.file}:${x.line}`).sort(), ['a.py:40', 'b.py:10']);
-  // nearby lines, different issue: not merged when the words differ and the lines are far apart
-  const far = vote([[f({ line: 10 })], [f({ line: 22, title: 'Leaks the file handle', why: 'open without close' })]]);
-  assert.equal(far.agreed.length, 0);
-  // the same pass twice does not count as agreement
-  assert.equal(vote([[f({}), f({ line: 11 })]]).agreed.length, 0);
-});
+const stagesOf = (r) => JSON.parse(r.out).cost.calls.map((c) => c.stage);
 
-test('ensemble: independent passes in their own sessions, agreed findings kept without a validator call', () => {
-  const repo = makeRepo(BASE, HEAD);
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-log-')), 'agent.jsonl');
-  fs.writeFileSync(path.join(repo, '.wrkr.yml'), 'ensemble: 3\ncraft: false\n');
+const LOG = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-log-')), 'agent.jsonl');
+
+test('every part is read once, and its suspicions are settled by a reader who may look things up', () => {
+  const repo = makeRepo(BASE, HEAD), log = LOG();
   const r = run(['--base', 'main', '--legacy-json'], env({ FAKE_LOG: log }), repo);
   assert.equal(r.code, 0, r.err);
+  assert.deepEqual(stagesOf(r).sort(), ['read', 'settle', 'summary']);
   const j = JSON.parse(r.out);
-  const stages = j.cost.calls.map((c) => c.stage);
-  assert.ok(stages.includes('ensemble-2') && stages.includes('ensemble-3'), stages.join(','));
-  assert.ok(!stages.includes('ensemble-check') && !stages.includes('skeptic'), 'all passes agree: nothing to validate');
-  assert.ok(j.findings.some((x) => x.line === 3));
-  const sessions = fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.includes('"cwd"')).length;
-  assert.ok(sessions >= 3, `one session per pass, got ${sessions}`);
+  assert.deepEqual(j.findings.map((x) => [x.line, x.kind, x.status, x.change]), [[3, 'breaks', 'checked', 'Loop to the end of the list.']]);
+  assert.equal(j.findings[0].untested, 'Not JavaScript.');
+  const prompts = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.prompt).map((l) => l.prompt);
+  const settle = prompts.filter((p) => p.includes('# THE SUSPICIONS'));
+  assert.equal(settle.length, 1);
+  assert.match(settle[0], /# THE SUSPICIONS\n1\. a\.py:3 The loop stops[^]*Do: total\(\[1, 2, 3\]\)[^]*# WHAT THE READERS SAW\nFILE a\.py/);
+  assert.match(settle[0], /You may read and search the files of this project/);
+  assert.equal(prompts.filter((p) => /You may read and search/.test(p)).length, 2, 'the first reader may look up what the part does not show; who tells what the change does need not');
 });
 
-test('checker: fresh runs the validator in its own session, not as a turn of the review', () => {
-  const repo = makeRepo(BASE, HEAD);
-  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-log-')), 'agent.jsonl');
-  fs.writeFileSync(path.join(repo, '.wrkr.yml'), 'checker: fresh\nensemble: 1\ncraft: false\n');
-  const r = run(['--base', 'main', '--legacy-json'], env({ FAKE_LOG: log }), repo);
+test('several parts are put together by one more reader', () => {
+  const two = (n) => ({ 'a.py': HEAD['a.py'], 'b.py': `def half(x):\n    return x / ${n}\n` });
+  const r = run(['--base', 'main', '--legacy-json'], env({}), makeRepo({ ...BASE, 'b.py': two(2)['b.py'] }, two(3)));
   assert.equal(r.code, 0, r.err);
-  const stages = JSON.parse(r.out).cost.calls.map((c) => c.stage);
-  assert.ok(stages.includes('fresh-check') && !stages.includes('skeptic'), stages.join(','));
-  const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  assert.equal(lines.filter((x) => x.cwd).length, 2, 'review session + validator session');
-  const check = lines.filter((x) => x.prompt).pop().prompt;
-  assert.match(check, /CANDIDATES:/);
-  assert.doesNotMatch(check, /YOUR EARLIER ANSWER/, 'the validator never sees the reviewer\'s reasoning');
+  assert.equal(stagesOf(r).filter((s) => s === 'read').length, 2);
+  assert.equal(stagesOf(r).filter((s) => s === 'join').length, 1);
+  assert.equal(JSON.parse(r.out).findings.length, 1, 'both readers named the same mistake: one finding');
+});
+
+test('what does not happen, and noise, is shown in no mode, and why is kept', () => {
+  for (const [verdict, says] of [['no', 'cleared'], ['noise', 'noise']]) {
+    const r = run(['--base', 'main', '--legacy-json', '--show', 'all'], env({ FAKE_VERDICT: verdict }), makeRepo(BASE, HEAD));
+    assert.equal(r.code, 0, r.err);
+    const j = JSON.parse(r.out);
+    assert.deepEqual([j.findings, j.summary.less_important], [[], 0]);
+    assert.deepEqual(j.summary.reading.held.map((h) => [h.file, h.line, h.says]), [['a.py', 3, says]]);
+  }
+});
+
+test('less important: only how many there are, until somebody asks for all; it never trips the gate', () => {
+  const repo = makeRepo(BASE, HEAD), less = env({ FAKE_VERDICT: 'less' });
+  const got = (...show) => { const j = JSON.parse(run(['--base', 'main', '--legacy-json', ...show], less, repo).out); return [j.findings.map((x) => x.kind), j.summary.less_important, j.summary.headline.includes('show: all')]; };
+  assert.deepEqual(got(), [[], 1, true]);
+  assert.deepEqual(got('--show', 'all'), [['less'], 1, false]);
+  assert.doesNotMatch(run(['--base', 'main'], less, repo).out, /a\.py:3/);
+  assert.equal(run(['--base', 'main', '--show', 'all', '--fail-on', 'low'], less, repo).code, 0);
+  assert.equal(run(['--base', 'main', '--fail-on', 'high'], env({}), makeRepo(BASE, HEAD)).code, 1, 'another copy: here the answer is kept');
+  assert.equal(run(['--base', 'main', '--show', 'everything'], less, repo).code, 2);
 });
 
 test('learnings: each unit gets the ones about its files and change; a reworded dismissed finding is filtered', async () => {
@@ -88,18 +88,4 @@ test('learnings: each unit gets the ones about its files and change; a reworded 
   assert.ok(!dismissedBy({ file: 'lib/other.ts', title: 'cache.invalidate() is not awaited (missing await)' }, cfg), 'outside the dismissed path');
   assert.ok(dismissedBy({ file: 'app/views.py', title: 'user.profile may be None: dereference crashes' }, cfg));
   assert.ok(!dismissedBy({ file: 'app/views.py', title: 'SQL built from request args' }, cfg));
-});
-
-test('hints: missing tools are skipped; hints text only for the unit\'s files', async () => {
-  const { collectHints, hintsText } = await import('../src/check/hints.js');
-  const old = { ...process.env };
-  process.env.WRKR_SECURITY_BIN = 'C:/nowhere/wrkr-security.exe'; process.env.WRKR_RUFF = '/nowhere/ruff'; process.env.WRKR_OXLINT = '/nowhere/oxlint';
-  try {
-    const r = collectHints({ root: process.cwd(), files: [{ path: 'package.json', status: 'modified', hunks: [] }] });
-    assert.deepEqual(r.hints, []);
-  } finally { for (const k of ['WRKR_SECURITY_BIN', 'WRKR_RUFF', 'WRKR_OXLINT']) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; }
-  const t = hintsText([{ source: 'ruff', rule: 'F821', file: 'a.py', line: 3, message: 'Undefined name `x`' }, { source: 'oxlint', rule: 'no-unused-vars', file: 'b.ts', line: 1, message: 'unused' }], [{ path: 'a.py' }]);
-  assert.match(t, /a\.py:3 \[ruff F821\]/);
-  assert.doesNotMatch(t, /b\.ts/);
-  assert.equal(hintsText([], [{ path: 'a.py' }]), '');
 });

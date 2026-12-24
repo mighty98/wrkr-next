@@ -17,7 +17,7 @@ test('touchedGuiSurfaces: rich (Electron+entry) or generic (run command), diff-g
   assert.deepEqual(touched.map((s) => s.workspace).sort(), ['app', 'tau']);
 });
 
-test('verifyGuiSurfaces: rich tier — Electron renders on base, blank on head → finding; cleaned up', async () => {
+test('verifyGuiSurfaces: rich tier: Electron renders on base, blank on head → finding; cleaned up', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wrkr-gui-root-'));
   try {
     const wsDir = join(root, 'packages', 'gui');
@@ -39,7 +39,7 @@ test('verifyGuiSurfaces: rich tier — Electron renders on base, blank on head �
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('verifyGuiSurfaces: generic tier — a Tauri app that crashes on head → finding', async () => {
+test('verifyGuiSurfaces: generic tier: a Tauri app that crashes on head → finding', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wrkr-gui-root-'));
   try {
     const wsDir = join(root, 'packages', 'tau');

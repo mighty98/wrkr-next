@@ -140,7 +140,7 @@ export async function startMock(host, state) {
     req.on('data', (d) => { raw += d; });
     req.on('end', () => {
       const u = new URL(req.url, 'http://mock');
-      const pathOnly = req.url.split('?')[0]; // keep %2F as sent (GitLab project paths)
+      const pathOnly = req.url.split('?')[0].replace(/^\/api\/v3(?=\/)/, ''); // keep %2F as sent (GitLab project paths); GitHub Enterprise's prefix is dropped
       const body = raw ? JSON.parse(raw) : null;
       state.calls.push({ method: req.method, path: pathOnly, body });
       if (req.headers.authorization !== AUTH[host === 'forgejo' ? 'gitea' : host]) { state.authFail.push(pathOnly); return json(res, 401, { message: 'unauthorized' }); }

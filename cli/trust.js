@@ -1,10 +1,9 @@
-// What the wrkr says about itself has to be true: which base branch, whether the Cloud is open, what is
-// ready to run, and (with no AI) the few checks that need none. Small, pure where it can be.
+// What the wrkr says about itself has to be true: which base branch, what is ready to run,
+// and (with no AI) the few checks that need none. Small, pure where it can be.
+import { find } from '../engine/secrets/index.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-
-export const SITE = 'https://thewrkr.com';
 
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
 const ok = (cwd, ref) => git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).status === 0;
@@ -27,17 +26,12 @@ export function changedFiles(cwd, base) {
   return [...new Set([a.stdout, b.stdout, c.stdout].flatMap((s) => (s ?? '').split('\n')).filter(Boolean))].filter((f) => !f.startsWith('.wrkr/'));
 }
 
-/** 'waitlist' (the default) or 'open': what the wrkr Cloud lets a stranger do today. WRKR_CLOUD=open flips every message at once. */
-export const cloudMode = (env = process.env) => (/^(open|on|1|true)$/i.test(env.WRKR_CLOUD ?? '') ? 'open' : 'waitlist');
-export const cloudLine = (env = process.env) => (cloudMode(env) === 'open' ? 'wrkr Cloud: `wrkr login` ($10 free credits)' : `wrkr Cloud: waitlist, ${SITE.replace('https://', '')}`);
-/** The clause that offers the Cloud as a way to get an AI, or nothing while it is a waitlist. */
-export const creditsClause = (env = process.env) => (cloudMode(env) === 'open' ? ', or `wrkr login` for $10 free credits' : '');
-
 // ---- the checks that need no AI, for a review that has none ----
 const RULES = [
-  { id: 'secret-key', re: /\b(sk_live_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,})/, title: 'A secret key is in the code', sev: 'high', msg: 'This looks like a live key. Move it to an environment variable and rotate it: it is in git history now.' },
-  { id: 'private-key', re: /-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/, title: 'A private key is in the code', sev: 'high', msg: 'Remove it, rotate it, and keep keys out of the repository.' },
-  { id: 'hardcoded-secret', re: /\b(password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*['"][^'"\s]{12,}['"]/i, title: 'A password or token is written into the code', sev: 'medium', msg: 'Read it from the environment instead of writing it in the file.' },
+  // what counts as a secret: engine/secrets, the list of the security engine too
+  { id: 'secret-key', secret: (s) => s.id && s.id !== 'private-key', title: 'A secret key is in the code', sev: 'high', msg: 'This looks like a live key. Move it to an environment variable and rotate it: it is in git history now.' },
+  { id: 'private-key', secret: (s) => s.id === 'private-key', title: 'A private key is in the code', sev: 'high', msg: 'Remove it, rotate it, and keep keys out of the repository.' },
+  { id: 'hardcoded-secret', secret: (s) => !s.id, title: 'A password or token is written into the code', sev: 'medium', msg: 'Read it from the environment instead of writing it in the file.' },
   { id: 'eval', re: /(^|[^\w.$])(eval|new Function)\s*\(/, title: 'eval runs text as code', sev: 'high', msg: 'Anything that reaches this call can run on your server or in your user\'s browser. Parse the data instead.' },
 ];
 const SKIP = /(^|\/)(node_modules|dist|build|\.wrkr)\/|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|\.(png|jpe?g|gif|ico|woff2?|pdf|zip|min\.js|map)$/i;
@@ -71,10 +65,12 @@ export function quickFindings(cwd, base) {
   }
   const found = [];
   const seen = new Set();
-  for (const { file, line, text } of lines) {
+  for (const [i, { file, line, text }] of lines.entries()) {
     if (SKIP.test(file) || text.length > 2000) continue;
+    // (a private key is told from its first line by the one after it)
+    const next = lines[i + 1]?.file === file ? lines[i + 1].text : '', secret = find(`${text}\n${next}`).find((s) => s.line === 1);
     for (const r of RULES) {
-      if (!r.re.test(text)) continue;
+      if (!(r.re ? r.re.test(text) : secret && r.secret(secret))) continue;
       const k = `${r.id}|${file}|${line}`;
       if (seen.has(k)) continue;
       seen.add(k);
@@ -86,25 +82,40 @@ export function quickFindings(cwd, base) {
 
 // ---- what is ready ----
 /** One row per check: { check, ready, text }. Pure over what it is given. */
-export function readiness({ ai, reviewBin, securityBin, platform = `${process.platform}-${process.arch}`, urlSet, startSet, browser, cloud = false }) {
+export function readiness({ ai, security = { ok: true }, urlSet, startSet, browser }) {
   const aiReady = ai && ai.source && ai.source !== 'none';
   return [
-    { check: 'review', ready: !!reviewBin && aiReady, text: !reviewBin ? 'needs @thewrkr/review (npm i thewrkr installs it)' : aiReady ? `ready (AI: ${ai.label})` : 'needs an AI (`wrkr ai` signs in to a coding agent, or set ANTHROPIC_API_KEY); until then only secrets and eval are checked' },
-    { check: 'security', ready: !!securityBin, text: securityBin ? 'ready' : `needs @thewrkr/security-${platform} (npm i thewrkr installs it; not installed here)` },
-    { check: 'accessibility', ready: !!urlSet && browser !== false, text: !urlSet ? 'needs a URL (--url, or accessibility.urls in .wrkr.yml)' : browser === false ? 'needs a browser (wrkr doctor)' : 'ready' },
+    { check: 'review', ready: !!aiReady, text: aiReady ? `ready (AI: ${ai.label})` : 'needs an AI (`wrkr ai` signs in to a coding agent, or set ANTHROPIC_API_KEY); until then only what needs no AI is checked: secrets, eval, and calls and requests that a change breaks' },
+    { check: 'security', ready: !!security.ok, text: security.ok ? 'ready' : security.why },
+    { check: 'accessibility', ready: !!urlSet, text: !urlSet ? 'needs a URL (--url, or accessibility.urls in .wrkr.yml)' : browser === false ? 'ready; the first check downloads a browser, once (about 320 MB)' : 'ready' },
     { check: 'agent readiness', ready: !!urlSet, text: urlSet ? 'ready' : 'needs a URL (--url, or agent_readiness.url in .wrkr.yml)' },
-    { check: 'verify', ready: !!startSet, text: startSet ? 'ready' : 'needs a way to run your app: --start "npm run dev" (or WRKR_VERIFY_START)' },
+    { check: 'verify', ready: true, text: startSet ? 'ready' : 'ready for changed functions; screens too where the project says how it starts (else: --start "npm run dev", or WRKR_VERIFY_START)' },
   ];
 }
 export const readinessLines = (rows) => rows.map((r) => `  ${r.check.padEnd(16)} ${r.text}`);
 
-/** .wrkr/ is local state (runs, raw reports); only the learnings are committed. Written on init and on the first run. */
+/**
+ * .wrkr/ is local state (runs, raw reports); only the learnings are committed. Written on init and on
+ * the first run. Returns the file when it was written here, else null.
+ */
 export function ensureWrkrIgnore(root) {
   try {
     const dir = join(root, '.wrkr');
     const f = join(dir, '.gitignore');
-    if (existsSync(f)) return;
+    if (existsSync(f)) return null;
     mkdirSync(dir, { recursive: true });
     writeFileSync(f, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
-  } catch { /* read-only checkout: nothing to keep out of git */ }
+    return f;
+  } catch { return null; /* read-only checkout: nothing to keep out of git */ }
 }
+
+/**
+ * The workflow file older versions of `wrkr init` wrote, or null. It uses a GitHub Action that was
+ * never published, so it never ran.
+ */
+export function deadWorkflow(root) {
+  const top = git(root, ['rev-parse', '--show-toplevel']);
+  const f = join(top.status === 0 ? top.stdout.trim() : root, '.github', 'workflows', 'wrkr.yml');
+  try { return /^\s*-?\s*uses:\s*['"]?thewrkr\/wrkr@/m.test(readFileSync(f, 'utf8')) ? f : null; } catch { return null; }
+}
+export const DEAD_WORKFLOW = '.github/workflows/wrkr.yml never worked, because the GitHub Action it uses was never published: delete it.';

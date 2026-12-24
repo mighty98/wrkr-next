@@ -744,11 +744,12 @@ mod tests {
             .iter()
             .map(|(p, t)| {
                 let l = lang::Lang::from_path(std::path::Path::new(p)).unwrap();
-                SourceFile { path: p.to_string(), lang: l, text: t.to_string(), tree: lang::parse(l, t).unwrap() }
+                SourceFile { path: p.to_string(), lang: l, text: t.to_string(), source: None, tree: lang::parse(l, t).unwrap() }
             })
             .collect();
         let fn_index = crate::taint::build_index(&parsed);
-        Program { files: parsed, fn_index, props: Default::default(), user_types: Default::default(), skipped_large: 0 }
+        let java = crate::java::Java::build(&parsed);
+        Program { files: parsed, fn_index, props: Default::default(), user_types: Default::default(), java, api_ops: Default::default(), skipped_large: 0 }
     }
     fn v(files: &[(&str, &str)], eco: &str, pkg: &str, sym: &str) -> Verdict {
         let p = prog(files);

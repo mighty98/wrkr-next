@@ -2,12 +2,22 @@
 // as PORT, until a page answers. The address is the one the command prints, else localhost:PORT.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
+import { parseEnv } from 'node:util';
+import { appToStart, detectSurfaces } from './surfaces.js';
+import { carry, moved, settingsIn, settled } from './data.js';
+import { checkoutBase, checkoutNow } from './git.js';
+import { stopNow, stopTree } from '../../engine/processes.js';
 
+/** A port nothing on this machine listens on, on any of its addresses. */
 export function freePort() {
   return new Promise((res, rej) => {
     const s = createServer();
     s.once('error', rej);
-    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); });
+    s.listen(0, () => { const { port } = s.address(); s.close(() => res(port)); });
   });
 }
 
@@ -20,6 +30,8 @@ export function urlsIn(text) {
   return [...new Set((plain(text).match(URL_IN) ?? []).map((u) => u.replace('0.0.0.0', 'localhost').replace(/[.,;:]+$/, '')))];
 }
 
+const TAKEN = /EADDRINUSE|address already in use|port \d+ is (already )?in use/i;
+
 async function answers(url, ms = 3000) {
   try {
     const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(ms) });
@@ -28,19 +40,69 @@ async function answers(url, ms = 3000) {
   } catch { return null; }
 }
 
-export function killTree(child) {
-  if (!child?.pid || child.exitCode !== null) return;
-  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-  else { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* gone */ } } }
+/**
+ * The settings an app started in these folders would get that lead to something kept on another computer: an address
+ * that is no web address (a database, a queue) or carries a sign-in, on a host that is not this machine. Their names only.
+ */
+export function kept(dirs, env = process.env) {
+  const out = new Set(), here = /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|)$/;
+  const look = (name, value) => { let u; try { u = new URL(value); } catch { return; } if (u.host && !here.test(u.hostname) && (!/^https?:$/.test(u.protocol) || u.password)) out.add(name); };
+  for (const [k, v] of Object.entries(env)) if (/:\/\//.test(v ?? '')) look(k, v);
+  for (const d of dirs) {
+    for (const f of settingsIn(d)) { try { for (const [k, v] of Object.entries(parseEnv(readFileSync(f, 'utf8')))) look(k, v); } catch { /* not readable */ } }
+  }
+  return [...out];
 }
 
 /**
- * Start `cmd` in `cwd` and wait for it to serve. Returns { url, port, stop, output }.
+ * How this project itself says it is started, for these files: { start, dir, others, said, barred } or null.
+ * barred: why it is not started without being told to.
+ */
+export function ownApp(root, files, surfaces = detectSurfaces(root)) {
+  const app = appToStart(root, surfaces, files);
+  if (!app) return null;
+  const said = `\`${app.start}\`${app.dir === root ? '' : ` in ${relative(root, app.dir).split(sep).join('/')}`}`;
+  // a check clicks and types: nobody's real data may be behind it unless they said so
+  const real = kept([root, app.dir]);
+  return { ...app, said, barred: real.length ? `${said} would run with ${real.join(', ')}, which leads to data on another computer, and the wrkr clicks and types` : null };
+}
+
+/** Is there a page at this address, as a browser asks for one? */
+export async function showsPage(url) {
+  try {
+    const r = await fetch(url, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(60_000) });
+    await r.arrayBuffer().catch(() => {});
+    return r.status < 400 && /html/.test(r.headers.get('content-type') ?? '');
+  } catch { return false; }
+}
+
+export function killTree(child) {
+  if (!child?.pid || child.exitCode !== null) return;
+  if (process.platform === 'win32') stopNow(child.pid);
+  else { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* gone */ } } }
+}
+
+/** The same, and wait until it is gone; nothing else has to wait meanwhile. */
+const stopped = (child) => new Promise((ok) => {
+  if (!child.pid || child.exitCode !== null) return ok();
+  if (process.platform === 'win32') stopTree(child.pid).then(ok);
+  else { child.once('exit', ok); killTree(child); setTimeout(ok, 5000).unref(); }
+});
+
+/**
+ * Start `cmd` in `cwd` and wait for it to serve. Returns { url, port, stop, again, output }; `again` starts it anew at the
+ * same address, as it was before anybody used it; what it keeps in its folder is put back by `reset`, when it has one
+ * (startVersions).
  * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment.
  */
-export async function startApp({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {} }) {
-  const port = await freePort();
-  const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+export async function startApp(o) {
+  // between finding a free port and the app taking it, something else may; and a build falls over now and then. Then once
+  // more, on another port
+  try { return await startOnce(o); } catch (e) { if (!e.ended) throw e; o.log?.(`  ${o.name ?? 'app'}: stopped before it served a page; once more`); return startOnce(o); }
+}
+async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null }) {
+  port ??= await freePort();
+  const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', NO_UPDATE_NOTIFIER: '1', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
   const keep = (b) => { output += b.toString(); if (output.length > 200_000) output = output.slice(-100_000); };
   child.stdout.on('data', keep);
@@ -51,14 +113,46 @@ export async function startApp({ cmd, cwd, name = 'app', env = process.env, time
   const started = Date.now();
   log(`  ${name}: ${cmd} (PORT=${port})`);
   while (Date.now() - started < timeoutMs) {
-    if (exited !== null) { stop(); throw new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.\n${plain(output).trim().split('\n').slice(-8).join('\n')}`); }
+    if (exited !== null) { stop(); throw Object.assign(new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.${TAKEN.test(output) ? ` Its port is taken: verify runs two copies at once and gives each a free one as PORT, so let the command use it (for example "npx serve -l $PORT").` : ''}\n${plain(output).trim().split('\n').slice(-8).join('\n')}`), { ended: true }); }
     for (const u of [...urlsIn(output), `http://localhost:${port}/`]) {
-      if (await answers(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, stop, output: () => output, child }; }
+      if (await answers(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, stop, output: () => output, child, async again() { await stopped(child); await this.reset?.(); Object.assign(this, await startOnce({ cmd, cwd, name, env, timeoutMs, port, log: () => {} })); } }; }
     }
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 100));
   }
   stop();
   throw new Error(`${name}: \`${cmd}\` did not serve a page within ${timeoutMs / 1000} s (tried the address it printed and localhost:${port}).`);
+}
+
+/**
+ * Both versions of an app, side by side, each in a copy of the project: the change as it is here (its folder: `now`), and
+ * the version before it (`old`). Both begin with the same data (data.js), and neither writes into the user's folder. An
+ * address given is used as it is. keep(stop): what has to be undone, called as it happens.
+ * Returns { head, base: their addresses, apps: { head?, base? }, old, now, copy, data (carry in data.js), giveMade(): both
+ * apps anew with the code tools had made, or null }.
+ */
+export async function startVersions({ root, mergeBase, start, dir: home = root, headUrl = null, baseUrl = null, install = null, checkout = checkoutBase, log = () => {}, keep }) {
+  // (Each in a folder of its own: what an app puts beside its project is beside its copy then.)
+  const place = (name) => { const top = join(tmpdir(), `wrkr-verify-${name}-${randomBytes(5).toString('hex')}`); const at = join(top, basename(root)); keep(() => { if (!existsSync(at)) try { rmSync(top, { recursive: true, force: true }); } catch { /* something is still open in it */ } }); return at; };
+  let old = null, now = null, copy = null;
+  if (!baseUrl) {
+    old = place(`base-${mergeBase.slice(0, 8)}`);
+    install ??= (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status;
+    copy = checkout(root, mergeBase, old, { install, log }); old = copy.dir;
+    keep(copy.remove);
+  }
+  if (!headUrl) { const x = checkoutNow(root, place('head'), { log }); now = x.dir; keep(x.remove); }
+  const data = carry(root, [old, now].filter(Boolean), [...new Set(['.', relative(root, home) || '.'])]), { carried, made } = data;
+  if (carried.length) log(`  both copies begin with the same ${carried.length} file${carried.length === 1 ? '' : 's'} git ignores (${carried.slice(0, 3).join(', ')}${carried.length > 3 ? ', ...' : ''})`);
+  const apps = {}, env = (dir) => Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, moved(v, root, dir)]));
+  const up = async (name, dir) => { const x = await startApp({ cmd: start, cwd: join(dir, relative(root, home)), name, log, env: env(dir) }); keep(() => x.stop()); apps[name] = x; x.reset = await settled(dir, data); return x.url; };
+  // both at once: a dev server can take a minute to be ready
+  const both = () => Promise.allSettled([headUrl ?? up('head', now), old ? up('base', old) : baseUrl]);
+  const give = () => { log(`  what tools had made goes into both copies (${made.slice(0, 3).join(', ')}): the app does not come up without`); data.give(); data.given = true; };
+  let [h, b] = await both();
+  if (made.length && [h, b].some((x) => x.status === 'rejected')) { for (const x of Object.values(apps)) x.stop(); give(); [h, b] = await both(); }
+  for (const x of [h, b]) if (x.status === 'rejected') throw x.reason;
+  const giveMade = async () => { for (const x of Object.values(apps)) x.stop(); give(); await Promise.all(Object.entries(apps).map(async ([name, x]) => { x.reset = null; await x.again(); x.reset = await settled(name === 'head' ? now : old, data); })); };
+  return { head: h.value, base: b.value, apps, old, now, copy, data, giveMade: made.length && !data.given ? giveMade : null };
 }
 
 /** Wait for a URL the user gave to answer. */

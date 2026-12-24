@@ -1,0 +1,150 @@
+// A change in parts: one changed function (or a few short neighbours) at a time, each with what decides whether it is
+// right: the class around it, what it calls, and who calls it, from the code graph.
+//
+// A reader that gets a whole change skims it. Given one function with its own surroundings, a small model sees more
+// than a large one does in one pass, for a fraction of the cost.
+import { isTest } from '../review/src/source/lang.js';
+import { addedLines } from '../review/src/source/diff.js';
+import { posix } from 'node:path';
+import { changedAt, changedRegions, standsUnder } from '../review/src/graph/context.js';
+import { Links, bare } from '../review/src/graph/links.js';
+
+const TOGETHER = 90;     // lines: neighbours in one file share a part up to this size
+const DEFINITIONS = 16;  // shown per part
+const ROOM = 460;        // lines of definitions per part
+const CALLERS = 8;
+const READS = 24;        // lines further down that read what the change sets
+const MEMBERS = 30;      // of the class around it, one line each
+const HEAD = 40;         // lines from the top of a file that is named
+
+const numbered = (text, from) => text.split('\n').map((l, i) => `${String(from + i).padStart(5)} ${l}`).join('\n');
+const escaped = (s) => s.replace(/[^\w]/g, '\\$&');
+
+/** The line that names a definition, below its annotations and comments: [line, text]. */
+function headline(repo, d) {
+  const names = new RegExp(`(^|[^\\w$])${escaped(bare(d.name))}(?![\\w$])`);
+  const lines = repo.slice(d.path, d.start, Math.min(d.end, d.start + 14)).split('\n');
+  const i = lines.findIndex((x) => names.test(x) && !/^\s*(@|\/\/|\*|\/\*|#)/.test(x));
+  return i < 0 ? [d.start, lines[0]] : [d.start + i, lines[i]];
+}
+
+/** What the change is, told to every reader. */
+export function aboutChange({ title, body, commits }, files, changedSymbols) {
+  const of = (f) => changedSymbols.filter((s) => s.file === f.path).map((s) => `${s.name} (${s.change})`).slice(0, 14).join(', ');
+  return [
+    `Title: ${title || ''}`, ...(body ? [`Description:\n${body}`] : []), `Commits: ${commits.join('; ')}`, 'Everything this pull request changes:',
+    ...files.map((f) => `- ${f.path} (${f.status}, +${f.added}/-${f.removed})${of(f) ? `: ${of(f)}` : ''}`),
+  ].join('\n');
+}
+
+/** Every part of a change: [{ file, lines, added, changed, text }]: the lines shown, the new ones among them, the changed code alone, and with everything around it. */
+export async function partsOf(repo, files, analysis) {
+  const links = files.some((f) => Links.reads(f.path)) ? await repo.links('head') : null, out = [];
+  // everything the parts will quote, read in one go
+  repo.warm(files.filter((f) => Links.reads(f.path) && f.status !== 'deleted').flatMap((f) => links.used(f.path, [1, Infinity]).map((d) => d.path)));
+  const touched = (d) => analysis.changedSymbols.some((c) => c.file === d.path && c.start && c.start <= d.end && c.end >= d.start);
+  for (const f of files) {
+    const groups = [], fresh = addedLines(f);
+    for (const r of await changedRegions(repo, f, { maxExpand: 120 })) {
+      const size = r.text.split('\n').length, last = groups.at(-1);
+      if (last && last.size + size <= TOGETHER) { last.regions.push(r); last.size += size; } else groups.push({ regions: [r], size });
+    }
+    for (const { regions } of groups) {
+      const lines = new Set(regions.flatMap((r) => Array.from({ length: Math.max(1, (r.end || r.start) - r.start + 1) }, (_, i) => r.start + i)));
+      const parts = [`FILE ${f.path} (${f.status}) changed code, new-side line numbers, '+' added, '-' removed\n${regions.map((r) => r.text).join('\n   ...\n')}`];
+      if (Links.reads(f.path) && f.status !== 'deleted') parts.push(...around(repo, links, f.path, lines, touched));
+      else parts.push(...await aroundPlain(repo, f, lines, fresh));
+      out.push({ file: f.path, lines, added: new Set([...lines].filter((l) => fresh.has(l))), changed: parts[0], text: parts.join('\n\n') });
+    }
+  }
+  return out;
+}
+
+/** How many folders lie between two files. */
+export const apart = (a, b) => { const x = a.split('/'), y = b.split('/'); let i = 0; while (i < x.length && x[i] === y[i]) i++; return x.length + y.length - 2 * i; };
+
+/**
+ * What is known around some lines of a file the graph does not read (YAML, SQL, shell, JSON): what they stand under, the
+ * files of the project that the new lines name, and where this file is named itself. By name: the text says so.
+ */
+async function aroundPlain(repo, f, lines, fresh) {
+  const parts = [], src = f.status === 'deleted' ? '' : repo.read(f.path) || '', all = src.split('\n'), first = Math.min(...lines), at = f.hunks.flatMap((h) => changedAt(h, all)).filter((l) => lines.has(l));
+  const above = src ? standsUnder(all, at.length ? Math.min(...at) : first).filter((b) => b.line < first).reverse() : [];
+  if (above.length) parts.push(`IT STANDS UNDER\n${above.map((b) => numbered(all[b.line - 1].slice(0, 200), b.line)).join('\n')}`);
+
+  const tree = repo.paths(), here = posix.dirname(f.path), named = new Set();
+  for (const l of lines) if (fresh.has(l)) for (const [w] of (all[l - 1] || '').matchAll(/[\w@.~-]*(?:\/[\w@.~-]+)+|[\w-]+(?:\.[\w-]+)+/g)) {
+    for (const p of [posix.normalize(posix.join(here, w)), posix.normalize(w.replace(/^\/+/, ''))]) if (p !== f.path && tree.has(p)) { named.add(p); break; }
+  }
+  const files = [...named].slice(0, 4);
+  repo.warm(files);
+  if (files.length) parts.push(`FILES OF THE PROJECT IT NAMES\n${files.map((p) => { const t = repo.read(p) || '', n = t.split('\n').length; return `-- ${p}\n${numbered(repo.slice(p, 1, HEAD), 1)}${n > HEAD ? '\n      ...' : ''}`; }).join('\n')}`);
+
+  // a name that several files have says nothing without the folder in front of it
+  const base = posix.basename(f.path), alone = [...tree].filter((p) => p === base || p.endsWith(`/${base}`)).length < 2, name = alone ? base : f.path.split('/').slice(-2).join('/');
+  const users = (await repo.find(name)).filter((h) => h.file !== f.path).sort((a, b) => b.text.includes(f.path) - a.text.includes(f.path) || apart(f.path, a.file) - apart(f.path, b.file)).slice(0, CALLERS);
+  if (users.length) parts.push(`WHERE ${name} IS NAMED\n${users.map((h) => `${h.file}:${h.line} ${h.text.trim().slice(0, 200)}`).join('\n')}`);
+  return parts;
+}
+
+/** What the graph knows around some lines of a file, as sections of text. */
+function around(repo, links, file, lines, touched) {
+  const first = Math.min(...lines), last = Math.max(...lines), here = links.defs(file), parts = [];
+  const inside = (d) => d.path === file && [...lines].some((l) => l >= d.start && l <= d.end);
+
+  const cls = here.filter((d) => d.kind === 'type' && d.start <= first && d.end >= last).sort((x, y) => (x.end - x.start) - (y.end - y.start))[0];
+  if (cls) {
+    const own = here.filter((d) => d.start > cls.start && d.end <= cls.end && !inside(d)).slice(0, MEMBERS).map((d) => { const [l, t] = headline(repo, d); return `${String(l).padStart(5)} ${t.trim().slice(0, 150)}`; });
+    parts.push(`THE CLASS AROUND IT, ${bare(cls.name)}\n${numbered(repo.slice(file, cls.start, Math.min(cls.start + 14, first - 1)), cls.start)}\n${own.join('\n')}`);
+  }
+
+  // a call through an interface: which classes really answer, above all when it is this one
+  const goes = new Map();
+  for (const u of links.written(file)) if (u.via === 'override' && lines.has(u.line)) { const k = `${u.line} ${bare(u.to.name)}`; if (!goes.has(k)) goes.set(k, []); goes.get(k).push(u.to); }
+  const ways = [...goes].slice(0, 12).map(([k, l]) => {
+    const same = l.filter((d) => cls && d.path === file && d.start >= cls.start && d.end <= cls.end), rest = l.filter((d) => !same.includes(d)).sort((x, y) => isTest(x.path) - isTest(y.path));
+    const names = [...same.map((d) => `${d.name} (line ${headline(repo, d)[0]}): THIS SAME CLASS`), ...rest.slice(0, 3).map((d) => `${d.name} (${d.path}:${headline(repo, d)[0]})`)];
+    return `line ${k}() may run ${names.join(', ')}${rest.length > 3 ? ` and ${rest.length - 3} more` : ''}`;
+  });
+  if (ways.length) parts.push(`WHERE ITS CALLS THROUGH AN INTERFACE REALLY GO\n${ways.join('\n')}`);
+
+  // a long function is not shown whole: what these lines set may be read further down
+  const reads = [...new Set(links.graph.readsAfter(file, lines).map((x) => x.line))].slice(0, READS);
+  if (reads.length) parts.push(`FURTHER DOWN IN THE SAME FUNCTION, WHERE WHAT IT SETS IS READ\n${reads.map((l) => numbered(repo.slice(file, l, l).slice(0, 220), l)).join('\n')}`);
+
+  // names taken from other files, on lines outside any function
+  const loose = [...lines].filter((l) => !here.some((d) => l >= d.start && l <= d.end)), words = new Set(loose.flatMap((l) => repo.slice(file, l, l).match(/[\p{L}_$][\p{L}\p{N}_$]*/gu) || []));
+  const from = words.size ? links.graph.broughtIn(file, words) : [];
+  if (from.length) parts.push(`WHERE THE NAMES IT TAKES FROM OTHER FILES ARE DEFINED\n${from.slice(0, 40).map((x) => { const [l, t] = headline(repo, x.to); return `${x.name}: ${x.to.path}:${l} ${t.trim().slice(0, 150)}`; }).join('\n')}`);
+
+  // what this change touches as well comes first, then in the order used
+  const shown = [];
+  let room = ROOM;
+  for (const d of links.used(file, lines).filter((x) => !inside(x)).sort((x, y) => touched(y) - touched(x)).slice(0, DEFINITIONS)) {
+    const type = links.kind(d) === 'type', size = d.end - d.start + 1, len = Math.min(size, type ? 40 : 60, room);
+    if (len < 2) break;
+    room -= len;
+    let body = `${numbered(repo.slice(d.path, d.start, d.start + len - 1), d.start)}${size > len ? '\n      ...' : ''}`;
+    // a long class: the methods this change touches, too
+    if (type) for (const m of links.defs(d.path).filter((x) => x.kind === 'function' && x.start > d.start + len - 1 && x.end <= d.end && touched(x)).slice(0, 5)) {
+      const l = Math.min(m.end - m.start + 1, 45, room);
+      if (l < 2) break;
+      room -= l;
+      body += `\n${numbered(repo.slice(m.path, m.start, m.start + l - 1), m.start)}\n      ...`;
+    }
+    shown.push(`-- ${d.path}:${d.start} ${d.name}\n${body}`);
+  }
+  if (shown.length) parts.push(`WHAT IT CALLS\n${shown.join('\n')}`);
+
+  const users = [];
+  for (const d of here.filter((x) => x.kind === 'function' && x.start >= first - 1 && x.end <= last + 1)) for (const u of links.users(d)) if (!(u.file === file && lines.has(u.line)) && users.length < 24) users.push([d, u]);
+  const seen = new Set(), who = [];
+  for (const [d, u] of users.sort((x, y) => x[1].test - y[1].test)) {
+    const k = `${u.file}:${u.line}`, from = Math.max(1, u.line - 6);
+    if (seen.has(k) || who.length >= CALLERS) continue;
+    seen.add(k);
+    who.push(`-- ${k} uses ${bare(d.name)}${u.caller ? ` inside ${u.caller}` : ''}${u.test ? ' [test]' : ''}\n${numbered(repo.slice(u.file, from, u.line + 7), from)}`);
+  }
+  if (who.length) parts.push(`WHO CALLS IT\n${who.join('\n')}`);
+  return parts;
+}

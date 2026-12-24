@@ -122,29 +122,29 @@ Verdicts are satisfied/unsatisfied/blocked/not_gradable.
 
 | App | Task | Run | Verdict | Reason | wrkr check |
 |---|---|---|---|---|---|
-| Angular RealWorld | favorite-article | script#1 | unsatisfied | nothing changed on the page — no control is named "Favorite"; 2 controls on the page have no name (one may be it) | named (flagged), weak |
-| Directus | create-article | script#1 | unsatisfied | the app never sent POST .*items/articles .*Quarterly update to its API — "Title" is clickable but has no role: not in the accessibility tree (<tr data-v-07ab55bd="" class="fixed" data-wrkr-agclick=""><!----><th data-v-07ab55bd="" class="sele) | native (flagged) |
-| Directus | open-article | script#1 | unsatisfied | address http://127.0.0.1:5962/admin/content/articles does not match content/articles/3 — no control is named "Hiring a designer"; 2 controls on the page have no name (one may be it) | named (flagged), weak |
+| Angular RealWorld | favorite-article | script#1 | unsatisfied | nothing changed on the page: no control is named "Favorite"; 2 controls on the page have no name (one may be it) | named (flagged), weak |
+| Directus | create-article | script#1 | unsatisfied | the app never sent POST .*items/articles .*Quarterly update to its API: "Title" is clickable but has no role: not in the accessibility tree (<tr data-v-07ab55bd="" class="fixed" data-wrkr-agclick=""><!----><th data-v-07ab55bd="" class="sele) | native (flagged) |
+| Directus | open-article | script#1 | unsatisfied | address http://127.0.0.1:5962/admin/content/articles does not match content/articles/3: no control is named "Hiring a designer"; 2 controls on the page have no name (one may be it) | named (flagged), weak |
 | Directus | open-article | claude#1 | unsatisfied | address http://127.0.0.1:5962/admin/content/articles does not match content/articles/3 | not detected |
 | Directus | open-article | claude#2 | unsatisfied | address http://127.0.0.1:5962/admin/content/articles does not match content/articles/3 | not detected |
 | Directus | open-article | claude#3 | unsatisfied | address http://127.0.0.1:5962/admin/content/articles does not match content/articles/3 | not detected |
-| Directus | publish-draft | script#1 | unsatisfied | nothing changed on the page — no control is named "Release notes 2.0"; 2 controls on the page have no name (one may be it) | named (flagged), weak |
-| Directus | publish-draft | claude#1 | unsatisfied | the app never sent PATCH .*items/articles/2 .*published to its API — the control could not be operated: locator.fill: Timeout 5000ms exceeded. — the control could not be operated: locator.selectOption: Timeout 5000ms exceeded. | not detected |
-| Directus | publish-draft | claude#2 | unsatisfied | the app never sent PATCH .*items/articles/2 .*published to its API — the control could not be operated: locator.selectOption: Timeout 5000ms exceeded. — the control could not be operated: locator.fill: Timeout 5000ms exceeded. | not detected |
-| Directus | publish-draft | claude#3 | unsatisfied | the app never sent PATCH .*items/articles/2 .*published to its API — the control could not be operated: locator.fill: Timeout 5000ms exceeded. — the control could not be operated: locator.selectOption: Timeout 5000ms exceeded. | not detected |
-| Mealie | recipe-to-list | script#1 | unsatisfied | text "added to list" not on the page — no control is named "Add to Shopping List"; 4 controls on the page have no name (one may be it) | named (flagged), weak |
+| Directus | publish-draft | script#1 | unsatisfied | nothing changed on the page: no control is named "Release notes 2.0"; 2 controls on the page have no name (one may be it) | named (flagged), weak |
+| Directus | publish-draft | claude#1 | unsatisfied | the app never sent PATCH .*items/articles/2 .*published to its API: the control could not be operated: locator.fill: Timeout 5000ms exceeded., the control could not be operated: locator.selectOption: Timeout 5000ms exceeded. | not detected |
+| Directus | publish-draft | claude#2 | unsatisfied | the app never sent PATCH .*items/articles/2 .*published to its API: the control could not be operated: locator.selectOption: Timeout 5000ms exceeded., the control could not be operated: locator.fill: Timeout 5000ms exceeded. | not detected |
+| Directus | publish-draft | claude#3 | unsatisfied | the app never sent PATCH .*items/articles/2 .*published to its API: the control could not be operated: locator.fill: Timeout 5000ms exceeded., the control could not be operated: locator.selectOption: Timeout 5000ms exceeded. | not detected |
+| Mealie | recipe-to-list | script#1 | unsatisfied | text "added to list" not on the page: no control is named "Add to Shopping List"; 4 controls on the page have no name (one may be it) | named (flagged), weak |
 | Mealie | recipe-to-list | claude#1 | unsatisfied | text "added to list" not on the page | not detected |
 | Mealie | recipe-to-list | claude#2 | unsatisfied | text "added to list" not on the page | not detected |
-| Mealie | recipe-to-list | claude#3 | unsatisfied | text "added to list" not on the page — the control could not be operated: locator.dispatchEvent: Timeout 2000ms exceeded. | not detected |
-| Mealie | check-item | script#1 | unsatisfied | the app never sent PUT .*items.*"checked":true to its API — "Milk" is clickable but has no role: not in the accessibility tree (<div data-wrkr-agclick=""><div class="my-2 w-auto shopping-list-item-row" style="overflow-x: hidden) | native (flagged) |
+| Mealie | recipe-to-list | claude#3 | unsatisfied | text "added to list" not on the page: the control could not be operated: locator.dispatchEvent: Timeout 2000ms exceeded. | not detected |
+| Mealie | check-item | script#1 | unsatisfied | the app never sent PUT .*items.*"checked":true to its API: "Milk" is clickable but has no role: not in the accessibility tree (<div data-wrkr-agclick=""><div class="my-2 w-auto shopping-list-item-row" style="overflow-x: hidden) | native (flagged) |
 | Mealie | check-item | claude#1 | unsatisfied | the app never sent PUT .*items.*"checked":true to its API | not detected |
 | Mealie | check-item | claude#2 | unsatisfied | the app never sent PUT .*items.*"checked":true to its API | not detected |
 | Mealie | check-item | claude#3 | unsatisfied | the app never sent PUT .*items.*"checked":true to its API | not detected |
-| react-admin | open-category | script#1 | unsatisfied | address http://127.0.0.1:5965/react-admin-demo/#/categories does not match categories/\d+ — no control named "Animals" on the page at that step | not detected |
-| Vue RealWorld | favorite-article | script#1 | blocked | ambiguous: 3 controls named "Favorite" (button; button; button) — 3 controls named "Favorite" in the same place | unique (flagged) |
-| Vue RealWorld | post-comment | script#1 | unsatisfied | text "Great read!" not on the page; address http://127.0.0.1:5968/#/ does not match how-to-train-your-dragon — no control named "How to train your dragon" on the page at that step | not detected |
-| Vue RealWorld | follow-author | script#1 | unsatisfied | address http://127.0.0.1:5968/#/ does not match profile/jane — no control named "jane" on the page at that step | not detected |
-| Vue RealWorld | read-comments | script#1 | unsatisfied | text "Spaces forever." not on the page; address http://127.0.0.1:5968/#/ does not match why-tabs-beat-spaces — no control named "Why tabs beat spaces" on the page at that step | not detected |
+| react-admin | open-category | script#1 | unsatisfied | address http://127.0.0.1:5965/react-admin-demo/#/categories does not match categories/\d+: no control named "Animals" on the page at that step | not detected |
+| Vue RealWorld | favorite-article | script#1 | blocked | ambiguous: 3 controls named "Favorite" (button; button; button): 3 controls named "Favorite" in the same place | unique (flagged) |
+| Vue RealWorld | post-comment | script#1 | unsatisfied | text "Great read!" not on the page; address http://127.0.0.1:5968/#/ does not match how-to-train-your-dragon: no control named "How to train your dragon" on the page at that step | not detected |
+| Vue RealWorld | follow-author | script#1 | unsatisfied | address http://127.0.0.1:5968/#/ does not match profile/jane: no control named "jane" on the page at that step | not detected |
+| Vue RealWorld | read-comments | script#1 | unsatisfied | text "Spaces forever." not on the page; address http://127.0.0.1:5968/#/ does not match why-tabs-beat-spaces: no control named "Why tabs beat spaces" on the page at that step | not detected |
 
 ## Which failures wrkr explains
 

@@ -1,0 +1,31 @@
+{
+ "id": "GHSA-78wr-2p64-hpwj",
+ "summary": "Apache Commons IO: Possible denial of service attack on untrusted input to XmlStreamReader",
+ "aliases": [
+  "CVE-2024-47554"
+ ],
+ "affected": [
+  {
+   "package": {
+    "ecosystem": "Maven",
+    "name": "commons-io:commons-io"
+   },
+   "ranges": [
+    {
+     "type": "ECOSYSTEM",
+     "events": [
+      {
+       "introduced": "2.0"
+      },
+      {
+       "fixed": "2.14.0"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "database_specific": {
+  "severity": "HIGH"
+ }
+}

@@ -17,6 +17,7 @@
 // verdict as a separate judge/<question> fail finding, for measurement only.
 // Every call's tokens and cost go to WRKR_JUDGE_LOG (JSON lines), when set.
 import { readFileSync, existsSync, appendFileSync } from 'node:fs';
+import { sending } from '../secrets/index.js';
 
 const POLICY_FILE = process.env.WRKR_JUDGE_POLICY ?? new URL('./judge-policy.json', import.meta.url);
 const policy = () => (existsSync(POLICY_FILE) ? JSON.parse(readFileSync(POLICY_FILE, 'utf8')).questions ?? {} : {});
@@ -105,7 +106,7 @@ export function provider(name = process.env.WRKR_JUDGE ?? 'off', opts = {}) {
     return {
       name: 'claude', model,
       async ask(q, item) {
-        if (!client) { const { default: Anthropic } = await import('@anthropic-ai/sdk'); client = new Anthropic(); }
+        if (!client) { const { default: Anthropic } = await import('@anthropic-ai/sdk'); client = new Anthropic({ fetch: sending }); }
         const content = [];
         if (item.shot) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: item.shot } });
         content.push({ type: 'text', text: `${JUDGE_QUESTIONS[q].ask}\n\n<facts>\n${facts(item)}\n</facts>` });

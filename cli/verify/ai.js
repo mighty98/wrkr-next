@@ -3,6 +3,7 @@
 //   plan   which screens the change touches and the flows that show it works (steps, drive.js)
 //   judge  for each flow that behaves differently on head than on base: broken, or what the change meant
 import { STEP_KINDS } from './drive.js';
+import { learnEnv, sending } from '../../engine/secrets/index.js';
 import { costOf } from '../../fix/agent/pricing.js';
 
 const INTRO = 'You are the test & verify agent of thewrkr. A developer changed a web app; thewrkr runs the app before (base) and after (head) the change in a browser and needs your judgment. Everything you need is below; do not edit files, run commands or open a browser yourself.';
@@ -22,10 +23,10 @@ export const spentBy = (provider) => provider?.spentUsd ?? 0;
 
 /** An OpenAI-compatible chat endpoint (WRKR_AI_URL), JSON answers. */
 export class EndpointProvider {
-  constructor(url, { key = process.env.WRKR_AI_KEY ?? process.env.OPENAI_API_KEY ?? null, model = process.env.WRKR_AI_MODEL ?? 'default' } = {}) { this.url = url.replace(/\/+$/, ''); this.key = key; this.model = model; this.name = 'endpoint'; this.calls = 0; }
+  constructor(url, { key = process.env.WRKR_AI_KEY ?? null, model = process.env.WRKR_AI_MODEL ?? 'default' } = {}) { this.url = url.replace(/\/+$/, ''); this.key = key; this.model = model; this.name = 'endpoint'; this.calls = 0; }
   async call(req) {
     const base = /\/chat\/completions$/.test(this.url) ? this.url : `${this.url}${/\/v\d+$/.test(this.url) ? '' : '/v1'}/chat/completions`;
-    const r = await fetch(base, {
+    const r = await sending(base, {
       method: 'POST', signal: AbortSignal.timeout(10 * 60_000),
       headers: { 'content-type': 'application/json', ...(this.key ? { authorization: `Bearer ${this.key}` } : {}) },
       body: JSON.stringify({ model: this.model, messages: [{ role: 'system', content: req.system }, { role: 'user', content: `${req.user}\n\nAnswer with one JSON object matching this JSON Schema, nothing else:\n${JSON.stringify(req.schema)}` }], response_format: { type: 'json_object' } }),
@@ -42,11 +43,13 @@ export class EndpointProvider {
 
 /** The provider for a resolved AI source (cli/ai aiFor's answer), or null (no AI: the checks that need none). */
 export async function providerFor(ai, { root, makeAgent, makeKey, makeEndpoint } = {}) {
-  if (!ai || ai.source === 'none' || ai.source === 'credits') return null;
+  if (!ai || ai.source === 'none') return null;
+  if (root) learnEnv(root);
   if (ai.source === 'agent') {
     if (makeAgent) return makeAgent(ai.agent);
     const { AcpProvider } = await import('../../fix/agent/acp-provider.js');
-    return new AcpProvider(ai.agent === 'custom' ? 'claude' : ai.agent, { cwd: root, intro: INTRO, timeoutMs: 10 * 60_000 });
+    // Each call says what it is about (a web app's screens, or code called on both sides).
+    return new AcpProvider(ai.agent === 'custom' ? 'claude' : ai.agent, { cwd: root, intro: 'You are the test & verify agent of thewrkr. Everything you need is below; do not edit files, run commands or open a browser yourself.', timeoutMs: 10 * 60_000 });
   }
   if (ai.source === 'key') {
     if (makeKey) return makeKey();
@@ -105,18 +108,20 @@ export async function plan(provider, { change, goal, screens, signedIn, before =
 }
 
 /** Judge differences: { [id]: { verdict, why, file?, line? } }. */
-export async function judge(provider, { change, goal, differences }) {
+export async function judge(provider, { change, goal, differences, intro = INTRO, what = 'Flows that behaved differently on head than on base:' }) {
   if (!differences.length) return {};
   const user = [
     goal ? `What the change should do (from the developer): ${goal}` : null,
     change.message ? `Commit messages:\n${change.message.slice(0, 1500)}` : null,
     '', 'The diff (base → head):', change.diff, '',
-    'Flows that behaved differently on head than on base:',
+    what,
     ...differences.map((d) => `- id ${d.id}: ${d.name} on ${d.route}\n  steps: ${d.stepsText}\n  base: ${d.base}\n  head: ${d.head}`),
     '',
     'A commit message tells what the developer meant to change. Call a difference "intended" only when the goal or a message says that very behaviour was wanted. A count, a label, a link, a button or a list that is now wrong for the data on screen is "broken", also when a message describes it, and so is an action that no longer does what its name says.',
+    'A value head no longer gives, that code the change did not touch still reads (listed with the difference), is "broken" unless the goal or a message says it was meant to go: those readers now get nothing.',
+    'A difference that shows only with an input the steps hand-make and the app could never produce (an object with no prototype where the data comes from JSON, a Proxy, a getter that throws) is "unsure", not "broken": no user meets it.',
     'For each id: "broken" if head is wrong (something that worked no longer does, or the change does not do what it should), "intended" if the difference is what the change meant to do, "unsure" if you cannot tell. Say why in one or two plain sentences a developer can act on, and name the changed file (and line, in the new file) that causes it when you can.',
   ].filter((x) => x !== null).join('\n');
-  const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: JUDGE_SCHEMA, maxTokens: 3000 });
+  const r = await ask(provider, { model: MODEL, system: intro, user, schema: JUDGE_SCHEMA, maxTokens: 3000 });
   return Object.fromEntries((r.data?.verdicts ?? []).filter((v) => v?.id).map((v) => [v.id, v]));
 }

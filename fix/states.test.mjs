@@ -128,7 +128,7 @@ try {
   });
   const out4 = mkdtempSync(join(tmpdir(), 'wrkr-fix-cascade-'));
   try {
-    const r = await runFix({ repo: CASCADE, out: out4, test: null, log: (s) => console.error(`  ${s}`), agent: { provider, memory: false, byok: true } });
+    const r = await runFix({ repo: CASCADE, out: out4, test: null, log: (s) => console.error(`  ${s}`), agent: { provider, memory: false } });
     // The rule probe: the tagline's pack shows ".home .banner p" as the rule that sets the colour.
     const taglinePack = provider.calls.map((c) => c.req.user).find((u) => /share your notes/.test(u));
     assert.ok(taglinePack, 'the tagline went to the model');

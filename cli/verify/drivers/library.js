@@ -1,14 +1,14 @@
-// Library surface driver — multi-surface phase 2c (MULTI-SURFACE-DESIGN).
+// Library surface driver, multi-surface phase 2c (MULTI-SURFACE-DESIGN).
 //
 // On Bruno, 11 of 20 regressions (55%) live in library workspaces (bruno-js request/
-// scripting runtime, bruno-lang) — the single biggest chunk, and structurally
+// scripting runtime, bruno-lang), the single biggest chunk, and structurally
 // unreachable by the web/api/cli drivers. A library has no process to launch; the
 // honest, framework-agnostic way to exercise it is to run ITS OWN test suite on base
 // and head and diff the outcome: a test (or the whole suite) that passed on base and
 // fails on head is a behavioural regression in that library.
 //
 // Signal, conservative to keep false alarms at 0:
-//   - the test command's EXIT CODE (0 = pass) — every runner (jest/vitest/mocha/
+//   - the test command's EXIT CODE (0 = pass), every runner (jest/vitest/mocha/
 //     node:test/tap) exits non-zero on failure, so base 0 -> head non-0 is a hard
 //     regression with no framework-specific parsing;
 //   - the set of FAILING test names parsed from common TAP / runner output, for detail
@@ -56,7 +56,7 @@ export function libraryDifferences({ base, head }, { workspace = '', idOf = null
 
   let how = null;
   if (basePass && head.timedOut) how = 'its tests hang (time out) where the base passed';
-  else if (basePass && headFail) how = `its tests fail (exit ${head.exitCode}) where the base passed${newFails.length ? ` — e.g. "${newFails[0]}"` : ''}`;
+  else if (basePass && headFail) how = `its tests fail (exit ${head.exitCode}) where the base passed${newFails.length ? `, e.g. "${newFails[0]}"` : ''}`;
   else if (!basePass && newFails.length) how = `fails a test the base passed: "${newFails[0]}"${newFails.length > 1 ? ` (+${newFails.length - 1} more)` : ''}`;
 
   if (!how) return [];

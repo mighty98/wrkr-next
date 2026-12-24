@@ -312,7 +312,9 @@ export const throwKinds = (message = '') =>
       : /is not a function/.test(message) ? ['object', []]
         : [[], 'object'];
 
-export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', log = console.log, seedRoutes = [], firstRoutes = [], relearn = false, contract = null } = {}) {
+export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', log = console.log, seedRoutes = [], firstRoutes = [], relearn = false, contract = null, onProgress = null } = {}) {
+  // (onProgress: structured events for whoever shows the run to a person: cli/progress.js.)
+  const tellProgress = (e) => { try { onProgress?.(e); } catch { /* a display must never stop the run */ } };
   const started = Date.now();
   mkdirSync(outDir, { recursive: true });
   // (The GraphQL operation each endpoint was asked for: what the contract's
@@ -1771,7 +1773,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     // (cli/states.js): every body by content hash, shared between states.
     const world = { bodies: Object.fromEntries(Object.keys(m.world.bodies).sort().map((k) => [k, share(m.world.bodies[k])])), storage: m.world.storage ?? null, override: m.world.override ?? null, ...(m.world.serverData && { serverData: m.world.serverData }) };
     states.push({ id, ...label, ...(m.phase && m.phase !== 'settled' && { phase: m.phase }), at: m.at, newBlocks: fresh.length, newStructure, ...(layout && !fresh.length && !newStructure && { layout }), ...(threw && { threw }), signature: m.signature, text: shown.snippet, screen: shown.screen, textLength: shown.textLength, ...(shown.alerts?.length && { alerts: shown.alerts }), errors: shown === m ? m.errors : [...new Set([...(m.errors ?? []), ...(shown.errors ?? [])])], ...((m.signIn || shown.signIn) && { signIn: true }), ...(m.garbage?.["{}"] && { printedUnknown: m.garbage["{}"] }), world, fingerprint: fingerprintOf(m) });
-    log(`  + state ${id} ${label.route} ${label.auth ? '[auth] ' : ''}${label.endpoint ? `${label.endpoint.split(' ').pop()} ` : ''}${label.variant ?? 'base'}${m.phase && m.phase !== 'settled' ? ` (${m.phase})` : ''}${threw ? ' (page threw)' : ''}: +${fresh.length} blocks${newStructure ? ', new structure' : ''}${layout && !fresh.length && !newStructure ? `, layout stress (${layout})` : ''}${threw ? ` — ${threw[0].slice(0, 400)}` : ''}`);
+    log(`  + state ${id} ${label.route} ${label.auth ? '[auth] ' : ''}${label.endpoint ? `${label.endpoint.split(' ').pop()} ` : ''}${label.variant ?? 'base'}${m.phase && m.phase !== 'settled' ? ` (${m.phase})` : ''}${threw ? ' (page threw)' : ''}: +${fresh.length} blocks${newStructure ? ', new structure' : ''}${layout && !fresh.length && !newStructure ? `, layout stress (${layout})` : ''}${threw ? `: ${threw[0].slice(0, 400)}` : ''}`);
     return true;
   }
 
@@ -1901,7 +1903,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   // Seed routes: the app's OWN route table (extract-routes, URL-only) fed in as
   // entry points, so coverage measures "can every defined route be rendered and
   // checked", not "is every route linked from a page we happened to reach". This
-  // is how a product uses the denominator — extract the routes, then check each.
+  // is how a product uses the denominator: extract the routes, then check each.
   // Each is a pattern of the table (/customers/create, /profile/@:user). They
   // are queued once the start page has rendered: on a hash router
   // (PocketBase's admin, react-admin) a route is `<base>#/customers/create`,
@@ -2075,7 +2077,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
 
   // Build the report from everything kept so far and write states.json. Called
   // after every route (incremental persistence) and by the crash guard, so no
-  // failure — not even an uncaught async one — can leave the run with no output.
+  // failure: not even an uncaught async one, can leave the run with no output.
   const flush = () => {
     const types = Object.fromEntries([...shapes.fields].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, f]) => [k, { type: f.type, evidence: f.evidence, alternatives: f.alternatives, ...(f.identity && { identity: f.identity }), ...(f.at && { at: f.at }) }]));
     const synthesized = Object.keys(shapes.toJSON()).filter((k) => !k.startsWith('storage:') && !k.startsWith('decoded:') && !k.includes(' ['));
@@ -2096,7 +2098,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   // async transport crash is contained to that route. A transport crash with no
   // route in flight (between routes, or during close) can't corrupt our own
   // state, so we flush and carry on rather than die with no output; anything
-  // else uncaught is a real fault — flush what we have, then let it stand.
+  // else uncaught is a real fault: flush what we have, then let it stand.
   let active = null;
   const onAsyncCrash = (e) => {
     if (active && isTransportCrash(e)) { const d = active; active = null; d.reject(new TransportCrash(String(e?.message ?? e).split('\n')[0].slice(0, 200))); return; }
@@ -2111,7 +2113,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   // slot 25's Twenty and Mealie runs, stopped at their limits, left no
   // states.json to score.)
   const logGaps = () => { const g = contract ? contractGaps() : []; if (g.length) log(`  contract gaps: ${g.length} GraphQL operation(s) the app asked for that the contract doesn't declare: ${g.join(', ')}`); };
-  const onStop = (signal) => { try { flush(); logGaps(); } catch {} log(`  ! stopped (${signal}); states flushed to ${outDir}`); process.exit(124); };
+  const onStop = (signal) => { try { flush(); logGaps(); } catch {} log(`  ! stopped (${signal}); states flushed to ${outDir}`); tellProgress({ kind: 'stopped', reason: String(signal), outDir, states: states.length, routes: visited.size }); process.exit(124); };
   process.on('SIGTERM', onStop);
   process.on('SIGINT', onStop);
   // (On Windows a timeout ends the process with no signal to catch: the run
@@ -2162,7 +2164,9 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     const failed = (e) => ({ crashed: true, errors: [String(e?.message ?? e)], blocks: new Set(), functions: new Set(), code: new Set(), thrown: [], links: [] });
     // (A saved loading or partial state is compared with the same phase of its render.)
     const phaseOf = (s) => (m) => (s.phase && m.phases ? m.phases.find((p) => p.phase === s.phase) ?? m.phases.find((p) => p.signature === s.signature) ?? m : m);
-    const replays = await Promise.all(prior.states.map((s) => renderer.render(s.route, worldOfState(prior, s), { cache: false, budget: false }).then(phaseOf(s)).catch(failed)));
+    tellProgress({ kind: 'replaying', total: prior.states.length });
+    let replayed = 0;
+    const replays = await Promise.all(prior.states.map((s) => renderer.render(s.route, worldOfState(prior, s), { cache: false, budget: false }).then(phaseOf(s)).catch(failed).then((m) => { tellProgress({ kind: 'replayed', done: ++replayed, total: prior.states.length }); return m; })));
     renderer.indexCode = false;
     const stale = new Map();
     const byRoute = new Map();
@@ -2239,6 +2243,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     }
     incremental = { priorStates: prior.states.length, reusedStates: states.length, reusedRoutes: visited.size, relearned: [...stale].map(([route, why]) => ({ route, why })), replaySeconds: Math.round((Date.now() - t) / 1000) };
     log(`replayed in ${incremental.replaySeconds} s: ${states.length} states on ${visited.size} routes unchanged; ${stale.size} routes to learn again`);
+    tellProgress({ kind: 'reused', states: states.length, routes: visited.size, relearn: stale.size, seconds: incremental.replaySeconds });
   }
 
   // Breadth first (WRKR_BREADTH): once the start page is learned (its world,
@@ -2510,6 +2515,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     if (revisit) for (const auth of [false, true]) explored.delete(`${patternOf(route) ?? routeKey(route)}|${auth}`);
     if (visited.has(route) && !revisit) continue;
     if (!revisit && visited.size >= maxRoutes) continue;
+    tellProgress({ kind: 'route', route, done: visited.size, total: Math.min(maxRoutes, visited.size + queue.length + 1), states: states.length });
     // A page that runs none of the scripts the start page runs isn't this
     // app (a CDN's or the host's own pages under the same origin): it isn't
     // explored, and doesn't count as a route.
@@ -2524,7 +2530,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     if (probe.crashed) probe = await renderer.render(route, { bodies: shapes.bodies(), storage: null, override: null }, { cache: false });
     // A client route can return a non-booting page when loaded cold (a host with
     // no SPA fallback): if none of the app's code ran, reach it the way a user
-    // would — boot at the entry, then navigate in-page — and probe again. (Not
+    // would: boot at the entry, then navigate in-page, and probe again. (Not
     // the entry itself, nor a hash route, which already loads the entry doc.)
     if (appScripts && !hasApp(probe) && route !== start && !route.includes('#') && !byHash()) {
       renderer.clientNav.add(route);
@@ -2560,6 +2566,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     const tick = setInterval(() => {
       const n = renderer.stats.renders - r0;
       curve.push([Math.round((Date.now() - t0) / 1000), renderer.seen.size]);
+      tellProgress({ kind: 'tick', route, states: states.length, renders: renderer.stats.renders });
       log(`    progress ${route}: ${Math.round((Date.now() - t0) / 1000)} s, ${n} renders, ${n ? ((renderer.stats.ms - ms0) / n / 1000).toFixed(1) : '-'} s each, ${renderer.seen.size} app blocks reached, ${search.fields} fields searched`);
       // (Where a render's time goes, averaged over the run's renders so far.)
       const p = renderer.stats.phases, all = renderer.stats.renders;
@@ -2885,6 +2892,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
       renderer.seen = null;
       if (route === start) seed(routeLinks.get(start) ?? []);
       flush(); // persist everything kept so far after each route
+      tellProgress({ kind: 'routeDone', route, done: visited.size, total: Math.min(maxRoutes, visited.size + queue.length), states: states.length });
     }
   }
   // A route no render stayed on is rendered once more, signed out and in,

@@ -95,3 +95,16 @@ test('normalize masks timestamps, timings, paths and addresses', () => {
   const s = normalize('crash at 2026-12-16T08:30:00Z after 1200ms in C:\\app\\main.js @0xdeadBEEF');
   assert.ok(!/2026-12-16/.test(s) && !/1200ms/.test(s) && !/main\.js/.test(s) && !/0xdead/i.test(s), s);
 });
+
+test('GUI crash-smoke leaves nothing running: the server its command started is stopped too', async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-gui-'));
+  writeFileSync(join(dir, 'app.js'), "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000);\n");
+  try {
+    const r = await driveGui(dir, null, { framework: 'none', run: 'node app.js', timeout: 2500 });
+    assert.equal(r.launched, true);
+    assert.ok(existsSync(join(dir, 'pid')));
+    await new Promise((ok) => setTimeout(ok, 500));
+    assert.throws(() => process.kill(Number(readFileSync(join(dir, 'pid'), 'utf8')), 0), 'the process is gone');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

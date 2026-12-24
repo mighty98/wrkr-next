@@ -1,10 +1,12 @@
-// Claude calls with exact cost accounting. Every call records tokens (incl.
+// Claude calls with exact cost accounting. Secrets never leave: every way out of here, a client's fetch or a coding
+// agent's line, takes them out first (engine/secrets). Every call records tokens (incl.
 // cache reads/writes) and dollars, so each review reports what it cost.
 import { allows, agentAllowed, requireAllowed } from './ai-policy.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Anthropic from '@anthropic-ai/sdk';
+import { sending } from '../../../secrets/index.js';
 import { AcpAgent, extractJSON, schemaErrors } from './acp.js';
 import { agentChoice, KNOWN, loginCommand, showCmd } from './agents.js';
 
@@ -19,9 +21,9 @@ export const PRICES = {
 };
 
 export const DEFAULT_MODELS = {
-  deep: process.env.WRKR_DEEP_MODEL || 'claude-opus-5-5',
-  triage: process.env.WRKR_TRIAGE_MODEL || 'claude-haiku-5-5',
-  check: process.env.WRKR_CHECK_MODEL || 'claude-opus-5-5',
+  ask: process.env.WRKR_MODEL || 'claude-haiku-5-5',      // who reads
+  judge: process.env.WRKR_JUDGE_MODEL || process.env.WRKR_MODEL || 'claude-haiku-5-5', // who settles the suspicions, and tells the summary
+  talk: process.env.WRKR_TALK_MODEL || 'claude-opus-5-5', // explaining, answering and fixing one finding
 };
 
 export function costOf(model, u) {
@@ -50,10 +52,12 @@ function round(x) { return Math.round(x * 1e5) / 1e5; }
 let client = null;
 /** Forget the cached client (the library calls this when it changes the key or endpoint). */
 export function resetClient() { client = null; }
+/** Calls go to this address, with its own key (WRKR_AI_KEY), until resetClient. */
+export function useEndpoint(url) { client = new Anthropic({ baseURL: url, apiKey: process.env.WRKR_AI_KEY || 'none', maxRetries: 4, timeout: 15 * 60 * 1000, fetch: sending }); }
 export function getClient() {
   // Never a key or endpoint the AI policy rules out, whatever path got here.
   requireAllowed(process.env.ANTHROPIC_BASE_URL ? 'endpoint' : 'key');
-  if (!client) client = new Anthropic({ maxRetries: 4, timeout: 15 * 60 * 1000 });
+  if (!client) client = new Anthropic({ maxRetries: 4, timeout: 15 * 60 * 1000, fetch: sending });
   return client;
 }
 
@@ -74,7 +78,7 @@ export function hasAI() { return agentMode() || hasKey(); }
 export function aiSource() {
   if (agentMode()) { const c = agentChoice(); return { mode: 'agent', id: c.id, label: c.label, text: `${c.id === 'custom' ? 'Your agent' : c.label} on this computer (your own plan pays; no API key)` }; }
   if (hasKey()) return { mode: 'key', text: 'your Anthropic API key' };
-  return { mode: 'none', text: 'no AI: static checks only (add --agent claude, or set ANTHROPIC_API_KEY or WRKR_API_KEY)' };
+  return { mode: 'none', text: 'no AI: static checks only (sign in to a coding agent: `wrkr ai`, or set ANTHROPIC_API_KEY)' };
 }
 
 // One agent process per repository, so reviews of different repos can run at
@@ -103,31 +107,20 @@ function asText(content) {
  * matches the schema; a bad answer gets one retry that names what was wrong.
  * Cost is 0 to us and recorded as "paid by your plan".
  */
-export async function agentJSON({ ledger, stage, system, messages, schema, session }) {
+export async function agentJSON({ ledger, stage, system, messages, schema, model, reads = false }) {
   const a = theAgent();
   const answerRule = ['Answer with exactly one JSON object and nothing else (no prose, no code fence). It must match this JSON Schema:', JSON.stringify(schema)].join('\n');
-  // A kept session (one per review unit): the first turn opens it with the graph
-  // tools; later turns send only what is new, and the agent keeps the context.
-  const continuing = session?.id && session.sent > 0 && messages.length > session.sent;
-  let base;
-  if (continuing) {
-    const fresh = messages.slice(session.sent).filter((m) => m.role === 'user').map((m) => asText(m.content)).join('\n\n');
-    base = `${fresh}\n\n${answerRule}`;
-  } else {
-    const convo = messages.map((m, i) => (messages.length === 1 ? asText(m.content)
-      : `### ${m.role === 'assistant' ? 'YOUR EARLIER ANSWER' : i === 0 ? 'TASK' : 'FOLLOW-UP'}\n${asText(m.content)}`)).join('\n\n');
-    const tools = session?.mcp ? 'You may read files in the repository and call the wrkr-graph tools (find_symbol, callers, callees, blast_radius, tests_for, read_file); do not edit files or run commands.' : 'Everything you need is below; do not edit files or run commands.';
-    base = [`You are running as a code reviewer for thewrkr. ${tools}`, '', ...system, '', convo, '', answerRule].join('\n');
-  }
+  const convo = messages.map((m, i) => (messages.length === 1 ? asText(m.content)
+    : `### ${m.role === 'assistant' ? 'YOUR EARLIER ANSWER' : i === 0 ? 'TASK' : 'FOLLOW-UP'}\n${asText(m.content)}`)).join('\n\n');
+  const base = ['You are running as a code reviewer for thewrkr. ' + (reads ? 'You may read and search the files of this project; do not edit anything or run commands.' : 'Everything you need is below; do not edit files or run commands.'), '', ...system, '', convo, '', answerRule].join('\n');
+  // the same size of model as with a key, by the name agents give it; what the person set themselves comes first
+  const size = process.env.WRKR_AGENT_MODEL || /haiku|sonnet|opus/.exec(model || '')?.[0];
   let prompt = base;
   for (let attempt = 0; attempt < 2; attempt++) {
     const t0 = Date.now();
     let r;
     try {
-      if (session) {
-        if (!session.id) { session.id = await a.newSession({ mcpServers: session.mcp ? [session.mcp] : [], model: session.model });  session.agent = a; }
-        r = await a.promptIn(session.id, prompt);
-      } else r = await a.prompt(prompt);
+      r = await a.prompt(prompt, size ? { model: size } : {});
     } catch (e) {
       const msg = friendlyAgentError(a, e);
       ledger.add({ stage, model: `agent:${a.choice.id}`, input: 0, output: 0, cache_read: 0, cache_write: 0, usd: 0, paid_by: 'your plan', ms: Date.now() - t0, error: msg });
@@ -136,10 +129,10 @@ export async function agentJSON({ ledger, stage, system, messages, schema, sessi
     const json = extractJSON(r.text);
     const errs = json ? schemaErrors(json, schema) : ['the answer was not JSON'];
     ledger.add({ stage, model: `agent:${a.choice.id}`, input: r.usage?.inputTokens || 0, output: r.usage?.outputTokens || 0, cache_read: 0, cache_write: 0, usd: 0, paid_by: 'your plan', ms: r.ms, stop: r.stopReason, ...(r.model ? { agent_model: r.model } : {}), ...(r.tools ? { tool_calls: r.tools } : {}), ...(errs.length ? { problem: errs.slice(0, 3).join('; ') } : {}) });
-    if (!errs.length) { if (session) session.sent = messages.length + 1; return { json, assistant: [{ type: 'text', text: JSON.stringify(json) }] }; }
+    if (!errs.length) return { json, assistant: [{ type: 'text', text: JSON.stringify(json) }] };
     if (json === null && looksLikeAgentRefusal(r.text)) throw Object.assign(new Error(`${a.choice.label} said: ${r.text.trim().slice(0, 300)}`), { agentFailed: true });
     const again = `Your previous answer could not be used: ${errs.slice(0, 5).join('; ')}. Answer again with only the JSON object.`;
-    prompt = session ? `${again}\n\n${answerRule}` : `${base}\n\n${again}`;
+    prompt = `${base}\n\n${again}`;
   }
   return { json: null, assistant: [] };
 }
@@ -152,7 +145,7 @@ export function friendlyAgentError(a, e) {
   if (/auth/i.test(m)) {
     const k = KNOWN[a.choice.id];
     const cmd = k ? loginCommand({ id: a.choice.id, where: k.find() }) : null;
-    return `${label} is installed but not signed in: run \`wrkr-review setup\` and pick Sign in${cmd ? ` (or run \`${showCmd(cmd)}\`)` : ''}, then try again.`;
+    return `${label} is installed but not signed in: ${k ? `run \`wrkr ai signin ${a.choice.id}\`${cmd ? ` (or \`${showCmd(cmd)}\`)` : ''}` : 'sign in to it the usual way'}, then try again.`;
   }
   if (/ENOENT|not recognized|not found/i.test(m)) return `${label} could not be started. Is it installed? (${m.slice(0, 160)})`;
   return `${label}: ${m.slice(0, 300)}`;
@@ -163,7 +156,7 @@ export function friendlyAgentError(a, e) {
  * block gets a cache breakpoint so repeated units in a PR reuse it.
  */
 export async function callJSON({ ledger, stage, model, system, user, schema, effort = 'medium', maxTokens = 32000 }) {
-  if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema });
+  if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema, model });
   const c = getClient();
   const sys = system.map((text, i) => ({ type: 'text', text, ...(i === system.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) }));
   const params = {
@@ -189,4 +182,37 @@ export async function callJSON({ ledger, stage, model, system, user, schema, eff
   if (msg.stop_reason === 'refusal') return { json: null, refused: true };
   const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   try { return { json: JSON.parse(text) }; } catch { return { json: null, raw: text }; }
+}
+
+/**
+ * One structured answer from a reader who may look things up first. `run(name, input)` answers a lookup in words.
+ * After `turns` rounds of lookups the answer is due.
+ */
+export async function lookJSON({ ledger, stage, model, system, user, schema, tools, run, effort = 'medium', maxTokens = 16000, turns = 8 }) {
+  // an agent has its own way to read the project it works in
+  if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema, model, reads: true });
+  const c = getClient(), sys = system.map((text, i) => ({ type: 'text', text, ...(i === system.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) }));
+  const messages = [{ role: 'user', content: [{ type: 'text', text: user }] }];
+  let looked = 0;
+  for (let turn = 0; ; turn++) {
+    // what was said so far is read from the cache on the next turn
+    const last = messages.at(-1).content.at(-1), t0 = Date.now();
+    last.cache_control = { type: 'ephemeral' };
+    const msg = await c.messages.stream({ model, max_tokens: maxTokens, system: sys, messages, tools, ...(turn >= turns ? { tool_choice: { type: 'none' } } : {}), output_config: { effort, format: { type: 'json_schema', schema } } }).finalMessage();
+    delete last.cache_control;
+    const u = msg.usage || {};
+    ledger.add({ stage, model: msg.model || model, input: u.input_tokens || 0, output: u.output_tokens || 0, cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0, usd: costOf(msg.model || model, u), ms: Date.now() - t0, stop: msg.stop_reason });
+    if (msg.stop_reason === 'refusal') return { json: null, refused: true, looked };
+    const calls = msg.content.filter((b) => b.type === 'tool_use');
+    if (msg.stop_reason !== 'tool_use' || !calls.length) {
+      const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+      try { return { json: JSON.parse(text), looked }; } catch { return { json: null, raw: text, looked }; }
+    }
+    looked += calls.length;
+    messages.push({ role: 'assistant', content: msg.content });
+    const answers = await Promise.all(calls.map(async (b) => {
+      try { return { type: 'tool_result', tool_use_id: b.id, content: String(await run(b.name, b.input ?? {})).slice(0, 16000) }; } catch (e) { return { type: 'tool_result', tool_use_id: b.id, is_error: true, content: String(e?.message || e).slice(0, 300) }; }
+    }));
+    messages.push({ role: 'user', content: [...answers, ...(turn + 1 >= turns ? [{ type: 'text', text: 'That was the last lookup. Decide with what you have seen.' }] : [])] });
+  }
 }

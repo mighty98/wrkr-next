@@ -1,4 +1,4 @@
-// Library surface runner — integrates the library driver (library.js) into verify:
+// Library surface runner, integrates the library driver (library.js) into verify:
 // check out the base, run each touched library's own test suite on base and head, and
 // return findings. Diff-guided (only library workspaces with a changed file are driven)
 // so a web/api/cli repo pays nothing. Additive and best-effort: a failure here never

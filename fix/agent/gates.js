@@ -5,76 +5,96 @@
 //     outside the fixed elements are a visual regression.
 // Neither uses a model.
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { join } from 'node:path';
-import { execSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import { launchOptions, resolveBrowser } from '../../engine/browser.js';
 import { PNG } from 'pngjs';
 import { openKey } from '../prove.js';
-
-export function testCommand(repo) {
-  const f = join(repo, 'package.json');
-  if (!existsSync(f)) return null;
-  const t = JSON.parse(readFileSync(f, 'utf8')).scripts?.test;
-  return t && !/no test specified/.test(t) ? 'npm test' : null;
-}
+import { readRun, run } from '../suite.js';
 
 // `log`: a file for the whole output (a run whose failing tests cannot be read is read there).
 export function runTests(dir, cmd, { timeout = 10 * 60_000, log = null } = {}) {
-  const t0 = Date.now();
-  const keep = (text) => { if (log) { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, `$ ${cmd}\n${text}`); } };
-  try {
-    const out = execSync(cmd, { cwd: dir, stdio: 'pipe', timeout, env: { ...process.env, CI: 'true', FORCE_COLOR: '0' } });
-    keep(String(out));
-    return { ok: true, seconds: Math.round((Date.now() - t0) / 1000), tail: String(out).trim().split('\n').slice(-5).join('\n'), failing: [], ...readOut(String(out)) };
-  } catch (e) {
-    const out = `${e.stdout ?? ''}${e.stderr ?? ''}`.trim();
-    keep(`${e.signal ? `killed by ${e.signal}` : `exit ${e.status}`}\n${out}`);
-    return { ok: false, seconds: Math.round((Date.now() - t0) / 1000), tail: (e.signal ? `killed by ${e.signal}\n` : '') + out.split('\n').filter(Boolean).slice(-12).join('\n'), failing: e.signal ? null : failingTests(out), ...(BROWSER_MISSING.test(out) && { browserMissing: true, missing: /Executable doesn't exist at ([^\r\n]+)/.exec(out)?.[1]?.trim() }), ...readOut(out) };
-  }
+  const r = run(cmd, null, { cwd: dir, timeoutMs: timeout, env: { CI: 'true' } });
+  const out = r.out.trim();
+  if (log) { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, `$ ${cmd}\n${r.killed ? `killed by ${r.killed}` : `exit ${r.code}`}\n${r.out}`); }
+  const { passed, failing } = readRun(out);
+  return {
+    ok: r.code === 0, code: r.code, seconds: Math.round(r.ms / 1000), passed,
+    tail: (r.killed ? `killed by ${r.killed}\n` : '') + out.split('\n').filter(Boolean).slice(r.code === 0 ? -5 : -12).join('\n'),
+    // (null: it failed and no failing test could be read, so there is nothing to compare by name)
+    failing: r.code === 0 ? [] : r.killed || !failing.size ? null : [...failing].sort(), ...readMore(out),
+    ...(r.code !== 0 && BROWSER_MISSING.test(out) && { browserMissing: true, missing: /Executable doesn't exist at ([^\r\n]+)/.exec(out)?.[1]?.trim() }),
+  };
 }
 
-// The count of passed tests a runner prints (playwright, vitest, jest:
-// "25 passed"; the names are in the run's log), and the projects a wrapper
-// config left out (withBrowserConfig: their specs not run).
-const readOut = (out) => {
+// The projects a wrapper config left out (withBrowserConfig: their specs not run), and how many of
+// the failures are of a snapshot.
+const readMore = (out) => {
   const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
-  const passed = [...plain.matchAll(/^\s*(?:Tests\s+)?(\d+) passed\b/gm)].reduce((n, m) => n + Number(m[1]), 0);
   const skipped = /wrkr-e2e skipped: ([^\r\n]+)/.exec(plain);
-  return { ...(passed && { passed }), ...(skipped && { skipped: [...new Set(skipped[1].trim().split(', '))] }) };
+  // jest "Snapshots:   2 failed, 3 passed" / vitest " Snapshots  2 failed"; tests the same way
+  const snaps = /^\s*Snapshots:?\s+(\d+) failed/m.exec(plain);
+  const tests = /^\s*Tests:?\s+(\d+) failed/m.exec(plain);
+  return { ...(skipped && { skipped: [...new Set(skipped[1].trim().split(', '))] }), ...(snaps && { snapshotsFailed: Number(snaps[1]) }), ...(tests && { testsFailed: Number(tests[1]) }) };
 };
+
+// Every failing test failed on a snapshot only (no other assertion): the fix changed what a
+// snapshot recorded, e.g. styled-components class names, which hash the CSS.
+export const snapshotOnly = (run) => !run.ok && run.snapshotsFailed > 0 && run.testsFailed > 0 && run.snapshotsFailed >= run.testsFailed;
+
+// The test command that rewrites snapshots, when the test script is a runner with `-u`
+// (jest, react-scripts/craco test, vitest); null otherwise.
+export function snapshotCommand(repo, cmd) {
+  if (cmd !== 'npm test') return null;
+  const t = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).scripts?.test ?? '';
+  return /^\s*(?:jest|react-scripts test|craco test|vitest(?: run)?)\b[^&|;]*$/.test(t) ? 'npm test -- -u' : null;
+}
+
+// Attribute names an edit changes, as the DOM spells them (tabIndex={-1} -> tabindex, :aria-label -> aria-label).
+export function touchedAttributes(edits, read) {
+  const DOM = { classname: 'class', htmlfor: 'for' };
+  const out = new Set();
+  for (const e of edits) {
+    const was = read(e.file).slice(e.start, e.end);
+    for (const x of `${was} ${e.text}`.matchAll(/(?:^|[\s{(])(?:v-bind:|:|\[attr\.|\[)?([A-Za-z][\w-]*)\]?\s*=/g)) { const n = x[1].toLowerCase(); out.add(DOM[n] ?? n); }
+  }
+  return [...out];
+}
+
+// Snapshot files a `-u` run rewrote, as whole-file edits, when every changed line differs only inside
+// a class name or a CSS declaration (what a style fix changes), or is an attribute line of an
+// attribute the fixes themselves changed (`touched`: tabindex="-1" removed). null otherwise.
+export function snapshotEdits(repo, dir, touched = []) {
+  const out = [];
+  const walk = (rel) => {
+    for (const e of readdirSync(join(dir, rel), { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === '.git') continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(r);
+      else if (e.name.endsWith('.snap')) {
+        const now = readFileSync(join(dir, r), 'utf8');
+        const was = existsSync(join(repo, r)) ? readFileSync(join(repo, r), 'utf8') : null;
+        if (was === null) return void out.push(null); // a new snapshot file: not ours to add
+        if (was !== now) out.push({ rel: r, file: join(repo, r), was, now });
+      }
+    }
+  };
+  walk('');
+  if (out.includes(null) || !out.length) return null;
+  const norm = (l) => l.replace(/class(?:Name)?=(?:"[^"]*"|'[^']*')/g, 'class=""').replace(/^(\s*)[\w-]+:\s*[^;{}]+;\s*$/, '$1decl;');
+  const own = touched.length ? new RegExp(`^\\s*(?:${touched.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?:=.*)?$`, 'i') : null;
+  for (const f of out) {
+    const a = f.was.split(/\r?\n/).filter((l) => !own?.test(l)), b = f.now.split(/\r?\n/).filter((l) => !own?.test(l));
+    if (a.length !== b.length) return null;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && norm(a[i]) !== norm(b[i])) return null;
+  }
+  return out.map((f) => ({ file: f.file, rel: f.rel, start: 0, end: f.was.length, text: f.now, snapshot: true }));
+}
 
 // An end-to-end runner whose browser is not installed: every test fails at
 // launch, before and after any fix, so its failures are no measurement.
 // (vue3-realworld: playwright's chromium_headless_shell-1193 missing.)
 const BROWSER_MISSING = /browserType\.launch: Executable doesn't exist|Please run the following command to download new browsers|Cypress (?:could not|failed to) (?:find|verify)[^\n]*browser/i;
-
-// Names of the failing tests in a runner's output (vitest, jest, mocha, node
-// --test, playwright), or null when none can be read: then a failing baseline
-// cannot be compared and the tests are no gate.
-export function failingTests(out) {
-  const names = new Set();
-  const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
-  for (const line of plain.split(/\r?\n/)) {
-    const m = /^\s*(?:FAIL|×|✗|✕|✘)\s+(.+?)(?:\s+\d+m?s)?\s*$/.exec(line)   // vitest, jest file lines, × test lines
-      ?? /^\s*●\s+(.+›.+?)\s*$/.exec(line)                                  // jest: ● Suite › test
-      ?? /^\s*not ok \d+ - (.+?)\s*$/.exec(line)                            // TAP / node --test
-      ?? /^\s*\d+\) \[[\w-]+\] › (.+?)\s*$/.exec(line)                      // playwright
-      ?? /^::error\b.*?title=\[[\w-]+\] › (.+?)(?:,line=\d+.*)?::/.exec(line); // playwright's github reporter (CI)
-    if (m) names.add(m[1].replace(/\s*\(\d+ tests? \| \d+ failed\).*$/, '').replace(/\s*─+$/, '').trim());
-  }
-  return names.size ? [...names].sort() : null;
-}
-
-// A run against a failing baseline: no regression when every test that fails
-// now already failed before (compared by name).
-export function newFailures(baseline, run) {
-  if (run.ok) return [];
-  if (!baseline.failing || !run.failing) return null;
-  const was = new Set(baseline.failing);
-  return run.failing.filter((n) => !was.has(n));
-}
 
 // The test script split into the runs it makes, when one of them is an
 // end-to-end runner (playwright, cypress) last in its script, so it can be
@@ -161,7 +181,10 @@ export function runSuites(dir, suites, specs, { log = null, ...opts } = {}) {
     }
   }
   const failing = runs.some((r) => !r.ok && !r.failing) ? null : runs.flatMap((r) => r.failing ?? []);
-  return { ok: runs.every((r) => r.ok), passed: runs.reduce((n, r) => n + (r.passed ?? 0), 0), unreadable: runs.filter((r) => !r.ok && !r.failing).map((r) => r.tail.split('\n')[0]), seconds: runs.reduce((a, r) => a + r.seconds, 0), tail: runs.filter((r) => !r.ok).map((r) => r.tail).join('\n') || runs.at(-1)?.tail || '', failing, specs: /^\d+ of \d+ specs/.test(e2e) ? specs.length : 0, e2e };
+  const ok = runs.every((r) => r.ok);
+  // (passed only when everything ran: a part of the specs passes fewer tests, and that is no regression)
+  const whole = !e2e.startsWith('n') && specs.length === suites.e2e.specs.length && runs.every((r) => r.passed != null);
+  return { ok, code: ok ? 0 : 1, passed: whole ? runs.reduce((n, r) => n + r.passed, 0) : null, unreadable: runs.filter((r) => !r.ok && !r.failing).map((r) => r.tail.split('\n')[0]), seconds: runs.reduce((a, r) => a + r.seconds, 0), tail: runs.filter((r) => !r.ok).map((r) => r.tail).join('\n') || runs.at(-1)?.tail || '', failing, specs: /^\d+ of \d+ specs/.test(e2e) ? specs.length : 0, e2e };
 }
 
 const PW_CONFIGS = ['playwright.config.ts', 'playwright.config.mjs', 'playwright.config.js'];
@@ -232,11 +255,11 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
 
 // Changed pixels outside the (padded) element boxes of either side. `n` is
 // a second capture of the unmodified app: pixels that differ between the two
-// (a clock, a carousel, random data) are noise and not counted; a page whose
-// height differs between them is unstable and not judged.
-export function visualDiff(a, b, n, { pad = 6, tolerance = 32 } = {}) {
+// (a clock, a carousel, random data) change by themselves and are not counted;
+// a page whose height differs between them is unstable and not judged.
+export function visualDiff(a, b, n, { pad = 6 } = {}) {
   const res = {};
-  const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return Math.abs(P.data[i] - Q.data[j]) + Math.abs(P.data[i + 1] - Q.data[j + 1]) + Math.abs(P.data[i + 2] - Q.data[j + 2]) > tolerance; };
+  const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return P.data[i] !== Q.data[j] || P.data[i + 1] !== Q.data[j + 1] || P.data[i + 2] !== Q.data[j + 2]; };
   for (const key of Object.keys(a)) {
     if (!b[key]) { res[key] = { error: 'not captured after' }; continue; }
     const A = a[key].png, B = b[key].png, N = n?.[key]?.png;
@@ -250,10 +273,12 @@ export function visualDiff(a, b, n, { pad = 6, tolerance = 32 } = {}) {
       if (!boxes.some((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)) outside++;
     }
     const heightChanged = A.height !== B.height;
-    res[key] = { pixels: w * h, changed, outside, outsidePct: +(100 * outside / (w * h)).toFixed(3), heightChanged };
+    res[key] = { pixels: w * h, changed, outside, heightChanged };
   }
   return res;
 }
 
-// A page regressed visually when more than 0.1% of it changed outside the fixed elements, or its height changed.
-export const visualRegressed = (d) => Object.entries(d).filter(([, v]) => v.error || v.outsidePct > 0.1 || v.heightChanged).map(([k, v]) => ({ page: k, ...v }));
+// Anything that looks different outside the fixed elements, however small, or a page of another
+// height: the fix is not delivered as proven, and what changed is said. Whether it is worse is not
+// for a share of pixels to decide.
+export const visualRegressed = (d) => Object.entries(d).filter(([, v]) => v.error || v.outside > 0 || v.heightChanged).map(([k, v]) => ({ page: k, ...v }));

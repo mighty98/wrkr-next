@@ -1,7 +1,6 @@
-// The walkthrough at the top of the one PR summary (the same as the wrkr Cloud's
-// src/integration/pr-surface/walkthrough.ts): what the change does in 2-4 plain sentences, a
-// per-file table of what changed and why (collapsed beyond 10 files) and the risk areas from the
-// blast radius. All of it comes from the code review's own model call (@thewrkr/review writes
+// The walkthrough at the top of the one PR summary of `--post`: what the change
+// does in 2-4 plain sentences, a per-file table of what changed and why (collapsed beyond 10 files) and the risk areas from the
+// blast radius. All of it comes from the code review's own model call (engine/review writes
 // summary.walkthrough per reviewed part), so it costs nothing extra.
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -86,9 +85,9 @@ export function walkthroughMarkdown(w, { html = true } = {}) {
   if (files.length) {
     const t = ['| File | Lines | What changed and why |', '|---|---|---|'];
     for (const f of files) {
-      const lines = f.added === null && f.removed === null ? '—' : `+${f.added ?? 0} −${f.removed ?? 0}`;
+      const lines = f.added === null && f.removed === null ? '-' : `+${f.added ?? 0} −${f.removed ?? 0}`;
       const st = f.status === 'added' ? ' (new)' : f.status === 'deleted' ? ' (deleted)' : f.status === 'renamed' ? ' (renamed)' : '';
-      t.push(`| \`${cell(f.path)}\`${st} | ${lines} | ${cell(f.change ?? '—')} |`);
+      t.push(`| \`${cell(f.path)}\`${st} | ${lines} | ${cell(f.change ?? '-')} |`);
     }
     if (w.files.length > files.length) t.push(`| …and ${w.files.length - files.length} more | | |`);
     if (w.files.length > OPEN_FILES && html) L.push('', `<details><summary>${w.files.length} files changed</summary>`, '', ...t, '', '</details>');

@@ -1,17 +1,17 @@
-// Repo view for one review: reads files at base/head, parses symbols (cached),
-// and answers graph questions lazily (who calls X, where is X defined).
-// Lazy + content-addressed means it scales to repos the size of Sentry or Grafana
-// without an upfront index, and a second run on the same repo is nearly free.
+// Repo view for one review: reads files at base and head, and opens the code graph of either side when it is asked for.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import crypto from 'node:crypto';
-import { git, showFile, blobIds, grepWord, grepMany, revParse } from './git.js';
-import { langOf, pathspecsFor, isGenerated } from './lang.js';
-import { SymbolCache, enclosing } from './symbols.js';
+import { git, showFile, grepMany, revParse } from './git.js';
+import { Change } from '../../../graph/change.mjs';
+import { readMany, treeOf } from '../../../graph/project.mjs';
+import { Links } from '../graph/links.js';
+import { learn, learnEnv } from '../../../secrets/index.js';
+import { isGenerated } from './lang.js';
 
 export class Repo {
-  constructor({ root, base, head, cacheDir }) {
+  /** @param say see Change; `about`, set by the review, are the files it is about */
+  constructor({ root, base, head, say }) {
+    this.say = say;
     this.root = root;
     this.base = base; // commit sha
     this.head = head; // commit sha or 'WORKTREE'
@@ -19,10 +19,9 @@ export class Repo {
     // Read the new side from disk when it is the checked-out commit (fast, no object reads).
     const dirty = head === 'WORKTREE' ? true : false;
     this.headOnDisk = head === 'WORKTREE' || (headCommit === head && !dirty && isClean(root));
-    this.cache = new SymbolCache(cacheDir || defaultCacheDir(root));
+    learnEnv(root);
+    this.graphs = {};
     this.files = new Map();
-    this.grepCache = new Map();
-    this.blobs = { base: new Map(), head: new Map() };
   }
 
   read(file, side = 'head') {
@@ -34,91 +33,39 @@ export class Repo {
     } else {
       src = showFile(this.root, side === 'head' ? this.head : this.base, file);
     }
+    return this.keep(k, src);
+  }
+
+  /** Read many files in one git call: starting git once for each is most of the wait on a small change. */
+  warm(paths, side = 'head') {
+    if (side === 'head' && this.headOnDisk) return;
+    const want = [...new Set(paths)].filter((p) => p && !this.files.has(`${side}:${p}`));
+    if (want.length < 2) return;
+    const got = readMany(this.root, side === 'head' ? this.head : this.base, want);
+    for (const p of want) this.keep(`${side}:${p}`, got.get(p) ?? null);
+  }
+
+  keep(k, src) {
     if (src && src.length > 2_000_000) src = null; // generated/minified, skip
     if (src && src.includes('\r\n')) src = src.replace(/\r\n/g, '\n'); // CRLF checkouts (Windows autocrlf)
     this.files.set(k, src);
+    // a reader may be shown only a piece of it
+    learn(src);
     return src;
   }
 
-  blobId(file, side) {
-    const m = this.blobs[side];
-    if (!m.has(file)) {
-      if (side === 'head' && this.head === 'WORKTREE') m.set(file, null);
-      else {
-        const ids = blobIds(this.root, side === 'head' ? this.head : this.base, [file]);
-        m.set(file, ids.get(file) || null);
-      }
-    }
-    return m.get(file);
-  }
+  /** What the code graph knows of this change, for every question of a review: one opening of the files it touches. */
+  get change() { return (this.changed ||= new Change(this.root, this.base, this.head, { say: this.say, about: this.about })); }
+  /** Who uses what, on one side of the change. */
+  links(side = 'head') { return (this.graphs[side] ||= Links.of(this.change, side)); }
 
-  async symbols(file, side = 'head') {
-    const src = this.read(file, side);
-    if (src == null) return { symbols: [], imports: [] };
-    const lang = langOf(file);
-    let key = this.blobId(file, side);
-    if (!key || (side === 'head' && this.head === 'WORKTREE')) key = crypto.createHash('sha1').update(src).digest('hex');
-    return this.cache.get(key, src, lang);
-  }
+  /** Every file on one side of the change. */
+  paths(side = 'head') { return ((this.trees ||= {})[side] ||= new Set(treeOf(this.root, side === 'head' ? this.head : this.base).map((f) => f.path))); }
 
-  async enclosing(file, line, side = 'head', opts) {
-    const { symbols } = await this.symbols(file, side);
-    return enclosing(symbols, line, opts);
-  }
-
-  /** Word references across same-language files at head. */
-  refs(word, lang, { maxHits = 300 } = {}) {
-    const k = `${word}|${lang}`;
-    if (this.grepCache.has(k)) return this.grepCache.get(k);
-    const specs = pathspecsFor(lang);
-    const ref = this.headOnDisk ? 'WORKTREE' : this.head;
-    const hits = grepWord(this.root, ref, word, { pathspecs: specs, maxHits }).filter((h) => !isGenerated(h.file));
-    this.grepCache.set(k, hits);
-    return hits;
-  }
-
-  /**
-   * Batch reference search: one git grep pass for many words (instead of one
-   * pass per word). On repos the size of Sentry this is the difference between
-   * seconds and minutes.
-   */
-  async prefetch(words, lang) {
-    const want = [...new Set(words)].filter((w) => w && /^[A-Za-z_$][\w$]*$/.test(w) && w.length >= 3 && !this.grepCache.has(`${w}|${lang}`));
-    if (!want.length) return;
-    const ref = this.headOnDisk ? 'WORKTREE' : this.head;
-    const specs = pathspecsFor(lang);
-    for (let i = 0; i < want.length; i += 120) {
-      const chunk = want.slice(i, i + 120);
-      const lines = await grepMany(this.root, ref, chunk, specs);
-      const per = new Map(chunk.map((w) => [w, []]));
-      const re = new RegExp(`(?<![\\w$])(${chunk.map((w) => w.replace(/[$]/g, '\\$')).join('|')})(?![\\w$])`, 'g');
-      for (const h of lines) {
-        if (isGenerated(h.file)) continue;
-        const seen = new Set();
-        for (const m of h.text.matchAll(re)) {
-          if (seen.has(m[1])) continue;
-          seen.add(m[1]);
-          const arr = per.get(m[1]);
-          if (arr && arr.length <= 400) arr.push(h);
-        }
-      }
-      for (const [w, arr] of per) this.grepCache.set(`${w}|${lang}`, arr);
-    }
-  }
-
-  /** Definitions of `name` (symbols whose name matches) across the files that mention it. */
-  async definitions(name, lang, { limit = 3, preferFiles = [] } = {}) {
-    const hits = this.refs(name, lang);
-    if (hits.length > 250) return []; // too common to be a useful anchor
-    const files = [...new Set(hits.map((h) => h.file))];
-    files.sort((a, b) => (preferFiles.includes(b) ? 1 : 0) - (preferFiles.includes(a) ? 1 : 0));
-    const out = [];
-    for (const f of files.slice(0, 40)) {
-      const { symbols } = await this.symbols(f, 'head');
-      for (const s of symbols) if (s.name === name) out.push({ file: f, ...s });
-      if (out.length >= limit) break;
-    }
-    return out;
+  /** Every line that contains this text, anywhere or below one folder, on one side of the change. */
+  async find(text, folder = '', side = 'head') {
+    const ref = side === 'head' ? (this.headOnDisk ? 'WORKTREE' : this.head) : this.base;
+    return (await grepMany(this.root, ref, [text], folder ? [`:(literal)${folder}`] : [], { word: false })).filter((h) => !isGenerated(h.file));
   }
 
   slice(file, start, end, side = 'head') {
@@ -131,13 +78,4 @@ export class Repo {
 function isClean(root) {
   const out = git(root, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true });
   return out !== null && out.trim() === '';
-}
-
-function defaultCacheDir(root) {
-  // Keyed by blob id, so one cache serves every repo and branch on the machine.
-  // Kept outside the checkout so it never shows up in `git status`.
-  void root;
-  if (process.env.WRKR_CACHE_DIR) return path.join(process.env.WRKR_CACHE_DIR, 'symbols');
-  const base = process.env.XDG_CACHE_HOME || (process.platform === 'win32' ? process.env.LOCALAPPDATA : null) || path.join(os.homedir(), '.cache');
-  return path.join(base || os.tmpdir(), 'wrkr', 'symbols');
 }

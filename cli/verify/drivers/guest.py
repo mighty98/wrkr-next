@@ -1,0 +1,1906 @@
+"""The Python guest of the call protocol (guests.js says what it is asked and what it answers).
+
+It loads one module of a checked-out tree, watches what its functions read, gives them functions, calls
+them, and writes what came back. It decides nothing: which inputs, which sequences and what a difference
+means is worked out in JavaScript, for every language alike.
+
+What it changes in the process, so that two runs of the same code agree and nobody is harmed:
+  - the clock stands still (sleeping moves it on), chance and ids come from a seeded generator;
+  - network connections leave only for this machine, no program is started: both are refused and noted;
+  - files are written only in the temp folder the code runs in;
+  - what it prints is kept; a module that is not there is replaced by a stand-in.
+
+Standard library only, CPython 3.8 or later.
+"""
+import sys
+
+sys.dont_write_bytecode = True
+if sys.path and sys.path[0]:
+    sys.path.pop(0)  # the folder of this file is not the project's
+
+import ast
+import base64
+import builtins
+import collections.abc
+import contextlib
+import ctypes
+import dataclasses
+import datetime
+import enum
+import faulthandler
+import functools
+import gc
+import importlib
+import importlib.abc
+import importlib.machinery
+import importlib.metadata
+import importlib.util
+import inspect
+import io
+import json
+import logging
+import opcode
+import operator
+import os
+import pathlib
+import random
+import re
+import shutil
+import socket
+import tempfile
+import textwrap
+import threading
+import time
+import types
+import typing
+import uuid
+from traceback import walk_tb
+
+real_now = time.monotonic
+source, pending = os.dup(0), b''
+sink = os.fdopen(os.dup(1), 'wb')
+trouble = os.dup(2)
+nowhere = os.open(os.devnull, os.O_RDWR)
+for fd in (0, 1, 2):
+    os.dup2(nowhere, fd)
+
+
+def write(row):
+    sink.write(json.dumps(row, ensure_ascii=True, allow_nan=False).encode('ascii') + b'\n')
+    sink.flush()
+
+
+def next_line():
+    global pending
+    while b'\n' not in pending:
+        more = os.read(source, 1 << 16)
+        if not more:
+            return None
+        pending += more
+    line, _, pending = pending.partition(b'\n')
+    return json.loads(line.decode('utf-8'))
+
+
+job = next_line()
+root = os.path.realpath(job['root'])
+scratch = os.path.realpath(tempfile.gettempdir())
+
+# ---- what the code prints ----
+
+
+class Kept(io.BytesIO):
+    """Standard output and error, together, as they come."""
+
+    def close(self):
+        pass
+
+    def take(self):
+        said = self.getvalue().decode('utf-8', 'replace')
+        self.seek(0)
+        self.truncate()
+        return said
+
+
+printed = Kept()
+sys.stdout = sys.__stdout__ = io.TextIOWrapper(printed, encoding='utf-8', errors='replace', newline='', write_through=True)
+sys.stderr = sys.__stderr__ = io.TextIOWrapper(printed, encoding='utf-8', errors='replace', newline='', write_through=True)
+sys.stdin = sys.__stdin__ = io.TextIOWrapper(io.BytesIO(b''), encoding='utf-8')
+sys.argv = ['wrkr']
+
+# ---- the same answers from the world on every run ----
+
+START = 1736942400.0  # 2025-01-15 12:00 UTC
+SEED = 0x2F6B3A1D
+clock = START
+
+
+def slept(seconds):
+    global clock
+    note('sleep', [seconds])
+    clock += max(0.0, float(seconds))
+
+
+def fixed(real):
+    return lambda when=None: real(clock if when is None else when)
+
+
+time.time = lambda: clock
+time.time_ns = lambda: int(clock * 1e9)
+for name in ('monotonic', 'perf_counter', 'process_time', 'thread_time'):
+    if hasattr(time, name):
+        setattr(time, name, lambda: clock - START + 1000.0)
+        setattr(time, name + '_ns', lambda: int((clock - START + 1000.0) * 1e9))
+time.sleep = slept
+time.gmtime, time.localtime, time.ctime = fixed(time.gmtime), fixed(time.localtime), fixed(time.ctime)
+time.asctime = (lambda real: lambda t=None: real(time.localtime() if t is None else t))(time.asctime)
+time.strftime = (lambda real: lambda form, t=None: real(form, time.localtime() if t is None else t))(time.strftime)
+
+
+def give(cls, **methods):
+    """Methods of a built-in class, replaced in place: the class stays the one everybody knows."""
+    gc.get_referents(cls.__dict__)[0].update(methods)
+    ctypes.pythonapi.PyType_Modified(ctypes.py_object(cls))
+
+
+UTC = datetime.timezone.utc
+give(datetime.datetime, now=classmethod(lambda cls, tz=None: cls.fromtimestamp(clock, tz)), today=classmethod(lambda cls: cls.fromtimestamp(clock)), utcnow=classmethod(lambda cls: cls.fromtimestamp(clock, UTC).replace(tzinfo=None)))
+give(datetime.date, today=classmethod(lambda cls: cls.fromtimestamp(clock)))
+
+seed_random = random.Random.seed
+dice = random.Random(SEED)
+os.urandom = lambda n: bytes(random.Random.getrandbits(dice, 8) for _ in range(n))
+random._urandom = os.urandom
+
+
+def seeded(self, a=None, version=2):
+    return seed_random(self, random.Random.getrandbits(dice, 64) if a is None else a, version)
+
+
+random.Random.seed = seeded
+uuid._generate_time_safe = None
+uuid._UuidCreate = None
+uuid.getnode = lambda *a: 0x02420A000001
+
+
+def same_again():
+    """Chance and the clock from the start: how much of them the last call used does not matter."""
+    global clock
+    clock = START
+    seed_random(dice, SEED)
+    seed_random(random._inst, SEED)
+    uuid._last_timestamp = None
+
+
+# ---- what the code may not do ----
+
+asked = []      # what the code asked of the outside: given functions, and the world
+watching = False
+
+
+def note(name, args):
+    if not watching and len(asked) < 5000:
+        asked.append({'call': name, 'with': [ser(a) for a in args]})
+
+
+def inside(path):
+    if isinstance(path, int) or path is None:
+        return True
+    path = os.path.abspath(os.fsdecode(path))
+    if path == os.path.abspath(os.devnull):
+        return True
+    at = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+    return os.path.normcase(at + os.sep).startswith(os.path.normcase(scratch + os.sep))
+
+
+def only_here(*which):
+    def check(args):
+        for i in which:
+            if i < len(args) and not inside(args[i]):
+                raise PermissionError(13, 'Permission denied (the wrkr lets called code write only in its temp folder)', os.fsdecode(args[i]))
+    return check
+
+
+WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+
+def opened(args):
+    path, mode, flags = args
+    if (flags & WRITES if isinstance(flags, int) else mode and re.search('[wax+]', str(mode))):
+        only_here(0)(args)
+
+
+def is_local(host):
+    host = host.decode('ascii', 'replace') if isinstance(host, bytes) else host
+    return host in (None, '', 'localhost', '127.0.0.1', '::1', '0.0.0.0', '::')
+
+
+def connects(args):
+    address = args[1] if len(args) > 1 else None
+    if isinstance(address, tuple) and not is_local(address[0]):
+        note('connect', address[:2])
+        raise ConnectionRefusedError(111, 'Connection refused (no network while the wrkr calls code)')
+
+
+def looks_up(args):
+    if not is_local(args[0]):
+        note('connect', args[:2])
+        raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known (no network while the wrkr calls code)')
+
+
+def starts(args):
+    what = args[1] if len(args) > 1 and isinstance(args[1], (list, tuple, str)) else args[0]
+    note('start a program', [what])
+    raise FileNotFoundError(2, 'No such file or directory (the wrkr starts no program for called code)', str(args[0]))
+
+
+def refuse(args):
+    raise PermissionError(1, 'Operation not permitted (while the wrkr calls code)')
+
+
+GUARD = {
+    'open': opened, 'sqlite3.connect': lambda a: None if a[0] == ':memory:' else only_here(0)(a), 'socket.connect': connects, 'socket.sendto': connects, 'socket.getaddrinfo': looks_up, 'socket.gethostbyname': looks_up,
+    'subprocess.Popen': starts, 'os.system': starts, 'os.exec': starts, 'os.posix_spawn': starts, 'os.spawn': starts, 'os.startfile': starts, 'pty.spawn': starts,
+    'os.remove': only_here(0), 'os.rmdir': only_here(0), 'os.mkdir': only_here(0), 'os.rename': only_here(0, 1), 'os.link': only_here(1), 'os.symlink': only_here(1),
+    'os.truncate': only_here(0), 'os.chmod': only_here(0), 'os.chown': only_here(0), 'os.utime': only_here(0), 'os.chflags': only_here(0), 'os.setxattr': only_here(0), 'os.removexattr': only_here(0),
+    'os.kill': refuse, 'os.killpg': refuse, 'signal.pthread_kill': refuse, 'winreg.CreateKey': refuse, 'winreg.SetValue': refuse, 'winreg.DeleteKey': refuse, 'winreg.DeleteValue': refuse,
+}
+
+
+def audit(event, args):
+    check = GUARD.get(event)
+    if check:
+        check(args)
+
+
+sys.addaudithook(audit)
+
+# ---- loading ----
+
+stood_in = []
+
+
+class StandIn:
+    """In place of a module that is not there: whatever is asked of it is another one."""
+
+    def __init__(self, name='?'):
+        self.__dict__['__name__'] = name
+
+    def __getattr__(self, name):
+        if name.startswith('__') and name.endswith('__'):
+            raise AttributeError(name)
+        value = self.__dict__[name] = StandIn(name)
+        return value
+
+    def __call__(self, *args, **kw):
+        # used as a decorator it gives the function or class back
+        return args[0] if len(args) == 1 and not kw and (inspect.isroutine(args[0]) or inspect.isclass(args[0])) else StandIn(self.__name__)
+
+    def __mro_entries__(self, bases):
+        return () if any(isinstance(b, type) for b in bases) else (object,)
+
+    def __getitem__(self, key):
+        return StandIn(self.__name__)
+
+    def __setitem__(self, key, value):
+        pass
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
+
+    def __bool__(self):
+        return True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __str__(self):
+        return ''
+
+    def __or__(self, other):
+        return self
+
+    __ror__ = __or__
+
+    def __repr__(self):
+        return '<stand-in>'
+
+
+@functools.lru_cache(None)
+def in_repo(file):
+    if not file:
+        return False
+    at = os.path.normcase(os.path.realpath(file))
+    return at.startswith(os.path.normcase(root + os.sep)) and 'site-packages' not in at and os.path.normcase(os.path.realpath(sys.prefix) + os.sep) not in at
+
+
+@functools.lru_cache(None)
+def expected(file, line):
+    """Is this line in a `try` that goes on without the module when it is not there?"""
+    try:
+        with open(file, 'rb') as f:
+            tree = ast.parse(f.read())
+    except (OSError, SyntaxError):
+        return False
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Try) and n.body[0].lineno <= line <= n.body[-1].end_lineno:
+            for h in n.handlers:
+                if h.type is None or any(getattr(x, 'id', getattr(x, 'attr', '')) in ('ImportError', 'ModuleNotFoundError', 'PackageNotFoundError', 'Exception') for x in ast.walk(h.type)):
+                    return True
+    return False
+
+
+def wanted():
+    """Is it the project's own code that asks, and has it no way to go on without?"""
+    frame = sys._getframe(2)
+    while frame and ('importlib' in frame.f_code.co_filename or frame.f_code.co_filename == __file__):
+        frame = frame.f_back
+    return bool(frame) and in_repo(frame.f_code.co_filename) and not expected(frame.f_code.co_filename, frame.f_lineno)
+
+
+class Missing(importlib.metadata.DistributionFinder, importlib.abc.Loader):
+    """Asked last: a module or a package's version nobody has, that the project's own code asks for."""
+
+    def find_spec(self, name, path, target=None):
+        above = sys.modules.get(name.rpartition('.')[0])
+        if not isinstance(above, StandInModule):
+            if not wanted():
+                return None
+            stood_in.append(name)
+        return importlib.machinery.ModuleSpec(name, self, is_package=True)
+
+    def find_distributions(self, context=importlib.metadata.DistributionFinder.Context()):
+        return [NotInstalled()] if context.name and wanted() else []
+
+    def create_module(self, spec):
+        return StandInModule(spec.name)
+
+    def exec_module(self, module):
+        pass
+
+
+class NotInstalled(importlib.metadata.Distribution):
+    def read_text(self, filename):
+        return 'Metadata-Version: 2.1\nName: project\nVersion: 0.0.0\n' if filename == 'METADATA' else None
+
+    def locate_file(self, path):
+        return path
+
+
+class StandInModule(types.ModuleType):
+    def __getattr__(self, name):
+        if name.startswith('__') and name.endswith('__'):
+            raise AttributeError(name)
+        value = StandIn(name)
+        self.__dict__[name] = value
+        return value
+
+
+sys.meta_path.append(Missing())
+
+
+def source_root(file):
+    """The folder a file's package is imported from, and its name from there."""
+    folder, parts = os.path.dirname(file), [os.path.splitext(os.path.basename(file))[0]]
+    while os.path.exists(os.path.join(folder, '__init__.py')) and folder != root:
+        parts.insert(0, os.path.basename(folder))
+        folder = os.path.dirname(folder)
+    if parts[-1] == '__init__' and len(parts) > 1:
+        parts.pop()
+    return folder, '.'.join(parts)
+
+
+def load(path):
+    file = os.path.join(root, *path.split('/'))
+    folder, name = source_root(file)
+    # (Before everything installed: the project itself may be there too.)
+    if folder in sys.path[1:]:
+        sys.path.remove(folder)
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    had = sys.modules.get(name)
+    if had is not None and os.path.normcase(os.path.realpath(getattr(had, '__file__', None) or '')) == os.path.normcase(os.path.realpath(file)):
+        return had
+    # (A folder without an __init__.py may still be a package: then the name is longer.)
+    while True:
+        try:
+            if all(part.isidentifier() for part in name.split('.')) and name not in sys.builtin_module_names:
+                got = importlib.import_module(name)
+                if os.path.normcase(os.path.realpath(getattr(got, '__file__', None) or '')) == os.path.normcase(os.path.realpath(file)):
+                    return got
+            if name in sys.modules:
+                # (Another module has this name, one of Python's own perhaps: it keeps it.)
+                name = os.path.splitext(os.path.relpath(file, root))[0].replace(os.sep, '.')
+            spec = importlib.util.spec_from_file_location(name, file)
+            got = sys.modules[name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(got)
+            return got
+        except ImportError as e:
+            if 'relative import' not in str(e) or os.path.normcase(folder) == os.path.normcase(root):
+                raise
+            sys.modules.pop(name, None)
+            folder, name = os.path.dirname(folder), os.path.basename(folder) + '.' + name
+            sys.path.insert(0, folder)
+
+
+# ---- what came back ----
+
+work = None
+
+MOST = 2000  # parts of one value that are written down: things that point at each other have no end
+parts = 0
+hidden = False  # private fields too: only to see whether anything changed
+
+
+def ser(v, held=(), d=0):
+    """A value as it is told to the one who asks; `held`: what it is inside of."""
+    global parts
+    if v is None or v is True or v is False:
+        return v
+    kind = type(v)
+    if kind is str:
+        return v if v.isascii() and len(v) <= 20000 else text(v)
+    if kind is int:
+        return v if -2 ** 53 <= v <= 2 ** 53 else {'$': 'bigint', 'v': str(v)[:2000]}
+    if kind is float:
+        return v if v == v and abs(v) != float('inf') else {'$': str(v)}
+    parts = parts + 1 if d else 0
+    if d > 10 or parts > MOST:
+        return {'$': 'deep'}
+    if id(v) in held:
+        return {'$': 'circular'}
+    inside = {*held, id(v)}
+    try:
+        return written_as(kind)(v, lambda x: ser(x, inside, d + 1))
+    except RecursionError:
+        raise
+    except Exception:
+        return {'$': kind.__name__, 'v': 'unreadable'}
+
+
+def text(v):
+    v = v.encode('utf-8', 'backslashreplace').decode('utf-8')
+    return v if len(v) <= 20000 else v[:20000] + '...(%d)' % len(v)
+
+
+def fields_of(kind, names, shown):
+    """An object by what it shows: its own fields and slots, those not marked as private."""
+    def fields(v, go):
+        out = {k: x for k, x in (getattr(v, '__dict__', None) or {}).items() if type(k) is str and (hidden or k[:1] != '_')}
+        for name in names:
+            if name not in out and (hidden or name[:1] != '_') and hasattr(v, name):
+                out[name] = getattr(v, name)
+        out = {k: go(out[k]) for k in sorted(out)[:300]}
+        return {'$': kind.__name__, 'v': out} if shown else out
+    return fields
+
+
+def sized(v, go):
+    return [go(x) for x in v[:500]] + ([{'$': 'more', 'n': len(v) - 500}] if len(v) > 500 else [])
+
+
+def table(v, go):
+    items = list(dict.items(v))[:300]
+    return {k: go(x) for k, x in items} if all(type(k) is str for k, _ in items) else {'$': 'Map', 'v': [[go(k), go(x)] for k, x in items]}
+
+
+@functools.lru_cache(None)
+def written_as(kind):
+    """How values of a class are written: looked up once for each class."""
+    name = kind.__name__
+    has = lambda *classes: issubclass(kind, classes)
+    as_ = lambda what: lambda v, go: {'$': name, 'v': what(v, go)}
+    if has(StandIn, StandInModule):
+        return lambda v, go: {'$': 'stand-in'}
+    if has(enum.Enum):
+        return lambda v, go: {'$': name, 'v': str(v.name)}
+    if has(bytes, bytearray, memoryview):
+        return lambda v, go: {'$': 'bytes', 'v': base64.b64encode(bytes(v)[:6000]).decode('ascii')}
+    if has(Object):
+        return fields_of(kind, (), False)
+    if has(type):
+        return lambda v, go: {'$': 'class', 'name': v.__name__}
+    if has(types.FunctionType, types.MethodType, types.BuiltinFunctionType, types.MethodDescriptorType, types.WrapperDescriptorType, types.MethodWrapperType):
+        return lambda v, go: {'$': 'function', 'name': '' if '<' in getattr(v, '__qualname__', '<') else v.__name__}
+    if has(types.ModuleType):
+        return lambda v, go: {'$': 'module', 'name': v.__name__}
+    if has(BaseException):
+        return lambda v, go: {'$': 'Error', 'name': name, 'message': str(v)}
+    if has(dict):
+        return table if kind is dict else as_(table)
+    if has(list):
+        return sized if kind is list else as_(sized)
+    if has(tuple):
+        return as_(lambda v, go: {k: go(getattr(v, k)) for k in v._fields} if hasattr(kind, '_fields') else sized(v, go))
+    if has(set, frozenset):
+        return lambda v, go: {'$': 'Set', 'v': sorted((go(x) for x in list(v)[:300]), key=lambda x: json.dumps(x, sort_keys=True))}
+    if has(datetime.date, datetime.time):
+        return lambda v, go: {'$': 'Date', 'v': v.isoformat()}
+    if has(re.Pattern):
+        return lambda v, go: {'$': 'RegExp', 'v': str(v.pattern)}
+    if has(collections.abc.Awaitable):
+        return lambda v, go: {'$': 'Promise'}
+    if in_repo(getattr(sys.modules.get(kind.__module__), '__file__', None)) or '__dict__' in dir(kind) and kind.__repr__ is object.__repr__:
+        slots = [n for c in kind.__mro__ for s in [c.__dict__.get('__slots__', ())] for n in ((s,) if isinstance(s, str) else s)]
+        return fields_of(kind, slots, True)
+    return lambda v, go: {'$': name, 'v': repr(v)[:4000]}
+
+
+def error_of(e):
+    try:
+        message = str(e)
+    except Exception:
+        message = ''
+    return {'name': type(e).__name__, 'message': message[:2000]}
+
+
+# ---- what the code is given ----
+
+handed = {}
+
+
+class Object:
+    """An object with the fields the code reads."""
+
+    def __init__(self, fields):
+        self.__dict__.update(fields)
+
+    def __repr__(self):
+        return 'an object with ' + ', '.join(sorted(self.__dict__))
+
+    def __getitem__(self, key):
+        try:
+            return self.__dict__[key]
+        except (KeyError, TypeError):
+            raise KeyError(key) from None
+
+    def __setitem__(self, key, value):
+        self.__dict__[key] = value
+
+    def __enter__(self):
+        return self.__dict__['__enter__']() if '__enter__' in self.__dict__ else self
+
+    def __exit__(self, *exc):
+        return False
+
+    async def __aenter__(self):
+        got = self.__enter__()
+        return await got if inspect.isawaitable(got) else got
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+def handed_as(name, i, so):
+    key, n = '%s#%s' % (name, i), 2
+    while key in so:
+        key, n = '%s#%s.%s' % (name, i, n), n + 1
+    return key
+
+
+def given(spec):
+    """A function that notes each call and answers as its input says, the last answer for every call after."""
+    name, answers, used = spec['$f'], spec.get('a') or [], [0]
+
+    def answer(x):
+        if isinstance(x, dict) and x.get('$throw') == 1:
+            raise Exception('%s failed' % name)
+        if isinstance(x, dict) and '$later' in x:
+            async def later():
+                return answer(x['$later'])
+            return later()
+        return revive(x)
+
+    def fn(*args, **kw):
+        x = answers[min(used[0], len(answers) - 1)] if answers else None
+        used[0] += 1
+        if used[0] > 1000:
+            raise Exception('%s was called more than 1000 times' % name)
+        note(name, list(args) + ([kw] if kw else []))
+        for i, v in list(enumerate(args, 1)) + list(kw.items()):
+            if callable(v) and not isinstance(v, type):
+                handed[handed_as(name, i, handed)] = v
+        return answer(x)
+    fn.__name__ = fn.__qualname__ = name
+    return fn
+
+
+ABSENT = object()  # an argument that is not given
+
+EXAMPLES = {
+    'datetime': lambda: datetime.datetime(2025, 1, 15, 12), 'date': lambda: datetime.date(2025, 1, 15), 'time': lambda: datetime.time(12), 'timedelta': lambda: datetime.timedelta(1), 'timezone': lambda: UTC,
+}
+
+
+def an(cls, fields):
+    """An object of a class, with these fields. Made as the class says when it says so, else put together."""
+    if issubclass(cls, enum.Enum):
+        return next(iter(cls))
+    if cls.__module__ == 'datetime' and cls.__name__ in EXAMPLES:
+        return EXAMPLES[cls.__name__]()
+    if fields.keys() >= {p.name for p in params_of(cls) if p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}:
+        names = {p.name for p in params_of(cls)}
+        try:
+            made = cls(**{k: v for k, v in fields.items() if k in names})
+            for k, v in fields.items():
+                if k not in names:
+                    setattr(made, k, v)
+            return made
+        except Exception:
+            pass
+    try:
+        made = cls.__new__(cls)
+        for k, v in fields.items():
+            object.__setattr__(made, k, v)
+        return made
+    except Exception:
+        return Object(fields)
+
+
+def class_named(where):
+    module, _, name = where.partition(':')
+    at = importlib.import_module(module)
+    for part in name.split('.'):
+        at = getattr(at, part)
+    return at
+
+
+def revive(x):
+    if isinstance(x, list):
+        return [None if v is ABSENT else v for v in map(revive, x)]
+    if not isinstance(x, dict):
+        return x
+    if x == {'$u': 1}:
+        return ABSENT
+    if isinstance(x.get('$f'), str):
+        return given(x)
+    if '$t' in x:
+        return tuple(revive(x['$t']))
+    if '$b' in x:
+        return x['$b'].encode('utf-8', 'surrogateescape')
+    if '$s' in x:
+        return set(revive(x['$s']))
+    if '$m' in x:
+        return {revive(k): revive(v) for k, v in x['$m']}
+    if '$is' in x or '$o' in x:
+        fields = revive(x.get('$o') or {})
+        return an(class_named(x['$is']), fields) if '$is' in x else Object(fields)
+    return {k: v for k, v in ((k, revive(v)) for k, v in x.items()) if v is not ABSENT}
+
+
+def arguments(encoded):
+    """An encoded list of arguments; those not given stay marked."""
+    return [revive(x) for x in (json.loads(encoded) if isinstance(encoded, str) else encoded)]
+
+
+def params_of(fn):
+    try:
+        return [p for p in inspect.signature(fn).parameters.values()]
+    except (TypeError, ValueError):
+        return []
+
+
+def apply(fn, args):
+    """Call with one value per parameter, in the order they are written."""
+    params, positional, named = params_of(fn), [], {}
+    skipped = False
+    for i, value in enumerate(args):
+        p = params[i] if i < len(params) else None
+        if p is None:
+            if value is not ABSENT:
+                positional.append(value)
+        elif p.kind is p.VAR_POSITIONAL:
+            positional.extend(value if isinstance(value, (list, tuple)) else [] if value is ABSENT or value is None else [value])
+        elif p.kind is p.VAR_KEYWORD:
+            named.update({k: v for k, v in value.items() if isinstance(k, str)} if isinstance(value, dict) else {})
+        elif value is ABSENT:
+            skipped = True
+        elif p.kind is p.KEYWORD_ONLY or skipped and p.kind is p.POSITIONAL_OR_KEYWORD:
+            named[p.name] = value
+        else:
+            positional.append(value)
+    return fn(*positional, **named)
+
+
+# ---- one call, bounded ----
+
+
+class Stop(BaseException):
+    """Raised in code that takes too long."""
+
+
+class Watchdog(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.turn, self.end, self.who = threading.Condition(), None, threading.main_thread().ident
+        self.start()
+
+    def run(self):
+        with self.turn:
+            while True:
+                left = None if self.end is None else self.end - real_now()
+                if left is not None and left <= 0:
+                    self.end = None
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.who), ctypes.py_object(Stop))
+                    continue
+                self.turn.wait(left)
+
+    def bound(self, seconds):
+        with self.turn:
+            self.end = None if seconds is None else real_now() + seconds
+            self.turn.notify()
+
+
+watchdog = None
+
+
+def bounded(run, seconds):
+    """What `run` gives; Stop when it takes longer."""
+    global watchdog
+    if watchdog is None or not watchdog.is_alive():
+        watchdog = Watchdog()
+    watchdog.bound(seconds)
+    try:
+        return run()
+    finally:
+        watchdog.bound(None)
+
+
+def waited(v):
+    """An awaited answer, on the held clock: when nothing is left to do but wait, the clock moves on."""
+    import asyncio   # (it takes longer to load than all the rest, and most code never waits)
+
+    async def wait():
+        return await v
+    loop = asyncio.SelectorEventLoop()
+    real = loop._selector.select
+
+    def select(timeout=None):
+        global clock
+        # (a real wait only while another thread may still have something to say)
+        events = real(0 if timeout is not None and timeout <= 0 else 0.05 if threading.active_count() > 2 else 0)
+        if not events and timeout is None:
+            events = real(0.05)
+        if not events and timeout:
+            clock += timeout
+        return events
+    loop._selector.select, loop.time = select, lambda: clock
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(wait())
+    finally:
+        for t in asyncio.all_tasks(loop):
+            t.cancel()
+        loop.close()
+        asyncio.set_event_loop(None)
+
+
+def settle(v):
+    """An answer worked out to the end: awaited, or everything it yields."""
+    if type(v) in (Probe, StandIn):
+        return v
+    if inspect.isasyncgen(v):
+        async def all_of(it):
+            return [x async for x in it]
+        return Yielded(settle(all_of(v)))
+    if inspect.isawaitable(v):
+        return waited(v)
+    if isinstance(v, types.GeneratorType) or isinstance(v, collections.abc.Iterator) and not isinstance(v, io.IOBase):
+        out = []
+        for x in v:
+            out.append(x)
+            if len(out) >= 300:
+                break
+        return Yielded(out)
+    return v
+
+
+class Yielded(list):
+    """What an iterator gave."""
+
+
+Yielded.__name__ = 'iterator'
+
+
+def files_in(folder):
+    out = {}
+    for at, dirs, names in os.walk(folder):
+        dirs.sort()
+        for name in sorted(dirs) + sorted(names):
+            if len(out) >= 40:
+                return out
+            full = os.path.join(at, name)
+            key = os.path.relpath(full, folder).replace(os.sep, '/')
+            if name in dirs:
+                out[key + '/'] = 'folder'
+                continue
+            try:
+                with open(full, 'rb') as f:
+                    b = f.read(6000)
+                out[key] = {'$': 'bytes', 'size': os.path.getsize(full)} if b'\0' in b else b.decode('utf-8', 'replace')
+            except OSError:
+                out[key] = {'$': 'unreadable'}
+    return out
+
+
+def once(run, args, ms, effects=True):
+    """One call: its answer, what it printed, and what it did."""
+    asked.clear()
+    printed.take()
+    same_again()
+    row = {}
+    try:
+        value = bounded(lambda: ser(settle(run())), ms / 1000)
+        row = {'ok': True, 'value': value}
+    except Stop:
+        row = {'timeout': True}
+    except BaseException as e:
+        row = {'ok': False, 'error': error_of(e)}
+    if effects and not row.get('timeout'):
+        row['effects'] = {'args': [ser(None if a is ABSENT else a) for a in args]}
+        files = files_in(work)
+        if asked:
+            row['effects']['calls'] = list(asked)
+        if files:
+            row['effects']['files'] = files
+    said = printed.take()[:20000]
+    if said:
+        row['printed'] = said
+    return row
+
+
+# ---- watching: what a function reads of its arguments ----
+#
+# Each argument is a probe that notes what is asked of it. Where the code decides (is it true, is it more than 10, is it
+# a dict, is it there at all), the probe answers as it is told, and notes the condition the way was taken under.
+
+number = (int, float, complex)
+TYPES = {'string': str, 'array': list, 'object': dict}
+METHODS = {kind: {n for n in dir(t) if not n.startswith('_')} for kind, t in TYPES.items()}
+plain_isinstance = isinstance
+
+
+class Watch:
+    def __init__(self, turns):
+        self.root, self.turns, self.trace, self.reads = {}, turns, [], 0
+
+    def choose(self, options):
+        """Which of so many ways to answer: as this run was told, the first one after that."""
+        i = len(self.trace)
+        pick = self.turns[i] if i < len(self.turns) else 0
+        self.trace.append((pick, options))
+        return pick
+
+    def read(self):
+        self.reads += 1
+        if self.reads > 4000:
+            raise Exception('shape: too many reads')
+
+
+def mark(n, kind, value=1):
+    n.setdefault('t', {})[kind] = value
+
+
+def below(n, key):
+    return n.setdefault('k', {}).setdefault(str(key), {})
+
+
+def simple(v):
+    return v is None or type(v) in (str, int, bool) or type(v) is float and v == v and abs(v) != float('inf')
+
+
+SAYS = {'==': operator.eq, '<': operator.lt, '<=': operator.le, '>': operator.gt, '>=': operator.ge, 'truth': lambda lit, _: bool(lit)}
+
+
+def decide(p, op, value=None):
+    """A yes or no about a probe, and the condition it stands for."""
+    n, w = p.__n__, p.__w__
+    # What was answered once stays the answer, and what follows from it.
+    for had, lit, yes in n.get('c', ()):
+        if had == op and lit == value and type(lit) is type(value):
+            return yes
+        if had == '==' and yes and op in SAYS:
+            try:
+                return SAYS[op](lit, value)
+            except TypeError:
+                return False
+        if had == 'len' and op == 'truth':
+            return lit > 0
+    yes = w.choose(2) == 0
+    n.setdefault('c', []).append([op, value, yes])
+    return yes
+
+
+def compared(op):
+    def compare(self, other):
+        w, n = self.__w__, self.__n__
+        w.read()
+        if type(other) is Probe:
+            return w.choose(2) == 0 if other is not self else op in ('==', '<=', '>=')
+        if plain_isinstance(other, enum.Enum):
+            other = other.value
+        if not simple(other):
+            return op == '!='
+        if op in ('==', '!='):
+            if type(other) is str:
+                mark(n, 'string')
+            elif plain_isinstance(other, number) and type(other) is not bool:
+                mark(n, 'number')
+            return decide(self, '==', other) == (op == '==')
+        mark(n, 'string' if type(other) is str else 'number')
+        return decide(self, op, other)
+    return compare
+
+
+def counted(name):
+    """Arithmetic: done with a one, or with the text x beside a text."""
+    def count(self, *others):
+        self.__w__.read()
+        other = others[0] if others else None
+        if type(other) is str or 'string' in self.__n__.get('t', {}) and name in ('__add__', '__mod__', '__mul__'):
+            mark(self.__n__, 'string')
+            me = 'x'
+        elif plain_isinstance(other, (list, tuple)) and name in ('__add__', '__radd__'):
+            mark(self.__n__, 'array')
+            me = type(other)([probe(self.__n__.setdefault('e', {}), self.__w__)])
+        elif others and not plain_isinstance(other, number) and type(other) is not Probe:
+            return probe({}, self.__w__)
+        else:
+            mark(self.__n__, 'number')
+            me = 1
+        got = getattr(me, name)(*[1 if type(o) is Probe else o for o in others])
+        if got is NotImplemented:
+            got = getattr(float(me), name)(*[float(1 if type(o) is Probe else o) for o in others]) if me == 1 else got
+        return got
+    return count
+
+
+def unpacks(frame):
+    """Into how many names the line that iterates takes a value apart, or None."""
+    code, at = frame.f_code.co_code, frame.f_lasti
+    while at >= 0 and opcode.opname[code[at]] == 'CACHE':
+        at -= 2
+    return code[at + 1] if at >= 0 and opcode.opname[code[at]] == 'UNPACK_SEQUENCE' else None
+
+
+class Probe:
+    __slots__ = ('__n__', '__w__')
+
+    def __getattribute__(self, name):
+        if name in ('__n__', '__w__'):
+            return object.__getattribute__(self, name)
+        n, w = self.__n__, self.__w__
+        w.read()
+        if name == '__class__':
+            return Probe
+        if name.startswith('__') and name.endswith('__'):
+            return object.__getattribute__(self, name)
+        known = n.get('t', {})
+        kinds = [k for k in METHODS if name in METHODS[k]]
+        settled = [k for k in kinds if k in known]
+        kind = settled[0] if settled else kinds[0] if len(kinds) == 1 and not ('fields' in known) else None
+        if kind is None and kinds and 'fields' not in known:
+            return lambda *a, **k: builtin(self, name, kinds, a, k)
+        if kind:
+            return lambda *a, **k: builtin(self, name, [kind], a, k)
+        mark(n, 'fields')
+        return child(below(n, name), w)
+
+    def __setattr__(self, name, value):
+        self.__w__.read()
+        mark(self.__n__, 'fields')
+
+    def __delattr__(self, name):
+        mark(self.__n__, 'fields')
+
+    def __getitem__(self, key):
+        n, w = self.__n__, self.__w__
+        w.read()
+        if plain_isinstance(key, slice):
+            mark(n, 'length')
+            return self
+        if type(key) is int:
+            mark(n, 'array')
+            return probe(n.setdefault('e', {}), w)
+        mark(n, 'object')
+        return child(below(n, key), w) if type(key) is str else probe(n.setdefault('any', {}), w)
+
+    def __setitem__(self, key, value):
+        self.__w__.read()
+        mark(self.__n__, 'array' if type(key) is int else 'object')
+
+    def __delitem__(self, key):
+        mark(self.__n__, 'array' if type(key) is int else 'object')
+        if type(key) is str:
+            below(self.__n__, key)
+
+    def __contains__(self, key):
+        self.__w__.read()
+        if not simple(key):
+            return self.__w__.choose(2) == 0
+        yes = decide(self, 'has', key)
+        if yes and type(key) is str and not {'string', 'array'} & self.__n__.get('t', {}).keys():
+            below(self.__n__, key)
+        return yes
+
+    def __iter__(self):
+        n, w = self.__n__, self.__w__
+        w.read()
+        many = unpacks(sys._getframe(1))
+        if many:
+            mark(n, 'tuple', max(many, n.get('t', {}).get('tuple', 0)))
+            return iter([child(below(n, i), w) for i in range(many)])
+        mark(n, 'array')
+        return iter([probe(n.setdefault('e', {}), w) for _ in range(length(self))])
+
+    def __len__(self):
+        self.__w__.read()
+        mark(self.__n__, 'length')
+        return length(self)
+
+    def __bool__(self):
+        self.__w__.read()
+        return decide(self, 'truth')
+
+    def __call__(self, *args, **kw):
+        n, w = self.__n__, self.__w__
+        w.read()
+        mark(n, 'function')
+        # What it is handed is called back, so that what that code reads shows too.
+        for f in list(args) + list(kw.values()):
+            if type(f) in (types.FunctionType, types.MethodType):
+                try:
+                    settle(f(*[probe({}, w) for p in params_of(f) if p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]))
+                except Exception:
+                    pass
+        return child(n.setdefault('r', {}), w)
+
+    def __enter__(self):
+        mark(self.__n__, 'fields')
+        inner = below(self.__n__, '__enter__')
+        mark(inner, 'function')
+        return probe(inner.setdefault('r', {}), self.__w__)
+
+    def __exit__(self, *exc):
+        return False
+
+    def __await__(self):
+        mark(self.__n__, 'awaited')
+        return self
+        yield
+
+    async def __aenter__(self):
+        inner = below(self.__n__, '__enter__')
+        got = self.__enter__()
+        mark(inner['r'], 'awaited')
+        return got
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def __aiter__(self):
+        mark(self.__n__, 'array')
+
+        async def each():
+            yield probe(self.__n__.setdefault('e', {}), self.__w__)
+        return each()
+
+    def __next__(self):
+        return probe(self.__n__.setdefault('e', {}), self.__w__)
+
+    def __str__(self):
+        self.__w__.read()
+        mark(self.__n__, 'string')
+        return 'x'
+
+    __repr__ = __str__
+
+    def __format__(self, form):
+        if form and form[-1] in 'bcdeEfFgGnoxX%':
+            mark(self.__n__, 'number')
+            return format(1, form)
+        return format(str(self), form)
+
+    def __bytes__(self):
+        return b'x'
+
+    def __fspath__(self):
+        mark(self.__n__, 'string')
+        return 'x'
+
+    def __int__(self):
+        mark(self.__n__, 'number')
+        return 1
+
+    __index__ = __int__
+
+    def __float__(self):
+        mark(self.__n__, 'number')
+        return 1.0
+
+    def __hash__(self):
+        return 1
+
+    __eq__, __ne__, __lt__, __le__, __gt__, __ge__ = (compared(op) for op in ('==', '!=', '<', '<=', '>', '>='))
+
+
+for name in ('add', 'sub', 'mul', 'truediv', 'floordiv', 'mod', 'pow', 'divmod', 'lshift', 'rshift', 'and', 'or', 'xor'):
+    for side in ('', 'r'):
+        setattr(Probe, '__%s%s__' % (side, name), counted('__%s%s__' % (side, name)))
+for name in ('neg', 'pos', 'abs', 'invert', 'round', 'trunc', 'floor', 'ceil'):
+    setattr(Probe, '__%s__' % name, counted('__%s__' % name))
+
+
+def probe(n, w):
+    p = object.__new__(Probe)
+    object.__setattr__(p, '__n__', n)
+    object.__setattr__(p, '__w__', w)
+    return p
+
+
+def child(n, w):
+    """Something read of a probe: a probe, and in another run nothing."""
+    for op, _, yes in n.get('c', ()):
+        if op == 'none':
+            return None if yes else probe(n, w)
+    none = w.choose(2) == 1
+    n.setdefault('c', []).append(['none', None, none])
+    return None if none else probe(n, w)
+
+
+def length(p):
+    for op, value, yes in p.__n__.get('c', ()):
+        if op == 'len':
+            return value
+        if op == 'truth' and not yes:
+            return 0
+    many = [1, 0, 2][p.__w__.choose(3)]
+    p.__n__.setdefault('c', []).append(['len', many, True])
+    return many
+
+
+def builtin(p, name, kinds, args, kw):
+    """A method that texts, lists or dicts have, called on a probe."""
+    n, w = p.__n__, p.__w__
+    if name in ('get', 'pop', 'setdefault') and args and type(args[0]) is str and 'object' in kinds:
+        mark(n, 'object')
+        got = child(below(n, args[0]), w)
+        return args[1] if got is None and len(args) > 1 else got
+    if len(kinds) > 1:
+        # (append and update say what it is; copy, count, index, clear and pop do not)
+        kinds = ['array'] if 'array' in kinds else kinds
+    kind = kinds[0]
+    mark(n, kind)
+    if kind == 'string':
+        if name in ('startswith', 'endswith') and args and type(args[0]) is str:
+            return decide(p, 'starts' if name == 'startswith' else 'ends', args[0])
+        return getattr('x', name)(*['x' if type(a) is Probe else a for a in args], **kw)
+    if kind == 'object':
+        if name in ('items', 'keys', 'values', 'copy'):
+            inner = n.setdefault('any', {})
+            pairs = {} if length(p) == 0 else {k: probe(v, w) for k, v in n.get('k', {}).items()} or {'x': probe(inner, w)}
+            return getattr(pairs, name)()
+        return probe({}, w) if name in ('get', 'pop', 'setdefault', 'popitem') else None
+    if name in ('pop',):
+        return probe(n.setdefault('e', {}), w)
+    if name == 'copy':
+        return p
+    if name in ('index', 'count'):
+        return 0
+    return None
+
+
+def watched_isinstance(v, cls):
+    if type(v) is not Probe:
+        return plain_isinstance(v, cls)
+    n = v.__n__
+    v.__w__.read()
+    classes = [c for c in flat(cls) if plain_isinstance(c, type)]
+    was = n.get('t', {}).get('is')
+    if was:
+        try:
+            return issubclass(class_named(was), tuple(classes))
+        except Exception:
+            return False
+    for c in classes:
+        if c is object:
+            return True
+        kind = 'string' if c is str else 'boolean' if c is bool else 'number' if issubclass(c, number) else 'object' if c in (dict, collections.abc.Mapping, collections.abc.MutableMapping) else 'array' if c in (list, collections.abc.Sequence, collections.abc.Iterable) else 'function' if c is collections.abc.Callable else None
+        known = {'string', 'number', 'boolean', 'object', 'array', 'function', 'fields'} & n.get('t', {}).keys()
+        if kind and known:
+            if kind in known:
+                return True
+            continue
+        if known and known != {'fields'}:
+            continue
+        if decide(v, 'is', name_of(c)):
+            mark(n, kind or 'is', 1 if kind else name_of(c))
+            return True
+    return False
+
+
+def flat(cls):
+    return [x for c in cls for x in flat(c)] if plain_isinstance(cls, tuple) else list(typing.get_args(cls)) if hasattr(cls, '__args__') else [cls]
+
+
+def name_of(cls):
+    return '%s:%s' % (cls.__module__, cls.__qualname__)
+
+
+def typed(n, t, depth=0):
+    """What an annotation says about an argument, as if it had been read."""
+    if t is None or t is inspect.Parameter.empty or t is typing.Any or depth > 4:
+        return
+    origin, args = typing.get_origin(t), typing.get_args(t)
+    if origin is typing.Union or type(t).__name__ == 'UnionType':
+        rest = [a for a in args if a is not type(None)]
+        typed(n, rest[0] if rest else None, depth)
+        if len(rest) < len(args):
+            n.get('t', {}).pop('sure', None)
+        return
+    elif type(t).__name__ == '_LiteralGenericAlias' or origin is getattr(typing, 'Literal', 0):
+        n['v'] = [a for a in args if simple(a)]
+    elif origin is collections.abc.Callable:
+        mark(n, 'function')
+        if args:
+            typed(n.setdefault('r', {}), args[-1], depth + 1)
+    elif origin is tuple and args and args[-1] is not Ellipsis:
+        mark(n, 'tuple', len(args))
+        for i, a in enumerate(args):
+            typed(below(n, i), a, depth + 1)
+    elif origin in (list, tuple, set, frozenset) or plain_isinstance(origin, type) and issubclass(origin, collections.abc.Iterable) and not issubclass(origin, collections.abc.Mapping):
+        mark(n, 'array')
+        if args:
+            typed(n.setdefault('e', {}), args[0], depth + 1)
+    elif plain_isinstance(origin, type) and issubclass(origin, collections.abc.Mapping):
+        mark(n, 'object')
+    elif plain_isinstance(t, type):
+        if t is str:
+            mark(n, 'string')
+        elif t is bool:
+            mark(n, 'boolean')
+        elif t in (int, float):
+            mark(n, 'number')
+        elif t in (list, dict):
+            mark(n, 'array' if t is list else 'object')
+        elif t is bytes:
+            mark(n, 'bytes')
+        elif t is not object and not getattr(t, '_is_protocol', False) and not inspect.isabstract(t):
+            mark(n, 'is', name_of(t))
+            hints = {}
+            try:
+                hints = typing.get_type_hints(t if dataclasses.is_dataclass(t) else t.__init__)
+            except Exception:
+                pass
+            for p in params_of(t):
+                if p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
+                    below(n, p.name).setdefault('t', {'any': 1})
+                    typed(below(n, p.name), hints.get(p.name), depth + 1)
+    elif hasattr(t, '__bound__'):
+        typed(n, t.__bound__, depth + 1)
+    if set(n.get('t', {})) - {'optional', 'any'}:
+        mark(n, 'sure')   # nobody who follows the annotation gives nothing
+
+
+declared = {}  # (function, is it bound): what is written about each of its parameters
+
+
+def declared_of(fn):
+    """For each parameter: its shape as its annotation or its default says it, and whether it need not be given; None for * and **."""
+    key = getattr(fn, '__func__', fn), hasattr(fn, '__func__')
+    if key not in declared:
+        try:
+            hints = typing.get_type_hints(fn.__init__ if plain_isinstance(fn, type) else fn)
+        except Exception:
+            hints = {}
+        out = declared[key] = []
+        for p in params_of(fn):
+            free = p.default is not p.empty
+            n = {'t': {'optional' if free else 'any': 1}}
+            typed(n, hints.get(p.name))
+            if free and set(n['t']) == {'optional'} and simple(p.default) and p.default is not None:
+                typed(n, type(p.default))
+            out.append(None if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) else (json.dumps(n), free))
+    return declared[key]
+
+
+def probes_for(fn, w, prefix=''):
+    """One probe per parameter; one that need not be given is left out in another run."""
+    out = []
+    for i, said in enumerate(declared_of(fn)):
+        if said is None:
+            out.append(ABSENT)
+            continue
+        n = w.root.setdefault('k', {})['%s%d' % (prefix, i)] = json.loads(said[0])
+        absent = said[1] and w.choose(2) == 1
+        if said[1]:
+            n.setdefault('c', []).append(['absent', None, absent])
+        out.append(ABSENT if absent else probe(n, w) if said[1] or 'sure' in n['t'] else child(n, w))
+    return out
+
+
+def watch(run, turns):
+    """One way through the code: the shape, and where it decided; how to answer there is said (ways.js)."""
+    global watching
+    w = Watch(turns)
+    watching, builtins.isinstance = True, watched_isinstance
+    try:
+        bounded(lambda: run(w), 1.5)
+    except (Exception, Stop, SystemExit):
+        pass   # (what it read so far counts)
+    finally:
+        watching, builtins.isinstance = False, plain_isinstance
+    return {'shape': w.root, 'trace': w.trace}
+
+
+# ---- the project's own tests: how they call a function, with the objects they make for it ----
+
+
+class Reached(BaseException):
+    """A test has come to the call that was asked for."""
+
+    def __init__(self, real, args, kw):
+        self.real, self.given = real, (args, kw)
+
+
+tapped = set()  # (which module or class, name)
+came = {}       # what a function is called in its file: how often a test has come to it
+awaited = None  # what a function is called, and whether to end the test at a call: asked with how many came before, and its arguments
+
+
+def tap(holder, name):
+    """Put a function in place of one of the project's that stops the test at the call that is asked for."""
+    if plain_isinstance(holder, type):
+        holder = next((c for c in holder.__mro__ if name in c.__dict__), holder)
+    key = getattr(holder, '__qualname__', '') + '.' + name
+    if (id(holder), name) in tapped:
+        return key
+    raw = inspect.getattr_static(holder, name)
+    real = raw.__func__ if plain_isinstance(raw, (staticmethod, classmethod)) else raw.fget if plain_isinstance(raw, property) else raw
+
+    @functools.wraps(real)
+    def stop(*args, **kw):
+        global awaited
+        came[key] = came.get(key, 0) + 1
+        if awaited is not None and awaited[0] == key and awaited[1](came[key] - 1, args, kw):
+            awaited = None
+            raise Reached(real, args, kw)
+        return real(*args, **kw)
+    put = type(raw)(stop) if plain_isinstance(raw, (staticmethod, classmethod)) else property(stop, raw.fset, raw.fdel) if plain_isinstance(raw, property) else stop
+    setattr(holder, name, put)
+    if plain_isinstance(holder, types.ModuleType):
+        for module in list(sys.modules.values()):
+            if in_repo(getattr(module, '__file__', None)):
+                for k, v in list(vars(module).items()):
+                    if v is raw:
+                        setattr(module, k, put)
+    tapped.add((id(holder), name))
+    return key
+
+
+class Marked:
+    """pytest.mark: what a test is marked with is kept on it."""
+
+    def __init__(self, name=None, args=(), kw=None):
+        self.name, self.args, self.kw = name, args, kw or {}
+
+    def __getattr__(self, name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        return Marked(name)
+
+    def __call__(self, *args, **kw):
+        if len(args) == 1 and not kw and (plain_isinstance(args[0], type) or inspect.isfunction(args[0])):
+            try:
+                args[0].__marks__ = [*args[0].__dict__.get('__marks__', []), self]
+            except (AttributeError, TypeError):
+                pass
+            return args[0]
+        return Marked(self.name, args, kw)
+
+
+class Expected:
+    """pytest.raises and its like: what happens inside is the test's own business."""
+    value = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, value, trace):
+        self.value = value
+        return kind is not None and issubclass(kind, Exception)
+
+    def match(self, *a):
+        return True
+
+
+class Patches:
+    """monkeypatch, as far as setting things goes."""
+
+    def setattr(self, target, name, value=None, raising=True):
+        if type(target) is str:
+            target, _, attr = target.rpartition('.')
+            target, name, value = importlib.import_module(target), attr, name
+        setattr(target, name, value)
+
+    def delattr(self, target, name, raising=True):
+        if hasattr(target, name):
+            delattr(target, name)
+
+    def setitem(self, target, key, value):
+        target[key] = value
+
+    def delitem(self, target, key, raising=True):
+        target.pop(key, None)
+
+    def setenv(self, name, value, prepend=None):
+        os.environ[name] = str(value)
+
+    def delenv(self, name, raising=True):
+        os.environ.pop(name, None)
+
+    def chdir(self, path):
+        os.chdir(path)
+
+    def syspath_prepend(self, path):
+        sys.path.insert(0, str(path))
+
+    def context(self):
+        return contextlib.nullcontext(self)
+
+
+def fixture(fn=None, **kw):
+    if fn is None:
+        return lambda f: fixture(f, **kw)
+    fn.__fixture__ = kw
+    return fn
+
+
+def test_tools():
+    """Enough of pytest to make what a test makes: marks, fixtures, parameters. The project's own tests load with it."""
+    m = StandInModule('pytest')
+    skip = lambda *a, **k: (_ for _ in ()).throw(importlib.import_module('unittest').SkipTest())
+    vars(m).update(mark=Marked(), fixture=fixture, raises=lambda *a, **k: Expected() if len(a) < 2 else None, warns=lambda *a, **k: Expected(), deprecated_call=lambda *a, **k: Expected(),
+                   param=lambda *v, **k: Param(v), approx=lambda x, **k: x, skip=skip, fail=skip, xfail=skip, importorskip=lambda name, *a, **k: importlib.import_module(name), MonkeyPatch=Patches, __path__=[], __version__='9')
+    return m
+
+
+class Param(tuple):
+    pass
+
+
+def built(name, module, inst, made, depth=0):
+    """The value of a fixture: one of the class, of the module, of a conftest.py above it, or pytest's own."""
+    if name in made:
+        return made[name]
+    own = {'monkeypatch': Patches, 'tmp_path': lambda: pathlib.Path(work), 'tmpdir': lambda: pathlib.Path(work), 'request': lambda: Object({'param': None, 'node': Object({'name': 'test'})}), 'capsys': lambda: Object({'readouterr': lambda: Object({'out': '', 'err': ''})}), 'caplog': lambda: StandIn('caplog'), 'recwarn': lambda: []}
+    fn = getattr(type(inst), name, None) if inst is not None else None
+    bound = fn is not None and hasattr(fn, '__fixture__')
+    if not bound:
+        fn = next((vars(m)[name] for m in (module, *conftests(module)) if name in vars(m)), None)
+        fn = fn or next((v for m in (module, *conftests(module)) for v in vars(m).values() if getattr(v, '__fixture__', {}).get('name') == name), None)
+    if fn is None or not hasattr(fn, '__fixture__') or depth > 8:
+        if name in own:
+            return own[name]()
+        raise LookupError(name)
+    choices = fn.__fixture__.get('params')
+    made_too = dict(made, request=Object({'param': choices[0], 'node': Object({'name': 'test'})})) if choices else made
+    value = fn(*([inst] if bound else []), **{p.name: built(p.name, module, inst, made_too, depth + 1) for p in params_of(fn)[1 if bound else 0:] if p.default is p.empty})
+    made[name] = next(value) if inspect.isgenerator(value) else settle(value)
+    return made[name]
+
+
+@functools.lru_cache(None)
+def conftests(module):
+    out, folder = [], os.path.dirname(os.path.realpath(module.__file__))
+    while folder.startswith(root):
+        if os.path.exists(os.path.join(folder, 'conftest.py')):
+            try:
+                out.append(load(os.path.relpath(os.path.join(folder, 'conftest.py'), root).replace(os.sep, '/')))
+            except Exception:
+                pass
+        if folder == root:
+            break
+        folder = os.path.dirname(folder)
+    return out
+
+
+def cases_of(fn):
+    """The parameters a test is given, one set after the other."""
+    sets = [{}]
+    for mark in reversed(fn.__dict__.get('__marks__', [])):
+        if mark.name != 'parametrize' or len(mark.args) < 2:
+            continue
+        names = [n.strip() for n in mark.args[0].split(',')] if type(mark.args[0]) is str else list(mark.args[0])
+        rows = [v if len(names) > 1 or plain_isinstance(v, Param) else (v,) for v in mark.args[1]]
+        sets = [dict(s, **dict(zip(names, row))) for row in rows for s in sets][:40]
+    return sets
+
+
+@functools.lru_cache(None)
+def written(path, name):
+    """A test as it is written, and the plain values in it."""
+    with open(os.path.join(root, *path.split('/')), 'rb') as f:
+        node = ast.parse(f.read())
+    for part in name.split('.'):
+        node = next(n for n in ast.walk(node) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == part)
+    said = ast.get_docstring(node, clean=False)
+    return node, [n for n in ast.walk(node) if isinstance(n, ast.Constant) and type(n.value) in (str, int, float, bool) and n.value != said]
+
+
+def turned(module, spec):
+    """The test with one of its values another one: { turn: [which, value] }."""
+    node, values = written(spec['path'], spec['name'])
+    which, value = spec['turn']
+    was, values[which].value = values[which].value, value
+    try:
+        space = dict(vars(module))
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), module.__file__, 'exec'), space)
+        return space[node.name]
+    finally:
+        values[which].value = was
+
+
+def run_test(module, name, other=None):
+    """Run one test, every one of its cases, as its framework would; Reached ends it."""
+    *outer, last = name.split('.')
+    cls = None
+    for part in outer:
+        cls = getattr(cls or module, part)
+    fn = other or getattr(cls or module, last)
+    for case in cases_of(fn):
+        inst, made = None, dict(case)
+        if cls is not None:
+            inst = cls(last) if any(c.__name__ == 'TestCase' for c in cls.__mro__) else cls()
+            for before in ('setUpClass', 'setup_class', 'setUp', 'setup', 'setup_method'):
+                if hasattr(inst, before):
+                    f = getattr(inst, before)
+                    f(*[None for p in params_of(f) if p.default is p.empty and p.kind is p.POSITIONAL_OR_KEYWORD])
+        used = [n for mark in (cls.__dict__.get('__marks__', []) if cls else []) + fn.__dict__.get('__marks__', []) if mark.name == 'usefixtures' for n in mark.args]
+        around = [k for m in (module, *conftests(module), *([cls] if cls else [])) for k, v in list(vars(m).items()) if getattr(v, '__fixture__', {}).get('autouse')]
+        for k in [*around, *used]:
+            built(k, module, inst, made)
+        named = {p.name: built(p.name, module, inst, made) for p in params_of(fn)[1 if cls else 0:] if p.default is p.empty and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}
+        try:
+            settle(fn(*([inst] if inst is not None else []), **named))
+        except Exception:
+            pass   # (how the test ends is not asked; the next case may come to the call)
+
+
+@functools.lru_cache(None)
+def tests_of(file):
+    """A file of tests, loaded once with the conftest.py above it; None when it cannot be loaded here."""
+    if not plain_isinstance(sys.modules.get('pytest'), StandInModule):
+        sys.modules['pytest'] = test_tools()
+    try:
+        tests = load(file)
+        conftests(tests)
+        return tests
+    except (Exception, SystemExit):
+        return None
+
+
+@functools.lru_cache(None)
+def plain_path(file):
+    return os.path.normcase(os.path.realpath(file)) if file else ''
+
+
+def tap_at(op):
+    """Tap what a question is about, in every module its file was loaded as (tests may import it by another name): its key."""
+    key, file = None, plain_path(os.path.join(root, *job['file'].split('/')))
+    for module in [m for m in list(sys.modules.values()) if plain_path(getattr(m, '__file__', None)) == file]:
+        try:
+            fn = at_path(op['path'], module)
+            key = tap(fn, op.get('method') or '__init__') if plain_isinstance(fn, type) else tap(at_path(op['path'][:-1], module), op['path'][-1])
+        except (AttributeError, KeyError, StopIteration, TypeError):
+            pass
+    return key
+
+
+def apart(run, seconds):
+    """Do something in a copy of the process, where the system can do that: what a test changes stays with it."""
+    child = os.fork() if hasattr(os, 'fork') else None
+    if child == 0:
+        faulthandler.dump_traceback_later(seconds, exit=True, file=trouble if 'WRKR_DEBUG' in os.environ else nowhere)
+    if not child:
+        try:
+            run()
+        except Exception:
+            pass   # (a test that cannot be run here says nothing)
+    if child == 0:
+        os._exit(0)
+    if child:
+        os.waitpid(child, 0)
+
+
+def visits(n, op):
+    """How often each of some tests comes to each of some functions."""
+    for test in op['inputs']:
+        tests_of(test['path'])
+    keys = [tap_at(at) for at in op['visits']]
+
+    def one(i, test):
+        came.clear()
+        same_again()
+        try:
+            bounded(lambda: run_test(tests_of(test['path']), test['name']), 2)
+        except (Exception, Stop, SystemExit):
+            pass   # (what it came to so far counts)
+        write({'call': n, 'input': i, 'came': [came.get(k, 0) for k in keys]})
+    for i, test in enumerate(op['inputs']):
+        if tests_of(test['path']):
+            apart(lambda: one(i, test), 4)
+
+
+def from_test(op, spec):
+    """The call a test makes: (what to call, what it is given), or None when the test does not come to it."""
+    global awaited
+    tests = tests_of(spec['path'])
+    key = tap_at(op)
+    seen = []   # what the calls of the test as it is written are given
+
+    def look(n, args, kw):
+        if n < 20:
+            seen.append(ser([args, kw]))
+
+    def run(test, end):
+        global awaited
+        came.clear()
+        same_again()
+        awaited = key, end
+        bounded(lambda: run_test(tests, spec['name'], test), 2)
+    try:
+        if 'turn' in spec:
+            # The first call that is given something else than it is by the test as it is written.
+            run(None, look)
+            run(turned(tests, spec), lambda n, args, kw: n < 20 and (n >= len(seen) or ser([args, kw]) != seen[n]))
+        else:
+            run(None, lambda n, args, kw: n == spec['call'])
+        return None
+    except Reached as r:
+        real, args, kw = r.real, list(r.given[0]), dict(r.given[1])
+    except (Exception, Stop, SystemExit):
+        return None
+    finally:
+        awaited = None
+        os.chdir(work)
+    if real.__name__ == '__init__':
+        return (lambda: type(args[0])(*args[1:], **kw)), args[1:], kw
+    return (lambda: real(*args, **kw)), args, kw
+
+
+# ---- what is asked of the guest ----
+
+
+def at_path(path, start):
+    holder = start
+    for key in path:
+        holder = getattr(holder, key)
+    return holder
+
+
+def method_of(obj, name):
+    """A method of an object as a function; a property as one that reads it."""
+    reads = plain_isinstance(inspect.getattr_static(type(obj), name, None), (property, functools.cached_property))
+    return (lambda: getattr(obj, name)) if reads else getattr(obj, name)
+
+
+def handout(fn, args):
+    """Every function a call gives out: in what it answers, and handed to the functions it was given."""
+    handed.clear()
+    answer = apply(fn, args)
+    if inspect.isawaitable(answer):
+        answer = settle(answer)
+    own = {'()': answer} if inspect.isfunction(answer) or inspect.ismethod(answer) else {k: v for k, v in answer.items() if inspect.isroutine(v)} if plain_isinstance(answer, dict) else {}
+    return dict(own, **handed), lambda: ser([answer, [None if a is ABSENT else a for a in args]])
+
+
+def clear(folder):
+    for name in os.listdir(folder):
+        full = os.path.join(folder, name)
+        try:
+            shutil.rmtree(full) if os.path.isdir(full) and not os.path.islink(full) else os.remove(full)
+        except OSError:
+            pass
+
+
+current = None  # the object used in a sequence: { function name: function }, what can be seen of it, and all it is
+
+
+def everything(made, module):
+    """An object and what its module remembers, private fields too."""
+    global hidden
+    hidden = True
+    try:
+        return ser([made, {k: v for k, v in vars(module).items() if k[:2] != '__' and not callable(v) and not plain_isinstance(v, types.ModuleType)}])
+    finally:
+        hidden = False
+
+
+def fresh(op):
+    global current
+    same_again()
+    asked.clear()
+    module = load(job['file'])
+    if op['fresh'] == 'module':
+        # (Its own values are what it remembers: the file is loaded anew, beside the one others have.)
+        spec = importlib.util.spec_from_file_location(module.__name__, module.__file__)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        current = lambda name: getattr(module, name), lambda: ser({k: v for k, v in vars(module).items() if not k.startswith('_') and not callable(v) and not plain_isinstance(v, types.ModuleType)})
+    elif op['fresh'] == 'answer':
+        functions, state = handout(at_path(op['path'], module), arguments(op['make']))
+        current = functions.__getitem__, state
+    else:
+        made = apply(at_path(op['path'], module), arguments(op['make']))
+        current = lambda name: method_of(made, name), lambda: ser(made), lambda: everything(made, module)
+
+
+def step(op):
+    args = arguments(op['args'])
+    shown = [ser(None if a is ABSENT else a) for a in args]
+    asked.clear()
+    row = {'call': op['step'], 'given': shown}
+    was = current[2]() if len(current) > 2 else None
+    try:
+        fn = current[0](op['step'])
+        row.update(bounded(lambda: {'ok': True, 'value': ser(settle(apply(fn, args)))}, op.get('ms', 1000) / 1000))
+    except Stop:
+        row['timeout'] = True
+    except BaseException as e:
+        row['error'] = error_of(e)
+    row.update(asked=list(asked), state=current[1]())
+    if was is not None:
+        row['idle'] = not asked and current[2]() == was
+    return row
+
+
+def run_probe(op):
+    """The body of a function somebody wrote, given load(path from the repository's root) and a temp folder."""
+    body = ast.parse(textwrap.dedent(op['probe'])).body
+    waits = any(plain_isinstance(n, (ast.Await, ast.AsyncFor, ast.AsyncWith)) for n in ast.walk(ast.Module(body=body, type_ignores=[])))
+    whole = ast.parse(('async ' if waits else '') + 'def probe(load, tmp):\n pass')
+    whole.body[0].body = body or whole.body[0].body
+    space = {}
+    exec(compile(ast.fix_missing_locations(whole), '<test>', 'exec'), space)
+    return space['probe'](load, work)
+
+
+def tested(n, i, op, spec, ms):
+    made = from_test(op, spec)
+    if made is None:
+        return
+    run, args, kw = made
+    shown = {'given': [ser(a) for a in args], 'named': {k: ser(v) for k, v in kw.items()}, 'values': [v.value for v in written(spec['path'], spec['name'])[1]][:40]}
+    clear(work)
+    first = once(run, [*args, *kw.values()], ms)
+    again = None if first.get('timeout') else once(run, [*args, *kw.values()], ms)
+    write({'call': n, 'input': i, **first, **shown, **({'again': again} if again else {})})
+
+
+def answer(n, op, module):
+    if 'probe' in op:
+        within = []
+
+        def run():
+            try:
+                return settle(run_probe(op))
+            except Exception as e:
+                # (Was it the project's code that failed, or the test itself?)
+                within.append(any(in_repo(f.f_code.co_filename) for f, _ in walk_tb(e.__traceback__)))
+                raise
+        row = once(run, [], op.get('ms', job.get('timeoutMs', 3000) * 3), effects=False)
+        write({'call': n, 'input': 0, **row, **({'within': True} if any(within) else {})})
+        return
+    if 'visits' in op:
+        visits(n, op)
+        return
+    if 'step' in op:
+        write({'call': n, 'input': 0, 'step': step(op)})
+        return
+    if 'fresh' in op:
+        try:
+            fresh(op)
+            write({'call': n, 'input': 0, 'state': current[1]()})
+        except BaseException as e:
+            write({'call': n, 'input': 0, 'error': error_of(e)})
+        return
+    try:
+        fn = at_path(op['path'], module)
+        if not callable(fn) or op.get('method') and inspect.getattr_static(fn, op['method'], None) is None:
+            raise AttributeError
+    except AttributeError:
+        write({'call': n, 'missing': True})
+        return
+    if op.get('shape'):
+        arity = [0]
+
+        def run(w):
+            if op.get('inner'):
+                target = handout(fn, arguments(op['make']))[0][op['inner']]
+            elif op.get('method'):
+                target = method_of(apply(fn, arguments(op['ctor']) if op.get('ctor') else probes_for(fn, w, 'c')), op['method'])
+            else:
+                target = fn
+            arity[0] = len([p for p in params_of(target) if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)])
+            settle(apply(target, probes_for(target, w)))
+        found = watch(run, op.get('turns', []))
+        write({'call': n, 'input': 0, 'arity': arity[0], **found})
+        return
+    for i, encoded in enumerate(op['inputs']):
+        clear(work)
+        ms = job.get('timeoutMs', 3000)
+        again = None
+        try:
+            given_in = json.loads(encoded)
+            if '$test' in given_in:
+                if tests_of(given_in['$test']['path']):
+                    # (A test takes 2 s at most, one that is turned is run twice; the two calls that follow what a call may take.)
+                    tap_at(op)
+                    apart(lambda: tested(n, i, op, given_in['$test'], ms), 4 + 3 * ms / 1000)
+                continue
+            args = arguments(given_in['args'] if op.get('method') else given_in)
+            if op.get('method'):
+                same_again()
+                target = method_of(bounded(lambda: apply(fn, arguments(given_in['ctor'])), ms / 1000), op['method'])
+            else:
+                target = fn
+            first = once(lambda: apply(target, args), args, ms)
+            # The same call on the same objects once more: what the first one left in them shows only now.
+            if not first.get('timeout'):
+                again = once(lambda: apply(target, args), args, ms)
+        except Stop:
+            first = {'timeout': True}
+        except BaseException as e:
+            first = {'ok': False, 'error': error_of(e)}
+        write({'call': n, 'input': i, **first, **({'again': again} if again else {})})
+
+
+def main():
+    global work
+    work = os.path.realpath(tempfile.mkdtemp(prefix='wrkr-calls-%d-' % os.getpid()))
+    write({'work': work})
+    if root not in sys.path:
+        sys.path.append(root)
+    sys.path.extend(p for p in (os.path.join(root, *d.split('/')) for d in job.get('roots', [])) if p not in sys.path)
+    if not job.get('file'):
+        # (A test somebody wrote may import the project by its name: this checkout before an installed copy of it.)
+        own = [p for p in sys.path if in_repo(os.path.join(p, '.')) or os.path.realpath(p) == root]
+        sys.path[:] = sorted(own, key=lambda p: not any(os.path.exists(os.path.join(p, d, '__init__.py')) for d in os.listdir(p))) + [p for p in sys.path if p not in own]
+    logging.raiseExceptions = False
+    module = None
+    if job.get('file'):
+        try:
+            same_again()
+            module = load(job['file'])
+        except BaseException as e:
+            write({'load': error_of(e)})
+            return
+    if stood_in:
+        write({'stoodIn': stood_in[:8]})
+    write({'loaded': True})
+    os.chdir(work)
+    n, op = 0, next_line()
+    while op is not None:
+        answer(n, op, module)
+        write({'done': n})
+        n, op = n + 1, next_line()
+
+
+try:
+    main()
+except BaseException:
+    import traceback
+    os.write(trouble, traceback.format_exc().encode('utf-8', 'replace'))
+finally:
+    try:
+        os.chdir(scratch)
+        shutil.rmtree(work, ignore_errors=True)
+    finally:
+        sink.flush()
+        os._exit(0)

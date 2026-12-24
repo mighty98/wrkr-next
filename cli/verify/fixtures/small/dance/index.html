@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Steps</title><style>@keyframes hop { from { transform: none; } to { transform: translateY(-8px); } } .hop { animation: hop 200ms; } #cat { display: inline-block; }</style></head>
+<body>
+<h1>Steps</h1>
+<span id="cat" class="hop">=^.^=</span>
+<svg width="40" height="20"><circle cx="10" cy="10" r="5"><animate attributeName="cx" values="5;35;5" dur="1s" repeatCount="indefinite"/></circle></svg>
+<button id="step">Step</button> <button id="rest">Rest</button>
+<p id="count"></p><p id="friends">Looking for friends...</p>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

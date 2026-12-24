@@ -1,0 +1,9 @@
+{
+  "content-hash": "00",
+  "packages": [
+    { "name": "guzzlehttp/psr7", "version": "1.7.0", "source": { "type": "git", "url": "https://github.com/guzzle/psr7.git", "reference": "53330f47520498c0ae1f61f7e2c90f55690c06a3" }, "dist": { "type": "zip", "url": "https://api.github.com/repos/guzzle/psr7/zipball/53330f4" }, "notification-url": "https://packagist.org/downloads/", "license": ["MIT"] },
+    { "name": "psr/http-message", "version": "1.0.1", "notification-url": "https://packagist.org/downloads/", "license": ["MIT"] },
+    { "name": "acme/forked", "version": "dev-main", "source": { "type": "git", "url": "https://github.com/acme/forked.git", "reference": "01" } }
+  ],
+  "packages-dev": [ { "name": "psr/log", "version": "v1.1.4", "notification-url": "https://packagist.org/downloads/", "license": ["MIT"] } ]
+}

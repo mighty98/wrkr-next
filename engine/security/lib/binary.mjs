@@ -51,6 +51,6 @@ function isWrapper(p) {
 export function notFoundMessage() {
   const key = `${process.platform}-${process.arch}`;
   return SUPPORTED.includes(key)
-    ? `The wrkr security engine for ${key} is missing: the optional package ${PLATFORM_PACKAGE} was not installed (npm was run with --no-optional or --omit=optional?). Reinstall @thewrkr/security, or set WRKR_SECURITY_BIN to the binary.`
+    ? `The wrkr security engine for ${key} is missing: the optional package ${PLATFORM_PACKAGE} was not installed (npm was run with --no-optional or --omit=optional?). Install thewrkr again without that option, or set WRKR_SECURITY_BIN to the binary.`
     : `There is no prebuilt wrkr security engine for ${key} yet (prebuilt: ${SUPPORTED.join(", ")}). Build it with \`cargo install --git https://github.com/thewrkr/wrkr wrkr-security\` and put it on PATH, or set WRKR_SECURITY_BIN.`;
 }

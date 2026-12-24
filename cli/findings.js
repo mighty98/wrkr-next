@@ -121,6 +121,15 @@ export function mergeInstances(lists) {
   return [...byFp.values()];
 }
 
+// The conformance target (.wrkr.yml accessibility.standard, --standard): findings of a level
+// above it are reported, labelled with their level, and never counted by --fail-on or as
+// blocking. Best practice and findings of no level count as before.
+export const STANDARDS = ['wcag22-a', 'wcag22-aa', 'wcag22-aaa', 'wcag21-aa'];
+export function inStandard(level, standard = 'wcag22-aa') {
+  const max = /-aaa$/.test(standard) ? 2 : /-aa$/.test(standard) ? 1 : 0;
+  return !(level in LEVEL_ORDER) || LEVEL_ORDER[level] <= max;
+}
+
 export function levelOf(sc, wcag) {
   const levels = sc.map((c) => wcag[c]?.level).filter(Boolean).sort((a, b) => LEVEL_ORDER[a] - LEVEL_ORDER[b]);
   return levels[0] ?? 'best-practice';

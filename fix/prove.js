@@ -1,6 +1,6 @@
 // Proof: a fix counts as working only when it was measured. The repository
 // is copied, built and served twice or more (as it is, and with fixes
-// applied) and checked by the same scanner on the same pages:
+// applied; copy.js) and checked by the same scanner on the same pages:
 //   - the finding is gone: the delta machinery (cli/store.js) classifies it
 //     "fixed", which it only does when a page it was on was re-checked with
 //     every check completing;
@@ -12,58 +12,15 @@
 //     rejected.
 // When the whole set regresses, each patch unit is measured on its own to
 // find the culprit; the delivered set is then measured again as delivered.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { execSync, spawn } from 'node:child_process';
-import { createServer } from 'node:net';
+import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inStandard } from '../cli/findings.js';
 import { createServer as createHttpServer } from 'node:http';
-import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { launchOptions } from '../engine/browser.js';
 import { scan, pageKey } from '../cli/scan.js';
 import { loadPage, asLoaded, explored } from '../cli/states.js';
-import { applyEdits } from './plan.js';
-import { isOutputDir } from './source.js';
-
-const COPY_SKIP = new Set(['node_modules', '.git', '.wrkr', 'wrkr-report', 'wrkr-fix', 'dist', 'build', 'out', '.svelte-kit', '.angular', '.next', '.nuxt', '.output', '.cache', 'coverage']);
-const TEST_OUTPUT = new Set(['playwright-report', 'test-results', 'blob-report', '.nyc_output']);
-const SERVER = fileURLToPath(new URL('../builder/static-server.mjs', import.meta.url));
-
-export function copyRepo(repo, dir) {
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  for (const n of readdirSync(repo)) {
-    if (COPY_SKIP.has(n) || isOutputDir(join(repo, n))) continue;
-    cpSync(join(repo, n), join(dir, n), { recursive: true, filter: (src) => !/[\\/](node_modules|\.git)([\\/]|$)/.test(src.slice(repo.length)) && !isOutputDir(src) });
-  }
-  // Installed dependencies are linked, not copied (a junction on Windows needs no privileges).
-  if (existsSync(join(repo, 'node_modules'))) symlinkSync(resolve(repo, 'node_modules'), join(dir, 'node_modules'), 'junction');
-}
-
-// A hash of the files copyRepo copies (paths and contents; line endings as they are):
-// the same for a repository and an unmodified copy of it, whatever was built
-// or tested in the copy (a test run's reports: playwright-report, test-results).
-export function sourceHash(dir) {
-  const h = createHash('sha256');
-  const walk = (rel) => {
-    for (const d of readdirSync(join(dir, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      const r = rel ? `${rel}/${d.name}` : d.name;
-      if ((!rel && (COPY_SKIP.has(d.name) || TEST_OUTPUT.has(d.name))) || d.name === 'node_modules' || d.name === '.git' || isOutputDir(join(dir, r))) continue;
-      if (d.isDirectory()) walk(r);
-      else if (d.isFile()) h.update(`${r}\0`).update(readFileSync(join(dir, r))).update('\0');
-    }
-  };
-  walk('');
-  return h.digest('hex');
-}
-
-export function buildCommand(repo) {
-  const pkgFile = join(repo, 'package.json');
-  if (!existsSync(pkgFile)) return null;
-  const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'));
-  return pkg.scripts?.build ? 'npm run build' : null;
-}
+import { run } from './suite.js';
 
 export function serveDir(dir, given) {
   if (given) return join(dir, given);
@@ -76,7 +33,6 @@ export function serveDir(dir, given) {
   return dir;
 }
 
-const freePort = () => new Promise((ok, no) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }).on('error', no); });
 
 // Served in this process (the same rules as builder/static-server.mjs: SPA fallback for paths
 // without an extension). A fix run measures many copies; a node child per copy failed on a
@@ -105,10 +61,12 @@ export async function serve(root) {
 export function buildCopy(dir, { build, serveSubdir, log = () => {} }) {
   if (!build) return;
   log(`  build: ${build}`);
-  try { execSync(build, { cwd: dir, stdio: 'pipe', timeout: 15 * 60_000, env: { ...process.env, CI: '1', BROWSER: 'none' } }); } catch (e) {
-    const out = `${e.stderr ?? ''}${e.stdout ?? ''}`.trim();
-    throw new Error(`build failed in ${dir}: ${e.signal ? `killed by ${e.signal}` : `exit ${e.status}`}${out ? `: ${out.slice(-1500)}` : ' (no output)'}`);
-  }
+  // (A repository may keep its build output: then only output written now counts.)
+  const page = () => { const f = join(serveSubdir ? join(dir, serveSubdir) : serveDir(dir), 'index.html'); return existsSync(f) ? statSync(f).mtimeMs : null; };
+  const kept = serveSubdir || serveDir(dir) !== dir ? page() : null;
+  const r = run(build, null, { cwd: dir, timeoutMs: 15 * 60_000, env: { BROWSER: 'none' } });
+  if (r.code !== 0) throw new Error(`build failed in ${dir}: ${r.killed ? `killed by ${r.killed}` : `exit ${r.code}`}${r.out.trim() ? `: ${r.out.trim().slice(-1500)}` : ' (no output)'}`);
+  if (kept != null && page() === kept) throw new Error(`build failed in ${dir}: \`${build}\` exited 0 but wrote nothing: the page there is the one the repository came with`);
   // Some builds fail and still exit 0 (takenote's webpack on a newer
   // Node). The copy starts without build output, so no output now means
   // the build did not run: serving the source tree would measure the wrong app.
@@ -252,15 +210,21 @@ export async function openKey(browser, serverUrl, key, { viewport, states = null
 }
 
 const cleanPages = (r) => new Set(r.pages.filter((p) => p.status === 'ok' && !p.checkErrors.length).map((p) => p.key));
-function buckets(r) {
+function buckets(r, standard, skip = null) {
   const b = new Map();
-  for (const f of r.findings) for (const o of f.occurrences) { const k = `${f.rule}\u0000${o.page}`; b.set(k, (b.get(k) ?? 0) + 1); }
+  for (const f of r.findings) {
+    if (skip?.(f)) continue;
+    // (A finding above the project's conformance target is reported, never a regression: the
+    // AAA contrast a darker AA colour still misses must not reject the fix for an AA project.)
+    if (standard && !inStandard(f.level, standard)) continue;
+    for (const o of f.occurrences) { const k = `${f.rule}\u0000${o.page}`; b.set(k, (b.get(k) ?? 0) + 1); }
+  }
   return b;
 }
 
 // The element a finding is about, as markup, without the attributes a fix
 // may have set (so the same element is recognised after its fix).
-const SET_BY_FIXES = ['aria-label', 'alt', 'for', 'id', 'style', 'role', 'lang', 'autocomplete'];
+const SET_BY_FIXES = ['aria-label', 'alt', 'for', 'id', 'style', 'role', 'lang', 'autocomplete', 'tabindex'];
 const identity = (f) => {
   const ex = f.evidence?.excerpt ?? '';
   const open = ex.slice(0, ex.indexOf('>') + 1);
@@ -272,7 +236,7 @@ const identity = (f) => {
 // same element any more, and one of its pages was re-checked cleanly. (Not
 // by fingerprint alone: a fix may change what the fingerprint is made of,
 // e.g. the accessible name in the locator.)
-export function evaluate(before, after, fixes) {
+export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) {
   const clean = cleanPages(before);
   const cleanAfter = cleanPages(after);
   const still = new Set();
@@ -288,7 +252,11 @@ export function evaluate(before, after, fixes) {
     const f = before.findings.find((x) => x.fingerprint === fx.fingerprint);
     for (const o of f.occurrences) { const k = `${f.rule}\u0000${o.page}`; claims.set(k, (claims.get(k) ?? 0) + 1); }
   }
-  const b0 = buckets(before), b1 = buckets(after);
+  // A review (needs a look, not a failure) on an element a proven fix changed is not a regression:
+  // a control the fix made reachable now meets the focus checks' questions, and was worse before.
+  const element = (f) => identity(f).slice(f.rule.length + 1);
+  const fixed = new Set(before.findings.filter((f) => gone.has(f.fingerprint)).map(element));
+  const b0 = buckets(before, standard), b1 = buckets(after, standard, (f) => f.kind === 'review' && fixed.has(element(f)));
   const regressions = [];
   for (const [k, n1] of b1) {
     const [rule, page] = k.split('\u0000');
@@ -303,6 +271,3 @@ export function evaluate(before, after, fixes) {
   const lost = [...clean].filter((p) => (!asked || asked.has(p)) && !cleanAfter.has(p));
   return { gone, regressions, lost };
 }
-
-export function writeJson(file, v) { writeFileSync(file, JSON.stringify(v, null, 1)); }
-export { applyEdits };

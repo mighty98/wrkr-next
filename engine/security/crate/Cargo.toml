@@ -39,6 +39,10 @@ rayon = "1.10"
 # degrades gracefully.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "charset", "http2", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# pnpm-lock.yaml and yarn berry lock files are YAML, pom.xml and .csproj are XML: real parsers, both
+# pure Rust with no build step. (The config reader's YAML subset cannot read a lock file.)
+yaml-rust2 = { version = "0.13.2", default-features = false }
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"

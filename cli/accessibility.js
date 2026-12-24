@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// The wrkr command line, `wrkr` (also installed as thewrkr and wrkr). Accessibility is the wrkr's first feature, and these are
-// its commands; "wrkr a11y <command>" is the same as "wrkr <command>".
-//   wrkr scan <url...> [options]         check a running site
+// The accessibility and agent-readiness commands. `wrkr` (cli/wrkr.js) hosts them:
+//   wrkr scan <url...> [options]         check a running site (wrkr accessibility <url> is the same)
 //   wrkr scan --repo <git-url|path>      build the repo in the sandbox, then check it
 //   wrkr scan --repo <x> --explore       ... and check every state the state engine reaches
 //   wrkr ledger verify [--store dir]     verify the hash-chained run ledger
@@ -12,24 +11,28 @@ import '../engine/env.js'; // .env, then .env.local
 import { resolve, basename, join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
+import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync, unlinkSync, appendFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { renderHtml } from '../report/html.js';
 import { scan, CLI_VERSION } from './scan.js';
 import { Store } from './store.js';
+import { ensureWrkrIgnore } from './trust.js';
+
+// Where a run writes unless --out says otherwise: under .wrkr/, which git ignores (.wrkr/.gitignore).
+const REPORT_DIR = join('.wrkr', 'accessibility');
+const FIX_DIR = join('.wrkr', 'fix');
 
 // Default time ceiling on one page state's reveal (--reveal-minutes): react-admin's orders
 // page took over an hour uncapped on a laptop (engine/flows/RESULTS-reach.md).
 const REVEAL_MINUTES = 10;
 
-const HELP = `the wrkr ${CLI_VERSION}: sees every screen and state of your app, signed in too, and fixes what is wrong
+const HELP = `the wrkr ${CLI_VERSION}: accessibility and agent readiness
 
-Accessibility, the first feature: maps every state of a web app (signed in too, mock data only),
-finds accessibility and agent-readiness defects with evidence, and fixes them. "wrkr a11y <command>"
-is the same as "wrkr <command>", and "thewrkr" and "wrkr" are other names for the wrkr command.
+Checks a running site for WCAG 2.2 failures, with evidence, or every state of a web app (signed in too,
+mock data only), and fixes what it can. Everything runs on this computer. The other checks: wrkr --help
 
 Usage
-  wrkr scan <url...> [options]
+  wrkr accessibility <url...> [options]    (wrkr scan is the same)
   wrkr scan --repo <git-url|path> [options]
   wrkr scan --repo <git-url|path> --explore [--routes N] [options]
   wrkr scan --app-url <url> --explore [--routes N] [options]
@@ -43,27 +46,12 @@ Usage
   wrkr install-browser   optional: installs the Chromium build the bundled Playwright uses (otherwise
                           the wrkr reuses a cached build or your Chrome/Edge, or installs it on first use)
 
-Everything else
-  wrkr                   with no arguments: looks at this folder and says what to do next
-  wrkr init [--force]    writes .wrkr.yml (optional settings) and the CI file for your git host
-                         (.github/workflows/wrkr.yml, .gitlab/wrkr.yml, bitbucket-pipelines.yml,
-                         azure-pipelines.wrkr.yml, .gitea/ or .forgejo/workflows/wrkr.yml)
-  wrkr mcp               the wrkr as an MCP server on stdio (claude mcp add wrkr -- npx -y thewrkr mcp)
-  wrkr pr [DIR] [--fail-on fail|review|none] [--new-only] [--fixes DIR] [--host H] [--pr N]
-                         put a scan report (default wrkr-report) on the pull request this CI build is for:
-                         one summary comment, updated in place, and a "wrkr accessibility" pass/fail status.
-                         GitHub, GitLab, Bitbucket Cloud/Data Center, Azure DevOps, Gitea, Forgejo
-                         (docs/git-hosts; token: WRKR_GIT_TOKEN or the host's own CI token)
-  wrkr review [path] [--base REF] [--pr N] [--agent claude|codex|gemini|copilot]
-                         code review of changes (the wrkr-review tool, or the Cloud); --agent runs
-                         the AI on your own coding agent on this computer: no key, your plan pays
-  wrkr setup             choose who runs the review's AI: your coding agent, your own key, the Cloud, or none
-  wrkr agents [--check]  list your coding agents: Ready, Sign in needed, Not installed or Blocked by policy
-  wrkr signin <agent>    open that agent's own login and wait until it is ready
-  wrkr security [path] [--diff FILE] [--pr N]   security problems (the wrkr-security tool, or the Cloud)
-  wrkr verify [--pr N] [--url URL] [--goal TEXT]  test & verify a change (the wrkr Cloud, WRKR_API_KEY)
-  With WRKR_API_KEY set, checks of public URLs and pull requests run in the wrkr Cloud (--where
-  local|cloud|auto, or WRKR_MODE). docs/MCP.md has the details.
+Pull requests
+  wrkr pr [DIR] --pr N [--fail-on fail|review|none] [--new-only] [--fixes DIR] [--host H]
+                         put a scan report (default .wrkr/accessibility) on a pull request, with your own git
+                         token (GITHUB_TOKEN, GITLAB_TOKEN, ... or WRKR_GIT_TOKEN): one summary comment,
+                         updated in place, and a "wrkr accessibility" pass/fail status. GitHub, GitLab,
+                         Bitbucket Cloud/Data Center, Azure DevOps, Gitea, Forgejo
 
 Options
   --pages N           check up to N pages: the given URLs, then same-origin pages they link to
@@ -72,11 +60,14 @@ Options
                       and page structure, one page of each template first, then up to
                       --per-template N (default 3) varied pages of each; the rest are reported
                       as "same template as" a checked page
-  --out DIR           where reports go (default ./wrkr-report)
+  --out DIR           where reports go (default .wrkr/accessibility, which git ignores)
   --format LIST       comma-separated: html,json,sarif (default all three)
   --viewport WxH      viewport in CSS px (default 1280x800)
   --fail-on LEVEL     exit 1 when findings of this kind exist: fail | review | none (default fail)
   --new-only          with --fail-on, count only new and regressed findings (needs a previous run)
+  --standard S        conformance target: wcag22-a | wcag22-aa | wcag22-aaa | wcag21-aa (default
+                      .wrkr.yml accessibility.standard, else wcag22-aa). Findings of a higher
+                      level are reported, labelled, and never counted by --fail-on
   --allow-partial     exit by findings even if some pages could not be checked (default: exit 2)
   --store DIR         memory for delta runs and the run ledger (default <repo>/.wrkr for a
                       local repo, else ./.wrkr)
@@ -135,7 +126,8 @@ Options
 Fix (wrkr fix <repo-dir>)
   Builds and serves a copy of the working tree, scans it, generates fixes, applies the automatic
   ones to a fresh copy, rebuilds and re-scans it. A fix is kept only if its finding is gone and no
-  page got a new or extra finding. Writes to --out (default ./wrkr-fix): fixes.patch (proven
+  page got a new or extra finding. Names, picture texts, roles and the language stay suggestions: a
+  check cannot see that they are right. Writes to --out (default .wrkr/fix): fixes.patch (proven
   fixes only, \`git apply\` it), suggestions.patch (never applied), fixes.json, FIXES.md, evidence/.
   --build CMD         build command (default: npm run build when package.json has one; "" for none)
   --serve DIR         directory to serve after building (default: dist, build, out, … or the repo)
@@ -148,9 +140,9 @@ Fix (wrkr fix <repo-dir>)
   --keep-work         keep the built copies under <out>/work
   --test CMD          the repository's test command, a gate for every delivered fix (default: npm test
                       when package.json has a real test script; "" for none)
-  --agent             also let the fix agent write fixes for what the rule-based fixers leave (Claude,
-                      OpenAI as backup; ANTHROPIC_API_KEY / OPENAI_API_KEY are BYOK, WRKR_ANTHROPIC_KEY /
-                      WRKR_OPENAI_KEY hosted). Every model fix goes through the same proof, plus the
+  --agent             also let the fix agent write fixes for what the rule-based fixers leave (--agent
+                      claude: your coding agent, no key; else your ANTHROPIC_API_KEY, with
+                      OPENAI_API_KEY as backup). Every model fix goes through the same proof, plus the
                       repo's tests and a screenshot diff of every page. See fix/agent/README.md
   --max-cost USD      with --agent: stop before a model call that could pass this spend (provider cost)
   --batch             with --agent: use the Message Batches API (half price, slower; for CI)
@@ -168,7 +160,7 @@ Usage
 Options
   --routes FILE       the routes to map (a JSON list of paths, /users/:id style); default: read
                       from the app's shipped bundles and written to <out>/routes.json
-  --out DIR           where states.json, the screenshots and routes.json go (default ./wrkr-map)
+  --out DIR           where states.json, the screenshots and routes.json go (default .wrkr/map)
   --only R1,R2        map only these routes
   --session FILE      a session to use (cookies, localStorage values) instead of finding one
   --relearn           ignore what earlier runs learned about this app (.statemap-cache/)
@@ -178,7 +170,7 @@ Exit codes: 0 ok, 2 usage error, any other non-zero code: the run or its scoring
 
 function parse(argv) {
   const opts = { _: [] };
-  const flags = new Set(['new-only', 'quiet', 'help', 'version', 'explore', 'relearn', 'flows', 'sr', 'allow-partial', 'apply', 'keep-work', 'interactions', 'no-interactions', 'submit-forms', 'boundary', 'best-practice', 'by-template', 'agent', 'batch', 'no-memory', 'json', 'no-site', 'allow-live', 'verbose', 'no-registry', 'ard', 'force', 'check']);
+  const flags = new Set(['new-only', 'quiet', 'help', 'version', 'explore', 'relearn', 'flows', 'sr', 'allow-partial', 'apply', 'keep-work', 'interactions', 'no-interactions', 'submit-forms', 'boundary', 'best-practice', 'by-template', 'agent', 'batch', 'no-memory', 'json', 'no-site', 'allow-live', 'verbose', 'no-registry', 'ard']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h') opts.help = true;
@@ -216,25 +208,10 @@ export async function main(argv = process.argv.slice(2)) {
   if (argv[0] === 'map') { await needBrowser(); return (await import('./map.js')).mapCommand(argv.slice(1), usage); }
   let opts;
   try { opts = parse(argv); } catch (e) { usage(e.message); }
+  if (!opts.help && ['scan', 'agent', 'fix'].includes(opts._[0]) && !opts.out) ensureWrkrIgnore(process.cwd());
   if (opts.version) { console.log(CLI_VERSION); return; }
   const [cmd, ...rest] = opts._;
-  if (cmd === 'mcp') return (await import('./mcp.js')).mcpCommand();
-  if (!cmd && !opts.help) { const { detect, nextSteps } = await import('./start.js'); console.log(nextSteps(detect(process.cwd()))); return; }
   if (!cmd || (opts.help && cmd !== 'agent')) { console.log(HELP); return; }
-  if (cmd === 'init') {
-    const { init } = await import('./start.js');
-    const r = init(process.cwd(), { force: !!opts.force });
-    for (const f of r.written) console.log(`wrote ${f}`);
-    for (const f of r.skipped) console.log(`kept ${f} (already there; --force rewrites it)`);
-    if (r.next) console.log(`next: ${r.next}; then commit them. Settings in .wrkr.yml are optional.`);
-    else console.log('next: commit them; the workflow checks every pull request. Settings in .wrkr.yml are optional.');
-    console.log('AI for code review on this computer: `wrkr setup` picks your coding agent (no key), your own key, or the Cloud.');
-    return;
-  }
-  if (cmd === 'setup') return reviewPassthrough(['setup', ...(opts.use ? ['--use', opts.use] : []), ...(opts.check ? ['--check'] : [])]);
-  if (cmd === 'agents') return reviewPassthrough(['agents', ...(opts.check ? ['--check'] : []), ...(opts.json ? ['--json'] : [])]);
-  if (cmd === 'signin') return reviewPassthrough(['signin', ...rest]);
-  if (cmd === 'review' || cmd === 'security' || cmd === 'verify') return codeCommand(cmd, rest, opts);
   if (cmd === 'pr') {
     const failOn = opts['fail-on'] ?? 'fail';
     if (!['fail', 'review', 'none'].includes(failOn)) usage('--fail-on must be fail, review or none');
@@ -250,7 +227,7 @@ export async function main(argv = process.argv.slice(2)) {
     process.exit(v.ok ? 0 : 1);
   }
   if (cmd === 'render') {
-    const dir = resolve(rest[0] ?? 'wrkr-report');
+    const dir = resolve(rest[0] ?? REPORT_DIR);
     const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
     const shots = {};
     for (const f of report.findings) if (f.evidence.screenshot) shots[f.fingerprint] = readFileSync(join(dir, f.evidence.screenshot)).toString('base64');
@@ -264,17 +241,36 @@ export async function main(argv = process.argv.slice(2)) {
     if (opts.help) { console.log(AGENT_HELP); return; }
     // (A statemap carries its states' facts: no browser needed for it alone.)
     if (!opts.statemap || rest.length || opts.explored || opts.explore) await needBrowser();
-    return agentCommand(rest, opts, { usage });
+    return agentCommand(rest, opts, { usage, onReport: hooks.onReport });
   }
   if (cmd !== 'scan' && cmd !== 'fix') usage(`unknown command "${cmd}"`);
   await needBrowser();
   if (cmd === 'fix') return fixCommand(rest, opts);
 
   const log = opts.quiet ? () => {} : (s) => console.error(s);
+  // What a person sees while it runs (cli/progress.js): where it is, what it found so far, about how
+  // long is left. Learning a whole app takes long, so the engine's own log goes to a file
+  // (<out>/run.log) unless --verbose; in a background run (wrkr ui, --background) the same
+  // progress goes to the run's events, for the page and `wrkr status`.
+  const { makeProgress, progressMode, exploreProgress } = await import('./progress.js');
+  const jobDir = process.env.WRKR_JOB_DIR;
+  const prog = makeProgress({
+    mode: jobDir ? 'json' : progressMode({ quiet: !!opts.quiet }),
+    stream: jobDir ? { isTTY: false, write: (t) => { try { appendFileSync(join(jobDir, 'events.jsonl'), t); } catch { /* best effort */ } } } : process.stderr,
+    logFile: join(resolve(opts.out ?? REPORT_DIR), 'run.log'),
+    verbose: !!opts.verbose,
+  });
+  const engineLog = opts.verbose || prog.mode === 'off' ? log : (s) => prog.detail(s);
+  if (jobDir) { const { emit } = await import('./jobs.js'); emit({ event: 'check', check: 'accessibility', name: opts.explore ? 'Accessibility (every screen and state)' : 'Accessibility' }); }
   const formats = (opts.format ?? 'html,json,sarif').split(',').map((s) => s.trim());
   for (const f of formats) if (!['html', 'json', 'sarif'].includes(f)) usage(`unknown format "${f}"`);
   const failOn = opts['fail-on'] ?? 'fail';
   if (!['fail', 'review', 'none'].includes(failOn)) usage('--fail-on must be fail, review or none');
+  const { STANDARDS, inStandard } = await import('./findings.js');
+  let standard = opts.standard;
+  if (standard === undefined) try { standard = (await import('#config')).loadConfig(process.cwd()).effective.accessibility?.standard; } catch { /* no config: the default */ }
+  standard ??= 'wcag22-aa';
+  if (!STANDARDS.includes(standard)) usage(`--standard must be one of ${STANDARDS.join(', ')}`);
   const m = (opts.viewport ?? '1280x800').match(/^(\d+)x(\d+)$/);
   if (!m) usage('--viewport must look like 1280x800');
   const viewport = { width: Number(m[1]), height: Number(m[2]) };
@@ -308,7 +304,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (!url && !opts.explored) usage('scan needs a URL, --repo or --app-url');
   for (const u of urls) { try { new URL(u); } catch { usage(`not a URL: ${u}`); } }
 
-  const outDir = resolve(opts.out ?? 'wrkr-report');
+  const outDir = resolve(opts.out ?? REPORT_DIR);
   let provider, concurrency = 1;
   if (opts.explore || opts.explored) {
     const routes = Number(opts.routes ?? 12);
@@ -329,7 +325,8 @@ export async function main(argv = process.argv.slice(2)) {
       } else {
         const { explore } = await import('../engine/state/explore.js');
         log(`explore ${url} (up to ${routes} routes)`);
-        const r = await explore(url, { maxRoutes: routes, outDir: exploreDir, log, relearn: !!opts.relearn });
+        prog.note(`Learning ${url}: up to ${routes} routes, signed out and in. The first time takes long; later runs redo only what changed. Stop any time: what it learned is kept.${prog.logFile ? ` Full log: ${prog.logFile}` : ''}`);
+        const r = await explore(url, { maxRoutes: routes, outDir: exploreDir, log: engineLog, relearn: !!opts.relearn, onProgress: exploreProgress(prog) });
         if (r.incremental) log(`incremental: ${r.incremental.reusedStates} of ${r.incremental.priorStates} saved states replayed unchanged in ${r.incremental.replaySeconds} s; ${r.incremental.relearned.length} routes learned again`);
         log(`explored: ${r.states.length} states on ${r.routes.length} routes in ${r.seconds.toFixed(0)} s`);
       }
@@ -363,13 +360,24 @@ export async function main(argv = process.argv.slice(2)) {
   }
   let result;
   try {
-    result = await scan({ url, urls, target: target ?? (urls.length > 1 ? `${new URL(url).origin} (${urls.length} pages)` : url), pages: provider ? urls.length : pages, byTemplate: !!opts['by-template'] && !provider, perTemplate: Number(opts['per-template'] ?? 3), viewport, outDir, formats, storeDir: resolve(store ?? '.wrkr'), log, checkOptions: { bestPractice: !!opts['best-practice'] }, ...(checked ? { provider: checked, concurrency } : {}) });
+    const checking = provider ? provider.all.length : null;
+    if (checking) prog.phase('checking', { total: checking, unit: 'states' });
+    const scanLog = (s) => { const m = /^check (?:\[(\d+)\/(\d+)\] )?(.*)$/.exec(s); if (m) { if (m[2]) prog.total(Number(m[2])); prog.step(m[3]); if (prog.mode === 'off' || opts.verbose) log(s); else prog.detail(s); } else if (/: error: /.test(s)) prog.note(s.trim()); else engineLog(s); };
+    const found = { fail: new Set(), review: new Set() };
+    const onFound = ({ fresh }) => {
+      for (const f of fresh) found[f.kind === 'fail' ? 'fail' : 'review'].add(`${f.rule}|${f.where}`);
+      prog.count({ failures: found.fail.size, 'to review': found.review.size });
+      for (const f of fresh.filter((x) => x.kind === 'fail')) { if (jobDir) prog.found?.(f); }
+    };
+    result = await scan({ onFound, url, urls, target: target ?? (urls.length > 1 ? `${new URL(url).origin} (${urls.length} pages)` : url), pages: provider ? urls.length : pages, byTemplate: !!opts['by-template'] && !provider, perTemplate: Number(opts['per-template'] ?? 3), viewport, outDir, formats, storeDir: resolve(store ?? '.wrkr'), log: scanLog, checkOptions: { bestPractice: !!opts['best-practice'] }, ...(checked ? { provider: checked, concurrency } : {}) });
   } catch (e) {
     console.error(`wrkr: scan failed: ${e.stack ?? e}`);
     process.exit(2);
   }
   const { report, written } = result;
   const s = report.summary;
+  prog.done(`Checked ${report.pages.filter((p) => p.status === 'ok').length} ${provider ? 'states' : 'pages'}: ${s.fail} failures, ${s.review} to review.`);
+  if (jobDir) { const { emit } = await import('./jobs.js'); emit({ event: 'checked', check: 'accessibility', status: 'done', findings: report.findings.length, blocking: report.findings.filter((f) => f.kind === 'fail' && inStandard(f.level, standard)).length, report: join(outDir, 'report.html') }); }
   const d = s.delta;
   console.log(`wrkr ${CLI_VERSION}: ${report.pages.filter((p) => p.status === 'ok').length}/${report.pages.length} ${provider ? 'states' : 'pages'}, ${s.fail} failures, ${s.review} to review (${s.components} components)`);
   if (d.previousRuns) console.log(`delta vs previous run: ${d.new} new, ${d.regressed} regressed, ${d.persisting} persisting, ${d.fixed} fixed, ${d.unverified} not re-checked`);
@@ -388,7 +396,7 @@ export async function main(argv = process.argv.slice(2)) {
   const unchecked = report.pages.filter((p) => p.status !== 'ok');
   if (unchecked.length === report.pages.length) {
     const browserMissing = unchecked.some((p) => /Executable doesn't exist|browserType\.launch|playwright install/i.test(p.error ?? ''));
-    console.error(`wrkr: no ${provider ? 'state' : 'page'} could be checked, so this run proves nothing.${browserMissing ? ' Chromium is not installed: run `npx thewrkr install-browser`.' : ''}`);
+    console.error(`wrkr: no ${provider ? 'state' : 'page'} could be checked, so this run proves nothing.${browserMissing ? ' Chromium is not installed: run `wrkr install-browser`.' : ''}`);
     process.exit(2);
   }
   if (unchecked.length && !opts['allow-partial']) {
@@ -409,7 +417,7 @@ export async function main(argv = process.argv.slice(2)) {
   }
   if (failOn === 'none') return;
   const counted = [...report.findings.filter((f) => (!opts['new-only'] || f.delta === 'new' || f.delta === 'regressed')), ...flowFindings]
-    .filter((f) => failOn === 'review' || f.kind === 'fail');
+    .filter((f) => (failOn === 'review' || f.kind === 'fail') && inStandard(f.level, standard));
   if (counted.length) {
     console.log(`exit 1: ${counted.length} ${opts['new-only'] ? 'new or regressed ' : ''}finding(s) at --fail-on ${failOn}`);
     process.exitCode = 1;
@@ -436,7 +444,7 @@ async function needBrowser() {
   const { resolveBrowser } = await import('../engine/browser.js');
   const got = resolveBrowser();
   if (got.ok) return;
-  console.error(`wrkr: no browser to check pages in (${got.reason}). Install one once with:\n\n  npx thewrkr install-browser\n\n(one time: about 320 MB to download, about 720 MB on disk, in the Playwright browser cache)`);
+  console.error(`wrkr: no browser to check pages in (${got.reason}). Install one once with:\n\n  wrkr install-browser\n\n(one time: about 320 MB to download, about 720 MB on disk, in the Playwright browser cache)`);
   process.exit(2);
 }
 
@@ -458,8 +466,8 @@ async function fixCommand(rest, opts) {
   }
   let r;
   try {
-    r = await runFix({ repo, out: opts.out ?? 'wrkr-fix', build: opts.build, serve: opts.serve, paths: (opts.paths ?? '/').split(',').map((p) => p.trim()).filter(Boolean), pages, viewport: { width: Number(m[1]), height: Number(m[2]) }, apply: !!opts.apply, maxIsolation: Number(opts['max-isolation'] ?? 15), keepWork: !!opts['keep-work'], test: opts.test, states: opts.explored ? resolve(opts.explored) : undefined, log,
-      agent: opts.agent ? { ...(acp ? { provider: acp, byok: 'agent' } : {}), cap: opts['max-cost'] != null ? Number(opts['max-cost']) : null, batch: !!opts.batch, memory: opts['no-memory'] ? false : undefined, memoryFile: opts.memory ? resolve(opts.memory) : undefined } : null });
+    r = await runFix({ repo, out: opts.out ?? FIX_DIR, build: opts.build, serve: opts.serve, paths: (opts.paths ?? '/').split(',').map((p) => p.trim()).filter(Boolean), pages, viewport: { width: Number(m[1]), height: Number(m[2]) }, apply: !!opts.apply, maxIsolation: Number(opts['max-isolation'] ?? 15), keepWork: !!opts['keep-work'], test: opts.test, states: opts.explored ? resolve(opts.explored) : undefined, log,
+      agent: opts.agent ? { ...(acp ? { provider: acp, paidBy: 'your plan' } : {}), cap: opts['max-cost'] != null ? Number(opts['max-cost']) : null, batch: !!opts.batch, memory: opts['no-memory'] ? false : undefined, memoryFile: opts.memory ? resolve(opts.memory) : undefined } : null });
   } catch (e) {
     acp?.close();
     console.error(`wrkr: fix failed: ${e.stack ?? e}`);
@@ -467,44 +475,12 @@ async function fixCommand(rest, opts) {
   }
   acp?.close();
   const s = r.summary;
-  const out = resolve(opts.out ?? 'wrkr-fix');
-  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.proven} fixed and proven, ${s.notProven + s.rejected} generated but not proven, ${s.suggested} suggestions, ${s.notCovered} without a fixer`);
-  if (s.agent) console.log(`fix agent: ${s.provenBy.agent} proven by the model, ${s.provenBy.memory} from fix memory, ${s.provenBy.rules} by rules; ${s.agent.ledger.calls} model calls, provider cost $${s.agent.ledger.cost.toFixed(4)}, price $${s.agent.ledger.price.toFixed(4)}${s.agent.ledger.simulated ? ' (simulated)' : ''}`);
+  const out = resolve(opts.out ?? FIX_DIR);
+  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.proven} fixed and proven, ${s.notProven + s.rejected} generated but not proven, ${s.suggested + s.findingGone} suggestions, ${s.notCovered} without a fixer`);
+  if (s.agent) console.log(`fix agent: ${s.provenBy.agent} proven by the model, ${s.provenBy.memory} from fix memory, ${s.provenBy.rules} by rules; ${s.agent.ledger.calls} model calls, cost $${s.agent.ledger.cost.toFixed(4)} (paid by ${s.agent.ledger.paidBy})${s.agent.ledger.simulated ? ' (simulated)' : ''}`);
   console.log(`source located for ${s.mapped} findings, ambiguous for ${s.ambiguous} (${s.measurements.length} measurements, ${s.seconds} s)`);
   if (s.proven && !opts.apply) console.log(`review, then apply from the repository's top level: git apply ${join(out, 'fixes.patch')}`);
   console.log(`${opts.apply && s.proven ? 'applied to the working tree; also ' : ''}written: ${['fixes.patch', 'suggestions.patch', 'fixes.json', 'FIXES.md'].map((f) => join(out, f)).join(', ')}`);
-}
-
-// wrkr review / security / verify: the MCP tools of the same names, printed as text.
-async function codeCommand(cmd, rest, opts) {
-  const { makeTools, defaultDeps } = await import('./mcp-tools.js');
-  const name = { review: 'review_changes', security: 'scan_security', verify: 'verify_change' }[cmd];
-  const tool = makeTools(defaultDeps()).find((t) => t.name === name);
-  // --agent NAME (or --agent=NAME): run the review's AI on that coding agent over ACP.
-  const { AGENT_NAMES, AGENT_ID } = await import('./mcp-tools.js');
-  let agent = typeof opts.agent === 'string' ? opts.agent : null;
-  // `--agent NAME path`: NAME is the agent unless it is a folder here.
-  if (opts.agent === true && rest[0] && AGENT_ID.test(rest[0]) && (AGENT_NAMES.includes(rest[0]) || !existsSync(rest[0]))) agent = rest.shift();
-  if (agent && !AGENT_ID.test(agent)) usage(`--agent takes an agent id: ${AGENT_NAMES.join(', ')}, or one listed by \`npx @thewrkr/review agents\``);
-  const args = { path: rest[0] ?? opts.path, base: opts.base, pr: opts.pr, url: opts.url, goal: opts.goal, where: opts.where, ...(cmd === 'review' && agent ? { agent } : {}) };
-  if (opts.diff) args.diff = readFileSync(resolve(opts.diff), 'utf8');
-  if (cmd === 'verify') { delete args.base; delete args.where; }
-  if (cmd !== 'security') delete args.diff;
-  if (args.where && !['auto', 'local', 'cloud'].includes(args.where)) usage('--where must be auto, local or cloud');
-  const r = await tool.run(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)));
-  const [summary, data] = r.content.map((c) => c.text);
-  console.log(opts.json && data ? data : summary);
-  if (r.isError) process.exitCode = 2;
-}
-
-// wrkr setup: the review tool's own setup screen, in this terminal.
-async function reviewPassthrough(args) {
-  const { reviewBinary } = await import('./mcp-tools.js');
-  const b = reviewBinary();
-  if (!b) usage('the code review tool is not installed: npm i -g @thewrkr/review');
-  const { spawnSync } = await import('node:child_process');
-  const r = spawnSync(b.bin, [...b.pre, ...args], { stdio: 'inherit', windowsHide: true });
-  process.exitCode = r.status ?? 2;
 }
 
 // A host path as the sandbox host sees it (WSL mounts Windows drives at /mnt).

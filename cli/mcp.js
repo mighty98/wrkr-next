@@ -1,6 +1,6 @@
-// `wrkr mcp`: the wrkr as an MCP server over stdio, for Claude Code, Cursor, VS Code and any
+// `wrkr mcp`: the wrkr as an MCP server over stdio, on this computer, for Claude Code, Cursor, VS Code and any
 // MCP client. The tools are cli/mcp-tools.js; the protocol is the official SDK's.
-//   claude mcp add wrkr -- npx -y thewrkr mcp
+//   claude mcp add wrkr -- wrkr mcp
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ call check_change after editing, fix what it finds, call it again until it says 
 - review_change / scan_security: one of the two alone
 - check_accessibility (url or app folder): WCAG 2.2 failures, each with an id
 - check_agent_readiness (url): can AI agents find, read and use the site; fixes by points
-- verify_change (pr, path or url): build, test and check the change (the wrkr Cloud)
+- verify_change (start, url or path): run the app before and after the change, here, and report the flows it broke
 - list_findings, explain_finding, fix_finding, dismiss_finding (id): act on a finding
 - fix (id or report): a review/security fix written by your AI and proven (test fails before, passes after; build green; re-scan clean), with its diff and label
 With no AI set up, review comes back as a hand-off pack for you to reason over (no spend).

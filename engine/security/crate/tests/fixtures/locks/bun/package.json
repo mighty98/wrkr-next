@@ -1,0 +1,1 @@
+{ "name": "shop", "version": "1.0.0", "private": true, "workspaces": ["packages/*"], "dependencies": { "mini": "npm:minimist@1.2.5" }, "devDependencies": { "mkdirp": "^0.5.1" } }

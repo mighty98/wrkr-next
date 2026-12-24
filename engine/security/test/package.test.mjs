@@ -58,7 +58,6 @@ test("one platform package per prebuilt target, all optional dependencies of the
     assert.equal(j.license, "Apache-2.0");
     assert.ok(fs.existsSync(path.join(PKG, "platforms", p.dir, "LICENSE")));
   }
-  assert.ok(main.files.includes("schema") && main.files.includes("lib"));
 });
 
 test("the engine is found without Rust when this platform's package is installed", { skip: !forHost() && "no prebuilt package for this platform" }, () => {
@@ -168,6 +167,24 @@ test("sbom: CycloneDX and SPDX through the wrapper, licence policy in the scan",
   for (const r of ["malicious-package", "typosquat-suspect", "license-denied", "license-warn", "vulnerable-dependency"]) assert.ok(rules.includes(r), r + " in " + rules.join(","));
 });
 
+test("lock files of npm, yarn, pnpm and bun, and a pom.xml: read, checked, and what was not is in details.unchecked", { skip: needsEngine }, async () => {
+  const dir = path.join(PKG, "crate", "tests", "fixtures", "locks");
+  const env = { ...process.env, WRKR_OSV_DIR: path.join(dir, "osv"), WRKR_DEPSDEV_DIR: path.join(dir, "none") };
+  const run = (p) => JSON.parse(wrap(["--json", "--path", path.join(dir, p)], { env }).out);
+  for (const p of ["npm-v1", "npm-v3", "yarn-v1", "yarn-berry", "pnpm-5", "pnpm-6", "pnpm-9", "bun"]) {
+    const rep = run(p);
+    assert.deepEqual(validateReport(rep), []);
+    const all = [...rep.findings, ...rep.details.unreachable].map((f) => `${f.dependency.package}@${f.dependency.version}`);
+    assert.ok(all.includes("minimist@1.2.5") && !all.includes("minimist@1.2.8"), `${p}: ${all}`);
+  }
+  const maven = run("maven-outside");
+  assert.ok(maven.findings.some((f) => f.dependency?.package === "org.apache.logging.log4j:log4j-core"));
+  assert.ok(maven.details.unchecked.some((u) => u.file === "pom.xml" && u.packages?.includes("org.yaml:snakeyaml")));
+  const none = run("broken");
+  assert.equal(none.findings.length, 0);
+  assert.ok(none.details.unchecked.some((u) => u.file === "pnpm-lock.yaml" && /cannot be read/.test(u.reason)));
+});
+
 test("bad input: a folder that does not exist, or stdin that is not a diff, exits 2 with a plain reason", { skip: needsEngine }, () => {
   const r = spawnSync(engine.bin, ["--json", "--path", path.join(os.tmpdir(), "no-such-wrkr-dir")], { encoding: "utf8", input: "" });
   assert.equal(r.status, 2);
@@ -176,30 +193,4 @@ test("bad input: a folder that does not exist, or stdin that is not a diff, exit
   const s = spawnSync(engine.bin, ["--json", "--path", dir, "--diff", "-"], { encoding: "utf8", input: "hello" });
   assert.equal(s.status, 2);
   assert.match(s.stderr, /not a unified diff/);
-});
-
-// The real install: pack the main package and this platform's package, install both into an empty
-// project, and run `npx thewrkr-security --json --diff -` there. Needs the staged binary and the npm registry
-// (for @anthropic-ai/sdk); WRKR_SKIP_INSTALL_TEST=1 skips it.
-const staged = forHost() && fs.existsSync(path.join(PKG, "platforms", forHost().dir, "bin", forHost().exe));
-test("clean install from the packed tarballs: npx thewrkr-security --json --diff - works with no Rust", { skip: (!staged && "this platform's binary is not staged") || (process.env.WRKR_SKIP_INSTALL_TEST && "WRKR_SKIP_INSTALL_TEST") , timeout: 300_000 }, () => {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-  const sh = process.platform === "win32";
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "wrkr-install-"));
-  const pack = (dir) => execFileSync(npm, ["pack", "--silent", "--pack-destination", work], { cwd: dir, encoding: "utf8", shell: sh }).trim().split(/\r?\n/).pop();
-  const mainTgz = pack(PKG);
-  const platTgz = pack(path.join(PKG, "platforms", forHost().dir));
-  const proj = path.join(work, "proj");
-  fs.mkdirSync(proj);
-  fs.writeFileSync(path.join(proj, "package.json"), '{"name":"probe","version":"1.0.0","private":true}');
-  const env = { ...process.env, WRKR_SECURITY_BIN: "" };
-  delete env.WRKR_SECURITY_BIN;
-  execFileSync(npm, ["install", "--no-audit", "--no-fund", "--loglevel=error", path.join(work, platTgz), path.join(work, mainTgz)], { cwd: proj, stdio: "pipe", env, shell: sh });
-  const { dir, diff } = fixtureRepo();
-  const r = spawnSync(npx, ["--no-install", "thewrkr-security", "--json", "--offline", "--path", dir, "--diff", "-"], { cwd: proj, input: diff, encoding: "utf8", env: { ...env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH }, shell: sh });
-  assert.ok(r.status === 0 || r.status === 1, r.stderr);
-  const j = JSON.parse(r.stdout);
-  assert.deepEqual(validateReport(j), []);
-  assert.ok(j.findings.some((f) => f.file === "config.py"));
 });

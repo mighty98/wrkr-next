@@ -246,7 +246,12 @@ fn run_sbom(root: PathBuf, format: &str, output: Option<PathBuf>, offline: bool)
         let r = p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
         !cfg.ignore.iter().any(|i| r.starts_with(i.trim_start_matches("./")) || wrkr_security::glob_match(i, &r))
     });
-    let list = deps::collect(&root, &files);
+    let found = deps::collect(&root, &files);
+    let list = found.deps;
+    // the bill lists what could be read; what could not is said, or it would look complete
+    for l in report::unchecked(&found.unchecked) {
+        eprintln!("wrkr-security: not in this bill of materials, or only in part: {l}");
+    }
     let lic = supply::licenses(&root, &files, &list, offline);
     let created = v1::now_rfc3339();
     let doc = match format {
@@ -303,6 +308,7 @@ fn run_bench(b: BenchArgs) -> i32 {
     let det: Vec<(String, u32)> = rep
         .findings
         .iter()
+        .chain(&rep.hardening)
         .filter(|f| f.ai.as_ref().and_then(|a| a.get("verdict")).and_then(|v| v.as_str()) != Some("false_positive"))
         .filter_map(|f| f.cwe.map(|c| (f.file.clone(), c)))
         .collect();
@@ -371,7 +377,7 @@ fn render(rep: &Report, fmt: &str, tty: bool, show_unreachable: bool) -> String 
             let mut t = report::text(rep, color);
             if show_unreachable {
                 for f in &rep.unreachable {
-                    t.push_str(&format!("  [unreachable] {} — {}
+                    t.push_str(&format!("  [unreachable] {}: {}
 ", f.title, f.message));
                 }
             }

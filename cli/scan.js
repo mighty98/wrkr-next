@@ -16,6 +16,7 @@ import { crossPage } from './site-checks.js';
 import { mayFail } from '../engine/check.js';
 import { renderHtml } from '../report/html.js';
 import { toSarif } from '../report/sarif.js';
+import { explain } from '../report/rules.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 export const CLI_VERSION = pkg.version;
@@ -45,7 +46,7 @@ const replaysOf = (records) => {
 };
 
 export async function scan(opts) {
-  const { url, urls = [url], pages: maxPages = urls.length, byTemplate = false, perTemplate = 3, viewport = { width: 1280, height: 800 }, outDir, formats, storeDir, provider = asLoaded, log = () => {}, target, concurrency = 1, checkOptions = {} } = opts;
+  const { url, urls = [url], pages: maxPages = urls.length, byTemplate = false, perTemplate = 3, viewport = { width: 1280, height: 800 }, outDir, formats, storeDir, provider = asLoaded, log = () => {}, target, concurrency = 1, checkOptions = {}, onFound = null } = opts;
   const t0 = Date.now();
   const runId = randomUUID();
   const date = new Date().toISOString();
@@ -61,6 +62,7 @@ export async function scan(opts) {
     return browser.newContext({ viewport });
   };
   const pageRecords = [];
+  const foundGroups = new Set();
   const lists = [];
   const sites = [];
   let axeMeta = {}, axeVersion = null;
@@ -85,6 +87,12 @@ export async function scan(opts) {
     rec.fail = inst.filter((i) => i.kind === 'fail').length;
     rec.review = inst.length - rec.fail;
     lists.push(inst);
+    // (Found so far, as each state is checked: a long run shows problems long before its end.
+    // New is per problem kind and element shape, so one missing alt on 40 states is one.)
+    if (onFound) {
+      const fresh = inst.filter((i) => !foundGroups.has(i.group) && foundGroups.add(i.group)).map((i) => ({ rule: i.rule, kind: i.kind, title: explain(i.rule, axeMeta).title, where: key }));
+      try { onFound({ key, fail: rec.fail, review: rec.review, fresh }); } catch { /* a display never stops the scan */ }
+    }
   };
   // Pages found but not checked (the --pages limit was reached first): named
   // in the report so coverage never looks larger than it was.

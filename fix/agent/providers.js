@@ -1,12 +1,28 @@
-// Model providers behind one interface:
+
+
+// Structured output takes closed objects only (Anthropic: "additionalProperties must be explicitly
+// set to false"; OpenAI strict mode the same). Callers write plain JSON Schema: every object that
+// does not say otherwise is closed here, all the way down.
+export function closed(schema) {
+  if (Array.isArray(schema)) return schema.map(closed);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out = {};
+  for (const [k, v] of Object.entries(schema)) {
+    out[k] = k === 'properties' || k === '$defs' || k === 'definitions' ? Object.fromEntries(Object.entries(v).map(([n, x]) => [n, closed(x)])) : ['items', 'anyOf', 'oneOf', 'allOf', 'not', 'additionalProperties'].includes(k) ? closed(v) : v;
+  }
+  if (out.type === 'object' && !('additionalProperties' in out)) out.additionalProperties = false;
+  return out;
+}// Model providers behind one interface:
 //   call(req) -> { data, usage: { input, cacheWrite, cacheRead, output }, model, provider, batch }
 //   callMany(reqs, { batch }) -> the same, in request order
 // req: { model, system (stable, cached prefix), user (text), images ([{ data: base64, mediaType }]),
 //        schema (JSON schema of the answer), maxTokens, effort }
 // Claude is primary (official SDK); OpenAI is the backup for outages and
-// refusals. Either key can be ours (hosted) or the customer's (BYOK).
+// refusals. The keys are the user's own.
 // A mock provider answers from a function, for tests and dry runs, and
 // reports the usage the same request would have had.
+
+import { sending } from '../../engine/secrets/index.js';
 
 export class ProviderError extends Error {
   constructor(message, { kind, provider, cause } = {}) { super(message); this.kind = kind; this.provider = provider; this.cause = cause; }
@@ -24,15 +40,15 @@ const parseJson = (text, provider) => {
 const SERVER_FALLBACK = /^claude-(sonnet|opus)-/;
 
 export class AnthropicProvider {
-  constructor({ apiKey, byok = false, pollMs = 30_000, serverFallback = true } = {}) {
-    this.name = 'anthropic'; this.byok = byok; this.pollMs = pollMs; this.serverFallback = serverFallback; this.apiKey = apiKey;
+  constructor({ apiKey, pollMs = 30_000, serverFallback = true } = {}) {
+    this.name = 'anthropic'; this.pollMs = pollMs; this.serverFallback = serverFallback; this.apiKey = apiKey;
   }
 
   async client() {
     if (!this._client) {
       const sdk = await import('@anthropic-ai/sdk');
       this.sdk = sdk;
-      this._client = new sdk.default(this.apiKey ? { apiKey: this.apiKey } : {});
+      this._client = new sdk.default({ ...(this.apiKey ? { apiKey: this.apiKey } : {}), fetch: sending });
     }
     return this._client;
   }
@@ -43,7 +59,7 @@ export class AnthropicProvider {
       max_tokens: req.maxTokens ?? 4000,
       system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: [...(req.images ?? []).map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType ?? 'image/jpeg', data: im.data } })), { type: 'text', text: req.user }] }],
-      output_config: { ...(req.effort ? { effort: req.effort } : {}), format: { type: 'json_schema', schema: req.schema } },
+      output_config: { ...(req.effort ? { effort: req.effort } : {}), format: { type: 'json_schema', schema: closed(req.schema) } },
     };
   }
 
@@ -120,13 +136,13 @@ export class AnthropicProvider {
 const OPENAI_FOR = { 'claude-haiku-5-5': 'gpt-5.1-mini', 'claude-sonnet-5-5': 'gpt-5.1', 'claude-opus-5-5': 'gpt-5.1' };
 
 export class OpenAIProvider {
-  constructor({ apiKey, byok = false, models = {} } = {}) { this.name = 'openai'; this.apiKey = apiKey; this.byok = byok; this.models = { ...OPENAI_FOR, ...models }; }
+  constructor({ apiKey, models = {} } = {}) { this.name = 'openai'; this.apiKey = apiKey; this.models = { ...OPENAI_FOR, ...models }; }
 
   async client() {
     if (!this._client) {
       const sdk = await import('openai');
       this.sdk = sdk;
-      this._client = new sdk.default(this.apiKey ? { apiKey: this.apiKey } : {});
+      this._client = new sdk.default({ ...(this.apiKey ? { apiKey: this.apiKey } : {}), fetch: sending });
     }
     return this._client;
   }
@@ -142,7 +158,7 @@ export class OpenAIProvider {
           { role: 'system', content: req.system },
           { role: 'user', content: [{ type: 'text', text: req.user }, ...(req.images ?? []).map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mediaType ?? 'image/jpeg'};base64,${im.data}` } }))] },
         ],
-        response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: req.schema, strict: true } },
+        response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: closed(req.schema), strict: true } },
       });
       const c = r.choices[0];
       if (c.message.refusal) throw new ProviderError(`openai refused: ${c.message.refusal}`, { kind: 'refusal', provider: 'openai' });
@@ -162,7 +178,7 @@ export class OpenAIProvider {
 
 // Primary, then backup on an outage or a refusal.
 export class FallbackProvider {
-  constructor(primary, backup) { this.primary = primary; this.backup = backup; this.name = primary.name; this.byok = primary.byok; }
+  constructor(primary, backup) { this.primary = primary; this.backup = backup; this.name = primary.name; }
 
   async call(req) {
     try { return await this.primary.call(req); } catch (e) {
@@ -194,7 +210,7 @@ export const imageTokens = (im) => Math.min(1600, Math.ceil(((im.width ?? 300) *
 // used (the system prompt is a cache write the first time it is seen, a read
 // after), priced as the requested model, so dry runs give cost estimates.
 export class MockProvider {
-  constructor(handler, { name = 'mock' } = {}) { this.name = name; this.handler = handler; this.seen = new Set(); this.calls = []; this.byok = false; }
+  constructor(handler, { name = 'mock' } = {}) { this.name = name; this.handler = handler; this.seen = new Set(); this.calls = []; }
 
   async call(req) {
     const data = await this.handler(req);
@@ -222,16 +238,12 @@ async function pool(items, n, fn) {
   return out;
 }
 
-// From options and environment: the hosted key (ours) or the customer's (BYOK).
-//   WRKR_ANTHROPIC_KEY / WRKR_OPENAI_KEY: hosted keys
-//   ANTHROPIC_API_KEY / OPENAI_API_KEY, or opts.anthropicKey / opts.openaiKey: the customer's (BYOK)
+// From options and environment: the user's own keys, ANTHROPIC_API_KEY / OPENAI_API_KEY, or
+// opts.anthropicKey / opts.openaiKey.
 export function providerFrom(opts = {}) {
   if (opts.provider) return opts.provider;
-  const hostedA = process.env.WRKR_ANTHROPIC_KEY, hostedO = process.env.WRKR_OPENAI_KEY;
-  const byokA = opts.anthropicKey ?? process.env.ANTHROPIC_API_KEY, byokO = opts.openaiKey ?? process.env.OPENAI_API_KEY;
-  const byok = !hostedA && !!byokA;
-  const primary = new AnthropicProvider({ apiKey: hostedA ?? byokA, byok, pollMs: opts.pollMs });
-  const okey = hostedO ?? byokO;
-  const backup = okey && opts.backup !== false ? new OpenAIProvider({ apiKey: okey, byok: !hostedO }) : null;
+  const openai = opts.openaiKey ?? process.env.OPENAI_API_KEY;
+  const primary = new AnthropicProvider({ apiKey: opts.anthropicKey ?? process.env.ANTHROPIC_API_KEY, pollMs: opts.pollMs });
+  const backup = openai && opts.backup !== false ? new OpenAIProvider({ apiKey: openai }) : null;
   return new FallbackProvider(primary, backup);
 }

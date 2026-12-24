@@ -67,10 +67,14 @@ export async function installIdleTracker(page) {
       return r;
     };
     // The input's own events open its window.
+    // (Kept on the tracker, t.input: checks that ask whether the page itself listens for keys,
+    // render-checks.js characterKeyShortcuts, leave this one out.)
+    const wrkrIdleInput = function wrkrIdleInput() { if (t.armed) t.open = t.armed; };
     for (const type of ['keydown', 'keypress', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'focusin', 'focusout', 'input', 'change', 'pointermove', 'mousemove', 'mouseover']) {
-      window.addEventListener(type, () => { if (t.armed) t.open = t.armed; }, { capture: true });
+      window.addEventListener(type, wrkrIdleInput, { capture: true });
     }
     t.setTimeout = st;
+    t.input = wrkrIdleInput;
     window.__wrkrIdle = t;
     window.__wrkrPending = (c) => (c === undefined ? [...t.pending.values()].reduce((a, b) => a + b, 0) : Math.max(0, t.pending.get(c) ?? 0));
   });

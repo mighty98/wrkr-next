@@ -37,21 +37,20 @@ function answerFor(prompt) {
   const m = prompt.match(/It must match this JSON Schema:\n(\{.*\})/);
   const schema = m ? JSON.parse(m[1]) : { type: 'object' };
   const out = sample(schema);
-  if (schema.properties?.findings && process.env.FAKE_FILE) {
-    const item = sample(schema.properties.findings.items);
-    Object.assign(item, { file: process.env.FAKE_FILE, line: Number(process.env.FAKE_LINE || 1), end_line: null, severity: 'high', category: 'bug', title: 'Off-by-one in the loop', why: 'The loop stops one item early.', scenario: 'A list of 3 items only handles 2.', confidence: 0.9, fix: null, evidence: [`${process.env.FAKE_FILE}:${process.env.FAKE_LINE || 1}`], verdict: 'new' });
-    out.findings = [item]; out.summary = 'Changes the loop.';
+  const at = `${process.env.FAKE_FILE}:${process.env.FAKE_LINE || 1}`;
+  // a reader of one part: one suspicion, when a file is named
+  if (schema.properties?.suspicions && schema.properties.units && process.env.FAKE_FILE) {
+    out.suspicions = [{ file: process.env.FAKE_FILE, line: Number(process.env.FAKE_LINE || 1), wrong: 'The loop stops one item early.', test: { start: '', do: 'total([1, 2, 3])', must: 'it gives 6', gets: '3' }, look_up: '' }];
+    out.units = [{ name: 'total', promise: 'Adds up a list.', counts_on: [], cases: [{ when: 'three items', ought: 'all three count', now: 'the last is left out', was: 'all three', fits: false, line: 3 }], words: [] }];
+  }
+  // which findings are one: those at the same place
+  if (schema.properties?.groups) { const at = new Map(); for (const m of prompt.matchAll(/^(\d+)\. (\S+:\d+) /gm)) at.set(m[2], [...(at.get(m[2]) || []), Number(m[1])]); out.groups = [...at.values()].filter((g) => g.length > 1); }
+  // the reader who settles: every suspicion happens and breaks something, unless FAKE_VERDICT says otherwise
+  if (schema.properties?.settled) {
+    const v = process.env.FAKE_VERDICT, list = prompt.split('# THE SUSPICIONS')[1].split('# WHAT THE READERS SAW')[0];
+    out.settled = [...list.matchAll(/^(\d+)\. \S+:\d+ /gm)].map((m) => ({ n: Number(m[1]), walk: [`${at} stops before the end`], happens: v === 'no' ? 'no' : 'yes', stopped_by: v === 'no' ? { file: 'a.py', line: 5, code: 'return s' } : null, before: 'new', way: 'total() is called by every order', reached: 'ordinary', meant: 'no', who: 'whoever adds up a list', when: 'on every call', change: 'Loop to the end of the list.', kind: { less: 'less', noise: 'noise' }[v] ?? 'breaks', severity: 'high', same_as: null, title: 'Off-by-one in the loop', why: 'The loop stops one item early.', run: null, untested: 'Not JavaScript.' }));
   }
   if (schema.properties?.text) out.text = 'Plain explanation from the fake agent.';
-  // FAKE_CRAFT=line: the craft turn answers one good suggestion at that line, plus two that must be filtered out
-  if (schema.properties?.suggestions && process.env.FAKE_CRAFT) {
-    const line = Number(process.env.FAKE_CRAFT);
-    out.suggestions = [
-      { kind: 'duplication', file: 'a.py', line, title: 'Re-implements money() from b.py', why: 'b.py already formats amounts the same way.', evidence: ['b.py:1'], rewrite: 'from b import money', confidence: 0.9 },
-      { kind: 'naming', file: 'a.py', line, title: 'Vague name', why: 'Unclear.', evidence: [], rewrite: 'def fmt_amount(x):', confidence: 0.95 },
-      { kind: 'dead-code', file: 'a.py', line: line + 1, title: 'Maybe unused', why: 'Might not run.', evidence: ['a.py:8'], rewrite: '', confidence: 0.4 },
-    ];
-  }
   return JSON.stringify(out);
 }
 

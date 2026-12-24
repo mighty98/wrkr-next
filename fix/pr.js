@@ -42,10 +42,9 @@ export function commitMessage(fixes, title = null) {
 export function prBody(fixes, { note = '' } = {}) {
   const L = ['Fixes made by the wrkr and proven on a copy of this repository before this pull request was opened.', ''];
   for (const f of fixes) {
-    L.push(`### ${f.label === LABEL.proven ? 'Proven' : 'Not proven'}: ${f.title}`);
+    L.push(`### ${f.title}`);
     if (f.explanation) L.push(f.explanation);
     for (const s of f.steps ?? []) L.push(`- ${s.name}: ${s.result}`);
-    if (f.why && f.label !== LABEL.proven) L.push(`- why not proven: ${String(f.why).split('\n')[0]}`);
     L.push('');
   }
   if (note) L.push(note);
@@ -140,11 +139,14 @@ export async function openFixPr({ dir, fixes, host, base, from = 'HEAD', branch,
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const LOCKS = /(^|\/)([\w.-]+\.lock|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|Pipfile\.lock|packages\.lock\.json|gradle\.lockfile)$/i;
+
 /** Deterministic edits that set each package to its fixed version in its manifest. */
 export function bumpEdits(dir, pkgs) {
   const edits = [], skipped = [];
   for (const { manifest, ecosystem, package: name, version, fixed_in: to } of pkgs) {
     if (!to) { skipped.push(`${name}: no fixed version is published`); continue; }
+    if (LOCKS.test(manifest)) { skipped.push(`${name}: its version is in ${manifest}, which your package manager writes: ${ecosystem === 'npm' ? `npm install ${name}@${to} (or your own package manager's command)` : `ask it for ${name} ${to}`}`); continue; }
     let text;
     try { text = fs.readFileSync(path.join(dir, manifest), 'utf8'); } catch { skipped.push(`${name}: ${manifest} not found`); continue; }
     const file = manifest.split('/').pop();
@@ -166,16 +168,6 @@ export function bumpEdits(dir, pkgs) {
     edits.push({ file: manifest, find: m[0], replace });
   }
   return { edits, skipped };
-}
-
-/** The project's test command for the proof of an upgrade. */
-export function testCheck(dir) {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    if (pkg.scripts?.test && !/no test specified/.test(pkg.scripts.test)) return { name: 'tests', cmd: 'npm', args: ['test', '--silent'] };
-  } catch { /* not node */ }
-  if (fs.existsSync(path.join(dir, 'pytest.ini')) || fs.existsSync(path.join(dir, 'tests'))) return { name: 'tests', cmd: process.platform === 'win32' ? 'python' : 'python3', args: ['-m', 'pytest', '-q'] };
-  return null;
 }
 
 /**
@@ -203,11 +195,15 @@ export async function dependencyFixes({ root, report, scan, log = () => {} }) {
       dependency: pkgs[0],
       fix: { description: `Upgrade to the nearest safe versions: ${pkgs.map((d) => `${d.package} ${d.fixed_in ?? '(none published)'}`).join(', ')}.` },
     };
-    const model = edits.length ? {
+    const model = {
       label: 'the advisories (no AI)', cost: () => 0, close() {},
       async ask() { return { kind: 'patch', explanation: `${finding.fix.description}${skipped.length ? ` Not changed: ${skipped.join('; ')}.` : ''}`, edits, test: null }; },
-    } : null;
-    log(`Dependencies (${eco}): ${names.join(', ') || 'nothing editable'}`);
+    };
+    log(`Dependencies (${eco}): ${names.join(', ') || 'nothing the wrkr can edit itself'}`);
+    if (!edits.length) {
+      out.push({ id: finding.id, area: 'security', title: finding.title, file: finding.file, line: null, label: LABEL.suggestion, why: skipped.join('; '), explanation: finding.fix.description, diff: '', steps: [], ecosystem: eco, skipped });
+      continue;
+    }
     const fx = await fixOne({ root, area: 'security', finding, model, scan, log, attempts: 1 }); // the whole test suite is a gate of every fix (fixOne)
     out.push({ ...fx, ecosystem: eco, skipped });
   }

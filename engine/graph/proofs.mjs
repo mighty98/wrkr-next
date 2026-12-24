@@ -1,0 +1,195 @@
+// What the graph can prove wrong without a model. Each one must be certain: when anything about a call is unknown
+// (a spread, a decorator that may change the signature, an overload elsewhere), nothing is said.
+
+/** Languages where a call that does not fit is an error, and what counts. */
+const STRICT = { java: 1, kotlin: 1, csharp: 1, go: 1, python: 1, ruby: 1, php: 1, ecma: 1 };
+
+/** How many arguments a function takes: { min, max, names, only, open } without its own receiver. */
+function takes(f, drop) {
+  const p = f.params.filter((x) => !x.self && !x.block).slice(drop);
+  const need = (x) => !x.rest && !x.opt && !x.d;
+  const place = p.filter((x) => !x.only && !x.key && !x.rest);
+  return {
+    min: place.filter(need).length, max: p.some((x) => x.rest === 'seq') ? Infinity : place.length,
+    names: new Set(p.filter((x) => !x.rest).map((x) => x.key || x.bare || x.n)), must: p.filter((x) => need(x)).map((x) => x.key || x.bare || x.n), keys: p.some((x) => x.key || x.only), open: p.some((x) => x.rest === 'map'), place: place.map((x) => x.key || x.bare || x.n),
+  };
+}
+
+function accepts(f, e, drop, lang) {
+  if (!f.params) return true;
+  const t = takes(f, drop); let n = e.args.length;
+  const kw = Object.keys(e.kw || {}).map((k) => k.replace(/^\$/, ''));
+  // Kotlin and C# write a named argument in its place
+  if (kw.length && (lang === 'kotlin' || lang === 'csharp' || lang === 'php')) n -= kw.length;
+  if (lang === 'ruby' && kw.length && !t.keys && !t.open) { n += 1; return n >= t.min && n <= t.max; }
+  if (kw.length) {
+    if (!t.open && kw.some((k) => !t.names.has(k))) return false;
+    const by = new Set([...t.place.slice(0, n), ...kw]);
+    return n <= t.max && (t.max === Infinity || t.must.every((m) => by.has(m)));
+  }
+  if (lang === 'php' || lang === 'ecma') return n >= t.min;   // more than asked for does no harm
+  return n >= t.min && n <= t.max && (t.max === Infinity || !t.keys || t.must.every((m) => t.place.slice(0, n).includes(m)));
+}
+
+/** Is this certainly the function called: named directly or through an import, or a method of a class; not a variable that may hold another. */
+function sure(r, e, env, fns) {
+  if (e.k === 'attr') {
+    if (fns.some((f) => f.is?.abstract && f.is?.overload)) return false;
+    const on = e.o?.k === 'super' ? r.above(e.n, env) : r.expr(e.o, env);
+    if (![...on].every((v) => v.k === 'inst' || v.k === 'class' || v.k === 'mod')) return false;
+    // a function kept in a class under a name (`update = update`), or in a field, may get its object as well
+    return fns.every((f) => r.owners.get(f).cls || [...on].every((v) => v.k === 'mod'));
+  }
+  if (e.k !== 'name') return true;
+  for (let x = env; x; x = x.up) { const b = x.fn === x.mod ? null : r.table(x.fn).get(e.n); if (b) return b.length === 1 && direct(b[0]); }
+  const b = r.table(env.mod).get(e.n);
+  return !b || b.length > 0 && b.every(direct) && fns.length <= Math.max(1, b.filter((s) => s.k === 'def').length);
+}
+const direct = (s) => s.k === 'def' || s.k === 'import' || (s.k === 'expr' && s.e?.k === 'fn');
+
+/** A call no version of the function it reaches can take, or null. */
+export function misfit(r, e, site) {
+  const lang = site.mod.lang;
+  if (!STRICT[lang] || !e.call || !e.args || e.args.rest || (lang === 'ecma' && !/\.(ts|tsx|mts|cts)$/.test(site.mod.path))) return null;
+  if (lang === 'go' && e.args.length === 1 && e.args[0]?.k === 'call') return null;  // f(g()) with g giving several values
+  if (lang === 'ruby' && e.k === 'name' && site.x.is?.lambda) return null;            // a block may run as something else
+  const env = site.env(), hit = [...r.targets(e, env)];
+  if (!hit.length || hit.some(([, via]) => via)) return null;
+  if (!sure(r, e, env, hit.map(([f]) => f))) return null;
+  // plain JavaScript asks for nothing, and what an interface method is called on may take less
+  if (lang === 'ecma' && hit.some(([f]) => f.is?.abstract || !/\.(ts|tsx|mts|cts)$/.test(r.owners.get(f).mod.path))) return null;
+  const all = new Set();
+  for (const [f] of hit) {
+    if (f.is?.implied || f.is?.wrapped || f.is?.lambda || r.owners.get(f).mod.lang !== lang) return null;
+    all.add(f);
+    const o = r.owners.get(f);
+    const near = o.cls ? r.line(r.inst(o.cls)).flatMap((b) => (b.c.fns || []).filter((x) => x.name === f.name)) : (o.up || o.mod).fns.filter((x) => x.name === f.name);
+    for (const x of near) all.add(x);
+    // a class with a base we cannot see may have more versions of it
+    if (o.cls && !f.is?.ctor && r.line(r.inst(o.cls)).some((b) => (b.c.bases || []).some((t) => t && !r.type(t, r.classEnv(b.c)).size)) && lang !== 'ruby' && lang !== 'python') return null;
+  }
+  const drop = (f) => (f.is?.ext && lang === 'csharp' && e.k === 'attr' && ![...r.expr(e.o, env)].some((v) => v.k === 'class') ? 1 : 0);
+  if ([...all].some((f) => f.is?.wrapped || f.is?.implied || accepts(f, e, drop(f), lang))) return null;
+  const f = hit[0][0], t = takes(f, drop(f)), kw = Object.keys(e.kw || {});
+  return { to: f, line: e.line, given: e.args.length + (lang === 'python' || lang === 'ruby' ? kw.length : 0), min: t.min, max: t.max, must: t.must, unknown: kw.map((k) => k.replace(/^\$/, '')).filter((k) => !t.names.has(k) && !t.open) };
+}
+
+/** Methods written twice in one class where the second silently takes the place of the first: [{ first, second }]. */
+export function twice(r, path) {
+  const out = [];
+  for (const [c, o] of r.owners) {
+    if (o.kind !== 'class' || !/^(ruby|python|php|ecma)$/.test(o.mod.lang)) continue;
+    const seen = new Map();
+    for (const f of c.fns || []) {
+      const m = r.owners.get(f)?.mod;
+      if (m?.path !== path || f.is?.implied || f.is?.overload || f.is?.prop || f.is?.setter || f.is?.wrapped || f.is?.abstract || f.maybe) continue;
+      const k = `${f.is?.static ? '.' : ''}${f.name}`;
+      if (seen.has(k)) out.push({ first: seen.get(k), second: f }); else seen.set(k, f);
+    }
+  }
+  return out;
+}
+
+/** What every object of a language answers to, whatever its class says. */
+const EVERY = {
+  java: /^(getClass|hashCode|equals|toString|notify|notifyAll|wait|clone|finalize|name|ordinal|compareTo|getDeclaringClass|values|valueOf|describeConstable)$/,
+  kotlin: /^(hashCode|equals|toString|copy|component\d|name|ordinal|compareTo|values|valueOf|entries|let|run|apply|also|takeIf|takeUnless|to|javaClass|invoke|getClass|class)$/,
+  csharp: /^(ToString|Equals|GetHashCode|GetType|MemberwiseClone|ReferenceEquals|CompareTo|HasFlag|Invoke|Deconstruct|With|BeginInvoke|EndInvoke|HasValue|Value)$/,
+  python: /^(__\w+__|mro|name|value|replace|_\w+)$/, go: /^$/,
+  ecma: /^(toString|valueOf|hasOwnProperty|isPrototypeOf|toLocaleString|constructor|call|apply|bind|name|length|prototype|displayName|then|catch|finally|\$\w+|_\w+|__\w+)$/,
+};
+
+/** A method called on something that has none of that name, though everything it is made of is in the project; or null. */
+export function absent(r, e, site) {
+  const lang = site.mod.lang;
+  if (!EVERY[lang] || !e.call || e.k !== 'attr' || e.quiet || EVERY[lang].test(e.n) || (lang === 'ecma' && !/\.(ts|tsx|mts|cts)$/.test(site.mod.path))) return null;
+  if (lang === 'ecma' || lang === 'kotlin') { if (e.o?.k === 'super') return null; }
+  const env = site.env(), on = [...(e.o?.k === 'super' ? r.above(e.n, env) : r.expr(e.o, env))];
+  if (!on.length || r.targets(e, env).size || r.expr(e, env).size) return null;
+  // only a value whose type is written down or that was made here: not one worked out from what passes through
+  const certain = e.o.k === 'this' || e.o.k === 'const' || fresh(r, e.o, env) || (e.o.k === 'name' && told(r, e.o.n, env, on));
+  if (!certain || (lang === 'ecma' && /^on[a-z]/.test(e.n))) return null;
+  for (const v of on) {
+    if ((v.k !== 'inst' && v.k !== 'class') || r.owners.get(v.c)?.mod.lang !== lang || r.held(v, e.n).length) return null;
+    for (const b of r.line(v)) {
+      const c = b.c, w = r.owners.get(c);
+      if (c.same || c.union || c.under || c.tps?.length && lang === 'ecma' || w.kind !== 'class') return null;
+      if ((c.bases || []).some((t) => !t || ![...r.type(t, r.classEnv(c, b))].some((x) => x.k === 'inst'))) return null;   // a parent from outside
+      if (c.open || c.wrapped || (c.fns || []).some((f) => /^(__getattr__|__getattribute__|method_missing|__call|__callStatic|invoke)$/.test(f.name))) return null;
+      if (/^(annotation|enum|record|delegate)$/.test(c.kind || '')) return null;
+    }
+    if (e.o.k === 'this' && r.heirs(v.c).size) return null;                                   // a subclass may have it
+  }
+  return { name: e.n, line: e.line, on: on[0].c };
+}
+/** `Pay()`, `new Pay()`: an object made on the spot. */
+function fresh(r, e, env) { if (e?.k !== 'call' || !e.f) return false; if (e.made) return true; const f = [...r.expr(e.f, env)]; return f.length === 1 && f[0].k === 'class'; }
+/** A name whose type is written where it is declared, or that holds one thing made on the spot. */
+function told(r, n, env, on) {
+  // the type written must be the very one found: `Props` that stands for two others proves nothing
+  const same = (t) => t?.k === 't' && on.every((v) => v.c?.name === t.n.split(/[.\\]/).pop());
+  for (let x = env; x; x = x.up) { const b = r.table(x.fn).get(n); if (b && env.lang.implicitThis && env.self && r.has(env.self, n)) return false; if (b) return b.length === 1 && ((b[0].k === 'type' && same(b[0].t)) || (b[0].k === 'param' && same(b[0].p.t)) || (b[0].k === 'expr' && fresh(r, b[0].e, x)) || (b[0].k === 'join' && b[0].of[0]?.k === 'type' && same(b[0].of[0].t))); }
+  const b = r.table(env.mod).get(n); return !!b && b.length === 1 && b[0].k === 'def' && !!b[0].c;
+}
+
+/** Does a module give out this name? true, false, or null when that cannot be known from here. */
+function gives(r, m, n, seen = new Set()) {
+  if (seen.has(m)) return false;
+  seen.add(m);
+  const lang = r.langs[m.lang], t = r.table(m);
+  if (m.exports.has(n) || t.has(n) || (m.names || []).some((x) => x.name === n)) return true;
+  // plain JavaScript may have its types in a file beside it
+  if (/\.[mc]?jsx?$/.test(m.path)) for (const end of ['.d.ts', '.d.mts', '.d.cts']) { const d = r.file(m.path.replace(/\.[mc]?jsx?$/, end)); if (d) { const g = gives(r, d, n, seen); if (g !== false) return g; } }
+  // CommonJS, or a file whose exports are put together while it runs
+  if (t.has('=') || m.open || !m.gives) return null;
+  let known = false;
+  for (const s of m.stars || []) { const to = lang.module(r, s, m); if (!to.length) known = null; for (const x of to) { const g = gives(r, x, n, seen); if (g) return true; if (g === null) known = null; } }
+  return known;
+}
+/** Names imported or passed on from a file of the project that does not have them: [{ name, from, line, to }]. */
+export function loose(r, path, lines = null) {
+  const m = r.file(path), out = [];
+  if (m?.lang === 'python') return loosePython(r, m, lines);
+  if (m?.lang !== 'ecma') return out;
+  r.declared ||= r.around ? new Set(r.around.declared) : new Set([...r.mods.values()].flatMap((x) => x.declares || []));
+  for (const i of m.imports) {
+    if (r.declared.has(i.from) || !i.line || i.name === 'default' || (lines && !lines.has(i.line))) continue;
+    const to = r.langs.ecma.module(r, i, m);
+    if (to.length && to.every((x) => gives(r, x, i.name) === false)) out.push({ name: i.name, from: i.from, line: i.line, to: to[0].path });
+  }
+  return out;
+}
+
+/** Does a Python module give out this name, to an import or (`star`) to `import *`? true, false, or null when that cannot be known from here. */
+function offers(r, m, n, star = false, seen = new Set()) {
+  if (seen.has(m)) return null;
+  seen.add(m);
+  // names that come and go while it runs, and those every module has
+  const sites = r.sitesOf(m.path);
+  if (/^__\w+__$/.test(n) || (m.fns || []).some((f) => f.name === '__getattr__')) return null;
+  if (sites.some((s) => (s.x.refs || []).some((e) => (e.k === 'name' && /^(globals|exec|import_module)$/.test(e.n) && e.call) || (e.k === 'attr' && (e.n === 'import_module' || (e.n === 'modules' && e.o?.n === 'sys')))))) return null;
+  const t = r.table(m);
+  if (star) {
+    const all = t.get('__all__');
+    if (all) { const l = all.length === 1 && all[0].k === 'expr' && all[0].e?.e, names = Array.isArray(l) && l.map((e) => e?.v); if (!names || names.some((x) => typeof x !== 'string')) return null; if (!names.includes(n)) return false; }
+    else if (n.startsWith('_')) return false;
+  }
+  if (t.has(n) || (m.names || []).some((x) => x.name === n) || sites.some((s) => s.x.outer?.has?.(n))) return true;
+  // a file or a folder beside it
+  const dir = m.path.replace(/[^/]*$/, '');
+  if (/(^|\/)__init__\.py$/.test(m.path) && [...(r.known || r.mods).keys()].some((p) => p === `${dir}${n}.py` || p.startsWith(`${dir}${n}/`))) return true;
+  let known = false;
+  for (const s of m.stars || []) { const to = r.langs.python.module(r, s, m); if (!to.length) known = null; for (const x of to) { const g = offers(r, x, n, true, seen); if (g) return true; if (g === null) known = null; } }
+  return known;
+}
+/** `from a.b import c` where a/b.py is in the project and has no c. Only where a.b can be nothing else: named from the file itself or from the top of the project. */
+function loosePython(r, m, lines) {
+  const out = [];
+  for (const site of r.sitesOf(m.path)) for (const i of site.x.imports || []) {
+    if (!i.line || i.soft || i.name === '*' || (lines && !lines.has(i.line))) continue;
+    const at = i.from.replaceAll('.', '/'), top = ['', 'src/'].flatMap((d) => [`${d}${at}.py`, `${d}${at}/__init__.py`]);
+    const to = r.langs.python.module(r, i, m).filter((x) => i.from.startsWith('.') || top.includes(x.path));
+    if (to.length === 1 && offers(r, to[0], i.name) === false) out.push({ name: i.name, from: i.from, line: i.line, to: to[0].path });
+  }
+  return out;
+}

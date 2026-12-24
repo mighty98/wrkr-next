@@ -44,7 +44,9 @@ const AXE_SKIP = new Set(['region']);
 async function runAxe(page, { bestPractice = false } = {}) {
   await page.addScriptTag({ content: axeSource });
   return page.evaluate(async ([skip, bestPractice]) => {
-    const r = await window.axe.run(document);
+    // (axe ships its WCAG AAA rules switched off. wrkr reports every level, each finding labelled
+    // with it, and the conformance report keeps a Level AAA table: they run.)
+    const r = await window.axe.run(document, { rules: { 'color-contrast-enhanced': { enabled: true }, 'meta-refresh-no-exceptions': { enabled: true }, 'identical-links-same-purpose': { enabled: true } } });
     const out = [];
     const add = (list, kind) => {
       for (const v of list) {
@@ -235,10 +237,17 @@ async function stepState([MARK, cause, budget, style]) {
       cs.opacity, cs.transform, cs.filter, cs.content,
     ].join('|');
     const sig = () => ['', '::before', '::after'].map((p) => paint(getComputedStyle(el, p || null))).join('#');
-    const focused = sig();
-    el.blur();
-    const blurred = sig();
-    el.focus({ preventScroll: true });
+    // (The page's own focus and blur handlers don't see the probe: one that starts a timer moving
+    // focus, ACT 80af7b Passed Example 7's, moved it in the middle of a later step, and under load
+    // that read as a trap. An indicator a script draws isn't seen here then: the pixel test is.)
+    window.__wrkrQuiet = true;
+    let focused, blurred;
+    try {
+      focused = sig();
+      el.blur();
+      blurred = sig();
+      el.focus({ preventScroll: true });
+    } finally { window.__wrkrQuiet = false; }
     out.styleChanged = focused !== blurred;
     // Focus handlers may have moved focus elsewhere: give it back.
     if (out.styleChanged && document.activeElement !== el) el.focus({ preventScroll: true });
@@ -300,6 +309,8 @@ async function keyboardChecks(page, { pixels = true } = {}) {
       // element's own focus handler, and when that handler calls blur() the
       // browser never fires focusin (Chromium).
       document.addEventListener('focus', (e) => { window.__wrkrLastFocus = e.target?.getAttribute?.(MARK) ?? null; }, true);
+      // (While the style probe moves focus, window.__wrkrQuiet: the page's handlers don't run.)
+      for (const type of ['focus', 'blur', 'focusin', 'focusout']) window.addEventListener(type, (e) => { if (window.__wrkrQuiet) e.stopImmediatePropagation(); }, true);
     }
   }, MARK);
   let st = await page.evaluate(stepState, [MARK]);
@@ -317,6 +328,50 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     return st.id;
   };
   const resync = async () => { st = await page.evaluate(stepState, [MARK]); return st.id; };
+
+  // Focus reaches the browser's own UI from the page's last control by Tab, or its first by
+  // Shift+Tab. ACT 80af7b counts that as getting out even when a timer then pulls focus back:
+  // its Failed Example 1 note, and Passed Example 7. (A blur to no element is no sign of it: a
+  // blur handler that moves focus itself makes one.)
+  const edge = (key) => page.evaluate(([MARK, back]) => {
+    const tabbable = [...document.querySelectorAll(`[${MARK}]`)].filter((e) => e.tabIndex >= 0 && !e.disabled && !e.closest('[inert]') && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden');
+    const order = [...tabbable.filter((e) => e.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex), ...tabbable.filter((e) => e.tabIndex === 0)];
+    return document.activeElement === (back ? order[0] : order.at(-1));
+  }, [MARK, key === 'Shift+Tab']);
+  // A cycle of controls (cyc, the ids in tab order) that Tab came round on. It traps only
+  // when controls outside it are never reached and focus can't leave it: by Shift+Tab, by Esc,
+  // or by a key combination the page's text advises (never a function key: F5 reloads) (ACT 80af7b's Failed Examples 3 to 5:
+  // controls whose blur hands focus to each other; its Passed Examples 4 and 5: Ctrl+M,
+  // advised, gets out). A cycle inside a modal dialog is the dialog's focus containment
+  // (ARIA APG), not a trap; one with a help control in it may say how to leave: a review.
+  // (Its own rule: shaped on ACT's examples, so its ACT hits are fitted, not evidence. The
+  // precision gate keeps it review until it is measured elsewhere: bench/act/policy.mjs FITTED.)
+  const cycleTrap = async (cyc) => {
+    const inCycle = new Set(cyc);
+    const info = await page.evaluate(([MARK, cyc]) => {
+      const els = cyc.map((c) => document.querySelector(`[${MARK}="${c}"]`)).filter(Boolean);
+      const tabbable = (e) => e.tabIndex >= 0 && !e.disabled && !e.closest('[inert]') && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+      const outside = [...document.querySelectorAll(`[${MARK}]`)].filter((e) => !cyc.includes(e.getAttribute(MARK)) && tabbable(e)).length;
+      const modal = els.length > 0 && els.every((e) => e.closest('dialog[open], [aria-modal="true"]'));
+      const help = els.some((e) => /\b(how to|help|instructions?|exit|escape|skip)\b/i.test(e.textContent + ' ' + (e.getAttribute('aria-label') ?? '')));
+      const advised = (document.body.innerText.match(/\b(?:press|use|hit)\s+((?:(?:ctrl|control|alt|shift|meta|cmd)\s*\+\s*)+[a-z0-9]|esc(?:ape)?\b)/i) ?? [])[1] ?? null;
+      return { outside, modal, help, advised };
+    }, [MARK, cyc]);
+    if (!info.outside || info.modal) return;
+    const out = async (key) => {
+      const left = /^(Shift\+)?Tab$/.test(key) && (await edge(key));
+      const at = await press(key);
+      return left || at === null || !inCycle.has(at);
+    };
+    for (let i = 0; i < cyc.length + 2; i++) if (await out('Shift+Tab')) return;
+    if (await out('Escape')) return;
+    if (await out('Tab')) return;
+    if (info.advised) {
+      const key = info.advised.replace(/\s+/g, '').replace(/^esc(ape)?$/i, 'Escape').replace(/(ctrl|control)/i, 'Control').replace(/cmd/i, 'Meta').replace(/(alt|shift|meta)/gi, (m) => m[0].toUpperCase() + m.slice(1).toLowerCase()).replace(/\+([a-z])$/i, (m, c) => `+${c.toLowerCase()}`); // (a letter as typed: "Q" would send e.key "Q", Shift held)
+      if (await out(key).catch(() => false)) return;
+    }
+    await report(page, cyc[0], { rule: 'wrkr/keyboard-trap-cycle', kind: info.help ? 'review' : 'fail', sc: ['2.1.2'], detail: `focus cycles among ${cyc.length} controls; Tab, Shift+Tab and Esc${info.advised ? ` and the advised ${info.advised}` : ''} never leave them` });
+  };
 
   const order = [];
   const seen = new Set();
@@ -363,8 +418,11 @@ async function keyboardChecks(page, { pixels = true } = {}) {
       } else {
         // A trap (WCAG 2.1.2, ACT 80af7b) means focus can't be moved away with
         // the standard keys: confirm that Shift+Tab can't leave either.
+        // (Shift+Tab from the page's first control reaches the browser UI: out, whatever a
+        // timer does next. ACT 80af7b Passed Example 7, which this flagged under load.)
+        const first = await edge('Shift+Tab');
         const back = await press('Shift+Tab');
-        if (back === id) await report(page, id, { rule: 'wrkr/keyboard-trap', kind: 'fail', sc: ['2.1.2'] });
+        if (back === id && !first) await report(page, id, { rule: 'wrkr/keyboard-trap', kind: 'fail', sc: ['2.1.2'] });
       }
       frameSteps = 0;
       if (!(await escape(id))) break;
@@ -372,7 +430,13 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     }
     frameSteps = 0;
     if (id === null) { if (order.length) break; else continue; }
-    if (seen.has(id)) break;
+    if (seen.has(id)) {
+      // Tab came back to a control it already passed without leaving the page: focus cycles.
+      // The end of a page's tab order goes to the browser UI (id null, above), so a cycle is a
+      // trap (2.1.2, ACT 80af7b) unless the standard keys or a key the page advises get out.
+      await cycleTrap(order.slice(order.indexOf(id)));
+      break;
+    }
     seen.add(id);
     order.push(id);
     prev = id;
@@ -435,6 +499,8 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     await resync();
     prof.shots += Date.now() - ts;
     if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'] });
+    // Measured: focus changes the element's pixels (answers IBM's style_focus_visible review).
+    else await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-pass', ''), [MARK, id]).catch(() => {});
   }
 
   styleStep = false;
@@ -697,6 +763,8 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
     for (let i = list.length - 1; i >= 0; i--) {
       const f = list[i];
       if (f.rule === 'axe/color-contrast' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-px-pass')) list.splice(i, 1);
+      // IBM asks a person to confirm a focus indicator the focus check measured on pixels.
+      else if (f.rule === 'ibm/style_focus_visible' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-focus-pass')) list.splice(i, 1);
     }
   }).catch(() => {});
   const allowed = Object.entries(POLICY.rules).filter(([, e]) => e.fail).map(([r]) => r);

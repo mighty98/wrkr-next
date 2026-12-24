@@ -1,5 +1,5 @@
-// The wrkr MCP server: tool listing, every tool called with fakes, the Cloud client against a fake
-// fetch, zero-config detection and init, and one real end-to-end check_accessibility of a local
+// The wrkr MCP server: tool listing, every tool called with fakes, zero-config
+// detection and init, and one real end-to-end check_accessibility of a local
 // fixture page (skipped only when no browser can be had).
 //   node --test cli/mcp.test.mjs
 import test from 'node:test';
@@ -12,8 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer } from './mcp.js';
 import { defaultDeps, readLatest } from './mcp-tools.js';
-import { Cloud, CloudError } from './cloud.js';
-import { detect, nextSteps, init, readConfig } from './start.js';
+import { detect, init, readConfig } from './start.js';
 
 const FIXTURE = fileURLToPath(new URL('../engine/agent/fixtures/bad/', import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'wrkr-mcp-'));
@@ -50,8 +49,7 @@ function fakeDeps(root, over = {}) {
     serveDir: async () => ({ url: 'http://127.0.0.1:9/', close() {} }),
     runFix: async () => { throw new Error('not in this test'); },
     exec: async (bin, args, o) => { calls.exec.push({ bin, args, ...o }); return { code: 0, stdout: JSON.stringify(codeReport(bin.includes('security') || args.includes('security') ? 'wrkr-security/1' : 'wrkr-review/1')), stderr: '' }; },
-    findBin: (n) => `/bin/${n}`,
-    cloud: () => null,
+    findPackageBin: (area) => `/bin/wrkr-${area}`,
     log: () => {},
     ...over,
   };
@@ -63,7 +61,7 @@ test('lists every tool and resource', async () => {
   try {
     const { client, close } = await connect(fakeDeps(root).deps);
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['check_accessibility', 'check_agent_readiness', 'check_change', 'dismiss_finding', 'explain_finding', 'fix', 'fix_finding', 'list_findings', 'review_change', 'scan_security', 'verify_change']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['background_runs', 'check_accessibility', 'check_agent_readiness', 'check_change', 'dismiss_finding', 'explain_finding', 'fix', 'fix_finding', 'list_findings', 'review_change', 'scan_security', 'verify_change']);
     for (const t of tools) { assert.ok(t.description.length > 40, t.name); assert.equal(t.inputSchema.type, 'object'); }
     const { resources } = await client.listResources();
     assert.deepEqual(resources.map((r) => r.uri).sort(), ['wrkr://config', 'wrkr://report/accessibility', 'wrkr://report/agent-readiness', 'wrkr://report/review', 'wrkr://report/security', 'wrkr://report/verify', 'wrkr://runs/latest']);
@@ -134,31 +132,19 @@ test('review_change and scan_security shell out to the binaries', async () => {
     assert.match(textOf(s), /Security: 1 findings/);
     assert.deepEqual(calls.exec[1].args.slice(-2), ['--diff', '-']);
     assert.equal(calls.exec[1].input, 'diff --git a/x b/x');
-    // The proposed patch, then explained.
-    const fx = await call(client, 'fix_finding', { id: 'wrkr-security:1' });
-    assert.match(textOf(fx), /Proposed patch .*not applied/);
     assert.match(textOf(await call(client, 'explain_finding', { id: 'wrkr-review:1' })), /\[high\] SQL built from input in src\/db\.js:12/);
-    // A path to the Rust `wrkr` itself: called with the subcommand.
-    deps.env.WRKR_SECURITY_BIN = '/opt/wrkr';
-    await call(client, 'scan_security', {});
-    assert.equal(calls.exec[2].bin, '/opt/wrkr');
-    assert.equal(calls.exec[2].args[0], 'security');
-    // Not installed: says how to install, as an error.
-    deps.findBin = () => null;
+    // The engine's own file is JavaScript: run on this Node.
+    deps.findPackageBin = () => '/lib/engine/review/bin/wrkr-review.js';
+    await call(client, 'review_change', {});
+    assert.equal(calls.exec[2].bin, process.execPath);
+    assert.deepEqual(calls.exec[2].args.slice(0, 2), ['/lib/engine/review/bin/wrkr-review.js', '--json']);
+    // Missing from the install: says how to get it, as an error.
+    deps.findPackageBin = () => null;
     const m = await call(client, 'review_change', {});
     assert.ok(m.isError);
-    assert.match(textOf(m), /not installed.*WRKR_REVIEW_BIN/s);
-    assert.match(textOf(m), /npm i -g @thewrkr\/review/);
-    // The npm package, when installed next to the wrkr: run on this Node.
-    deps.findPackageBin = (area) => (area === 'review' ? '/lib/node_modules/@thewrkr/review/bin/wrkr-review.js' : null);
-    const before = calls.exec.length;
-    await call(client, 'review_change', {});
-    assert.equal(calls.exec[before].bin, process.execPath);
-    assert.equal(calls.exec[before].args[0], '/lib/node_modules/@thewrkr/review/bin/wrkr-review.js');
-    assert.equal(calls.exec[before].args[1], '--json');
-    deps.findPackageBin = () => null;
+    assert.match(textOf(m), /missing from this install.*npm i -g thewrkr/s);
     // A binary that prints no JSON report.
-    deps.findBin = (n) => `/bin/${n}`;
+    deps.findPackageBin = (area) => `/bin/wrkr-${area}`;
     deps.exec = async () => ({ code: 2, stdout: 'oops', stderr: 'bad flag' });
     const bad = await call(client, 'review_change', {});
     assert.ok(bad.isError);
@@ -199,95 +185,62 @@ test('review_change: agent runs the AI on a coding agent; with no AI at all the 
     const r = await call(client, 'review_change', { base: 'main' });
     assert.match(textOf(r), /Code review: 1 findings/);
     assert.deepEqual(calls.exec.at(-1).args, ['--json', '--path', root, '--base', 'main']);
+    // Security uses the same AI (false findings, who may call each handler), and scans without one.
+    await call(client, 'scan_security', { base: 'main' });
+    assert.deepEqual([calls.exec.at(-1).args, calls.exec.at(-1).env.WRKR_AGENT], [['--json', '--path', root, '--base', 'main', '--ai'], 'claude']);
+    source = 'none';
+    await call(client, 'scan_security', { base: 'main' });
+    assert.deepEqual(calls.exec.at(-1).args, ['--json', '--path', root, '--base', 'main']);
     await close();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-// A fake wrkr Cloud: POST /v1/runs queues, the first GET says running, the second done.
-function fakeCloud(log) {
-  let polls = 0;
-  return async (url, init) => {
-    log.push({ url, method: init.method, auth: init.headers.authorization, body: init.body && JSON.parse(init.body) });
-    const json = (status, body) => ({ ok: status < 400, status, statusText: '', text: async () => JSON.stringify(body) });
-    if (init.headers.authorization !== 'Bearer k-test') return json(401, { error: { code: 'bad_key', message: 'unknown key' } });
-    if (init.method === 'POST' && url.endsWith('/v1/runs')) return json(202, { id: 'run1', status: 'queued' });
-    if (url.endsWith('/v1/runs/run1')) return json(200, ++polls < 2 ? { id: 'run1', status: 'running' } : { id: 'run1', status: 'done', reportUrl: 'https://cloud.test/r/run1', result: { summaryText: 'Verified: tests pass, 3 screens checked.', findings: [] } });
-    return json(404, { error: { code: 'not_found', message: 'no' } });
-  };
-}
-
-test('verify_change and cloud mode go through the Cloud client', async () => {
-  const root = tmp();
-  try {
-    const log = [];
-    const env = {};
-    const cloud = () => new Cloud({ key: env.WRKR_API_KEY, base: 'https://cloud.test', fetch: fakeCloud(log), sleep: async () => {} });
-    const { deps, calls } = fakeDeps(root, { env, cloud });
-    const { client, close } = await connect(deps);
-    const no = await call(client, 'verify_change', { pr: '12' });
-    assert.ok(no.isError);
-    assert.match(textOf(no), /not logged in.*wrkr login/s);
-    env.WRKR_API_KEY = 'k-test';
-    const v = await call(client, 'verify_change', { pr: '12', goal: 'checkout works' });
-    assert.ok(!v.isError, textOf(v));
-    assert.match(textOf(v), /Verified: tests pass[\s\S]*https:\/\/cloud\.test\/r\/run1/);
-    assert.equal(log[0].body.tool, 'verify_change');
-    assert.equal(log[0].body.input.pr, '12');
-    assert.equal(readLatest(root, 'verify').run, 'run1');
-    // auto: a public URL with a key runs in the Cloud; localhost stays here.
-    log.length = 0;
-    await call(client, 'check_accessibility', { url: 'https://example.com' });
-    assert.equal(log[0].body.tool, 'check_accessibility');
-    assert.equal(calls.scan.length, 0);
-    await call(client, 'check_accessibility', { url: 'http://localhost:3000' });
-    assert.equal(calls.scan.length, 1);
-    // where: local wins over a key.
-    await call(client, 'check_accessibility', { url: 'https://example.com', where: 'local' });
-    assert.equal(calls.scan.length, 2);
-    // A refused key is said plainly.
-    env.WRKR_API_KEY = 'wrong';
-    const refused = await call(client, 'check_agent_readiness', { url: 'https://example.com' });
-    assert.ok(refused.isError);
-    assert.match(textOf(refused), /WRKR_API_KEY was refused.*401 bad_key/s);
-    // where: cloud without a key.
-    delete env.WRKR_API_KEY;
-    assert.match(textOf(await call(client, 'review_change', { where: 'cloud' })), /not logged in.*wrkr login/s);
-    await close();
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test('the Cloud client: a run still going at the deadline is returned as it stands', async () => {
-  let t = 0;
-  const c = new Cloud({ key: 'k', base: 'https://c.test/', now: () => t, sleep: async (ms) => { t += ms; }, fetch: async (url, init) => ({ ok: true, status: 200, text: async () => JSON.stringify(init.method === 'POST' ? { id: 'r', status: 'queued' } : { id: 'r', status: 'running' }) }) });
-  const r = await c.run('scan_security', {}, { timeoutMs: 5000, pollMs: 1000 });
-  assert.equal(r.status, 'running');
-  await assert.rejects(new Cloud({ key: 'k', fetch: async () => { throw new Error('ECONNREFUSED'); } }).run('x', {}), (e) => e instanceof CloudError && e.code === 'unreachable');
-  assert.throws(() => new Cloud({}), /WRKR_API_KEY/);
-});
-
-test('zero-config: detect, next steps and init', () => {
+test('zero-config: detect and init', () => {
   const root = tmp();
   try {
     mkdirSync(join(root, '.git'));
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'shop', scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^6' } }));
-    const f = detect(root, { env: {}, findBin: () => null });
+    const f = detect(root);
     assert.equal(f.app.framework, 'Vite');
     assert.equal(f.app.devPort, 5173);
-    const steps = nextSteps(f);
-    assert.match(steps, /a Vite app, shop/);
-    assert.match(steps, /npm run dev, then npx thewrkr scan http:\/\/localhost:5173/);
-    assert.match(steps, /claude mcp add wrkr -- npx -y thewrkr mcp/);
-    assert.match(steps, /npx thewrkr init/);
     const r = init(root, { facts: f });
-    assert.equal(r.written.length, 2);
+    assert.deepEqual(r.written, [join(root, '.wrkr.yml'), join(root, '.wrkr', '.gitignore')]);
     assert.equal(readConfig(root).url, undefined, 'no localhost address is written: CI and teammates cannot reach it');
     assert.match(readFileSync(join(root, '.wrkr.yml'), 'utf8'), /urls: \["\/"\]/);
-    assert.ok(existsSync(join(root, '.wrkr', '.gitignore')));
-    const wf = readFileSync(join(root, '.github', 'workflows', 'wrkr.yml'), 'utf8');
-    assert.match(wf, /uses: thewrkr\/wrkr@v1/);
-    assert.match(wf, /checks: write/);
-    assert.match(wf, /upload: false/);
-    assert.deepEqual(init(root, { facts: f }).skipped.length, 2, 'kept unless --force');
+    assert.equal(existsSync(join(root, '.github')), false, 'no CI file');
+    assert.equal(init(root, { facts: f }).skipped.length, 2, 'kept unless --force');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an OpenAI key alone: code review says it needs another AI, and does not claim one ran', async () => {
+  const root = tmp();
+  try {
+    const { deps, calls } = fakeDeps(root, { env: { OPENAI_API_KEY: 'x' }, resolveAi: async () => ({ source: 'key', label: 'your OpenAI key', env: { WRKR_AI: 'key' } }) });
+    const { client, close } = await connect(deps);
+    const r = await call(client, 'review_change', { base: 'main' });
+    assert.ok(calls.exec[0].args.includes('--no-llm'));
+    assert.match(textOf(r), /AI: no AI: OPENAI_API_KEY is used by test & verify only/);
+    await close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an AI that answered nothing is not a review; a part of its calls failing is said', async () => {
+  const root = tmp();
+  try {
+    let failed = 3;
+    const { deps } = fakeDeps(root, {
+      resolveAi: async () => ({ source: 'key', label: 'your Anthropic key', env: {} }), env: { ANTHROPIC_API_KEY: 'x' },
+      exec: async () => ({ code: 0, stdout: JSON.stringify({ schema: 'wrkr.report/v1', check: 'review', findings: [], details: { ai_failed: { failed, calls: 3, error: '401 invalid x-api-key' } } }), stderr: '' }),
+    });
+    const { client, close } = await connect(deps);
+    const r = await call(client, 'review_change', { base: 'main' });
+    assert.ok(r.isError);
+    assert.match(textOf(r), /the AI did not answer \(your Anthropic key\): 401 invalid x-api-key\. The change was not reviewed\./);
+    failed = 1;
+    const part = await call(client, 'review_change', { base: 'main' });
+    assert.ok(!part.isError);
+    assert.match(textOf(part), /1 of 3 AI calls failed .* may not have been reviewed/);
+    await close();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

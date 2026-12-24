@@ -8,8 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { startMock, prState, TOKEN } from './githost/mock-hosts.js';
 import { createHost } from './githost/index.js';
-import { postSurface, conclusion, surfaceSummary } from './pr-surface.js';
-import { makeRun } from './runs.js';
+import { postSurface, conclusion, inlineCandidates, inlineComment, replaced, surfaceSummary } from './pr-surface.js';
+import { adviceLines, makeRun, runLine, uncheckedLines } from './runs.js';
 
 const HOSTS = {
   github: (url) => ({ kind: 'github', api: url, repo: 'o/r' }),
@@ -46,6 +46,21 @@ test('"the wrkr" status: failure on a blocking check, neutral when a gated check
   assert.match(md, /not run: no URL to check/);
 });
 
+test('dependencies the security check could not look at are said, in the run line and on the pull request', () => {
+  const unchecked = [
+    { file: 'pnpm-lock.yaml', ecosystem: 'npm', reason: 'cannot be read: not valid YAML' },
+    { file: 'package.json', ecosystem: 'npm', reason: 'no lock file', packages: ['ms', 'a'] },
+    { file: 'web/package.json', ecosystem: 'npm', reason: 'no lock file', packages: ['a'] },
+  ];
+  const r = makeRun({ root, check: 'security', raw: { findings: [], details: { unchecked } }, failOn: 'high' });
+  assert.deepEqual(uncheckedLines(r.details.unchecked), ['pnpm-lock.yaml: cannot be read: not valid YAML', 'package.json, web/package.json: no lock file (2 packages: a, ms)']);
+  assert.match(runLine(r), /nothing found, some dependencies not checked/);
+  assert.match(surfaceSummary([r]), /Dependencies not checked for known vulnerabilities[\s\S]*- pnpm-lock\.yaml: cannot be read/);
+  const clean = makeRun({ root, check: 'security', raw: { findings: [], details: { unchecked: [] } }, failOn: 'high' });
+  assert.equal(clean.details, undefined);
+  assert.doesNotMatch(runLine(clean) + surfaceSummary([clean]), /not checked/);
+});
+
 for (const kind of Object.keys(HOSTS)) {
   test(`one surface on ${kind}: one status, one summary, max 10 inline, no repeats`, async () => {
     const state = prState({ baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40), files: ['src/app.js'] });
@@ -75,6 +90,20 @@ for (const kind of Object.keys(HOSTS)) {
   });
 }
 
+test('what the access reading was not sure of is not settled in the summary, never a problem or a comment on a line', () => {
+  const ai = (confidence) => ({ ai: { verdict: 'true_positive', confidence } });
+  const raw = { findings: [], details: { notes: ['access: 3 of 3 request handlers read'], questions: [
+    { id: 'q1', rule: 'idor', title: "One user can reach another user's record", file: 'app/tasks.js', line: 7, message: 'the task is taken from any project', ...ai(80) },
+    { id: 'q2', rule: 'access', title: 'Who may call this?', file: 'app/x.js', line: 1, message: 'nobody read it' }] , hardening: [{ id: 'h1', title: 'No USER in the image', file: 'Dockerfile', line: 1 }] } };
+  const r = makeRun({ root, check: 'security', raw, failOn: 'high' });
+  assert.equal(r.summary.findings, 0);
+  assert.equal(conclusion([r]).conclusion, 'success');
+  assert.deepEqual(r.details.questions.map((q) => q.id), ['q1'], 'a handler nobody read is not a question yet');
+  assert.match(surfaceSummary([r]), /Not settled[\s\S]*One user can reach another user's record \(app\/tasks\.js:7\)/);
+  assert.equal(inlineCandidates([r], { changed: new Set(['app/tasks.js']), max: 10 }).length, 0);
+  assert.deepEqual(adviceLines(r.details.advice), ['No USER in the image (Dockerfile:1)']);
+});
+
 test('pr.comments: summary posts no inline comments; off posts only the status', async () => {
   const state = prState({ baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40), files: ['src/app.js'] });
   const mock = await startMock('github', state);
@@ -99,4 +128,33 @@ test('outside a pull request build nothing is posted', async () => {
   const r = await postSurface(runs(), {}, { env: {}, remoteUrl: null, log: (m) => logs.push(m) });
   assert.equal(r.posted, false);
   assert.match(logs.join('\n'), /nothing posted/);
+});
+
+const PATCH = '--- a/src/app.js\n+++ b/src/app.js\n@@ -8,7 +8,7 @@\n a\n b\n-old one\n-old two\n+new\n c\n d\n e\n';
+test('a fix becomes a suggestion a reviewer can apply, where the host has them', () => {
+  assert.deepEqual(replaced(PATCH), { start: 10, end: 11, text: 'new' });
+  assert.deepEqual(replaced('@@ -3,1 +3,0 @@\n-gone\n'), { start: 3, end: 3, text: '' });
+  assert.deepEqual(replaced('@@ -3,3 +3,3 @@\n-a\n+b\n same\n-c\n+d\n'), { start: 3, end: 5, text: 'b\nsame\nd' });
+  assert.equal(replaced('@@ -3,1 +3,2 @@\n a\n+b\n'), null, 'nothing to replace');
+  assert.equal(replaced('@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n'), null, 'two places');
+  const f = { id: 'r1', check: 'review', file: 'src/app.js', line: 11, severity: 'high', title: 't', fix: { patch: PATCH } };
+  const gh = inlineComment(f, { suggestion: 'github' });
+  assert.deepEqual([gh.line, gh.startLine], [11, 10]);
+  assert.match(gh.body, /Nobody has tested it yet:\n\n```suggestion\nnew\n```/); assert.doesNotMatch(gh.body, /```diff/);
+  assert.match(inlineComment(f, { suggestion: 'gitlab' }).body, /```suggestion:-1\+0\nnew\n```/);
+  assert.match(inlineComment(f, { suggestion: 'plain' }).body, /```diff/);
+  assert.match(inlineComment({ ...f, line: 40 }, { suggestion: 'github' }).body, /```diff/, 'the finding is elsewhere');
+  assert.match(inlineComment({ ...f, fix: { patch: '@@ -11 +11 @@\n-x\n+```\n' } }, { suggestion: 'github' }).body, /````suggestion\n```\n````/);
+});
+
+test('GitHub refuses a suggestion outside the changed lines: the comment still goes, without it', async () => {
+  const http = await import('node:http'), got = [];
+  const server = http.createServer((q, s) => { let b = ''; q.on('data', (d) => (b += d)).on('end', () => { const j = b ? JSON.parse(b) : {}; const bad = /reviews$/.test(q.url) || j.start_line; if (!bad) got.push(j); s.writeHead(bad ? 422 : 201, { 'content-type': 'application/json' }).end(bad ? '{"message":"line must be part of the diff"}' : '{"id":1}'); }); });
+  await new Promise((ok) => server.listen(0, ok));
+  try {
+    const host = createHost({ kind: 'github', api: `http://localhost:${server.address().port}`, repo: 'o/r', token: TOKEN });
+    const r = await host.postInline(7, { headSha: 'a' }, [inlineComment({ id: 'r1', check: 'review', file: 'src/app.js', line: 11, severity: 'high', title: 't', fix: { patch: PATCH } }, { suggestion: 'github' })], '');
+    assert.deepEqual([r.posted, r.skipped, got.length, got[0].line], [1, 0, 1, 11]);
+    assert.match(got[0].body, /```diff/);
+  } finally { server.close(); }
 });

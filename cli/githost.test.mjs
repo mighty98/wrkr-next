@@ -1,17 +1,13 @@
-// `wrkr pr` and `wrkr init` on every git host, against a local mock of each host's API
-// (cli/githost/mock-hosts.js). No real host is contacted. The adapters themselves are tested in
-// depth in the review package (review/test/githost.test.js); cli/githost is a copy of them.
+// `wrkr pr` on every git host, against a local mock of each host's API (cli/githost/mock-hosts.js),
+// and which host, repository and token a run finds. No real host is contacted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { startMock, prState, TOKEN } from './githost/mock-hosts.js';
-import { createHost, detectHost, verifyWebhook, parseWebhook } from './githost/index.js';
+import { createHost, detectHost, parseRemote } from './githost/index.js';
 import { postToPr, prSummary, tripping } from './pr-post.js';
-import { init, detect } from './start.js';
 
 const HOSTS = {
   github: (url) => ({ kind: 'github', api: url, repo: 'o/r' }),
@@ -68,7 +64,7 @@ for (const kind of Object.keys(HOSTS)) {
   });
 }
 
-test('fail-on rules match the GitHub Action', () => {
+test('which findings trip fail-on', () => {
   const r = report();
   assert.equal(tripping(r, 'none').length, 0);
   assert.equal(tripping(r, 'fail').length, 2);
@@ -84,51 +80,58 @@ test('wrkr pr outside a pull request build posts nothing', async () => {
   assert.match(logs.join('\n'), /no git host detected|nothing posted/);
 });
 
-test('wrkr init writes the CI file for the git host', () => {
+test('detect the host from CI variables', () => {
+  const ev = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-ev-')), 'e.json');
+  fs.writeFileSync(ev, JSON.stringify({ pull_request: { number: 5 } }));
   const cases = [
-    ['https://github.com/o/r.git', '.github/workflows/wrkr.yml', /thewrkr\/wrkr@v1/],
-    ['https://gitlab.example.com/g/r.git', '.gitlab/wrkr.yml', /merge_request_event[\s\S]*thewrkr check --post/],
-    ['git@bitbucket.org:w/r.git', 'bitbucket-pipelines.yml', /pull-requests:[\s\S]*thewrkr check --post/],
-    ['https://dev.azure.com/org/proj/_git/repo', 'azure-pipelines.wrkr.yml', /System\.AccessToken/],
-    ['https://gitea.example.com/o/r.git', '.gitea/workflows/wrkr.yml', /WRKR_GIT_HOST: gitea/],
-    ['https://codeberg.org/o/r.git', '.forgejo/workflows/wrkr.yml', /code\.forgejo\.org\/actions\/checkout/],
+    [{ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_PATH: ev, GITHUB_TOKEN: 't', GITHUB_API_URL: 'https://ghe.example.com/api/v3' }, { kind: 'github', repo: 'o/r', number: 5, api: 'https://ghe.example.com/api/v3' }],
+    [{ GITHUB_ACTIONS: 'true', GITEA_ACTIONS: 'true', GITHUB_SERVER_URL: 'https://gitea.example.com', GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_PATH: ev, GITHUB_TOKEN: 't' }, { kind: 'gitea', server: 'https://gitea.example.com', number: 5 }],
+    [{ GITHUB_ACTIONS: 'true', FORGEJO_ACTIONS: 'true', GITHUB_SERVER_URL: 'https://codeberg.org', GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_PATH: ev, FORGEJO_TOKEN: 't' }, { kind: 'forgejo', number: 5 }],
+    [{ GITHUB_ACTIONS: 'true', WRKR_GIT_HOST: 'forgejo', GITHUB_SERVER_URL: 'https://forgejo.example.com', GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_PATH: ev, GITHUB_TOKEN: 't' }, { kind: 'forgejo', server: 'https://forgejo.example.com', number: 5 }],
+    [{ GITLAB_CI: 'true', CI_API_V4_URL: 'https://gl.example.com/api/v4', CI_PROJECT_PATH: 'g/sub/r', CI_MERGE_REQUEST_IID: '9', GITLAB_TOKEN: 't' }, { kind: 'gitlab', api: 'https://gl.example.com/api/v4', repo: 'g/sub/r', number: 9 }],
+    [{ BITBUCKET_BUILD_NUMBER: '3', BITBUCKET_REPO_FULL_NAME: 'w/r', BITBUCKET_PR_ID: '11', WRKR_GIT_TOKEN: 't' }, { kind: 'bitbucket', repo: 'w/r', number: 11 }],
+    [{ TF_BUILD: 'True', SYSTEM_COLLECTIONURI: 'https://dev.azure.com/org/', SYSTEM_TEAMPROJECT: 'proj', BUILD_REPOSITORY_NAME: 'repo', SYSTEM_PULLREQUEST_PULLREQUESTID: '12', SYSTEM_ACCESSTOKEN: 't' }, { kind: 'azure-devops', repo: 'proj/repo', number: 12, authType: 'bearer' }],
+    [{ WRKR_GIT_HOST: 'bitbucket-server', WRKR_GIT_URL: 'https://bb.example.com', WRKR_GIT_REPO: 'PRJ/r', WRKR_PR: '4', WRKR_GIT_TOKEN: 't' }, { kind: 'bitbucket-server', server: 'https://bb.example.com', repo: 'PRJ/r', number: 4 }],
   ];
-  for (const [remote, file, re] of cases) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-init-'));
-    execFileSync('git', ['init', '-q'], { cwd: dir });
-    execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: dir });
-    const r = init(dir, { facts: detect(dir, { env: {}, findBin: () => null }) });
-    const want = path.join(dir, ...file.split('/'));
-    assert.ok(r.written.includes(want), `${remote}: wrote ${file} (got ${r.written.join(', ')})`);
-    assert.match(fs.readFileSync(want, 'utf8'), re);
+  for (const [env, want] of cases) {
+    const d = detectHost(env);
+    for (const [k, v] of Object.entries(want)) assert.equal(d[k], v, `${JSON.stringify(env).slice(0, 60)}: ${k}`);
+    assert.ok(d.token, 'token picked up');
   }
-  // Bitbucket: an existing pipeline file is never overwritten
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-init-'));
-  execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['remote', 'add', 'origin', 'git@bitbucket.org:w/r.git'], { cwd: dir });
-  fs.writeFileSync(path.join(dir, 'bitbucket-pipelines.yml'), 'mine');
-  const r = init(dir, { facts: detect(dir, { env: {}, findBin: () => null }) });
-  assert.equal(fs.readFileSync(path.join(dir, 'bitbucket-pipelines.yml'), 'utf8'), 'mine');
-  assert.ok(r.written.some((f) => f.endsWith(path.join('.wrkr', 'bitbucket-pipelines.yml'))));
-  assert.match(r.next, /merge/);
+  assert.equal(detectHost({}), null);
 });
 
-test('host detection and webhooks (the shared layer)', async () => {
-  assert.equal(detectHost({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'g/r', CI_MERGE_REQUEST_IID: '3', GITLAB_TOKEN: 't' }).kind, 'gitlab');
-  assert.equal(detectHost({ TF_BUILD: 'True', SYSTEM_COLLECTIONURI: 'https://dev.azure.com/o/', SYSTEM_TEAMPROJECT: 'p', BUILD_REPOSITORY_NAME: 'r' }).kind, 'azure-devops');
-  const body = JSON.stringify({ action: 'opened', pull_request: { number: 4, head: { sha: 'a'.repeat(40) } }, repository: { full_name: 'o/r' } });
-  const sig = crypto.createHmac('sha256', 's').update(body).digest('hex');
-  assert.equal(await verifyWebhook('gitea', { 'X-Gitea-Signature': sig }, body, 's'), true);
-  assert.equal(parseWebhook('gitea', { 'X-Gitea-Event': 'pull_request' }, JSON.parse(body)).number, 4);
+test('detect the host from the git remote', () => {
+  const cases = [
+    ['git@github.com:o/r.git', 'github', 'o/r'],
+    ['https://gitlab.com/g/sub/r.git', 'gitlab', 'g/sub/r'],
+    ['https://gitlab.example.com/g/r', 'gitlab', 'g/r'],
+    ['git@bitbucket.org:w/r.git', 'bitbucket', 'w/r'],
+    ['https://bitbucket.example.com/scm/prj/r.git', 'bitbucket-server', 'PRJ/r'],
+    ['ssh://git@git.example.com:7999/prj/r.git', 'bitbucket-server', 'PRJ/r'],
+    ['https://dev.azure.com/org/proj/_git/repo', 'azure-devops', 'proj/repo'],
+    ['git@ssh.dev.azure.com:v3/org/proj/repo', 'azure-devops', 'proj/repo'],
+    ['https://tfs.example.com/tfs/DefaultCollection/proj/_git/repo', 'azure-devops', 'proj/repo'],
+    ['https://codeberg.org/o/r.git', 'forgejo', 'o/r'],
+    ['https://gitea.example.com/o/r.git', 'gitea', 'o/r'],
+  ];
+  for (const [url, kind, repo] of cases) {
+    const r = parseRemote(url);
+    assert.equal(r.kind, kind, url);
+    assert.equal(r.repo, repo, url);
+  }
+  assert.equal(parseRemote('https://dev.azure.com/org/proj/_git/repo').collection, 'https://dev.azure.com/org');
+  assert.equal(parseRemote('https://tfs.example.com/tfs/DefaultCollection/proj/_git/repo').collection, 'https://tfs.example.com/tfs/DefaultCollection');
+  const d = detectHost({ WRKR_GIT_TOKEN: 't', WRKR_PR: '3' }, { remoteUrl: 'https://gitlab.example.com/g/r.git' });
+  assert.equal(d.api, 'https://gitlab.example.com/api/v4');
+  assert.equal(d.number, 3);
 });
 
-test('ci/ templates are what `wrkr init` writes', async () => {
-  const m = await import('./ci-templates.js');
-  const root = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'ci');
-  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
-  assert.equal(read('gitlab-ci.yml'), m.gitlabCi());
-  assert.equal(read('bitbucket-pipelines.yml'), m.bitbucketPipelines());
-  assert.equal(read('azure-pipelines.yml'), m.azurePipelines());
-  assert.equal(read('gitea-actions.yml'), m.giteaActions('gitea'));
-  assert.equal(read('forgejo-actions.yml'), m.giteaActions('forgejo'));
+test('run by hand, the token comes from that host\'s own variable; WRKR_GIT_TOKEN wins', () => {
+  const at = (env, remoteUrl) => detectHost(env, { remoteUrl, pr: 12 });
+  assert.deepEqual([at({ GITHUB_TOKEN: 'a' }, 'git@github.com:o/r.git').token, at({ GITHUB_TOKEN: 'a' }, 'git@github.com:o/r.git').number], ['a', 12]);
+  assert.equal(at({ GH_TOKEN: 'b' }, 'https://github.com/o/r').token, 'b');
+  assert.equal(at({ GITLAB_TOKEN: 'c', GITHUB_TOKEN: 'a' }, 'https://gitlab.com/g/r.git').token, 'c');
+  assert.equal(at({ GITHUB_TOKEN: 'a' }, 'https://gitlab.com/g/r.git').token, undefined, 'a GitHub token never goes to another host');
+  assert.equal(at({ GITHUB_TOKEN: 'a', WRKR_GIT_TOKEN: 'z' }, 'https://github.com/o/r').token, 'z');
 });

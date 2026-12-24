@@ -1,5 +1,5 @@
 // Integrate the GUI driver into verify: pick the GUI surfaces a change touches, check out
-// the base, drive each app on base and head, diff, clean up. Diff-guided — a repo with no
+// the base, drive each app on base and head, diff, clean up. Diff-guided, a repo with no
 // touched GUI surface does zero extra work. Framework-universal: a surface is drivable if its
 // framework has a rich launcher (Electron → DOM diff) OR it has a run command (any framework →
 // crash-smoke). One registry + one run path, not one driver per app. Mirrors run-cli/run-library.
@@ -29,10 +29,10 @@ export function touchedGuiSurfaces(surfaces, changedFiles, root) {
 export async function verifyGuiSurfaces({ root, change, surfaces, log = () => {}, checkout = checkoutBase, launch, spawn, install } = {}) {
   const findings = [];
   const notes = [];
-  const changed = change?.files || [];
+  const changed = (change?.files || []).map((f) => f.path ?? f);
   const rich = new Set(drivableGuiFrameworks());
 
-  // GUI surfaces we cannot drive at all (no rich launcher and no run command) — named, not driven.
+  // GUI surfaces we cannot drive at all (no rich launcher and no run command), named, not driven.
   const undriv = {};
   for (const s of surfaces) if (s.kind === 'gui' && !canDrive(s, rich)) undriv[s.framework] = (undriv[s.framework] || 0) + 1;
   for (const [fw, n] of Object.entries(undriv)) notes.push(`GUI: ${n} ${fw} app(s) detected but not driven (no launcher and no run command)`);
@@ -42,7 +42,7 @@ export async function verifyGuiSurfaces({ root, change, surfaces, log = () => {}
 
   const dir = join(tmpdir(), `wrkr-verify-gui-${randomBytes(4).toString('hex')}`);
   let base;
-  try { base = await checkout(root, change.base, dir, { install, log }); }
+  try { base = await checkout(root, change.mergeBase ?? change.base, dir, { install, log }); }
   catch (e) { return { findings, notes: [...notes, `GUI check skipped: base checkout failed (${e.message})`] }; }
 
   try {

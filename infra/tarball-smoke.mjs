@@ -41,14 +41,14 @@ const mod = join(proj, 'node_modules', 'thewrkr');
 if (!existsSync(join(mod, 'package.json'))) die('thewrkr is not installed');
 // The folded engines must ship inside the one package (no @thewrkr/config|review|security on the registry).
 for (const f of ['engine/config/index.js', 'engine/config/report.js', 'engine/review/src/index.js', 'engine/review/bin/wrkr-review.js', 'engine/security/lib/index.mjs', 'engine/security/bin/thewrkr-security.mjs']) {
-  if (!existsSync(join(mod, ...f.split('/')))) die(`thewrkr is missing ${f} (the folded engine did not ship — check the "files" whitelist)`);
+  if (!existsSync(join(mod, ...f.split('/')))) die(`thewrkr is missing ${f} (the folded engine did not ship: check the "files" whitelist)`);
 }
 say('installed; the config, review and security engines are present in the one package');
 
 const pkg = JSON.parse(readFileSync(join(mod, 'package.json'), 'utf8'));
 const entry = join(mod, typeof pkg.bin === 'string' ? pkg.bin : pkg.bin.thewrkr ?? Object.values(pkg.bin)[0]);
-const env = { ...process.env, HOME: work, USERPROFILE: work, APPDATA: work, CI: '', WRKR_CLOUD: '' };
-for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'WRKR_API_KEY', 'WRKR_AI_URL']) delete env[k];
+const env = { ...process.env, HOME: work, USERPROFILE: work, APPDATA: work, CI: '' };
+for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'WRKR_AI_URL']) delete env[k];
 const help = run(process.execPath, [entry, '--help'], { cwd: proj, env });
 if (help.status !== 0 || !/wrkr check/.test(help.stdout)) die('thewrkr --help does not work after install', help.stderr || help.stdout);
 say('thewrkr --help works');

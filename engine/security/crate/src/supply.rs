@@ -35,14 +35,14 @@ pub fn purl(d: &Dep) -> String {
             Some((g, a)) => format!("pkg:maven/{}/{}@{v}", enc(g), enc(a)),
             None => format!("pkg:maven/{}@{v}", enc(&d.name)),
         },
-        "Go" => format!("pkg:golang/{}@{v}", d.name.split('/').map(enc).collect::<Vec<_>>().join("/")),
+        "Go" => format!("pkg:golang/{}@v{v}", d.name.split('/').map(enc).collect::<Vec<_>>().join("/")),
         "RubyGems" => format!("pkg:gem/{}@{v}", enc(&d.name)),
         "Packagist" => format!("pkg:composer/{}@{v}", d.name.split('/').map(enc).collect::<Vec<_>>().join("/")),
         other => format!("pkg:generic/{}@{v}?ecosystem={}", enc(&d.name), enc(other)),
     }
 }
 
-fn pypi_norm(n: &str) -> String {
+pub(crate) fn pypi_norm(n: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"[-_.]+").unwrap()).replace_all(&n.to_ascii_lowercase(), "-").to_string()
 }
@@ -62,7 +62,7 @@ pub fn licenses(root: &Path, files: &[PathBuf], deps: &[Dep], offline: bool) -> 
         let Ok(v) = std::fs::read_to_string(p).map(|t| serde_json::from_str::<Value>(&t).unwrap_or(Value::Null)) else { continue };
         if let Some(pk) = v.get("packages").and_then(|x| x.as_object()) {
             for (path, info) in pk {
-                let Some(name) = path.rsplit("node_modules/").next().filter(|_| path.contains("node_modules/")) else { continue };
+                let Some(name) = path.rsplit("node_modules/").next().filter(|_| path.contains("node_modules/")).map(|n| info.get("name").and_then(|x| x.as_str()).unwrap_or(n)) else { continue };
                 let (Some(ver), Some(lic)) = (info.get("version").and_then(|x| x.as_str()), license_field(info.get("license"))) else { continue };
                 known.insert(format!("npm/{name}@{ver}"), lic);
             }
@@ -136,7 +136,7 @@ fn depsdev_license(c: &reqwest::blocking::Client, cache: &Path, d: &Dep) -> Opti
         serde_json::from_str(&std::fs::read_to_string(&cp).ok()?).ok()?
     } else {
         let mut url = reqwest::Url::parse("https://api.deps.dev/v3/systems/").ok()?;
-        url.path_segments_mut().ok()?.pop_if_empty().push(sys).push("packages").push(&d.name).push("versions").push(&d.version);
+        url.path_segments_mut().ok()?.pop_if_empty().push(sys).push("packages").push(&d.name).push("versions").push(&if sys == "go" { format!("v{}", d.version) } else { d.version.clone() });
         let v: Value = c.get(url).send().ok()?.error_for_status().ok()?.json().ok()?;
         let _ = std::fs::write(&cp, v.to_string());
         v
@@ -485,7 +485,7 @@ mod tests {
     use super::*;
 
     fn dep(eco: &str, name: &str, ver: &str, dev: bool) -> Dep {
-        Dep { ecosystem: eco.into(), name: name.into(), version: ver.into(), manifest: "package-lock.json".into(), dev, direct: true, parents: vec![] }
+        Dep { ecosystem: eco.into(), name: name.into(), version: ver.into(), manifest: "package-lock.json".into(), dev, direct: true, ..Default::default() }
     }
 
     #[test]

@@ -8,11 +8,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { readTag, listSources, OUTPUT_MARK } from './source.js';
-import { prBody, commentBody } from './body.js';
 import { plan, applyEdits } from './plan.js';
 import { parseColor, ratio, nearestPassing, rgbToHsl, formatLike } from './color.js';
 import { readRules, cssInJs } from './css.js';
 import { evaluate } from './prove.js';
+import { snapshotEdits, snapshotOnly, touchedAttributes } from './agent/gates.js';
 import './index.js'; // the pipeline at least loads
 
 let n = 0;
@@ -35,6 +35,103 @@ const run = (files, findings, probes = {}) => {
   return { fixes, read, done: () => rmSync(dir, { recursive: true, force: true }) };
 };
 
+// ---- snapshots: a rewrite that changes only class names is kept; any other change is not ----
+{
+  const snap = 'exports[`Product 1`] = `\n<p\n  class="Product__Installment-sc-1 hBZpTG"\n>\n  or 9 x\n</p>\n`;\n';
+  const base = repo({ 'src/__snapshots__/Product.test.js.snap': snap });
+  const ok = repo({ 'src/__snapshots__/Product.test.js.snap': snap.replace('hBZpTG', 'zCYlZ') });
+  const text = repo({ 'src/__snapshots__/Product.test.js.snap': snap.replace('or 9 x', 'or 10 x') });
+  const e = snapshotEdits(base, ok);
+  assert.equal(e.length, 1);
+  assert.equal(e[0].rel, 'src/__snapshots__/Product.test.js.snap');
+  assert.match(e[0].text, /zCYlZ/);
+  assert.equal(snapshotEdits(base, text), null);
+  assert.equal(snapshotEdits(base, base), null);
+  // An attribute line the fixes changed (tabindex removed) is theirs; any other attribute is not.
+  const tab = repo({ 'src/__snapshots__/Product.test.js.snap': snap.replace('<p\n', '<p\n  tabindex="-1"\n') });
+  assert.equal(snapshotEdits(tab, base), null);
+  assert.equal(snapshotEdits(tab, base, ['tabindex']).length, 1);
+  const src = 'x <S.BuyButton onClick={add} tabIndex={-1}>';
+  assert.deepEqual(touchedAttributes([{ file: 'f', start: 28, end: 42, text: '' }], () => src), ['tabindex']);
+  assert.deepEqual(touchedAttributes([{ file: 'f', start: 0, end: 0, text: ' :aria-label="x"' }], () => ''), ['aria-label']);
+  rmSync(tab, { recursive: true, force: true });
+  assert.equal(snapshotOnly({ ok: false, snapshotsFailed: 2, testsFailed: 2 }), true);
+  assert.equal(snapshotOnly({ ok: false, snapshotsFailed: 1, testsFailed: 2 }), false);
+  for (const d of [base, ok, text]) rmSync(d, { recursive: true, force: true });
+}
+
+// ---- an aria-label that hides the visible text: both are shown, neither is taken away ----
+{
+  const r = run({
+    'src/AppLink.vue': '<template>\n  <a\n    :href="href"\n    :aria-label="props.name"\n  ><slot /></a>\n</template>\n',
+    'src/Fav.jsx': 'export const Fav = ({ n }) => <button className="fav" aria-label="Favorite article"><i className="ion-heart" /> {n}</button>;\n',
+  }, [
+    finding('axe/label-content-name-mismatch', '<a href="#/login" aria-label="login">Sign in</a>'),
+    finding('axe/label-content-name-mismatch', '<button class="fav" aria-label="Favorite article"><i class="ion-heart"></i> 12</button>'),
+  ]);
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['mismatch', 'suggest'], ['mismatch', 'suggest']]);
+  assert.match(r.read('src/AppLink.vue'), /:aria-label="props.name"/, 'the visible text has three letters in a row: no reason to drop the label');
+  assert.match(r.fixes[0].advice, /"Sign in"/);
+  assert.equal(r.fixes[0].edits, undefined);
+  assert.match(r.read('src/Fav.jsx'), /aria-label="Favorite article"/);
+  r.done();
+}
+
+// ---- a positive tabindex becomes 0, also where the tag shows no handler; a control out of the tab order is asked about ----
+{
+  const r = run({
+    'src/Product.tsx': 'export const P = () => (\n  <S.Container onKeyUp={add} tabIndex={1}>\n    <S.BuyButton onClick={add} tabIndex={-1}>Add to cart</S.BuyButton>\n  </S.Container>\n);\n',
+    'src/style.ts': 'export const BuyButton = styled.button`\n  border: 0;\n`;\nexport const Image = styled.div`\n  height: 270px;\n`;\nexport const Container = styled.div<IContainer>`\n  outline: none;\n`;\n',
+    'src/Other.tsx': 'export const O = () => <S.Container tabIndex={1}><S.Title>Other</S.Title></S.Container>;\n',
+    'src/other-style.ts': 'export const Title = styled.p``;\nexport const Container = styled.div``;\n',
+    'src/Bar.jsx': 'export const Bar = () => <div role="toolbar"><button className="b1" tabIndex={0}>Bold</button><button className="b2" tabIndex={-1}>Italic</button></div>;\n',
+    'index.html': '<div class="card" tabindex="2"><p>Free shipping</p></div>\n',
+  }, [
+    finding('ibm/widget_tabbable_exists', '<button tabindex="-1" class="sc-124al1g-0 jCsgpZ">Add to cart</button>'),
+    finding('axe/tabindex', '<div tabindex="1" class="sc-124al1g-2 dwOYCh"><div>Free shipping</div></div>'),
+    finding('ibm/widget_tabbable_exists', '<button class="b2" tabindex="-1">'),
+    finding('axe/tabindex', '<div class="card" tabindex="2">'),
+  ]);
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['reach', 'suggest'], ['order', 'auto'], ['reach', 'suggest'], ['order', 'auto']]);
+  assert.equal(r.read('src/Product.tsx'), 'export const P = () => (\n  <S.Container onKeyUp={add} tabIndex={0}>\n    <S.BuyButton onClick={add} tabIndex={-1}>Add to cart</S.BuyButton>\n  </S.Container>\n);\n');
+  assert.equal(r.fixes[0].change, 'remove tabIndex={-1}');
+  assert.equal(r.read('index.html'), '<div class="card" tabindex="0"><p>Free shipping</p></div>\n');
+  r.done();
+}
+
+// ---- through a component: <AppLink> renders a RouterLink (an <a>) whose aria-label hides the text ----
+{
+  const r = run({
+    'src/components/AppLink.vue': '<template>\n  <RouterLink\n    :aria-label="props.name"\n    :to="props"\n  >\n    <slot />\n  </RouterLink>\n</template>\n',
+    'src/components/Preview.vue': '<template>\n  <AppLink name="profile" class="author">{{ a.author }}</AppLink>\n  <AppLink name="article" class="preview-link"><h1>{{ a.title }}</h1></AppLink>\n</template>\n',
+  }, [
+    finding('axe/label-content-name-mismatch', '<a href="#/article/intro" class="preview-link" aria-label="article"><h1>Introduction to Machine Learning</h1></a>'),
+  ]);
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode, f.at?.rel]), [['mismatch', 'suggest', 'src/components/AppLink.vue']]);
+  assert.match(r.fixes[0].advice, /:aria-label="props.name"/, 'the label written inside the component is the one shown');
+  r.done();
+}
+
+// ---- a positive tabindex goes to 0, in each syntax; a bound expression stays a suggestion ----
+{
+  const r = run({
+    'index.html': '<div class="menu" onclick="open()" tabindex="3">Menu</div>\n',
+    'src/Card.jsx': 'export const Card = () => <div className="card" onClick={open} tabIndex={2}>Card</div>;\n',
+    'src/Row.vue': '<template>\n  <div class="row" @click="open" :tabindex="5">Row</div>\n  <div class="cell" @click="open" :tabindex="order">Cell</div>\n</template>\n',
+  }, [
+    finding('axe/tabindex', '<div class="menu" onclick="open()" tabindex="3">'),
+    finding('wrkr/positive-tabindex', '<div class="card" tabindex="2">'),
+    finding('axe/tabindex', '<div class="row" tabindex="5">'),
+    finding('axe/tabindex', '<div class="cell" tabindex="4">'),
+  ]);
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['order', 'auto'], ['order', 'auto'], ['order', 'auto'], ['order', 'suggest']]);
+  assert.equal(r.read('index.html'), '<div class="menu" onclick="open()" tabindex="0">Menu</div>\n');
+  assert.equal(r.read('src/Card.jsx'), 'export const Card = () => <div className="card" onClick={open} tabIndex={0}>Card</div>;\n');
+  assert.match(r.read('src/Row.vue'), /:tabindex="0">Row/);
+  assert.match(r.read('src/Row.vue'), /:tabindex="order">Cell/);
+  r.done();
+}
+
 // ---- the tag reader on each syntax ----
 {
   const jsx = readTag('<input className="a" htmlFor={id} {...rest} onChange={(e) => set(e.target.value)} disabled />', 0);
@@ -49,7 +146,7 @@ const run = (files, findings, probes = {}) => {
   assert.equal(readTag('< 3 && x', 0), null, 'a comparison is not a tag');
 }
 
-// ---- React: icon button, decorative image, orphan label ----
+// ---- React: an icon, a file name and a label standing near are shown, not applied ----
 {
   const t = run({
     'src/App.jsx': `export default function App() {\n  return (<div>\n    <button className="close" onClick={close}><XMarkIcon className="h-4" /></button>\n    <img src="/spacer.png" width="1" />\n    <label>Email address</label>\n    <input type="email" name="email" />\n  </div>);\n}\n`,
@@ -58,12 +155,11 @@ const run = (files, findings, probes = {}) => {
     finding('axe/image-alt', '<img src="/spacer.png" width="1">'),
     finding('axe/label', '<input type="email" name="email">'),
   ]);
-  assert.deepEqual(t.fixes.map((f) => f.mode), ['auto', 'auto', 'auto']);
-  const src = t.read('src/App.jsx');
-  assert.match(src, /<button aria-label="Close" className="close"/);
-  assert.match(src, /<img alt="" src="\/spacer.png"/);
-  assert.match(src, /<label htmlFor="email">Email address<\/label>/, 'JSX uses htmlFor');
-  assert.match(src, /<input id="email" type="email"/);
+  assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'suggest']);
+  assert.doesNotMatch(t.read('src/App.jsx'), /aria-label|alt=|htmlFor/);
+  assert.match(t.fixes[0].advice, /a click runs `onClick=\{close\}`/);
+  assert.match(t.fixes[2].advice, /only on where the label stands/);
+  assert.deepEqual(t.fixes[2].edits.map((e) => e.text), [' htmlFor="email"', ' id="email"'], 'JSX uses htmlFor');
   t.done();
 }
 
@@ -77,11 +173,11 @@ const run = (files, findings, probes = {}) => {
     finding('axe/select-name', '<select data-v-7a1b2c3d=""><option data-v-7a1b2c3d="" value="">Choose…</option></select>'),
   ], {});
   // Contrast needs the measured background: given as a probe.
-  assert.equal(t.fixes[0].mode, 'auto');
-  assert.match(t.read('src/Cart.vue'), /<button aria-label="Delete" class="rm"/);
+  assert.equal(t.fixes[0].mode, 'suggest');
+  assert.match(t.fixes[0].advice, /a click runs `@click="remove\(i\)"`.*ligature `delete`/);
   assert.equal(t.fixes[1].mode, 'suggest', 'no measured background: suggestion, not a guess');
-  assert.equal(t.fixes[2].mode, "auto", JSON.stringify([t.fixes[2].advice, t.fixes[2].mapping?.reason, t.fixes[2].mapping?.candidates]));
-  assert.match(t.read('src/Cart.vue'), /<label for="country">Country<\/label>/);
+  assert.equal(t.fixes[2].mode, 'suggest');
+  assert.equal(t.fixes[2].change, '<label for="country"> ↔ id="country"');
   t.done();
   const fp = `fp${n - 1}`;
   const t2 = run({ 'src/Cart.vue': '<template><p class="fine">Prices include VAT.</p></template>\n<style scoped>\n.fine { color: #aaa; }\n</style>\n' },
@@ -115,12 +211,12 @@ const run = (files, findings, probes = {}) => {
     finding('axe/button-name', '<button class="m"><svg></svg></button>'),
     finding('axe/button-name', '<button class="d"><svg></svg></button>'),
   ]);
-  assert.equal(t.fixes[0].mode, 'auto');
-  assert.match(t.read('src/Bar.svelte'), /<button aria-label="Close" class="x">/);
+  assert.equal(t.fixes[0].mode, 'suggest');
+  assert.match(t.fixes[0].advice, /icon `faXmark` of `<Fa>`, which says what is drawn/);
   assert.equal(t.fixes[1].mode, 'suggest');
-  assert.match(t.fixes[1].advice, /"Ellipsis"/);
+  assert.match(t.fixes[1].advice, /`faEllipsis`/);
   assert.equal(t.fixes[2].mode, 'suggest');
-  assert.doesNotMatch(t.fixes[2].advice, /"Fa"/);
+  assert.match(t.fixes[2].advice, /Nothing written at this place says/);
   t.done();
 }
 
@@ -133,8 +229,8 @@ const run = (files, findings, probes = {}) => {
     finding('axe/button-name', '<button class="menu svelte-1x2y3z"><svg aria-hidden="true"><use href="#icon-menu"></use></svg></button>'),
     finding('axe/button-name', '<button class="icon svelte-1x2y3z"><i class="bi bi-gear"></i></button>'),
   ]);
-  assert.equal(t.fixes[0].mode, 'auto');
-  assert.match(t.read('src/Header.svelte'), /<button aria-label="Menu" class="menu"/);
+  assert.equal(t.fixes[0].mode, 'suggest');
+  assert.match(t.fixes[0].advice, /onclick=\{toggle\}/);
   assert.equal(t.fixes[1].mode, 'suggest');
   assert.equal(t.fixes[1].mapping.status, 'ambiguous');
   assert.deepEqual(t.fixes[1].mapping.candidates.map((c) => c.rel).sort(), ['src/Footer.svelte', 'src/Header.svelte']);
@@ -155,11 +251,9 @@ const run = (files, findings, probes = {}) => {
     finding('wrkr/focus-not-visible', '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>'),
     finding('axe/html-has-lang', '<html><head><title>Ops console</title></head><body>…</body></html>'),
   ], {});
-  assert.deepEqual(t.fixes.map((f) => f.mode), ["auto", "auto", "auto", "auto", "suggest"], JSON.stringify(t.fixes.map((f) => [f.mode, f.advice, f.mapping?.reason, f.mapping?.candidates])));
+  assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'auto', 'auto', 'suggest'], JSON.stringify(t.fixes.map((f) => [f.mode, f.advice, f.mapping?.reason, f.mapping?.candidates])));
   const html = t.read('src/app/toolbar/toolbar.component.html');
-  assert.match(html, /<button aria-label="Close" mat-icon-button/);
-  assert.match(html, /<label for="search">Search<\/label>/);
-  assert.match(html, /<input id="search" formControlName="query"/);
+  assert.doesNotMatch(html, /aria-label|<label for/);
   const css = t.read('src/app/toolbar/toolbar.component.css');
   assert.match(css, /\.help-link \{ font-size: 10px; min-width: 24px; min-height: 24px; display: inline-flex;/);
   assert.match(css, /\.help-link:focus-visible \{ outline: 2px solid currentColor; outline-offset: 2px; \}/);
@@ -167,7 +261,7 @@ const run = (files, findings, probes = {}) => {
   t.done();
 }
 
-// ---- plain HTML: legacy colour attribute, lang from page text, landmark ----
+// ---- plain HTML: a legacy colour attribute is measured; the language and the main part are suggestions ----
 {
   const text = 'The library is open every day of the week. Borrow books, films and music, join a reading group, or book a quiet study room for the afternoon. Our librarians can help you find what you are looking for.';
   const t = run({
@@ -177,10 +271,11 @@ const run = (files, findings, probes = {}) => {
     finding('axe/color-contrast', '<font color="41545D">Les Garçons</font>', { fingerprint: 'c2', evidence: { page: '/', excerpt: '<font color="41545D">Les Garçons</font>', styles: { color: 'rgb(65, 84, 93)', 'font-size': '15px', 'font-weight': '700', opacity: '1' } } }),
     finding('axe/landmark-one-main', '<html><head></head><body>…</body></html>'),
   ], { lang1: { text }, c2: { bg: { r: 0, g: 0, b: 0, a: 1 } } });
-  assert.deepEqual(t.fixes.map((f) => f.mode), ['auto', 'auto', 'auto']);
+  assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'auto', 'suggest']);
   const src = t.read('index.html');
-  assert.match(src, /<html lang="en">/);
-  assert.match(src, /<div role="main" id="main">/);
+  assert.doesNotMatch(src, /lang=|role=/);
+  assert.match(t.fixes[0].advice, /letter statistics \(franc\) over 1\d\d characters|letter statistics \(franc\) over 2\d\d characters/);
+  assert.match(t.fixes[2].advice, /only because of what it is called/);
   const legacy = /<font color="([0-9A-F]{6})">/.exec(src)[1];
   assert.ok(ratio(parseColor(legacy), parseColor('#000')) >= 4.5, 'legacy colour attribute fixed, still written without #');
   t.done();
@@ -189,9 +284,39 @@ const run = (files, findings, probes = {}) => {
     finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l1' }),
     finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l2', occurrences: [{ page: '/login', url: 'http://x/login', state: 'initial', details: [] }] }),
   ], { l1: { text }, l2: { text: 'Sign in Need an account? Email Password Sign in' } });
-  assert.deepEqual(spa.fixes.map((f) => f.mode), ['auto', 'auto']);
-  assert.equal(spa.fixes[0].edits[0].id ?? spa.fixes[0].edits[0], spa.fixes[1].edits[0].id ?? spa.fixes[1].edits[0], 'one shared edit');
+  assert.deepEqual(spa.fixes.map((f) => [f.mode, f.change]), [['suggest', '<html lang="en">'], ['suggest', '<html lang="en">']]);
+  // A form error, not a guess: the same tag written the way browsers read it.
+  const norm = run({ 'index.html': '<!doctype html>\n<html lang="en_us">\n<body></body>\n</html>\n' }, [finding('axe/html-lang-valid', '<html lang="en_us"><head></head><body></body></html>')]);
+  assert.match(norm.read('index.html'), /<html lang="en-US">/);
+  norm.done();
   spa.done();
+}
+
+// ---- what rests on a guess is never applied: the cases a re-scan would have called proven ----
+{
+  const { measured } = await import('./fixers.js');
+  const counter = `export const Row = ({ n, set, drop }) => (<li>\n  <button className="less" onClick={() => set(n - 1)}><i className="bi bi-dash-lg" /><MinusIcon /></button>\n  <button className="more" onClick={() => set(n + 1)}><PlusIcon /></button>\n  <button className="times" onClick={() => set(n * 2)}><XIcon /></button>\n</li>);\n`;
+  const files = ['production-line.png', 'border-crossing.jpg', 'street-corner.jpg'];
+  const html = `<body>\n${files.map((f) => `<img src="img/${f}">`).join('\n')}\n<input type="checkbox" class="keep"> <label>Remember me</label>\n<input type="email" class="mail">\n</body>\n`;
+  const t = run({ 'src/Row.jsx': counter, 'page.html': html }, [
+    finding('axe/button-name', '<button class="less"><i class="bi bi-dash-lg"></i><svg></svg></button>'),
+    finding('axe/button-name', '<button class="more"><svg></svg></button>'),
+    finding('axe/button-name', '<button class="times"><svg></svg></button>'),
+    ...files.map((f) => finding('axe/image-alt', `<img src="img/${f}">`)),
+    finding('axe/label', '<input type="email" class="mail">'),
+  ]);
+  assert.deepEqual(t.fixes.map((f) => f.mode), Array(7).fill('suggest'));
+  assert.equal(t.read('src/Row.jsx'), counter);
+  assert.equal(t.read('page.html'), html);
+  const [less, more, times, ...rest] = t.fixes;
+  for (const f of [less, more, times]) assert.doesNotMatch(f.advice, /Remove|\bAdd\b|Close/, 'no name from an icon');
+  assert.match(less.advice, /a click runs `onClick=\{\(\) => set\(n - 1\)\}`/, 'what the click does is shown instead');
+  for (const f of rest.slice(0, 3)) { assert.equal(f.edits, undefined, 'no empty text on offer from a file name'); assert.match(f.advice, /Look at the picture/); }
+  assert.match(rest[3].advice, /if it is this field's/, 'the label before the field is the checkbox\'s');
+  t.done();
+  // Only where the check measures the thing itself may "the finding is gone" count as proof.
+  assert.deepEqual(['axe/color-contrast', 'wrkr/target-too-small', 'wrkr/focus-not-visible', 'axe/tabindex'].map(measured), [true, true, true, true]);
+  assert.deepEqual(['axe/button-name', 'axe/image-alt', 'axe/label', 'axe/html-has-lang', 'axe/landmark-one-main', 'axe/heading-order', 'wrkr/autocomplete-missing', 'axe/aria-required-parent', 'axe/label-content-name-mismatch'].filter(measured), []);
 }
 
 // ---- informative content is never invented ----
@@ -248,27 +373,30 @@ const run = (files, findings, probes = {}) => {
   e = evaluate(before, { pages: [], findings: [], buildFailed: 'build failed' }, [a]);
   assert.equal(e.gone.size, 0);
   assert.deepEqual(e.lost, ['/']);
+  // A control made reachable (tabindex="-1" removed) meets a focus review: on that element it is
+  // not a regression; the same review elsewhere, or a failure on it, still is.
+  const r0 = finding('ibm/widget_tabbable_exists', '<button tabindex="-1" class="buy">Add to cart</button>', { kind: 'review' });
+  const was = { pages: [pg('/')], findings: [r0] };
+  const look = (ex, kind) => ({ ...finding('ibm/style_focus_visible', ex), kind });
+  e = evaluate(was, { pages: [pg('/')], findings: [look('<button class="buy">Add to cart</button>', 'review')] }, [r0]);
+  assert.equal(e.regressions.length, 0, 'a review on the element the fix made reachable');
+  e = evaluate(was, { pages: [pg('/')], findings: [look('<button class="other">Remove</button>', 'review')] }, [r0]);
+  assert.equal(e.regressions.length, 1, 'the same review on another element');
+  e = evaluate(was, { pages: [pg('/')], findings: [look('<button class="buy">Add to cart</button>', 'fail')] }, [r0]);
+  assert.equal(e.regressions.length, 1, 'a failure on it');
+  // A new finding above the project's conformance target (AAA for AA) is reported, never a regression.
+  const aaa = { ...finding('axe/color-contrast-enhanced', '<p class="note">x</p>'), level: 'AAA' };
+  e = evaluate(before, { pages: [pg('/')], findings: [b, aaa] }, [a]);
+  assert.equal(e.regressions.length, 0, 'AAA under an AA target');
+  e = evaluate(before, { pages: [pg('/')], findings: [b, aaa] }, [a], { standard: 'wcag22-aaa' });
+  assert.equal(e.regressions[0]?.rule, 'axe/color-contrast-enhanced', 'AAA under an AAA target');
 }
 
-// ---- wrkr's own output inside the repository is not source (the Action writes wrkr-fix/ there) ----
+// ---- wrkr's own output inside the repository is not source (older versions wrote wrkr-fix/ there) ----
 {
   const dir = repo({ 'index.html': '<button></button>', 'wrkr-fix/work/before/index.html': '<button></button>', 'out-x/work/before/index.html': '<button></button>', [`out-x/${OUTPUT_MARK}`]: '' });
   assert.deepEqual(listSources(dir).templates.map((p) => p.slice(dir.length + 1).replace(/\\/g, '/')), ['index.html']);
   rmSync(dir, { recursive: true, force: true });
-}
-
-// ---- GitHub bodies stay under the limit; a patch is whole or absent ----
-{
-  const md = '# wrkr fixes\n' + '- a line of explanation\n'.repeat(5000);
-  const patch = 'diff --git a/x b/x\n' + '+y\n'.repeat(100);
-  const c = commentBody({ fixesMd: md, patch, suggestions: '+s\n'.repeat(40000) });
-  assert.ok([...c].length <= 65536, 'comment fits');
-  assert.ok(c.includes(patch.trim()), 'the proven patch is whole');
-  assert.match(c, /suggestions\.patch` in the `wrkr-fix` workflow artifact/);
-  const huge = commentBody({ fixesMd: '# x\n', patch: '+z\n'.repeat(30000) });
-  assert.ok(!huge.includes('+z\n+z') && /fixes\.patch` in the `wrkr-fix`/.test(huge), 'a too-long patch is pointed to, never cut');
-  assert.ok([...prBody(md)].length <= 65536 && /shortened/.test(prBody(md)));
-  assert.equal(prBody('# short\n'), '# short\n');
 }
 
 // ---- CSS-in-JS: styled-components templates are stylesheets (react-shopping-cart) ----

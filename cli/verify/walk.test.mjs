@@ -2,27 +2,8 @@
 // live app is measured by bench/verify.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { linkClass, pickDiverse, diffSnaps, describeDiff, actionSteps, actionsText, isCore, sawWrites, severityOf, newProblems, sameAddress, blankOwn } from './walk.js';
-
-test('walk: links to many articles are one class, a tag page and a profile are others', () => {
-  assert.equal(linkClass('http://127.0.0.1:5173/#/article/how-to-train-your-dragon'), '#/article/*');
-  assert.equal(linkClass('http://127.0.0.1:5173/#/article/a-quiet-article'), '#/article/*');
-  assert.equal(linkClass('http://127.0.0.1:5173/#/tag/dragons'), '#/tag/*');
-  assert.equal(linkClass('http://127.0.0.1:5173/#/profile/ada'), '#/profile/*');
-  assert.equal(linkClass('http://127.0.0.1:5173/#/login'), '#/login');
-  assert.equal(linkClass('http://127.0.0.1:5173/items/42'), '/items/*');
-  assert.equal(linkClass('http://127.0.0.1:5173/'), '/');
-});
-
-test('walk: forty favorite buttons do not crowd out the tag, profile and article links', () => {
-  const favorites = Array.from({ length: 40 }, (_, i) => ({ kind: 'click', path: `fav${i}`, text: String(i), cls: 'control|button||#' }));
-  const links = ['#/article/*', '#/tag/*', '#/profile/*', '#/login'].flatMap((c) => [1, 2, 3].map((i) => ({ kind: 'click', path: `${c}${i}`, text: c, cls: `link|${c}` })));
-  const picked = pickDiverse([...favorites, ...links], 16);
-  assert.ok(picked.length <= 16);
-  for (const c of ['#/article/*', '#/tag/*', '#/profile/*', '#/login']) assert.ok(picked.some((p) => p.cls === `link|${c}`), `a ${c} link is picked`);
-  assert.ok(picked.filter((p) => p.cls === 'control|button||#').length <= 2, 'two favorite buttons at most');
-  assert.ok(picked.findIndex((p) => p.cls.startsWith('link')) < picked.findIndex((p) => p.cls.startsWith('control')), 'links come first');
-});
+import { sample } from './reach.js';
+import { diffSnaps, compare, kindOf, describeDiff, actionSteps, actionsText, gather, isCore, shapeOf, severityOf, newProblems, sameAddress, blankOwn } from './walk.js';
 
 test('walk: two renders of a state are compared line by line and control by control', () => {
   const base = { path: '/#/', lines: ['todos', '1 item left', 'Clear completed'], controls: ['button "Clear completed"', 'a "All" → /#/'] };
@@ -51,16 +32,9 @@ test('walk: a state is written as steps a repro test can run', () => {
   assert.equal(actionsText([]), 'open the screen');
 });
 
-test('walk: core is what wrote on the base; words only when the walk saw no write', () => {
-  const wrote = [{ kind: 'click', path: 'button.x', text: 'Like', wrote: true }];
-  const read = [{ kind: 'click', path: 'a.y', text: 'Delete my view', wrote: false }];
-  assert.equal(isCore(wrote, true), true, 'a write is core whatever the label says');
-  assert.equal(isCore(read, true), false, 'a read is not core, even with a delete word in its label');
-  assert.equal(sawWrites([{ actions: read }]), false);
-  assert.equal(sawWrites([{ actions: [...read, ...wrote] }]), true);
-  assert.equal(isCore([{ kind: 'click', text: 'Delete item' }], false), true, 'fallback: generic words');
-  assert.equal(isCore([{ kind: 'click', text: 'Favorite' }], false), false, 'the fallback list has no app-specific entries');
-  assert.equal(isCore([{ kind: 'type', text: 'x', creates: true }], false), true);
+test('walk: core is what was seen to write, whatever a label says', () => {
+  assert.equal(isCore([{ kind: 'click', path: 'button.x', text: 'Like', wrote: true }]), true);
+  assert.equal(isCore([{ kind: 'click', path: 'a.y', text: 'Delete my view', wrote: false }]), false);
   assert.equal(severityOf('broken', { core: false, kind: 'state' }), 'high');
   assert.equal(severityOf('unsure', { core: true, kind: 'state' }), 'high');
   assert.equal(severityOf('unsure', { core: true, kind: 'gone' }), 'high');
@@ -99,4 +73,236 @@ test('own-address is one module: walk and the engine flows compare through it', 
   const head = { thrown: ['Error at http://10.0.0.5:3002/a.js'], failed: [], console: [] };
   assert.equal(m.newProblems(base, head).thrown.length, 1, 'without the origins a non-loopback port differs');
   assert.deepEqual(m.newProblems(base, head, { b: 'http://10.0.0.5:3001', h: 'http://10.0.0.5:3002' }).thrown, []);
+});
+
+test('ran: which served file is the changed one', async () => {
+  const { isFile } = await import('./ran.js');
+  assert.ok(isFile('http://localhost:5173/src/App.vue?t=12', 'src/App.vue'));
+  assert.ok(isFile('http://localhost:80/js/input.js', 'public/js/input.js'));
+  assert.ok(isFile('webpack:///./src/price.ts', 'packages/shop/src/price.ts'));
+  assert.ok(!isFile('http://localhost/src/App.vue', 'src/pages/App.vue') && !isFile('http://localhost/other.js', 'js/input.js'));
+});
+
+test('ran: changed lines on each side; an added line stands for the place around it', async () => {
+  const { changedLines } = await import('./ran.js'), { makeApp } = await import('./fixtures/small-apps.mjs'), { mkdtempSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-ran-'));
+  try {
+    makeApp(dir, 'tools', 'broken');
+    const l = changedLines(dir, 'base0', [{ path: 'public/lib/roman.service.js', status: 'M' }]).get('public/lib/roman.service.js');
+    assert.deepEqual([[...l.base], [...l.head]], [[3], [2, 3]]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('base copy of a workspace: outside packages are shared, its own packages are its own, and cleaning up touches neither', async () => {
+  const { linkModules, removeBase } = await import('./git.js'), fs = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'wrkr-ws-'))), base = `${root}-base`, put = (p, t) => { fs.mkdirSync(join(root, p, '..'), { recursive: true }); fs.writeFileSync(join(root, p), t); };
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root });
+  try {
+    put('package.json', '{}'); put('app/package.json', '{}'); put('lib/package.json', '{}'); put('lib/index.js', 'old'); put('.gitignore', 'node_modules\n');
+    git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'one');
+    put('node_modules/left/index.js', 'outside'); fs.mkdirSync(join(root, 'node_modules/@own')); fs.symlinkSync(join(root, 'lib'), join(root, 'node_modules/@own/lib'), 'junction');
+    fs.mkdirSync(join(root, 'app/node_modules')); fs.symlinkSync(join(root, 'lib'), join(root, 'app/node_modules/lib'), 'junction');
+    spawnSync('git', ['worktree', 'add', '--detach', '--force', base, 'HEAD'], { cwd: root });
+    put('lib/index.js', 'new');
+    linkModules(root, base);
+    const read = (p) => fs.readFileSync(join(base, p), 'utf8');
+    assert.deepEqual([read('node_modules/left/index.js'), read('node_modules/@own/lib/index.js'), read('app/node_modules/lib/index.js')], ['outside', 'old', 'old']);
+    removeBase(root, base);
+    assert.ok(!fs.existsSync(base));
+    assert.deepEqual(['node_modules/left/index.js', 'lib/index.js'].map((p) => fs.readFileSync(join(root, p), 'utf8')), ['outside', 'new']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('ran: a function on the last line, a file of one function, and what only got loaded', async () => {
+  const { Ran, fate } = await import('./ran.js'), text = "// prices\nexport const price = (c) => c / 100;\n";
+  const run = (functions) => { const r = new Ran(new Map([['p.js', { base: new Set([2]), head: new Set([2]) }]]), 'head'), all = { ran: new Set(), files: new Set(), work: new Set(), used: false }; r.seen.add('p.js'); r.count({ path: 'p.js', from: 0, to: text.length, lines: [{ line: 2, at: 10, text: 'export const price = (c) => c / 100;' }] }, functions, all); return [all.used, all.work.size, fate(r).state]; };
+  const file = { functionName: '', ranges: [{ startOffset: 0, endOffset: text.length, count: 1 }] }, price = (count) => ({ functionName: 'price', ranges: [{ startOffset: 31, endOffset: 45, count }] });
+  assert.deepEqual(run([file, price(3)]), [true, 1, 'ran']);
+  // the file is read once, the function in its one line runs again and again
+  assert.deepEqual(run([{ functionName: '', ranges: [{ startOffset: 0, endOffset: text.length, count: 0 }] }, price(3)]), [true, 1, 'ran']);
+  assert.deepEqual(run([file, price(0)]), [false, 0, 'loaded']);
+  assert.deepEqual(run([{ functionName: 'price', ranges: [{ startOffset: 0, endOffset: text.length, count: 2 }] }]), [true, 1, 'ran']);
+  assert.deepEqual(run([{ functionName: './src/p.js', ranges: [{ startOffset: 0, endOffset: text.length, count: 1 }] }]), [false, 0, 'loaded']);
+});
+
+test('base copy of a project with a submodule: the submodule is there, at the commit the base names, and ours is untouched', async () => {
+  const { checkoutBase } = await import('./git.js'), { spawnSync } = await import('node:child_process'), fs = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const top = fs.mkdtempSync(join(tmpdir(), 'wrkr-sub-')), lib = join(top, 'lib'), app = join(top, 'app');
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', '-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    fs.mkdirSync(lib); fs.mkdirSync(app);
+    git(lib, 'init', '-qb', 'main'); fs.writeFileSync(join(lib, 'theme.css'), 'old'); git(lib, 'add', '-A'); git(lib, 'commit', '-qm', '1');
+    git(app, 'init', '-qb', 'main'); git(app, 'submodule', '--quiet', 'add', lib, 'theme'); git(app, 'commit', '-qm', '1'); const base = git(app, 'rev-parse', 'HEAD');
+    fs.writeFileSync(join(app, 'theme/theme.css'), 'new'); git(join(app, 'theme'), 'commit', '-qam', '2'); git(app, 'commit', '-qam', '2');
+    const got = checkoutBase(app, base, join(top, 'base'));
+    assert.equal(fs.readFileSync(join(top, 'base/theme/theme.css'), 'utf8'), 'old');
+    got.remove();
+    assert.ok(!fs.existsSync(join(top, 'base')));
+    assert.equal(fs.readFileSync(join(app, 'theme/theme.css'), 'utf8'), 'new');
+    assert.equal(git(app, 'status', '--porcelain'), '');
+  } finally { fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});
+
+test('calls: a method nobody calls, with no value to try, is no crash', async () => {
+  const { methodInputs } = await import('./drivers/calls.js');
+  assert.deepEqual(methodInputs([], [], [], { arity: 1 }).filter((x) => !x.args), []);
+});
+
+test('an error is told without its stack, which names the copy it came from', async () => {
+  const { told } = await import('./drive.js');
+  assert.equal(told('ERROR RuntimeError: no route\n    at Recognizer.x (http://app/@fs/C:/tmp/a1/app/x.js?v=11:2:3)\n    at y'), 'ERROR RuntimeError: no route');
+  assert.equal(told('Error: a\n  b'), 'Error: a\n  b');
+});
+
+test('base copy: other line endings in a lock file are not other dependencies; an install that fails is said', async () => {
+  const { checkoutBase } = await import('./git.js'), { spawnSync } = await import('node:child_process'), fs = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const top = fs.mkdtempSync(join(tmpdir(), 'wrkr-eol-')), app = join(top, 'app');
+  const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: app, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    fs.mkdirSync(join(app, 'node_modules/a'), { recursive: true }); fs.writeFileSync(join(app, 'node_modules/a/index.js'), '1');
+    git('init', '-qb', 'main'); git('config', 'core.autocrlf', 'false'); fs.writeFileSync(join(app, '.gitignore'), 'node_modules\n');
+    fs.writeFileSync(join(app, 'package.json'), '{\n}\n'); fs.writeFileSync(join(app, 'package-lock.json'), '{\n}\n'); git('add', '-A'); git('commit', '-qm', '1');
+    git('config', 'core.autocrlf', 'true');   // the base is now handed out with CRLF
+    let asked = 0;
+    const got = checkoutBase(app, git('rev-parse', 'HEAD'), join(top, 'base'), { install: () => { asked++; return 1; } });
+    assert.match(fs.readFileSync(join(top, 'base/package.json'), 'utf8'), /\r\n/);
+    assert.equal(asked, 0); assert.ok(got.linked); got.remove();
+    fs.writeFileSync(join(app, 'package-lock.json'), '{ "other": 1 }\n');
+    assert.throws(() => checkoutBase(app, git('rev-parse', 'HEAD'), join(top, 'base2'), { install: () => 1 }), /could not install .* `npm ci` ended with 1/);
+    assert.ok(!fs.existsSync(join(top, 'base2')));
+    assert.ok(fs.existsSync(join(app, 'node_modules/a/index.js')));
+  } finally { fs.rmSync(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});
+
+test('walk: what is typed can be told apart, and fits the field', () => {
+  const n = (over = {}) => ({ type: 'number', min: null, max: null, step: null, ...over }), v = (f, k, at) => Number(sample(f, k, at));
+  // two items: their sum, their number, their product and either one are all different
+  const [a, b] = [v(n(), 1), v(n(), 2)];
+  assert.equal(new Set([a, b, a + b, a * b, 2, 1]).size, 6);
+  assert.notEqual(v(n(), 1, 0), v(n(), 1, 1), 'two fields of one form differ');
+  for (const [min, max, step] of [['1', '5', '1'], ['0', '1', '0.1'], ['1000', '', '500'], ['10', '10', ''], ['-5', '-2', ''], ['', '0', '']]) for (const k of [1, 2, 3]) {
+    const f = n({ min, max, step }), x = v(f, k), from = min === '' ? 0 : Number(min);
+    assert.ok(x >= from && (max === '' || x <= Number(max)), `${x} is in ${min}..${max}`);
+    assert.ok(Math.abs((x - from) / (Number(step) || 1) - Math.round((x - from) / (Number(step) || 1))) < 1e-9, `${x} is a step of ${step} from ${from}`);
+  }
+  const t = { type: 'text', minlength: null, maxlength: null, pattern: null };
+  assert.notEqual(sample(t, 1), sample(t, 2));
+  assert.ok(sample({ ...t, maxlength: 4 }, 1).length <= 4);
+  assert.ok(sample({ ...t, minlength: 20 }, 1).length >= 20);
+  assert.equal(sample({ type: 'password' }, 1, 0), sample({ type: 'password' }, 1, 1), 'a password and its repetition are the same');
+  assert.deepEqual([1, 2, 3].map((k) => sample({ type: 'select', options: [{ value: '' }, { value: 'a' }, { value: 'b' }] }, k)), ['a', 'b', 'a']);
+});
+
+test('walk: keys and choices are steps too', () => {
+  const form = { path: 'form', fields: [{ path: '#kind', type: 'select', label: 'Kind' }], submit: { path: '#go', text: 'Go' } };
+  assert.deepEqual(actionSteps('/', [{ kind: 'form', path: 'form', form, values: { '#kind': 'b' } }, { kind: 'keys', path: 'arrow', text: 'the right arrow key', keys: ['ArrowRight'] }]).map((s) => s.do), ['goto', 'select', 'click', 'press', 'expect_no_errors']);
+});
+
+test('walk: two sides that did the same are compared, and one kind of difference is known by its words, not its numbers', () => {
+  const see = (lines, thrown = []) => ({ snap: { path: '/', lines, controls: [] }, problems: { thrown, console: [], failed: [] } });
+  assert.equal(compare(see(['1 left']), see(['1 left'])), null);
+  const a = compare(see(['1 left']), see(['2 left'])), b = compare(see(['5 left']), see(['7 left']));
+  assert.equal(a.kind, 'state');
+  assert.equal(kindOf(a), kindOf(b));
+  assert.notEqual(kindOf(a), kindOf(compare(see(['1 left']), see(['gone']))));
+  // a request is another one by what differs in it, not by what was typed
+  const sends = (base, head) => kindOf({ kind: 'state', d: { onlyBase: [], onlyHead: [], controlsBase: [], controlsHead: [], asked: { base: [base], head: [head] } } });
+  assert.equal(sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"ONE","sum":1}'), sends('POST app/n {"name":"two","sum":2}', 'POST app/n {"name":"TWO","sum":2}'));
+  assert.notEqual(sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"ONE","sum":1}'), sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"one","sum":2}'));
+  assert.equal(compare(see(['1 left']), see(['1 left'], ['TypeError: x'])).kind, 'errors');
+});
+
+test('held: the names the changed lines use, and what kinds their values are of', async () => {
+  const { HOLD_SCRIPT, namesIn } = await import('./held.js'), { runInNewContext } = await import('node:vm');
+  assert.deepEqual(namesIn("cart.items.push({ id: next, ...extra }); return `${total(cart)} of 'x' ${left}`; // note"), ['cart', 'next', 'total', 'left', 'extra']);
+  const w = {};
+  Object.assign(w, { window: w, Node: class {}, Event: class {}, Array, Map, Set, Date, Object, Promise, Number, JSON, String });
+  runInNewContext(HOLD_SCRIPT({ cuts: [0, 1, 10], words: ['items', 'state'], values: ['open'] }), w);
+  const cart = w.eval ? null : { items: [], state: 'open' }, say = () => { w.__wrkrHold.hit('a.js|3', { cart: () => cart, gone: () => { throw new ReferenceError('gone'); } }); return w.__wrkrHold.look().held['a.js cart']; };
+  const kind = (x) => x.parts.join(', '), kinds = [kind(say())];
+  for (const x of [3, 12, 14]) { cart.items.push(x); kinds.push(kind(w.__wrkrHold.look().held['a.js cart'])); }   // changed by other code: looked at all the same
+  assert.equal(new Set(kinds).size, 3, `none, one and many: ${kinds.join(' / ')}`);
+  cart.items.push(15);
+  assert.equal(kind(w.__wrkrHold.look().held['a.js cart']), kinds[3], 'one more of the same is nothing new');
+  assert.ok(kinds[0].includes('"open"'), 'a word of the code is itself');
+  cart.state = 'Ann'; assert.ok(!kind(say()).includes('Ann'), 'any other text is data');
+});
+
+test('base copy: a package its server refuses is put inside with what it needs, and cleaning up touches the project in nothing', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, existsSync, lstatSync, realpathSync, symlinkSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os'), { join, dirname } = await import('node:path'), { spawnSync } = await import('node:child_process'), { createRequire } = await import('node:module');
+  const { checkoutBase, takeIn } = await import('./git.js');
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'wrkr-takein-'))), root = join(top, 'app'), copy = join(top, 'old');
+  const put = (p, text) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), text); };
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: root, encoding: 'utf8' });
+  const all = (d) => readdirSync(d, { recursive: true }).map(String).sort();
+  try {
+    put('package.json', '{"name":"app"}'); put('.gitignore', 'node_modules');
+    // as pnpm lays it out: the package in a store, what it needs beside it
+    const store = 'node_modules/.pnpm/ui@1/node_modules';
+    put(`${store}/ui/package.json`, '{"name":"ui","main":"src/a.js"}'); put(`${store}/ui/src/a.js`, 'module.exports = require("deep");');
+    put('node_modules/.pnpm/deep@1/node_modules/deep/index.js', 'module.exports = "deep";');
+    symlinkSync(join(root, 'node_modules/.pnpm/deep@1/node_modules/deep'), join(root, store, 'deep'), 'junction');
+    symlinkSync(join(root, store, 'ui'), join(root, 'node_modules/ui'), 'junction');
+    put('node_modules/@other/thing/index.js', '1;');
+    git('init', '-q', '-b', 'main'); git('add', '-A'); git('commit', '-qm', 'one');
+    const before = all(join(root, 'node_modules')), co = checkoutBase(root, git('rev-parse', 'HEAD').stdout.trim(), copy);
+    assert.ok(lstatSync(join(copy, 'node_modules/ui')).isSymbolicLink());
+    assert.deepEqual(takeIn(copy, ['GET /src/a.js → 403']), []);
+    assert.deepEqual(takeIn(copy, [`GET /@fs/${join(root, store, 'ui/src/a.js').replace(/\\/g, '/')} → 403`]), ['ui']);
+    assert.ok(!lstatSync(join(copy, 'node_modules/ui')).isSymbolicLink() && lstatSync(join(copy, 'node_modules/@other/thing')).isSymbolicLink());
+    assert.equal(createRequire(join(copy, 'x.js'))('ui'), 'deep');
+    // what a package inside needs can be refused too
+    assert.deepEqual(takeIn(copy, [`GET /@fs/${join(root, 'node_modules/.pnpm/deep@1/node_modules/deep/index.js').replace(/\\/g, '/')} → 403`]), ['deep']);
+    assert.equal(createRequire(join(copy, 'x.js'))('ui'), 'deep');
+    assert.equal(co.remove(), true);
+    assert.ok(!existsSync(copy));
+    assert.deepEqual(all(join(root, 'node_modules')), before);
+    assert.equal(readFileSync(join(root, store, 'ui/src/a.js'), 'utf8'), 'module.exports = require("deep");');
+  } finally { rmSync(top, { recursive: true, force: true }); }
+});
+
+test('a saved test asks for what differed, as often as the old version had it', async () => {
+  const { asBefore, notAsBefore } = await import('./walk.js');
+  const was = { path: '/', lines: ['Total', '-$19.00', 'Paid'], controls: ['button "Pay"'] }, now = { path: '/', lines: ['Total', '-$19.00', '-$19.00', 'Paid'], controls: ['button "Pay"', 'button "Pay"'] };
+  const step = asBefore(was, diffSnaps(was, now));
+  assert.deepEqual(step, { do: 'expect_as_before', lines: [['-$19.00', 1]], controls: [['button "Pay"', 1]] });
+  assert.equal(notAsBefore(was, step), null);
+  assert.equal(notAsBefore(now, step), '"-$19.00" is there 2 times, not 1');
+  assert.match(notAsBefore({ ...was, path: '/done' }, asBefore(was, diffSnaps(was, { ...was, path: '/done' }))), /ends at \/done, not at \//);
+});
+
+test('walk: the same steps show the same, however fast the browser is: an address that changed, sizes, movement, answers by event', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 120_000 }, async () => {
+  const { chromium } = await import('playwright'), { createServer } = await import('node:http'), { launchOptions } = await import('../../engine/browser.js'), { side } = await import('./drive.js'), { each, enter, go, look } = await import('./walk.js');
+  // the button lies far down, under something that slides in, and is only where it is seen once that has arrived
+  const html = `<!doctype html><style>@keyframes in { from { transform: translateY(900px); } } #card { animation: in 700ms; height: 60px; background: #eee; }</style>
+<a href="#a">A</a> <a href="#b">B</a><p id="at"></p><div id="box" style="width:100px"></div><p id="size"></p><p id="kept"></p><div id="card">Card</div><div style="height:1500px"></div><button>Keep</button><p id="n">0</p><script>
+const $ = (id) => document.getElementById(id);
+onhashchange = () => { $('at').textContent = 'at ' + location.hash; $('box').style.width = (location.hash === '#a' ? 200 : 300) + 'px'; };
+new ResizeObserver(() => { $('size').textContent = 'size ' + $('box').offsetWidth; }).observe($('box'));
+const db = new Promise((ok) => { const q = indexedDB.open('x', 1); q.onupgradeneeded = () => q.result.createObjectStore('s'); q.onsuccess = () => ok(q.result); });
+document.querySelector('button').onclick = async () => { const s = (await db).transaction('s', 'readwrite').objectStore('s'); s.put('kept ' + location.hash, 1).onsuccess = () => { s.get(1).onsuccess = (e) => { $('kept').textContent = e.target.result; $('n').textContent = Number($('n').textContent) + 1; }; }; };
+</script>`;
+  const server = createServer((q, r) => r.setHeader('content-type', 'text/html').end(html)).listen(0, '127.0.0.1');
+  await new Promise((ok) => server.once('listening', ok));
+  const browser = await chromium.launch(launchOptions({ headless: true }));
+  try {
+    const s = side(browser, { name: 'app', url: `http://127.0.0.1:${server.address().port}/`, ours: true }), vs = [await s.window(), await s.window(), await s.window()], shown = new Set(), click = (path) => ({ kind: 'click', path });
+    for (let i = 0; i < 6; i++) await each(vs, async (v) => {
+      await enter(v, '/');
+      const lines = [];
+      for (const a of ['a:nth-of-type(1)', 'button', 'a:nth-of-type(2)', 'button']) { await go(v, click(a)); lines.push((await look([v]))[0].snap.lines.slice(1).join(' | ')); }
+      shown.add(lines.join('\n'));
+    });
+    assert.deepEqual([...shown], [['at #a | size 200 | Card | Keep | 0', 'at #a | size 200 | kept #a | Card | Keep | 1', 'at #b | size 300 | kept #a | Card | Keep | 1', 'at #b | size 300 | kept #b | Card | Keep | 2'].join('\n')]);
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); }
+});
+
+test('walk: one cause is told once; another kind of difference, another line and a line nobody knows stay apart', () => {
+  const at = (line) => [{ file: 'a.js', line }], d = (name, steps, cause, diff, more = {}) => { const x = { onlyBase: [], onlyHead: [], controlsBase: [], controlsHead: [], path: null, ...diff }; return { name, steps: Array(steps).fill({}), cause, shape: shapeOf({ kind: 'state', diff: x, ...more }) }; };
+  const list = [d('click dragons', 3, at(7), { onlyBase: ['dragons'] }), d('click git', 2, at(7), { onlyBase: ['git'] }), d('click git, signed out', 4, at(7), { onlyBase: ['git'] }),
+    d('the button stays', 2, at(7), { controlsHead: ['button "Remove"'] }), d('another line', 2, at(9), { onlyBase: ['x'] }), d('no line', 2, null, { onlyBase: ['y'] }), d('no line either', 2, null, { onlyBase: ['y'] })];
+  // what has been shown while the walk went on is not taken back for a shorter way
+  assert.deepEqual(gather([list[1], { ...list[0], early: true }]).map((x) => [x.name, x.also.length]), [['click dragons', 1]]);
+  assert.deepEqual(gather(list).map((x) => [x.name, x.also.map((y) => y.name)]), [['click git', ['click dragons', 'click git, signed out']], ['the button stays', []], ['another line', []], ['no line', []], ['no line either', []]]);
 });

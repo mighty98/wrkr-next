@@ -53,6 +53,6 @@ for (const route of routes) {
 if (json) console.log(JSON.stringify({ app: url, kind, chunks: chunkSet.size, jsBytes: js.length, routes: out }, null, 2));
 else {
   console.log(`${url} | ${kind.kind} (${kind.evidence}) | ${chunkSet.size} chunks, ${js.length} js bytes`);
-  for (const r of out) console.log(`  ${r.route}: ${r.verdict}${r.needsRepo ? ` — ${r.label}` : ''}\n    ${r.proof}`);
+  for (const r of out) console.log(`  ${r.route}: ${r.verdict}${r.needsRepo ? `: ${r.label}` : ''}\n    ${r.proof}`);
   for (const n of needles) console.log(`  ${JSON.stringify(n)}: html ${root.html.includes(n)} js ${js.includes(n)}`);
 }

@@ -1,0 +1,5 @@
+[packages]
+jinja2 = "*"
+
+[dev-packages]
+six = "*"

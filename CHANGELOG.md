@@ -2,6 +2,116 @@
 
 All notable changes to the wrkr are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+**`wrkr ui` is new.**
+
+- What changed here, what was found, worst first, and every setting in plain words. Start a check, watch it line by
+  line, stop it, go on.
+- A finding shows how to see it, the line, and what you changed there. "Write a fix" lets your own coding agent write
+  one on a copy, with what proved it. It comes into your files after you say yes.
+- "It is not a problem, because..." is learned for this repository, and can be taken back.
+- A check in the background that could not run says so. It used to say "0 problems".
+
+**One command, nothing to set up.**
+
+- `wrkr check` starts your app by itself, with the project's own `dev` or `start` script: the version before your change
+  and the one after it, side by side, for test & verify and for accessibility. It does not do that when a setting
+  (`.env`, or your shell) leads to a database on another computer: it names the setting and checks the rest.
+- `wrkr init` also reads your code once and keeps who uses what in `.wrkr/graph` (git ignores it).
+- For a change, accessibility lists what the change brings. What was there before is counted, not listed.
+- One problem is one finding: the same mistake seen by two checks, or on five buttons, is told once with its places.
+
+**Review and verify work together.** (With an AI.)
+
+- The change is read once for both. What the reading suspects comes with a test, and the wrkr runs that test on the
+  version before and the version after: in the code, as a request to your server, or as clicks on a page. What it shows is
+  reported as broken, what it clears is not mentioned.
+- The review lists what gives somebody a wrong result, and only counts what is less important. `--show all`, or
+  `review.show: all` in `.wrkr.yml`, lists both.
+- Findings of the security engine are settled the same way. What stays unclear is listed as not settled, with its reason.
+
+**Without an AI too**
+
+- The review says when a change breaks the other side of a request: the server no longer sends a field the page still
+  reads, a route moved and somebody still calls the old one. It names both places.
+- Verify walks both versions of your app side by side, compares every state once the page is at rest, and tells a
+  difference with the clicks that lead to it and the changed line behind it.
+- The test it saves for a broken flow asks for what differed, so it fails while the bug is there. It used to ask only for
+  a page without errors. There is a Playwright version of each.
+
+**Safer**
+
+- Keys, tokens, passwords and private keys in your code are taken out before anything goes to an AI, and put back only on
+  your computer. A coding agent can still open files by itself, and a password that looks like an ordinary word is not
+  recognised.
+- `wrkr fix` applies by itself only what its check can measure: colour, size, focus, order, a language tag written wrongly.
+  Names for buttons, picture texts and roles are suggestions now. Earlier versions guessed them, from an icon or a file
+  name, and could call a wrong one proven. **If you used `wrkr fix` before, look at the names and picture texts it wrote.**
+- The wrkr stops only programs it started itself. On Windows it could, in rare cases, have ended another one.
+- Both versions of your app run in copies, never in your folder, and begin with the same data. A local server they share
+  is only read, unless you allow it (`verify.may_write` in `.wrkr.yml`).
+
+**Faster:** on a large project a review without AI takes seconds instead of minutes, after a first look that takes a few
+minutes once, and no longer runs out of memory.
+
+**What it does not do yet:** changed functions are called in JavaScript and TypeScript only; colours, layout, canvas,
+uploads and dragging are not compared; a very large app is walked up to a limit, and the result says what was not tried.
+
+**The tool runs on your computer only.**
+
+- Gone from the command line: `login`, `logout`, `sync`, `--upload`, `--where`, `WRKR_API_KEY`, `WRKR_API_URL`,
+  `WRKR_MODE`, the Cloud's credits as an AI, and an organisation's rules fetched from the Cloud. The tool sends nothing to
+  any server of ours. An old `.wrkr.yml` with `sync`, `upload`, `where` or `credits` still works: one line says these
+  settings are ignored.
+- `wrkr init` writes `.wrkr.yml` and the `.wrkr` folder, nothing else. The CI files it used to write are gone. The
+  GitHub Action in them was never published, so `.github/workflows/wrkr.yml` from an older version never worked: delete
+  it. `npx thewrkr check` works in your own CI.
+- Reports go to `.wrkr/accessibility/`, `.wrkr/fix/` and `.wrkr/map/`, which git ignores. They used to go to
+  `wrkr-report/`, `wrkr-fix/` and `wrkr-map/` next to your code. `--out` still puts them where you want.
+- New in the README: what stays on your computer, and what leaves it and when.
+- `wrkr setup` is gone. `wrkr ai use codex` picks the coding agent you want.
+- `--post` works by hand: `wrkr review --pr 12 --post`, with `GITHUB_TOKEN` or the token `gh` is signed in with.
+- `review_bin`, `security_bin`, `WRKR_REVIEW_BIN` and programs found on your PATH are no longer used: both engines are in the package.
+- The key for your own model address is `WRKR_AI_KEY`. Your Anthropic or OpenAI key is no longer sent there.
+- An option the wrkr does not know is now an error. It used to be ignored without a word.
+
+**Wrong before, right now.**
+
+- `wrkr verify` calls changed functions on both versions again. In the npm package a file was missing, so it called
+  nothing and still said "nothing found".
+- When the AI does not answer, the review says that the change was not reviewed. It used to say "nothing found".
+- With only `OPENAI_API_KEY` set, the review says that it needs another AI. It used to say that your OpenAI key had been used.
+- `wrkr accessibility` lists what it found, numbered, and `wrkr explain`, `fix` and `dismiss` take those numbers.
+- `wrkr security` says how many known vulnerabilities are in packages your code never imports.
+- `wrkr fix --deps` names the command to run when a lock file holds the version.
+- `wrkr` and `wrkr doctor` no longer download a browser just to say whether there is one.
+- `wrkr fix` on an accessibility problem of a site that only a server can render says why there is no proven fix, instead of
+  stopping with an error.
+
+**Verify and security**
+
+- Verify knows whether your changed lines ran, and says so when they did not, instead of "nothing found".
+- What a click loads is waited for before the two versions are compared; statistics scripts no longer hide a difference.
+- Delete and Reset buttons are pressed in the copies verify starts itself. A button that stopped doing anything is
+  reported as broken.
+- The old version of a project gets its git submodules, runs its own workspace packages, and is not reinstalled only
+  because of line endings. A failed install is said.
+- Dev servers that verify started are always stopped.
+- Fixes in pull request comments can be applied with one click on GitHub, GitLab and Azure DevOps.
+- `wrkr security` reads `yarn.lock` (v1 and berry), `pnpm-lock.yaml` (lockfileVersion 5, 6 and 9),
+  `bun.lock`, `uv.lock`, `pdm.lock`, `composer.lock`, `Gemfile.lock` and `gradle.lockfile`, and
+  `package-lock.json` files of lockfileVersion 1. Until now projects with these got no check of the
+  installed versions, and were not told.
+- `pom.xml` is read as XML, with properties, `dependencyManagement`, and parents and BOMs in the same
+  repository. A version set outside the repository is reported as unknown.
+- What the dependency check could not look at is now said, in the terminal, over MCP and on the pull
+  request: a missing, broken or outdated lock file, packages from git, versions it cannot know.
+- A version range without a lock file (`^1.2.0`) is no longer checked as if it were `1.2.0`; it is
+  listed as not checked.
+- npm aliases are looked up by the package's real name, and one package version found in several
+  dependency files is one finding that names them all.
+
 ## 1.0.2 (2026-12-23)
 
 A safety fix. If you use `wrkr verify`, please update.

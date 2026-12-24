@@ -105,7 +105,7 @@ async function main() {
   const browser = await chromium.launch();
   const servers = [];
   try {
-    // --show app:state — the state as an agent sees it.
+    // --show app:state: the state as an agent sees it.
     if (opt('--show')) for (const one of opt('--show').split(',')) {
       const [name, id, out] = one.split(':');
       const { def, world } = load(name);

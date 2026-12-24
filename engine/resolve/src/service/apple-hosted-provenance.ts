@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { assuranceDigest } from '@thewrkr/worlds';
 
+/** What the Cloud calls a repository (cloud/src/domain/code-source.ts). */
+const codeId = (code: unknown): string => { const { baseUrl, id } = (code ?? {}) as { baseUrl?: unknown; id?: unknown }; return `source-${createHash('sha256').update(`${String(baseUrl)}\0${String(id)}`).digest('hex').slice(0, 24)}`; };
+
 type Json = Record<string, unknown>;
 const sha = /^sha256:[a-f0-9]{64}$/u;
 const commit = /^[a-f0-9]{40}$/u;
@@ -104,14 +107,13 @@ async function verifyLegacyAppleHostedProvenance(input: {
     || dispatch.id !== dispatch.attemptId || typeof dispatch.id !== 'string'
     || !/^[a-f0-9-]{36}$/u.test(dispatch.id)
     || typeof dispatch.workflowRepository !== 'string' || !repository.test(dispatch.workflowRepository)
-    || typeof dispatch.fullName !== 'string' || !repository.test(dispatch.fullName)
     || typeof dispatch.workflowPath !== 'string' || !workflowPath.test(dispatch.workflowPath)
     || typeof dispatch.workflowSha !== 'string' || !commit.test(dispatch.workflowSha)
     || typeof dispatch.workflowFileDigest !== 'string' || !sha.test(dispatch.workflowFileDigest)
     || typeof dispatch.workflowRef !== 'string' || !/^refs\/heads\/[A-Za-z0-9._/-]{1,120}$/u.test(dispatch.workflowRef)
     || typeof dispatch.revision !== 'string' || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(dispatch.revision)
-    || typeof dispatch.sourceId !== 'string' || !/^github-[1-9][0-9]*$/u.test(dispatch.sourceId)
-    || dispatch.githubRepositoryId !== Number(dispatch.sourceId.slice(7))
+    || typeof dispatch.sourceId !== 'string' || !/^source-[a-f0-9]{24}$/u.test(dispatch.sourceId)
+    || dispatch.sourceId !== codeId(dispatch.code)
     || dispatch.surface !== 'macos-desktop' && dispatch.surface !== 'ios-simulator'
     || typeof dispatch.bundleDigest !== 'string' || !sha.test(dispatch.bundleDigest)
     || typeof dispatch.oidcTokenIdDigest !== 'string' || !sha.test(dispatch.oidcTokenIdDigest)
@@ -351,14 +353,13 @@ async function verifyTwoJobAppleHostedProvenance(input: {
     || typeof dispatch.id !== 'string' || !/^[a-f0-9-]{36}$/u.test(dispatch.id)
     || dispatch.quoteDigest !== quoteDigest || dispatch.receiptDigest !== runnerReceiptDigest
     || typeof dispatch.workflowRepository !== 'string' || !repository.test(dispatch.workflowRepository)
-    || typeof dispatch.fullName !== 'string' || !repository.test(dispatch.fullName)
     || typeof dispatch.workflowSha !== 'string' || !commit.test(dispatch.workflowSha)
     || typeof dispatch.workflowRef !== 'string' || !/^refs\/heads\/[A-Za-z0-9._/-]{1,120}$/u.test(dispatch.workflowRef)
     || paths.some(path => typeof path !== 'string' || !workflowPath.test(path))
     || new Set(paths).size !== 3 || fileDigests.some(value => typeof value !== 'string' || !sha.test(value))
     || typeof dispatch.revision !== 'string' || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(dispatch.revision)
-    || typeof dispatch.sourceId !== 'string' || !/^github-[1-9][0-9]*$/u.test(dispatch.sourceId)
-    || dispatch.githubRepositoryId !== Number(dispatch.sourceId.slice(7))
+    || typeof dispatch.sourceId !== 'string' || !/^source-[a-f0-9]{24}$/u.test(dispatch.sourceId)
+    || dispatch.sourceId !== codeId(dispatch.code)
     || !hostedSurface(dispatch.surface)
     || typeof dispatch.bundleDigest !== 'string' || !sha.test(dispatch.bundleDigest)
     || typeof dispatch.oidcTokenIdDigest !== 'string' || !sha.test(dispatch.oidcTokenIdDigest)

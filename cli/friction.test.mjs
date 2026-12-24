@@ -1,4 +1,4 @@
-// What a new user is told has to be true: no false passes, honest Cloud copy, init that works in CI,
+// What a new user is told has to be true: no false passes, nothing about a Cloud, what init writes,
 // the real base branch, a table of what is ready, and the MCP installer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,15 +7,15 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { baseRef, changedFiles, quickFindings, cloudLine, creditsClause, readiness, ensureWrkrIgnore } from './trust.js';
+import { baseRef, changedFiles, quickFindings, readiness, ensureWrkrIgnore } from './trust.js';
 import { exitFor } from './wrkr.js';
-import { wrkrYml, workflowYml } from './start.js';
+import { wrkrYml } from './start.js';
 import { installMcp } from './mcp-install.js';
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), 'wrkr.js');
 const tmp = () => mkdtempSync(join(tmpdir(), 'wrkr-friction-'));
 const git = (d, ...a) => spawnSync('git', a, { cwd: d, encoding: 'utf8' });
-const clean = (extra = {}) => { const e = { ...process.env, ...extra }; for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'WRKR_API_KEY', 'WRKR_AI_URL', 'CI', 'WRKR_CLOUD']) delete e[k]; return { ...e, ...extra }; };
+const clean = (extra = {}) => { const e = { ...process.env, ...extra }; for (const k of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'WRKR_AI_URL', 'CI']) delete e[k]; return { ...e, ...extra }; };
 
 function repo(base = 'master') {
   const d = tmp();
@@ -90,57 +90,73 @@ test('wrkr check with no AI still finds a secret and an eval in the change (and 
   assert.ok(existsSync(join(d, '.wrkr', '.gitignore')), 'the first run keeps .wrkr out of git');
 });
 
-test('the Cloud is a waitlist by default: no credits, no login pitch; WRKR_CLOUD=open flips both', () => {
-  assert.match(cloudLine({}), /waitlist, thewrkr\.com/);
-  assert.equal(creditsClause({}), '');
-  assert.match(cloudLine({ WRKR_CLOUD: 'open' }), /\$10 free credits/);
-  assert.match(creditsClause({ WRKR_CLOUD: 'open' }), /wrkr login/);
+test('wrkr with no command, and every help: no Cloud, no login, no upload, no credits', () => {
   const d = repo();
-  const r = spawnSync(process.execPath, [CLI], { cwd: d, encoding: 'utf8', env: clean({ HOME: d, USERPROFILE: d, APPDATA: d }) });
-  assert.doesNotMatch(r.stdout, /free credits|wrkr login/);
-  assert.match(r.stdout, /wrkr Cloud: waitlist, thewrkr\.com/);
-  assert.match(r.stdout, /wrkr mcp install claude/);
-  assert.match(r.stdout, /security +(ready|needs)/);
-  assert.match(r.stdout, /verify +needs a way to run your app/);
+  const run = (...a) => { const r = spawnSync(process.execPath, [CLI, ...a], { cwd: d, encoding: 'utf8', env: clean({ HOME: d, USERPROFILE: d, APPDATA: d }) }); return r.stdout + r.stderr; };
+  const start = run();
+  assert.match(start, /wrkr mcp install claude/);
+  assert.match(start, /security +(ready|The wrkr security engine)/);
+  assert.match(start, /verify +ready for changed functions/);
+  for (const text of [start, run('--help'), run('accessibility', '--help'), run('agents', '--help'), run('ai'), run('doctor')]) assert.doesNotMatch(text.replaceAll(join(CLI, '..', '..'), '').replace(/Bitbucket Cloud/g, ''), /\bcloud\b|wrkr login|\bcredits?\b|--upload|waitlist|@thewrkr\/review|wrkr-(review|security)\b(?!\.exe|\S*(bin|package))/i);
+  for (const gone of ['login', 'logout', 'sync', 'whoami', 'setup']) assert.match(run(gone), new RegExp(`unknown command "${gone}"`));
+  assert.match(run('check', '--upload'), /unknown option --upload/);
+  assert.match(run('review', '--where', 'cloud'), /unknown option --where/);
 });
 
-test('init: no localhost anywhere, a path for the preview, .wrkr/.gitignore written', () => {
+test('init: writes .wrkr.yml and .wrkr/.gitignore, nothing else; no localhost anywhere', () => {
   const f = { config: { url: 'http://localhost:5173' }, app: { devPort: 5173 }, built: null, root: '/x' };
   const yml = wrkrYml(f);
   assert.doesNotMatch(yml, /localhost|127\.0\.0\.1/);
   assert.match(yml, /urls: \["\/"\]/);
   assert.doesNotMatch(yml, /agent_readiness:\n {2}enabled: true\n {2}url:/);
-  assert.doesNotMatch(workflowYml(f), /localhost/);
   assert.match(wrkrYml({ ...f, config: { url: 'https://staging.example.com' } }), /urls: \["https:\/\/staging\.example\.com"\]/);
   const d = repo();
   const r = spawnSync(process.execPath, [CLI, 'init'], { cwd: d, encoding: 'utf8', env: clean({ HOME: d, USERPROFILE: d, APPDATA: d }) });
   assert.equal(r.status, 0);
   assert.equal(readFileSync(join(d, '.wrkr', '.gitignore'), 'utf8').includes('learnings.json'), true);
   assert.doesNotMatch(readFileSync(join(d, '.wrkr.yml'), 'utf8'), /localhost/);
-  ensureWrkrIgnore(d); // idempotent
+  assert.equal(ensureWrkrIgnore(d), null, 'twice is a no-op');
+  assert.deepEqual(git(d, 'status', '--porcelain', '-uall').stdout.trim().split('\n').sort(), ['?? .wrkr.yml', '?? .wrkr/.gitignore']);
 });
 
-test('the Action installs a browser only when a URL that CI can reach will be checked', () => {
-  const y = readFileSync(join(dirname(CLI), '..', 'action.yml'), 'utf8');
-  assert.match(y, /grep -vqE 'localhost\|127\\\.0\\\.0\\\.1'/);
-  assert.doesNotMatch(y, /grep -qE '\^\(accessibility\|agent_readiness\):'/);
+test('the workflow file older versions wrote: init and check say it never worked; another workflow is left alone', () => {
+  const d = repo();
+  const f = join(d, '.github', 'workflows', 'wrkr.yml');
+  mkdirSync(dirname(f), { recursive: true });
+  const run = (...a) => { const r = spawnSync(process.execPath, [CLI, ...a], { cwd: d, encoding: 'utf8', env: clean({ HOME: d, USERPROFILE: d, APPDATA: d }) }); return r.stdout + r.stderr; };
+  writeFileSync(f, 'jobs:\n  wrkr:\n    steps:\n      - uses: thewrkr/wrkr@v1\n');
+  const line = /wrkr\.yml never worked, because the GitHub Action it uses was never published: delete it\./g;
+  assert.equal(run('init').match(line)?.length, 1);
+  assert.equal(run('check', '--checks', 'review', '--ai', 'none').match(line)?.length, 1);
+  assert.ok(existsSync(f), 'the file is the user\'s to delete');
+  writeFileSync(f, 'jobs:\n  wrkr:\n    steps:\n      - run: npx thewrkr check\n');
+  assert.equal(run('init').match(line), null);
+});
+
+test('an old .wrkr.yml with sync and upload: one line says they are gone, and the check runs', () => {
+  const d = repo();
+  writeFileSync(join(d, '.wrkr.yml'), 'version: 1\nsync: true\nupload: true\n');
+  const r = spawnSync(process.execPath, [CLI, 'review', '--ai', 'none'], { cwd: d, encoding: 'utf8', env: clean({ HOME: d, USERPROFILE: d, APPDATA: d }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr.match(/gone and ignored/g)?.length, 1, r.stderr);
+  assert.match(r.stderr, /sync, upload: these settings are gone and ignored/);
 });
 
 test('readiness: one row per check, ready or what it needs', () => {
-  const rows = readiness({ ai: { source: 'none' }, reviewBin: true, securityBin: false, urlSet: false, startSet: false, platform: 'win32-x64' });
+  const rows = readiness({ ai: { source: 'none' }, security: { ok: false, why: 'the engine is missing' }, urlSet: false, startSet: false });
   const by = Object.fromEntries(rows.map((r) => [r.check, r]));
   assert.equal(by.review.ready, false); assert.match(by.review.text, /needs an AI/);
-  assert.match(by.security.text, /needs @thewrkr\/security-win32-x64/);
+  assert.match(by.security.text, /the engine is missing/);
   assert.match(by.accessibility.text, /needs a URL/);
   assert.match(by.verify.text, /--start/);
-  const ok = readiness({ ai: { source: 'agent', label: 'Claude Code' }, reviewBin: true, securityBin: true, urlSet: true, startSet: true });
+  const ok = readiness({ ai: { source: 'agent', label: 'Claude Code' }, urlSet: true, startSet: true });
   assert.ok(ok.every((r) => r.ready));
 });
 
 test('wrkr mcp install writes each client\'s own file and keeps what is there', () => {
   const d = tmp(); const home = tmp();
   assert.equal(installMcp('claude', { root: d, home }).wrote, true);
-  assert.deepEqual(JSON.parse(readFileSync(join(d, '.mcp.json'), 'utf8')).mcpServers.wrkr, { command: 'npx', args: ['-y', 'thewrkr', 'mcp'] });
+  assert.deepEqual(JSON.parse(readFileSync(join(d, '.mcp.json'), 'utf8')).mcpServers.wrkr, { command: 'wrkr', args: ['mcp'] });
   writeFileSync(join(d, '.vscode-pre'), '');
   mkdirSync(join(d, '.cursor'), { recursive: true });
   writeFileSync(join(d, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
@@ -151,7 +167,7 @@ test('wrkr mcp install writes each client\'s own file and keeps what is there', 
   installMcp('vscode', { root: d, home });
   assert.equal(JSON.parse(readFileSync(join(d, '.vscode', 'mcp.json'), 'utf8')).servers.wrkr.type, 'stdio');
   installMcp('codex', { root: d, home });
-  assert.match(readFileSync(join(home, '.codex', 'config.toml'), 'utf8'), /\[mcp_servers\.wrkr\]\ncommand = "npx"/);
+  assert.match(readFileSync(join(home, '.codex', 'config.toml'), 'utf8'), /\[mcp_servers\.wrkr\]\ncommand = "wrkr"\nargs = \["mcp"\]/);
   assert.match(installMcp('nope', { root: d, home }).error, /unknown client/);
   const r = spawnSync(process.execPath, [CLI, 'mcp', 'install', 'vscode'], { cwd: tmp(), encoding: 'utf8', env: clean() });
   assert.match(r.stdout, /wrote .*mcp\.json/);

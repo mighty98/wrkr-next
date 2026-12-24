@@ -1,6 +1,0 @@
-{
-  "id": "MAL-2024-0001",
-  "summary": "Malicious code in flatmap-stream (npm)",
-  "details": "The package contains code that steals cryptocurrency wallet keys at install time.",
-  "affected": [{ "package": { "ecosystem": "npm", "name": "flatmap-stream" }, "versions": ["0.1.1"] }]
-}

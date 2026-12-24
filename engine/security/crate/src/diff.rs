@@ -46,6 +46,11 @@ pub fn parse(diff: &str) -> Changed {
     m
 }
 
+/// Did the change touch any line of `start..=end` in this file?
+pub fn touches(ch: &Changed, file: &str, start: u32, end: u32) -> bool {
+    ch.get(file).map_or(false, |r| r.iter().any(|(a, b)| start <= *b && end >= *a))
+}
+
 fn touched(ch: &Changed, file: &str, line: u32) -> bool {
     ch.get(file).map_or(false, |r| r.iter().any(|(a, b)| line >= *a && line <= *b))
 }
@@ -54,7 +59,7 @@ pub fn filter(v: Vec<Finding>, ch: &Changed) -> Vec<Finding> {
     v.into_iter()
         .filter(|f| {
             if f.kind == Kind::Dependency {
-                return ch.contains_key(&f.file);
+                return ch.contains_key(&f.file) || f.dependency.iter().flat_map(|d| &d.declared_in).any(|m| ch.contains_key(m));
             }
             touched(ch, &f.file, f.line) || f.source.as_ref().map_or(false, |s| touched(ch, &s.file, s.line)) || f.trace.iter().any(|s| touched(ch, &s.file, s.line))
         })

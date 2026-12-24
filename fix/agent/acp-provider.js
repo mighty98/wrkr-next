@@ -10,7 +10,7 @@ export class AcpProvider {
     this.name = `agent:${agent}`; this.agentId = agent; this.cwd = cwd; this.timeoutMs = timeoutMs;
     // (What the agent is told it is doing: fixing, by default; `wrkr verify` tests a change.)
     this.intro = intro ?? 'You are the fix agent of thewrkr, fixing accessibility problems in a web app. Everything you need is below; do not edit files or run commands yourself.';
-    this.byok = true; this.calls = 0;
+    this.calls = 0;
   }
 
   async agent() {

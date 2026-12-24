@@ -13,8 +13,12 @@ function spec(name, steps) {
   const fieldLoc = (st) => (st.css ? `page.locator(${q(st.css)}).first()` : `page.getByLabel(${q(st.label)}).or(page.getByPlaceholder(${q(st.label)})).first()`);
   const lines = steps.map((st) => {
     switch (st.do) {
+      case 'say_yes': return "  page.on('dialog', (d) => d.accept());";
       case 'goto': return `  await page.goto(${q(st.path ?? '/')});`;
       case 'click': return `  await ${loc(st)}.click();`;
+      case 'hover': return `  await ${loc(st)}.hover();`;
+      case 'dblclick': return `  await ${loc(st)}.dblclick();`;
+      case 'rightclick': return `  await ${loc(st)}.click({ button: 'right' });`;
       case 'fill': return `  await ${fieldLoc(st)}.fill(${q(st.value)});`;
       case 'select': return `  await ${fieldLoc(st)}.selectOption({ label: ${q(st.value)} });`;
       case 'check': return `  await ${fieldLoc(st)}.check();`;
@@ -23,6 +27,7 @@ function spec(name, steps) {
       case 'expect_no': return `  await expect(page.getByText(${q(st.text)}).first()).toBeHidden();`;
       case 'expect_url': return `  await expect(page).toHaveURL((u) => (u.pathname + u.search).startsWith(${q(st.path)}));`;
       case 'expect_no_errors': return '  expect(problems, problems.join(\'\\n\')).toEqual([]);';
+      case 'expect_as_before': return [...st.lines.map(([text, n]) => `  await expect.poll(() => shown(${q(text)})).toBe(${n});`), ...(st.path ? [`  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }).toBe(${q(st.path)});`] : []), ...st.controls.map(([c, n]) => `  // (${n} of these: ${String(c).replace(/\s+/g, ' ')})`)].join('\n');
       default: return `  // (unknown step ${st.do})`;
     }
   });
@@ -36,6 +41,7 @@ function spec(name, steps) {
     '  const problems: string[] = [];',
     "  page.on('pageerror', (e) => problems.push(String(e.message)));",
     "  page.on('response', (r) => { if (r.status() >= 400 && new URL(r.url()).origin === new URL(page.url()).origin && !/favicon/.test(r.url())) problems.push(`${r.status()} ${r.url()}`); });",
+    ...(steps.some((st) => st.do === 'expect_as_before') ? ["  const shown = async (line: string) => (await page.locator('body').innerText()).split('\\n').filter((l) => l.replace(/\\s+/g, ' ').trim() === line).length;"] : []),
     ...lines,
     '});',
     '',
