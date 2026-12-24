@@ -31,8 +31,8 @@ const active = new Set();
 // (the per-engine-operation timeout used for exec/attach): the dominant
 // proof-plane collapse in the blind run was SERVICE_LAUNCH_FAILED at
 // service-readiness / telemetry-readiness where the container was healthy but
-// still coming up when a single 30 s budget: anchored before create and shared
-// with the telemetry probe: expired. Giving readiness its own, generous,
+// still coming up when a single 30 s budget — anchored before create and shared
+// with the telemetry probe — expired. Giving readiness its own, generous,
 // per-target budget removes that starvation. Soundness is preserved because a
 // genuinely dead container is still failed fast by the per-poll not-Running
 // inspection below, long before this ceiling; a larger ceiling only extends

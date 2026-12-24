@@ -1,0 +1,60 @@
+// A piece of the source, found in the script the browser runs.
+//
+// What stands in a condition is asked for by the code that runs, not by the code as it was written: a build gives names
+// other names, and a value may be handed out by a function of a library (`amount` runs as `$.get(amount)`). Where the build
+// left a source map, the piece is the expression that holds everything mapped into it, with what the build put around it:
+// that is known from its name, which the source does not have. Without a map the script is the source.
+import { grammar, hasError } from '../../engine/graph/parse.mjs';
+
+const FUNCTIONS = new Set(['function_declaration', 'function_expression', 'function', 'arrow_function', 'method_definition', 'generator_function', 'generator_function_declaration']);
+const VALUES = /^(identifier|this|property_identifier|member_expression|subscript_expression|call_expression|new_expression|binary_expression|unary_expression|ternary_expression|parenthesized_expression|template_string|string|number|regex|array|object|true|false|null|undefined|shorthand_property_identifier)$/;
+
+// What a build may write for a test when it turns it round.
+const OPPOSITE = { and: ['||'], or: ['&&'], '===': ['!==', '!='], '==': ['!==', '!='], '!==': ['===', '=='], '!=': ['===', '=='], '<': ['>='], '<=': ['>'], '>': ['<='], '>=': ['<'] };
+/** Does this text read as one expression? */
+const reads = (code) => { try { new Function(`return (${code}\n)`); return true; } catch { return false; } };   // eslint-disable-line no-new-func
+
+/**
+ * Where pieces of one source file run in a script: Map key -> [{ code, at, fns: [[from, to]] }], the functions around it
+ * from the inside out. text: the script; source: the file as it is written.
+ * pieces: [{ key, line, col, endLine, endCol, op }], counted from 1, the end not in it; op: which test it is, if it is one.
+ * marks: [{ at, line, col, mine }] of its source map, by `at`: where in the script something of a source begins, and whether
+ * that is this file; null when the script is the file, or stands in it from line `row` and column `col0` on.
+ */
+export async function piecesIn(text, source, pieces, marks, row = 0, col0 = 0) {
+  const read = await grammar('javascript'), out = new Map();
+  let starts = null;
+  const offset = (line, col) => { if (!starts) { starts = [0]; for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1); } return (starts[line - 1 - row] ?? NaN) + col - 1 - (line - 1 === row ? col0 : 0); };
+  const names = new Set(source.match(/[\w$]+/g)), ours = (n) => (n.text.length < 200 ? n.text.match(/[\w$]+/g) ?? [] : ['']).every((w) => names.has(w));
+  const by = new Map();   // the marks of each line of the source
+  for (const [i, m] of (marks ?? []).entries()) if (m.mine) (by.get(m.line) ?? by.set(m.line, []).get(m.line)).push(i);
+  read(text, (root) => {
+    for (const p of pieces) {
+      const runs = [];
+      if (!marks) { const a = offset(p.line, p.col), b = offset(p.endLine, p.endCol); if (a >= 0 && b <= text.length) runs.push([a, b - 1]); }
+      else {
+        const within = ({ line, col }) => (line > p.line || (line === p.line && col >= p.col)) && (line < p.endLine || (line === p.endLine && col < p.endCol)), all = [];
+        for (let l = p.line; l <= p.endLine; l++) for (const i of by.get(l) ?? []) if (within(marks[i])) all.push(i);
+        all.sort((a, b) => a - b);
+        const place = (i) => `${marks[i].line}:${marks[i].col}`, whole = new Set(all.map(place)).size, now = [];
+        for (const [n, i] of all.entries()) { now.push(i); if (all[n + 1] !== i + 1) { if (new Set(now.map(place)).size === whole) runs.push([marks[now[0]].at, marks[now.at(-1)].at]); now.length = 0; } }
+      }
+      for (const [a, b] of runs) {
+        let n = root.descendantForIndex(a, b);
+        while (n && !VALUES.test(n.type)) n = n.parent && !/statement|declaration|declarator|body/.test(n.parent.type) ? n.parent : null;
+        if (!n) continue;
+        for (let up = n.parent; up; up = n.parent) {
+          if (up.type === 'member_expression' && !(ours(up.childForFieldName('object')) && n.type !== 'property_identifier')) n = up;
+          else if (up.type === 'arguments' && up.namedChildren.length === 1 && up.parent?.type === 'call_expression' && !ours(up.parent.childForFieldName('function'))) n = up.parent;
+          else break;
+        }
+        if (n.type === 'property_identifier' || hasError(n) || !reads(n.text)) continue;
+        if (['assignment_expression', 'augmented_assignment_expression'].includes(n.parent?.type) && n.parent.childForFieldName('left')?.startIndex === n.startIndex) continue;
+        const fns = [];
+        for (let f = n.parent; f; f = f.parent) if (FUNCTIONS.has(f.type) && f.childForFieldName('body')?.startIndex <= n.startIndex) fns.push([f.childForFieldName('body').startIndex, f.endIndex]);
+        if (fns.length) (out.get(p.key) ?? out.set(p.key, []).get(p.key)).push({ code: OPPOSITE[p.op]?.includes(n.childForFieldName('operator')?.text) ? `!(${n.text})` : n.text, at: n.startIndex, fns });
+      }
+    }
+  });
+  return out;
+}

@@ -251,7 +251,7 @@ export async function openStorageWorld({ backend, admitted, name, source, applic
       engine.seeded = await dump(engine);
       engine.seededDigest = stateDigest(engine.seeded);
       // The between-case reset reseeds through the client (no restart), so it must restore the WHOLE seeded state,
-      // including rows the repository's own migrations inserted: not only the model's seed dataset. Capture the seeded
+      // including rows the repository's own migrations inserted — not only the model's seed dataset. Capture the seeded
       // dump as a dataset the client can replay; a relational engine only (a schemaless one keeps its native dataset).
       if (Array.isArray(engine.definition?.tables)) engine.seededDataset = datasetFromDump(engine.seeded, engine.definition);
       // The seeded state is the snapshot every run starts from.
@@ -458,7 +458,7 @@ function recordDiff(before, after) {
   return groups;
 }
 
-/** Records added and removed between two states, per group: the counts only. This is the evidence shape a storage run
+/** Records added and removed between two states, per group — the counts only. This is the evidence shape a storage run
  * receipt carries (exact-keyed name/added/removed); the row values travel on the service-batch outcome via stateSampleDiff. */
 export function stateDiff(before, after) {
   const groups = recordDiff(before, after).map(({ name, added, removed }) => ({ name, added, removed }));

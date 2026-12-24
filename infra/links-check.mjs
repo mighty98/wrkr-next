@@ -1,6 +1,6 @@
 // Every address the CLI and its docs print must be one that exists. The site is the apex
 // thewrkr.com; www.thewrkr.com only redirects to it. Static (always): no `www.thewrkr.com` address
-// in a shipped file: use the apex. Live (--live): every thewrkr.com address answers (200-399).
+// in a shipped file — use the apex. Live (--live): every thewrkr.com address answers (200-399).
 //   node infra/links-check.mjs [--live]
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';

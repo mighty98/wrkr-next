@@ -62,7 +62,7 @@ function params(ps, f, at) {
   for (const p of ps ? kids(ps) : []) {
     if (p.type === 'destructured_parameter') { f.params.push({ n: kids(p).map((x) => (x.type === 'identifier' ? declare(x.text, at) : null)) }); continue; }
     const id = p.type === 'identifier' ? p : field(p, 'name');
-    if (!id) continue;
+    if (!id) { if (/^(hash_)?splat_parameter$/.test(p.type)) f.params.push({ n: p.text, rest: p.type === 'splat_parameter' ? 'seq' : 'map', bare: p.text }); continue; }   // `def seen(name, *)`
     const name = declare(id.text, at), d = field(p, 'value') && expr(field(p, 'value'), at);
     f.params.push({ n: name, d, opt: !!field(p, 'value'), key: p.type === 'keyword_parameter' ? id.text : null, rest: p.type === 'splat_parameter' ? 'seq' : p.type === 'hash_splat_parameter' ? 'map' : null, block: p.type === 'block_parameter', bare: id.text });
   }

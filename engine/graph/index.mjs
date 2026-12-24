@@ -1,4 +1,5 @@
 // The code graph: who calls what, in every language it has a reader for, from source text alone.
+import { Sources } from './sources/index.mjs';
 import { field } from './field.mjs';
 import { READERS, isConfig, isPage, languageOf, load } from './load.mjs';
 import { Ports } from './ports/index.mjs';
@@ -8,7 +9,7 @@ import { alive, broughtIn, readsAfter, takesFrom } from './scope.mjs';
 import { kindsIn, namesIn } from './who.mjs';
 
 export { isConfig, isPage, languageOf };
-export { isGenerated, isTest } from './kinds.mjs';
+export { isTest } from './kinds.mjs';
 
 const POLICIES = Object.fromEntries(Object.entries(READERS).map(([lang, r]) => [lang, r.policy]));
 
@@ -133,6 +134,12 @@ export class Graph {
 
   /** The files of the project a file imports, requires or passes on from. */
   takesFrom(path) { return takesFrom(this.resolver, path); }
+
+  /**
+   * Where a value comes from, whoever brings it: the ends of an argument of a call, or of a `field` written on a line, as
+   * sources/index.mjs has them; null when there is no such place. { path, line, call, arg, field }.
+   */
+  origins(place) { return (this.sources ||= new Sources(this)).of(place); }
 
   /** The routes the project answers: [{ title, at: { path, line }, handler: place or null }]. */
   routes() { return this.http.routes(); }

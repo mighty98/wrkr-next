@@ -1,6 +1,6 @@
 // Kotlin files to facts, and what Kotlin needs from the resolver. Kotlin and Java share projects: each sees the other's
 // classes, so both keep them in the same tables (see `open` in java.mjs).
-import { endOf, errors, grammar, hasError, joined, kids, lineOf, text } from './parse.mjs';
+import { endOf, errors, grammar, hasError, joined, kids, lineOf, noted, text } from './parse.mjs';
 import { policy as java } from './java.mjs';
 
 export const extensions = ['.kt', '.kts'];
@@ -70,13 +70,14 @@ function moduleOf(root, path) {
   return mod;
 }
 
+const notesOf = (n) => { const m = child(n, 'modifiers'); return m ? kids(m).filter((x) => x.type === 'annotation') : []; };
 function typeParams(n, x) {
   x.tps = []; x.bounds = [];
   for (const p of kids(child(n, 'type_parameters') || { namedChildren: [] })) { x.tps.push(name(p)); x.bounds.push(type(child(p, ...TYPE))); }
 }
 
 function classOf(n, at) {
-  const obj = n.type === 'object_declaration', nm = name(n), c = { ...blank(nm, at.q + nm, n), bases: [], fields: [], kind: obj ? 'object' : /\binterface\b/.test(n.text.slice(0, 300).split(/[{(:]/)[0]) ? 'interface' : child(n, 'enum_class_body') ? 'enum' : 'class' };
+  const obj = n.type === 'object_declaration', nm = name(n), c = { ...blank(nm, at.q + nm, n), bases: [], fields: [], ...noted(notesOf(n)), kind: obj ? 'object' : /\binterface\b/.test(n.text.slice(0, 300).split(/[{(:]/)[0]) ? 'interface' : child(n, 'enum_class_body') ? 'enum' : 'class' };
   typeParams(n, c);
   at.scope.classes.push(c);
   const own = { ...at, fn: c, scope: c, cls: c, q: `${c.q}.` };
@@ -87,8 +88,8 @@ function classOf(n, at) {
   const inCtor = { ...own, fn: f, scope: f };
   for (const p of ctor ? kids(ctor) : []) if (p.type === 'class_parameter') {
     const id = name(p), t = type(child(p, ...TYPE)), d = defaultOf(p, inCtor);
-    f.params.push({ n: id, t, d, opt: kids(p).length > 0 && !TYPE.includes(kids(p).at(-1).type) });
-    if (child(p, 'binding_pattern_kind')) c.fields.push({ n: id, t, e: null });
+    f.params.push({ n: id, t, d, opt: p.children.some((x) => x.type === '='), ...noted(notesOf(p)) });
+    if (child(p, 'binding_pattern_kind')) c.fields.push({ n: id, t, e: null, ...noted(notesOf(p)) });
   }
   for (const g of given) {
     const call = child(g, 'constructor_invocation'), t = type(child(call || g, 'user_type') || child(child(g, 'explicit_delegation'), 'user_type'));
@@ -153,7 +154,7 @@ function property(m, at, around) {
   if (recv && l.indexOf(recv) < l.indexOf(v)) { const f = get ? code(get) : null; if (f) { f.on = type(recv); f.is.ext = true; f.is.prop = true; at.mod.ext.push(f); at.scope.fns.push(f); } return; }
   if (get && child(get, 'function_body')) { const f = code(get); at.scope.fns.push(f); if (set && child(set, 'function_body')) at.scope.fns.push(code(set, [{ n: name(child(set, 'parameter_with_optional_type', 'parameter')) || 'value', t }])); if (!e) return; }
   const src = { k: 'join', of: [...(t ? [{ k: 'type', t }] : []), ...(e ? [{ k: 'fallback', e }] : [])] };
-  if (at.cls && at.scope === at.cls) at.cls.fields.push({ n: id, t, e: e ? { k: 'expr', e } : null });
+  if (at.cls && at.scope === at.cls) at.cls.fields.push({ n: id, t, e: e ? { k: 'expr', e } : null, ...noted(notesOf(m)) });
   else { at.fn.binds.push({ to: id, v: src }); if (at.fn === at.mod) at.mod.names.push({ name: id, q: id, start: lineOf(m), end: endOf(m), kind: 'value' }); }
 }
 /** The grammar puts `get() = ...` on a line of its own beside the property it belongs to. */
@@ -179,11 +180,12 @@ function bodyOf(b, f, at) {
   if (e && !/^\{/.test(b.text)) { const v = expr(e, at, f.ret); if (v) f.returns.push(v); } else if (e) visit(e, at);
 }
 function params(ps, f, at) {
-  const l = ps ? kids(ps) : [];
+  const l = ps ? kids(ps) : [], given = new Set((ps?.children || []).flatMap((x, i, all) => (x.type === '=' ? [all[i - 1].id] : [])));
   l.forEach((p, i) => {
     if (p.type !== 'parameter') return;
+    // (`= null` has no node of its own)
     const next = l[i + 1], d = next && !['parameter', 'parameter_modifiers'].includes(next.type) ? expr(next, at) : null, rest = l[i - 1]?.type === 'parameter_modifiers' && /vararg/.test(l[i - 1].text);
-    f.params.push({ n: name(p), t: type(child(p, ...TYPE)), d, opt: !!next && !['parameter', 'parameter_modifiers'].includes(next.type), rest: rest ? 'seq' : null });
+    f.params.push({ n: name(p), t: type(child(p, ...TYPE)), d, opt: given.has(p.id), rest: rest ? 'seq' : null, ...(l[i - 1]?.type === 'parameter_modifiers' ? noted(kids(l[i - 1]).filter((x) => x.type === 'annotation')) : {}) });
   });
 }
 
@@ -214,7 +216,7 @@ function visit(n, at) {
     case 'assignment': {
       const [l, r] = [kids(n)[0], kids(n).at(-1)], e = expr(r, at), t = l.type === 'directly_assignable_expression' ? kids(l) : [l];
       if (t.length === 1 && t[0].type === 'simple_identifier') { const f = { k: 'name', n: t[0].text, line: lineOf(l), store: true }; at.fn.refs.push(f); at.fn.binds.push({ to: t[0].text, v: { k: 'expr', e, set: true } }); }
-      else { const v = suffixes(t, at); if (v?.k === 'attr') v.store = true; }
+      else { const v = suffixes(t, at); if (v?.k === 'attr') v.store = true; if (v?.k === 'attr' && e) (at.fn.stores ||= []).push({ to: v, e }); }
       return null;
     }
     case 'jump_expression': { const e = kids(n).filter((x) => x.type !== 'label').at(-1), v = e && expr(e, at, /^return/.test(n.text) ? at.fn.ret : null); if (v && /^return/.test(n.text)) (at.fnOut || at.fn).returns?.push(v); return null; }
@@ -243,9 +245,9 @@ function lambda(n, at, want) {
 function args(list, at) {
   const a = [], kw = {};
   for (const x of list ? kids(list) : []) {
-    const l = kids(x), named = l.length > 1 && l[0].type === 'simple_identifier' && /^\w+\s*=[^=]/.test(x.text), e = expr(l.at(-1), at);
+    const l = kids(x), named = l[0]?.type === 'simple_identifier' && x.children.some((y) => y.type === '='), e = named && l.length < 2 ? null : expr(l.at(-1), at);   // (`note = null`)
     if (l.at(-1)?.type === 'spread_expression' || /^\*/.test(x.text)) a.rest = true;
-    if (named) { kw[l[0].text] = e; a.named = true; }
+    if (named) { kw[l[0].text] = e; a.named = true; } else (a.free ||= []).push(a.length);   // an unnamed one stands for the parameter at its place, also behind named ones
     a.push(e);
   }
   return { a, kw };
@@ -265,12 +267,12 @@ function expr(n, at, want) {
     case 'call_expression': {
       const [fn, suffix] = kids(n), f0 = expr(fn, at), list = child(suffix, 'value_arguments'), lam = child(suffix, 'annotated_lambda'), targs = child(suffix, 'type_arguments');
       // `run(x) { ... }`: the block is one more argument of the same call
-      if (f0?.k === 'call' && !list && lam) { const f = lambda(child(lam, 'lambda_literal'), at); f.fn.arg = { call: f0, i: f0.a.length }; f0.a.push(f); return f0; }
+      if (f0?.k === 'call' && !list && lam) { const f = lambda(child(lam, 'lambda_literal'), at); f.fn.arg = { call: f0, i: f0.a.length }; f0.a.push(f); f0.a.tail = true; return f0; }
       const f = f0 && (f0.k === 'name' || f0.k === 'attr') ? f0 : f0 || { k: 'none' }, a = [], e = { k: 'call', f, a, line: lineOf(n), ...(targs ? { targs: kids(targs).map((x) => type(child(x, ...TYPE))) } : {}) };
       if (f.k === 'name' || f.k === 'attr') { f.call = true; f.args = a; }
       const got = args(list, at);
-      a.push(...got.a); if (got.a.named) f.kw = got.kw;
-      if (lam) a.push(lambda(child(lam, 'lambda_literal'), at));
+      a.push(...got.a); if (got.a.rest) a.rest = true; if (got.a.free) a.free = got.a.free; if (got.a.named) f.kw = got.kw;
+      if (lam) { a.push(lambda(child(lam, 'lambda_literal'), at)); a.tail = true; }
       a.forEach((x, i) => { if (x?.k === 'fn') x.fn.arg = { call: e, i }; });
       return e;
     }

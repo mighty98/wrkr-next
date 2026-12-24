@@ -1,5 +1,5 @@
 // C# files to facts, and what C# needs from the resolver.
-import { endOf, errors, field, grammar, hasError, joined, kids, lineOf, text } from './parse.mjs';
+import { endOf, errors, field, grammar, hasError, joined, kids, lineOf, noted, text } from './parse.mjs';
 
 export const extensions = ['.cs'];
 
@@ -154,7 +154,7 @@ function params(ps, at) {
     if (p.type === 'identifier') { out.push({ n: p.text }); continue; }
     if (p.type !== 'parameter') continue;
     const d = kids(p).find((x) => x.type === 'equals_value_clause'), w = kids(p).filter((x) => x.type === 'parameter_modifier' || x.type === 'modifier').map((x) => x.text);
-    out.push({ n: field(p, 'name')?.text, t: type(field(p, 'type')), d: d && at ? expr(kids(d)[0], at) : null, opt: !!d, ...(w.includes('this') ? { self: 'ext' } : {}) });
+    out.push({ n: field(p, 'name')?.text, t: type(field(p, 'type')), d: d && at ? expr(kids(d)[0], at) : null, opt: !!d, ...(w.includes('this') ? { self: 'ext' } : {}), ...noted(kids(p).filter((x) => x.type === 'attribute_list').flatMap((x) => kids(x))) });
   }
   return out;
 }
@@ -210,7 +210,7 @@ function pattern(p, at, e) {
 
 function args(list, at) {
   const a = [], kw = {};
-  for (const x of list ? kids(list) : []) { const l = kids(x), nm = l.find((y) => y.type === 'name_colon'), e = expr(l.filter((y) => y !== nm && !/modifier$/.test(y.type)).at(-1), at); if (nm) kw[kids(nm)[0].text] = e; a.push(e); }
+  for (const x of list ? kids(list) : []) { const l = kids(x), nm = l.find((y) => y.type === 'name_colon'), e = expr(l.filter((y) => y !== nm && !/modifier$/.test(y.type)).at(-1), at); if (nm) kw[kids(nm)[0].text] = e; else (a.free ||= []).push(a.length); a.push(e); }   // (`free`: an unnamed one stands for the parameter at its place, also behind named ones)
   return { a, kw: Object.keys(kw).length ? kw : null };
 }
 function lambda(n, at, want) {
@@ -248,7 +248,7 @@ function expr(n, at, want) {
       const f = expr(fn, at), a = [], e = { k: 'call', f, a, line: lineOf(n), ...(f?.targs ? { targs: f.targs } : {}) }, hold = { ...at, bind: null };
       if (f?.k === 'name' || f?.k === 'attr') { f.call = true; f.args = a; }
       const got = args(list, hold);
-      a.push(...got.a); if (got.kw && f) f.kw = got.kw;
+      a.push(...got.a); if (got.kw && f) f.kw = got.kw; if (got.a.free) a.free = got.a.free;
       a.forEach((x, i) => { if (x?.k === 'fn') x.fn.arg = { call: e, i }; });
       return e;
     }
@@ -261,7 +261,7 @@ function expr(n, at, want) {
       const path = bare.n.split('.');
       let f = { k: 'name', n: path[0] };
       for (const p of path.slice(1)) f = { k: 'attr', o: f, n: p };
-      Object.assign(f, { line: lineOf(n), call: true, args: got.a, full: bare.n }); if (got.kw) f.kw = got.kw;
+      Object.assign(f, { line: lineOf(n), call: true, made: true, args: got.a, full: bare.n }); if (got.kw) f.kw = got.kw;
       at.fn.refs.push(f);
       if (t.as) return { k: 'cast', t, e: null };
       return { k: 'call', f, a: got.a, made: true, line: lineOf(n), targs: bare.a };
@@ -277,7 +277,7 @@ function expr(n, at, want) {
       const left = field(n, 'left'), e = expr(field(n, 'right'), at);
       if (left.type === 'identifier') { const f = { k: 'name', n: left.text, line: lineOf(left), store: true }; at.fn.refs.push(f); at.fn.binds.push({ to: left.text, v: { k: 'expr', e, set: true } }); }
       else if (left.type === 'tuple_expression') { const to = kids(left).map((x) => { const y = kids(x).at(-1); if (y?.type === 'declaration_expression') { const t = type(field(y, 'type')); if (t) { at.fn.binds.push({ to: field(y, 'name').text, v: { k: 'type', t } }); return null; } return field(y, 'name')?.text; } return y?.type === 'identifier' ? y.text : (y && expr(y, at), null); }); at.fn.binds.push({ to, v: { k: 'expr', e } }); }
-      else { const v = expr(left, at); if (v?.k === 'attr') v.store = true; }
+      else { const v = expr(left, at); if (v?.k === 'attr') v.store = true; if (v?.k === 'attr' && e) (at.fn.stores ||= []).push({ to: v, e }); }
       return e;
     }
     case 'await_expression': return { k: 'wait', e: expr(kids(n)[0], at) };

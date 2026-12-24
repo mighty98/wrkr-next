@@ -1,13 +1,16 @@
 // Fix generation, per rule family. Each fixer looks at one finding (and the
 // source it maps to) and returns:
-//   mode 'auto'     a minimal edit whose result the check itself measures: a
-//                   colour, a size, a focus outline, a tab order. When the edit
-//                   is wrong the finding stays, so the proof (fix/prove.js) can fail
-//   mode 'suggest'  the edit says what something means (a name, a picture's
-//                   text, a language, the main part of the page). A second scan
-//                   only sees that a text is there, never that it is right, so it
-//                   is handed over with what it rests on and never applied
+//   mode 'auto'     a minimal edit that is correct without knowing what the
+//                   content means (a name taken from what the UI already
+//                   shows, alt="" for a spacer, a colour moved to the nearest
+//                   passing lightness, a min-size, a focus outline...);
+//                   applied, then proven by re-measuring (fix/prove.js)
+//   mode 'suggest'  needs a person: the edit (when there is one) or the
+//                   advice is handed over, never applied
 //   mode 'none'     no fixer for this rule
+// No content is invented: where meaning has to be written (alt text of an
+// informative image, a label nobody wrote), the result is a suggestion with
+// the evidence, not an edit.
 import { franc } from 'franc-min';
 import { parseColor, colorsIn, sameColor, ratio, nearestPassing, formatLike, toHex, luminance } from './color.js';
 import { selectorTargets } from './css.js';
@@ -29,14 +32,23 @@ export const FAMILIES = {
 };
 export const familyOf = (rule) => Object.keys(FAMILIES).find((k) => FAMILIES[k].includes(rule)) ?? null;
 
-// Does the check measure what the user gets? Then "the finding is gone" proves the fix. For every
-// other rule the check only sees that something is written there: the words, the role or the
-// language may be wrong and the finding is gone all the same.
-const MEASURED = new Set([...['contrast', 'target', 'focus', 'order'].flatMap((k) => FAMILIES[k]), 'axe/link-in-text-block']);
-export const measured = (rule) => MEASURED.has(rule);
-
-// Icon classes (fa-trash, bi-x): the part after the prefix names the picture that is drawn.
+// Icon names -> the action they show. Only icons whose meaning is the same
+// wherever they appear; anything else (heart: like or favourite? star?) is a
+// suggestion.
+const ICONS = {
+  search: 'Search', magnify: 'Search', 'magnifying-glass': 'Search', close: 'Close', x: 'Close', times: 'Close', xmark: 'Close', 'x-mark': 'Close', cross: 'Close',
+  menu: 'Menu', bars: 'Menu', hamburger: 'Menu', 'list-ul': null, trash: 'Delete', 'trash-can': 'Delete', delete: 'Delete', bin: 'Delete',
+  edit: 'Edit', pencil: 'Edit', pen: 'Edit', settings: 'Settings', cog: 'Settings', gear: 'Settings', plus: 'Add', add: 'Add',
+  download: 'Download', upload: 'Upload', copy: 'Copy', clipboard: 'Copy', share: 'Share', home: 'Home', house: 'Home',
+  'chevron-left': 'Previous', 'arrow-left': 'Previous', 'angle-left': 'Previous', prev: 'Previous', previous: 'Previous',
+  'chevron-right': 'Next', 'arrow-right': 'Next', 'angle-right': 'Next', next: 'Next', play: 'Play', pause: 'Pause',
+  refresh: 'Refresh', reload: 'Refresh', 'rotate-right': 'Refresh', print: 'Print', filter: 'Filter', logout: 'Sign out', 'sign-out': 'Sign out', login: 'Sign in', 'sign-in': 'Sign in',
+  expand: 'Expand', collapse: 'Collapse', minus: 'Remove', remove: 'Remove', send: 'Send', save: 'Save', 'floppy-disk': 'Save',
+};
 const ICON_PREFIX = /^(?:fa[srlbd]?|fa-solid|fa-regular|bi|icon|icons?|ti|ri|mdi|glyphicon|lucide|feather|la|ion|gg|ph|tabler|heroicon|hi|md|fi|ai|bx|bxs)-(.+)$/;
+// File names that say an image is layout, not content.
+const DECORATIVE_FILE = /(?:^|[-_./])(spacer|blank|pixel|shim|transparent|clear|border|corner|divider|separator|bullet|bg|background|shadow|decor(?:ation)?|ornament|gradient|line|rule|dot|trans)(?:[-_.\d]|$)/i;
+
 const humanize = (s) => s.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b(icon|img|image|btn|button|nav|ico|svg|png|gif|jpg)\b/gi, '').replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
 
 // ---- edits on a mapped tag --------------------------------------------------
@@ -76,13 +88,15 @@ const mappingNote = (m) => (m.status === 'ambiguous' ? `${m.reason}: ${m.candida
 
 // ---- the fixers -------------------------------------------------------------
 
-// What the source says happens on a click, as written there: the best evidence for a name that is
-// in reach without following the code.
-const clickOf = (tag) => tag.attrs.map((a) => a.raw).find((raw) => /^(?:on:?click|@click|v-on:click|\(click\))[\w.:-]*\s*=/i.test(raw ?? '')) ?? null;
-const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 3)}...` : t);
-
 function fixName(f, m) {
   if (m.status !== 'mapped') return result(f, 'name', 'suggest', { mapping: m, advice: `Give the control an accessible name (visible text or \`aria-label\`). Source not located: ${mappingNote(m)}.` });
+  const title = attrOf(m.tag, 'title');
+  const named = (label, source, mode = 'auto') => {
+    const edit = safeValue(label) ? setAttr(m, 'aria-label', label) : null;
+    if (!edit) return result(f, 'name', 'suggest', { at: where(m), mapping: m, advice: `Add \`aria-label="${label}"\` (${source}); the attribute is bound to an expression here, so change the value where it is computed.` });
+    return result(f, 'name', mode, { at: where(m), edits: [edit], basis: source, change: `aria-label="${label}"` });
+  };
+  if (title && !title.bound && title.value?.trim()) return named(title.value.trim(), 'the element\'s own `title`, which sighted mouse users already see');
   const inner = innerSource(m.text, m.tag);
   const cls = attrOf(m.tag, 'class')?.value ?? '';
   const tokens = [];
@@ -109,18 +123,17 @@ function fixName(f, m) {
   for (const x of inner.matchAll(/<use[^>]*href="[^"#]*#(?:icon-)?([\w-]+)"/g)) tokens.push({ token: x[1], how: `sprite \`#${x[1]}\`` });
   for (const x of inner.matchAll(/data-icon="([\w-]+)"/g)) tokens.push({ token: x[1], how: `data-icon \`${x[1]}\`` });
   for (const x of inner.matchAll(/<img[^>]*\ssrc="([^"]+)"/g)) tokens.push({ token: x[1].split('/').pop().replace(/\.\w+$/, '').replace(/^(icon|ico|nav|btn)[-_]/, '').toLowerCase().replace(/_/g, '-'), how: `image \`${x[1]}\`` });
-  // None of this says what the control does: an icon says what is drawn (a minus removes a row here
-  // and lowers a number there). So no name is written from it; it is shown to whoever names it.
-  const title = attrOf(m.tag, 'title');
-  const href = attrOf(m.tag, 'href');
-  const click = clickOf(m.tag);
-  const seen = [
-    ...(title && !title.bound && title.value?.trim() ? [`its source has \`title="${title.value.trim()}"\`, which does not reach the page as a name`] : []),
-    ...(click ? [`a click runs \`${cut(click.replace(/\s+/g, ' '), 120)}\``] : []),
-    ...(href && !href.bound && href.value && !/^(#|javascript:)/.test(href.value) ? [`it leads to \`${href.value}\``] : []),
-    ...(tokens[0] ? [`the picture inside it is the ${tokens[0].how}, which says what is drawn, not what the control does`] : []),
-  ];
-  return result(f, 'name', 'suggest', { at: where(m), mapping: m, advice: `Name it after what it does, with visible text or an \`aria-label\`. ${seen.length ? `What the source shows: ${seen.join('; ')}.` : 'Nothing written at this place says what that is.'}` });
+  for (const t of tokens) {
+    const label = ICONS[t.token];
+    if (label) return named(label, `the ${t.how} shown inside it`);
+  }
+  const href = attrOf(m.tag, 'href')?.value;
+  const draft = tokens[0] ? humanize(tokens[0].token) : href && !/^(#|javascript:)/.test(href) ? humanize(href.split(/[?#]/)[0].split('/').filter(Boolean).pop() ?? '') : '';
+  return result(f, 'name', 'suggest', {
+    at: where(m), mapping: m,
+    ...(draft && safeValue(draft) && setAttr(m, 'aria-label', draft) ? { edits: [setAttr(m, 'aria-label', draft)], change: `aria-label="${draft}"` } : {}),
+    advice: draft ? `Name it after what it does. Draft from ${tokens[0] ? tokens[0].how : `its link target \`${href}\``}: "${draft}" (check the wording).` : 'Add visible text or an `aria-label` that says what it does; nothing in the source says it reliably.',
+  });
 }
 
 function fixLabel(f, m, ctx) {
@@ -144,11 +157,10 @@ function fixLabel(f, m, ctx) {
       if (idAttr?.bound || forAttr?.bound) return result(f, 'label', 'suggest', { at: where(m), mapping: m, advice: `Connect the label "${labelText}" just before the field to it: the id is computed, so set the label's \`for\` from the same value.` });
       // A new id must be unique: not usable when this source renders several fields.
       if (!idAttr && ctx.renders(m) > 1) return result(f, 'label', 'suggest', { at: where(m), mapping: m, advice: `The label "${labelText}" sits just before the field but this markup renders ${ctx.renders(m)} fields, so a fixed id would be duplicated. Generate a per-instance id (e.g. React \`useId\`) and set it as \`id\` and the label's \`for\`.` });
-      const id = idAttr?.value || ctx.freshId(attrOf(m.tag, 'name')?.value || labelText, m);
+      const id = idAttr?.value || ctx.freshId(attrOf(m.tag, 'name')?.value || labelText);
       const lm = { ...m, tag: ltag };
       const edits = [setAttr(lm, 'for', id), ...(idAttr ? [] : [setAttr(m, 'id', id)])];
-      // (Nearness only: in `[ ] Remember me   E-mail [   ]` the label before the field is the checkbox's.)
-      return result(f, 'label', 'suggest', { at: where(m), mapping: m, edits, advice: `Connect the label "${labelText}" to this field, if it is this field's. It rests only on where the label stands: the last one before the field, connected to nothing.`, change: `<label for="${id}"> ↔ id="${id}"` });
+      return result(f, 'label', 'auto', { at: where(m), edits, basis: `the label "${labelText}" written just before the field`, change: `<label for="${id}"> ↔ id="${id}"` });
     }
   }
   const name = attrOf(m.tag, 'name')?.value;
@@ -168,7 +180,17 @@ function fixAlt(f, m) {
     return result(f, 'alt', 'suggest', { at: where(m), mapping: m, advice });
   }
   if (m.status !== 'mapped') return result(f, 'alt', 'suggest', { mapping: m, advice: `Add \`alt\`: what the image conveys, or \`alt=""\` if decorative. Source not located: ${mappingNote(m)}.` });
-  return result(f, 'alt', 'suggest', { at: where(m), mapping: m, advice: 'Look at the picture where it stands: write what it tells the reader there, or `alt=""` if it adds nothing to the words around it. Nobody looked at it here, and its file name does not say which it is.' });
+  const src = attrOf(m.tag, 'src');
+  const file = src?.value ?? '';
+  if (file && DECORATIVE_FILE.test(file.split('/').pop())) {
+    const e = setAttr(m, 'alt', '');
+    if (e) return result(f, 'alt', 'auto', { at: where(m), edits: [e], basis: `the file name \`${file.split('/').pop()}\` says it is layout (spacer/border/background…)`, change: 'alt=""  (decorative)' });
+  }
+  const draft = file ? humanize(file.split('/').pop()) : '';
+  return result(f, 'alt', 'suggest', {
+    at: where(m), mapping: m,
+    advice: `Needs a person: write what the image conveys in this context, or \`alt=""\` if it is decorative.${draft ? ` (The file name only says "${draft}"; that is not alt text.)` : ''}`,
+  });
 }
 
 export function isLarge(styles) {
@@ -354,9 +376,8 @@ function fixLang(f, m, ctx) {
   const text = [...new Set((same.length ? same : [f]).map((g) => ctx.probe(g)?.text ?? ''))].join(' ').trim();
   const guess = text.length >= 200 ? franc(text, { minLength: 50 }) : 'und';
   const tag = ISO3[guess];
-  // (Statistics of letters over a sample: often right, and nothing in a second scan would notice when not.)
   if (!tag || cur?.bound) return result(f, 'lang', 'suggest', { at: { rel: h.rel, line: h.line }, advice: `Add \`lang\` with the page's language to \`<html>\` in ${h.rel}${tag ? '' : ' (too little text to tell the language reliably)'}.` });
-  return result(f, 'lang', 'suggest', { at: { rel: h.rel, line: h.line }, edits: [setAttr(h, 'lang', tag)], advice: `Add \`lang="${tag}"\` if that is the language of the page. It rests only on letter statistics (franc) over ${text.length} characters of its text.`, change: `<html lang="${tag}">` });
+  return result(f, 'lang', 'auto', { at: { rel: h.rel, line: h.line }, edits: [setAttr(h, 'lang', tag)], basis: `the page text (${text.length} characters) reads as ${guess} (franc)`, change: `<html lang="${tag}">` });
 }
 
 function fixStructure(f, m, ctx) {
@@ -364,7 +385,7 @@ function fixStructure(f, m, ctx) {
     const c = ctx.mainCandidates();
     if (c.length === 1) {
       const e = setAttr(c[0], 'role', 'main');
-      if (e) return result(f, 'structure', 'suggest', { at: { rel: c[0].rel, line: c[0].line }, edits: [e], advice: `Mark the page's main content as \`<main>\` or \`role="main"\`. The container at ${c[0].rel}:${c[0].line} is a candidate only because of what it is called (${c[0].why}); nobody looked at what it holds.`, change: 'role="main"' });
+      if (e) return result(f, 'structure', 'auto', { at: { rel: c[0].rel, line: c[0].line }, edits: [e], basis: `the only container named main/content in the source (${c[0].rel}:${c[0].line}, ${c[0].why})`, change: 'role="main"' });
     }
     return result(f, 'structure', 'suggest', { advice: c.length ? `Several containers could be the main content (${c.map((x) => `${x.rel}:${x.line}`).join(', ')}); wrap the right one in \`<main>\`.` : 'Wrap the page\'s main content in `<main>`; no container in the source says which it is.' });
   }
@@ -396,10 +417,14 @@ const dropAttr = (m, a) => {
   while (start > m.tag.start && /\s/.test(m.text[start - 1])) start--;
   return { file: m.file, rel: m.rel, start, end: a.end, text: '' };
 };
-// A positive tabindex pulls the element ahead of the page's own order; 0 keeps it focusable in DOM
-// order (the attribute keeps its syntax: tabindex="3", tabIndex={3}, :tabindex="3"). Never removed:
-// a script may listen on an element whose tag shows no handler. A value that is not a literal
-// number is a suggestion.
+const NATIVE = /^(a|button|input|select|textarea|summary|details|area|iframe|audio|video)$/i;
+// Interactive in its source: a native control, a role, or a click/key handler in any syntax.
+const interactive = (tag) => NATIVE.test(tag.name) || tag.attrs.some((x) => /^(role|contenteditable)$/i.test(x.name) || /^(on[a-z]*(click|key|mouse|pointer|touch)|on:(click|key)|@(click|key)|v-on:(click|key)|\((click|key))/i.test(x.name));
+
+// A positive tabindex pulls the element ahead of the page's own order. On a control, 0 keeps it
+// focusable in DOM order (the attribute keeps its syntax: tabindex="3", tabIndex={3},
+// :tabindex="3"); on an element that does nothing (no role, no handler) the tabindex goes, so it
+// stops taking focus at all. A value that is not a literal number is a suggestion.
 function fixOrder(f, m) {
   const advice = 'Use `tabindex="0"` (or none) and put the element where it belongs in the DOM; a positive tabindex jumps it ahead of everything else in the tab order.';
   if (m.status !== 'mapped') return result(f, 'order', 'suggest', { mapping: m, advice: `${advice} Source not located: ${mappingNote(m)}.` });
@@ -407,19 +432,24 @@ function fixOrder(f, m) {
   const raw = a ? m.text.slice(a.start, a.end) : '';
   const lit = /^[:\w-]*tab[iI]ndex\s*=\s*(?:\{\s*)?["']?\s*(\d+)\s*["']?(?:\s*\})?$/.exec(raw);
   if (!lit || Number(lit[1]) <= 0) return result(f, 'order', 'suggest', { at: where(m), mapping: m, advice });
+  if (!interactive(m.tag)) return result(f, 'order', 'auto', { at: where(m), edits: [dropAttr(m, a)], basis: `\`${raw}\` makes a <${m.tag.name}> with no role or handler a tab stop ahead of the page's own order; it does nothing when focused`, change: `remove ${raw}` });
   const text = raw.replace(/\d+(?=\s*["'}]*\s*$)/, '0');
   return result(f, 'order', 'auto', { at: where(m), edits: [{ file: m.file, rel: m.rel, start: a.start, end: a.end, text }], basis: `\`${raw}\` puts the element ahead of the page's own order; 0 keeps it focusable where it is in the DOM`, change: text });
 }
 
-// A control taken out of the tab order (tabindex="-1"). A slip, or how the widget works (a toolbar
-// or a list that moves focus itself, a second link to the same place): the tag does not say which.
-function fixReach(f, m) {
-  const advice = 'Remove `tabindex="-1"` if keyboard users need this control. Leave it if the widget around it moves focus with the arrow keys, or if the same thing can be reached right beside it.';
+// A native control taken out of the tab order (tabindex="-1") that keyboard users need. Not in
+// a widget that moves focus itself (toolbar, tabs, menu, grid...: a roving tabindex), where -1 is
+// how it works.
+function fixReach(f, m, ctx) {
+  const advice = 'Remove `tabindex="-1"` so keyboard users can reach the control (unless a composite widget moves focus to it with the arrow keys).';
   if (m.status !== 'mapped') return result(f, 'reach', 'suggest', { mapping: m, advice: `${advice} Source not located: ${mappingNote(m)}.` });
   const a = attrOf(m.tag, 'tabindex');
   const raw = a ? m.text.slice(a.start, a.end) : '';
-  if (!/^[:\w-]*tab[iI]ndex\s*=\s*(?:\{\s*)?["']?\s*-1\s*["']?(?:\s*\})?$/.test(raw)) return result(f, 'reach', 'suggest', { at: where(m), mapping: m, advice });
-  return result(f, 'reach', 'suggest', { at: where(m), mapping: m, edits: [dropAttr(m, a)], advice, change: `remove ${raw}` });
+  const roving = /role=["'{]*(toolbar|tablist|menu|menubar|grid|treegrid|listbox|radiogroup|tree)\b/.test(m.text.slice(Math.max(0, m.tag.start - 2000), m.tag.start));
+  // A component (S.BuyButton, <Button>) counts by the element it rendered.
+  const native = NATIVE.test(m.tag.name) || (/^[A-Z]|\./.test(m.tag.name) && NATIVE.test(f.tag ?? ''));
+  if (!native || !/^[:\w-]*tab[iI]ndex\s*=\s*(?:\{\s*)?["']?\s*-1\s*["']?(?:\s*\})?$/.test(raw) || roving) return result(f, 'reach', 'suggest', { at: where(m), mapping: m, advice });
+  return result(f, 'reach', 'auto', { at: where(m), edits: [dropAttr(m, a)], basis: `a <${m.tag.name}> is focusable by itself; \`${raw}\` took it out of the tab order, so keyboard users cannot use it`, change: `remove ${raw}` });
 }
 
 // The element's own visible text from the scanned markup (the excerpt is the whole element).
@@ -427,8 +457,8 @@ const visibleText = (excerpt = '') => excerpt.replace(/^<[^>]*>/, '').replace(/<
   .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 
 // An aria-label that does not contain the visible text replaces it as the name, so a voice user
-// saying what they see misses. Taking it away fixes that and may lose what only it said ("Edit"
-// labelled "Change address for Ana"), so it is a suggestion that shows both.
+// saying what they see misses. When the visible text is real words, it is the name: the
+// aria-label goes. (Visible text that is only a number or a symbol keeps its label: a suggestion.)
 function fixMismatch(f, m) {
   const visible = visibleText(f.evidence?.excerpt);
   const quote = visible.length > 60 ? `${visible.slice(0, 57)}...` : visible;
@@ -437,10 +467,10 @@ function fixMismatch(f, m) {
   const own = attrOf(m.tag, 'aria-label');
   const site = own ? m : m.component && attrOf(m.component.tag, 'aria-label') ? { ...m.component, status: 'mapped' } : m;
   const a = attrOf(site.tag, 'aria-label');
-  if (!a || !visible) return result(f, 'mismatch', 'suggest', { at: where(m), mapping: m, advice: `Start the accessible name with the visible text${visible ? ` ("${quote}")` : ''}; speech-input users say what they see.` });
+  if (!a || !/\p{L}{3,}/u.test(visible)) return result(f, 'mismatch', 'suggest', { at: where(m), mapping: m, advice: `Start the accessible name with the visible text${visible ? ` ("${quote}")` : ''}; speech-input users say what they see.` });
   const raw = site.text.slice(a.start, a.end);
   const at = { rel: site.rel, ...lineOf(site.text, site.tag.start) };
-  return result(f, 'mismatch', 'suggest', { at, mapping: m, advice: `Either start \`${raw}\` with the visible text ("${quote}"), or remove it if that text alone says enough; speech-input users say what they see. Nobody judged whether it does.` });
+  return result(f, 'mismatch', 'auto', { at, edits: [dropAttr(site, a)], basis: `the element's visible text ("${quote}") names it; \`${raw}\` hid that name from speech-input users`, change: `remove ${raw}` });
 }
 
 const FIXERS = { reach: fixReach, mismatch: fixMismatch, order: fixOrder, autocomplete: fixAutocomplete, name: fixName, label: fixLabel, alt: fixAlt, contrast: fixContrast, target: fixTarget, focus: fixFocus, lang: fixLang, structure: fixStructure };

@@ -106,12 +106,6 @@ export function sorted(s) {
   return s.before === 'same' ? old : s.kind === 'breaks' && s.reached !== 'ordinary' ? 'less' : s.kind;
 }
 
-/** Which entries of a list tell of the same mistake, by the word of who settled them (`same_as`), where they came to the same. */
-export function alike(list) {
-  const at = new Map(list.map((s, i) => [s.n, i]));
-  return list.flatMap((s, i) => { const first = at.get(s.same_as); return first !== undefined && first !== i && list[first].says === s.says ? [[first + 1, i + 1]] : []; });
-}
-
 /** One entry for each mistake; the other places it was made at are listed with it. groups count from 1. */
 export function joined(list, groups) {
   const root = list.map((_, i) => i), top = (i) => (root[i] === i ? i : top(root[i]));
@@ -255,12 +249,13 @@ export async function readChange({ repo, parts, about, under = about, models, le
   await Promise.all(going);
   const all = await weigh();
 
-  // one mistake is told once, with the other places it was made at under it
-  const out = [];
-  for (const says of ['noise', 'cleared', 'open', 'breaks', 'less']) {
-    const l = all.filter((s) => s.says === says), told = alike(l), heads = l.map((_, i) => i + 1).filter((n) => !told.some(([, later]) => later === n));
-    const same = heads.length > 1 && /^(breaks|less)$/.test(says) ? await say('same', ask.SAME, heads.map((n, i) => `${i + 1}. ${l[n - 1].file}:${l[n - 1].line} ${l[n - 1].title}\n   ${l[n - 1].why}`).join('\n'), ask.SAME_SCHEMA, 12000) : null;
-    out.push(...joined(l, [...told, ...(same?.json.groups ?? []).map((g) => g.map((n) => heads[n - 1]))]));
+  // told twice: the first speaks for the others, unless they came to something else
+  const of = new Map(all.map((s) => [s.n, s])), kept = all.filter((s) => !(s.same_as && s.same_as !== s.n && of.get(s.same_as)?.says === s.says));
+  const out = kept.filter((s) => s.says !== 'breaks' && s.says !== 'less');
+  for (const says of ['breaks', 'less']) {
+    const l = kept.filter((s) => s.says === says);
+    const same = l.length > 1 ? await say('same', ask.SAME, l.map((s, i) => `${i + 1}. ${s.file}:${s.line} ${s.title}\n   ${s.why}`).join('\n'), ask.SAME_SCHEMA, 12000) : null;
+    out.push(...joined(l, same?.json.groups ?? []));
   }
   const count = Object.fromEntries(['breaks', 'less', 'noise', 'cleared', 'open'].map((k) => [k, out.filter((s) => s.says === k).length]));
   memory.tidy();

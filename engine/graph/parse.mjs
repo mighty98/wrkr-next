@@ -7,6 +7,9 @@ const require = createRequire(import.meta.url);
 const loaded = new Map();
 let last; // the grammar loaded before this one
 
+/** Notes on the facts of a file (`broken`) that part of it could not be read: nothing in it is certain enough to call wrong. */
+const marked = (out, root) => { const mod = out?.mod || out; if (mod?.fns && mod.path !== undefined && hasError(root)) mod.broken = true; return out; };
+
 /** A parse function for one grammar; it hands the tree to `read` and frees it. (They are loaded one after another: two at once can take each other's names.) */
 export async function grammar(name) {
   last ||= Parser.init();
@@ -15,7 +18,7 @@ export async function grammar(name) {
     loaded.set(name, language.then((language) => {
       const parser = new Parser();
       parser.setLanguage(language);
-      return (text, read) => { const tree = parser.parse(text); try { return read(tree.rootNode); } finally { tree.delete(); } };
+      return (text, read) => { const tree = parser.parse(text); try { return marked(read(tree.rootNode), tree.rootNode); } finally { tree.delete(); } };
     }));
   }
   return loaded.get(name);
@@ -32,6 +35,14 @@ export function text(t, parts) {
   return p.length === 1 && typeof p[0] === 'string' ? { k: 'lit', t, v: p[0] } : { k: 'lit', t, p };
 }
 const isText = (e) => e?.k === 'lit' && (e.v !== undefined || !!e.p);
+/**
+ * What is noted at a parameter, a field or a class: `@RequestParam("q")`, `[FromQuery(Name = "q")]` as { said: [{ n, v }] },
+ * its name and the first text it is given; nothing where nothing is noted.
+ */
+export function noted(nodes) {
+  const said = nodes.map((a) => { const m = /^[@[]*\s*(?:\w+:)?([\w.]+)\s*(\([^]*)?$/.exec(a.text); if (!m) return null; const t = m[2] && /(["'`])((?:\\.|(?!\1)[^\\])*)\1/.exec(m[2]); return { n: m[1].split('.').pop(), ...(t ? { v: t[2] } : {}) }; }).filter(Boolean);
+  return said.length ? { said } : {};
+}
 /** Two expressions put together: text when one of them is, else null. */
 export const joined = (l, r) => (isText(l) || isText(r) ? { k: 'lit', t: (isText(l) ? l : r).t, p: [l, r].map((x) => (isText(x) && x.v !== undefined ? x.v : x)) } : null);
 

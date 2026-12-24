@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Memory } from '../memory.js';
 import { moved, placed } from '../places.js';
-import { alike, corrected, joined, runnable, sorted, stops, stretches } from '../index.js';
+import { corrected, joined, runnable, sorted, stops, stretches } from '../index.js';
 
 const s = (o) => ({ happens: 'yes', before: 'new', meant: 'no', kind: 'breaks', reached: 'ordinary', touched: true, ...o });
 
@@ -121,9 +121,4 @@ WHAT IT CALLS
   assert.match(moved(said, was.at, other.at).suspicions[0].wrong, /src\/cart\.js:43/);
   assert.equal(moved(said, was.at, was.at), said, 'nothing moved');
   assert.equal(moved({ suspicions: [{ file: 'src/pay.js', line: 99 }] }, was.at, now.at), null, 'a line that was never shown cannot be placed, so it is asked again');
-});
-
-test('alike: the word of who settled them, where both came to the same', () => {
-  const l = [{ n: 4, says: 'breaks' }, { n: 5, says: 'breaks', same_as: 4 }, { n: 6, says: 'less', same_as: 4 }, { n: 7, says: 'breaks', same_as: 99 }, { n: 8, says: 'breaks', same_as: 8 }];
-  assert.deepEqual(alike(l), [[1, 2]]);
 });

@@ -2,8 +2,8 @@
 //
 // GODMODE-PLAN Phase 1c. Compares the static route DENOMINATOR (every route the
 // app defines, from extract-routes) against the routes the dynamic engine
-// actually REACHED, and reports: coverage %, which routes were reached, and
-// the honest part: exactly which routes were NOT reached. That named-gap list
+// actually REACHED, and reports: coverage %, which routes were reached, and —
+// the honest part — exactly which routes were NOT reached. That named-gap list
 // is the "miss nothing" proof: not a hope, a measured number with the residual
 // spelled out.
 //
@@ -58,7 +58,7 @@ export const normalizePath = (u, basePath = '') => {
   if (!s) return '';
   try { if (/^https?:/i.test(s)) { const url = new URL(s); s = url.pathname + (url.hash || ''); } } catch {}
   // Hash-router: the route IS the URL fragment, so "/_/#/collections" and
-  // "/react-admin-demo/#/orders" are the routes "/collections" and "/orders": the
+  // "/react-admin-demo/#/orders" are the routes "/collections" and "/orders" — the
   // served base path ("/_/", "/react-admin-demo/") is not part of the route. Taking
   // everything after the first "#" drops that base and also covers "/#/foo"/"#/foo".
   const h = s.indexOf('#');

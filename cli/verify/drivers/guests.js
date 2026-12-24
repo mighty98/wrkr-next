@@ -183,6 +183,8 @@ export const spent = {};
  * stopped when it takes longer than `limitMs` in all, or `ms` for this one question. `about` is what there is to say of
  * it: { load, stoodIn, killed, spoke }.
  */
+const QUIET_MS = 10_000;   // so long nothing is heard of a call that is begun: it does not come back (an answer that is waited for has its own, shorter end)
+const ALONE = new Set(['inputs', 'watch', 'fresh', 'step']);   // questions that are one call after the other, each telling when it is through
 export async function open({ lang = 'ecma', root, home = root, file, timeoutMs = 3000, limitMs = 150_000 }) {
   let command, args, more;
   // (Code that does not build is code that does not load.)
@@ -195,6 +197,8 @@ export async function open({ lang = 'ecma', root, home = root, file, timeoutMs =
   let work = null, rest = '', done = null, over = false, places = [];
   const stop = () => { about.killed = true; try { child.kill('SIGKILL'); } catch { /* gone */ } };
   const timer = setTimeout(stop, limitMs);
+  let quiet = null, loaded = false;
+  const listen = () => { clearTimeout(quiet); if (loaded && ALONE.has(asked.find((a) => !a.over)?.kind)) quiet = setTimeout(stop, QUIET_MS); };
   const hear = (line) => {
     if (!line.trim()) return;
     let r;
@@ -205,16 +209,17 @@ export async function open({ lang = 'ecma', root, home = root, file, timeoutMs =
     about.spoke = true;
     if (r.load) about.load = r.load;
     else if (r.stoodIn) about.stoodIn = r.stoodIn;
-    else if (r.loaded) took('start');
+    else if (r.loaded) { took('start'); loaded = true; }
     else if (Number.isInteger(r.done)) { took(asked[r.done].kind); asked[r.done].over = true; asked[r.done].answer(asked[r.done].lines); }
     else if (Number.isInteger(r.call)) { const { call, ...said } = r; asked[call]?.lines.push(tidy(said, lang)); }
+    listen();
   };
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (c) => { const lines = (rest + c).split('\n'); rest = lines.pop(); lines.forEach(hear); });
   const closed = new Promise((res) => { done = res; });
   child.on('error', () => {});
   child.on('close', (code, signal) => {
-    clearTimeout(timer);
+    clearTimeout(timer); clearTimeout(quiet);
     if (process.env.WRKR_DEBUG && (code || signal)) console.error(`guest for ${file} ended with ${code ?? signal}`);
     hear(rest);
     // A guest that wrote nothing at all failed before loading anything: say so, never "same answers".

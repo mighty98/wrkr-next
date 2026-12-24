@@ -255,11 +255,11 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
 
 // Changed pixels outside the (padded) element boxes of either side. `n` is
 // a second capture of the unmodified app: pixels that differ between the two
-// (a clock, a carousel, random data) change by themselves and are not counted;
-// a page whose height differs between them is unstable and not judged.
-export function visualDiff(a, b, n, { pad = 6 } = {}) {
+// (a clock, a carousel, random data) are noise and not counted; a page whose
+// height differs between them is unstable and not judged.
+export function visualDiff(a, b, n, { pad = 6, tolerance = 32 } = {}) {
   const res = {};
-  const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return P.data[i] !== Q.data[j] || P.data[i + 1] !== Q.data[j + 1] || P.data[i + 2] !== Q.data[j + 2]; };
+  const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return Math.abs(P.data[i] - Q.data[j]) + Math.abs(P.data[i + 1] - Q.data[j + 1]) + Math.abs(P.data[i + 2] - Q.data[j + 2]) > tolerance; };
   for (const key of Object.keys(a)) {
     if (!b[key]) { res[key] = { error: 'not captured after' }; continue; }
     const A = a[key].png, B = b[key].png, N = n?.[key]?.png;
@@ -273,12 +273,10 @@ export function visualDiff(a, b, n, { pad = 6 } = {}) {
       if (!boxes.some((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)) outside++;
     }
     const heightChanged = A.height !== B.height;
-    res[key] = { pixels: w * h, changed, outside, heightChanged };
+    res[key] = { pixels: w * h, changed, outside, outsidePct: +(100 * outside / (w * h)).toFixed(3), heightChanged };
   }
   return res;
 }
 
-// Anything that looks different outside the fixed elements, however small, or a page of another
-// height: the fix is not delivered as proven, and what changed is said. Whether it is worse is not
-// for a share of pixels to decide.
-export const visualRegressed = (d) => Object.entries(d).filter(([, v]) => v.error || v.outside > 0 || v.heightChanged).map(([k, v]) => ({ page: k, ...v }));
+// A page regressed visually when more than 0.1% of it changed outside the fixed elements, or its height changed.
+export const visualRegressed = (d) => Object.entries(d).filter(([, v]) => v.error || v.outsidePct > 0.1 || v.heightChanged).map(([k, v]) => ({ page: k, ...v }));

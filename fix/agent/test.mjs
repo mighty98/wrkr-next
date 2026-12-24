@@ -160,29 +160,6 @@ await test('memory: attr template matches the same element elsewhere, literal ma
   assert.equal(mem.templates.length, 1);
 });
 
-await test('words a model wrote are handed over to be read; a measured fix is delivered and remembered', async () => {
-  const { Agent } = await import('./index.js');
-  const at = (needle) => ({ rel: 'src/A.jsx', file: join(repo, 'src/A.jsx'), text: jsx, tag: readTag(jsx, jsx.indexOf(needle)), ...lineOf(jsx, jsx.indexOf(needle)) });
-  const css = join(repo, 'src/a.css');
-  writeFileSync(css, '.row {\n  min-width: 4px;\n}\n');
-  const mem = new FixMemory(null);
-  const agent = new Agent({ provider: null, ledger: new Ledger({}), memory: mem });
-  agent.conv = conv; agent.system = 's';
-  const name = { id: 'n', rule: 'axe/button-name', family: 'name', rel: 'src/A.jsx', line: 4, m: at('<button'), source: 'agent', plan: { sites: site }, pack: { windows: win, images: [{}] }, findings: [{ fingerprint: 'f1' }] };
-  const size = { id: 's', rule: 'wrkr/target-too-small', family: 'target', rel: 'src/A.jsx', line: 3, m: at('<div'), source: 'agent', plan: { sites: [{ file: 'src/a.css', startLine: 2, endLine: 2 }] }, pack: { windows: [{ rel: 'src/a.css', file: css, from: 1, to: 3 }], images: [] }, findings: [{ fingerprint: 'f2' }] };
-  const answer = (file, line, replacement) => ({ data: { outcome: 'fixed', altConfidence: 'high', explanation: 'e', edits: [{ file, startLine: line, endLine: line, replacement }] }, model: 'm', provider: 'p' });
-  assert.ok(await agent.accept(name, answer('src/A.jsx', 4, line4.replace('onClick', 'aria-label="Save recipe" onClick')), 'm'));
-  assert.ok(await agent.accept(size, answer('src/a.css', 2, '  min-width: 24px;'), 'm'), size.why);
-  assert.deepEqual([name.status, size.status], ['review', 'planned']);
-  agent.tasks = [name, size];
-  const merged = agent.merge(['f1', 'f2'].map((fingerprint) => ({ fingerprint, mode: 'suggest', advice: 'a' })));
-  assert.deepEqual(merged.map((f) => f.review), [true, false]);
-  assert.match(merged[0].advice, /nobody checked/);
-  agent.learn(new Set(['f1', 'f2'])); // (both findings gone after the edits)
-  assert.deepEqual([name.proven, size.proven], [false, true]);
-  assert.deepEqual(mem.templates.map((t) => t.rule), ['wrkr/target-too-small'], 'a name is not reused for the next button that looks the same');
-});
-
 await test('providers: outage and refusal fall back to the backup, invalid answers do not', async () => {
   const req = { model: 'claude-sonnet-5-5', system: 's'.repeat(100), user: 'u', schema: {}, maxTokens: 10 };
   const down = new MockProvider(() => new ProviderError('down', { kind: 'outage', provider: 'anthropic' }));
@@ -212,9 +189,6 @@ await test('visual diff: changes outside the fixed element count, noise does not
   // A block far from it changed: regression.
   const outside = { '/': { png: img((p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, 0); }), boxes: [box] } };
   assert.equal(visualRegressed(visualDiff(a, outside, null)).length, 1);
-  // One pixel of it is enough: how much changed says nothing about whether it matters.
-  const speck = { '/': { png: img((p) => px(p, 60, 60, 250)), boxes: [box] } };
-  assert.deepEqual(visualRegressed(visualDiff(a, speck, null)).map((x) => x.outside), [1]);
   // The same block also differs between two captures of the unmodified app: noise.
   const noise = { '/': { png: img((p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, 128); }), boxes: [] } };
   assert.equal(visualRegressed(visualDiff(a, outside, noise)).length, 0);

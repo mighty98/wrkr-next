@@ -308,3 +308,15 @@ test('a difference only for arguments the declared types forbid is none; one the
   const [k] = await ts(box('<='), box('<'));
   assert.match(k, /fits\(/);
 });
+
+test('a folder called build is code like any other, unless a tool of the project writes there', async () => {
+  const was = 'export function steps(n) {\n  return n + 1;\n}\n', now = 'export function steps(n) {\n  return n + 2;\n}\n';
+  assert.equal((await changed(was, now, 'build/steps.js')).length, 1);
+  assert.equal((await changed(was, now, 'dist/steps.js', { 'package.json': '{"name":"a","version":"1.0.0","devDependencies":{"vite":"8.0.0"}}' })).length, 0);
+});
+
+test('a call that never comes back is given up in seconds, and what came before it counts', async () => {
+  const steps = (by) => `export function steps(from, by) {\n  let n = 0;\n  for (let x = Number(from); !(x <= 0); x -= Number(by)) n += ${by};\n  return n;\n}\n`, t = Date.now();
+  const r = await changed(steps(1), steps(2), 'src/steps.js', { 'use.js': "import { steps } from './src/steps.js';\nsteps(6, 2);\nsteps(9, 3);\nsteps('ten', 1);\n" });
+  assert.ok(Date.now() - t < 120_000, `${Date.now() - t} ms`); assert.match(r.join('\n'), /3|6/);
+});

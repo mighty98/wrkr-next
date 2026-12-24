@@ -41,7 +41,7 @@ const mod = join(proj, 'node_modules', 'thewrkr');
 if (!existsSync(join(mod, 'package.json'))) die('thewrkr is not installed');
 // The folded engines must ship inside the one package (no @thewrkr/config|review|security on the registry).
 for (const f of ['engine/config/index.js', 'engine/config/report.js', 'engine/review/src/index.js', 'engine/review/bin/wrkr-review.js', 'engine/security/lib/index.mjs', 'engine/security/bin/thewrkr-security.mjs']) {
-  if (!existsSync(join(mod, ...f.split('/')))) die(`thewrkr is missing ${f} (the folded engine did not ship: check the "files" whitelist)`);
+  if (!existsSync(join(mod, ...f.split('/')))) die(`thewrkr is missing ${f} (the folded engine did not ship — check the "files" whitelist)`);
 }
 say('installed; the config, review and security engines are present in the one package');
 

@@ -15,7 +15,7 @@ const TOUCH = () => {
   const layer = () => {
     const hits = SPOTS.map(([a, b]) => document.elementFromPoint(innerWidth * a, innerHeight * b));
     let top = null;
-    for (let e = hits[0]; e; e = e.parentElement) if (getComputedStyle(e).position === 'fixed' || e.matches('dialog:modal')) top = e;
+    for (let e = hits[0]; e; e = e.parentElement) if (e !== document.documentElement && e !== document.body && (getComputedStyle(e).position === 'fixed' || e.matches('dialog:modal') || e.shadowRoot)) top = e;
     return top && hits.every((h) => h && top.contains(h)) ? top : null;
   };
   window.__wrkrTouch = {
@@ -34,15 +34,18 @@ const TOUCH = () => {
       const top = layer();   // not on the screen: nobody scrolls to it under something that fills the screen
       return top && !top.contains(el) ? { by: top } : { x: NaN, y: NaN };
     },
-    /** Of these paths, those that are covered, and those that lie in what covers: { covered, over }. */
+    /** Is there nothing between a hand on the keyboard and this? Then it is used that way, as where a box is hidden and drawn anew. */
+    keyed(el) { return el.matches('a[href], button, input, select, textarea, summary') && el.tabIndex >= 0 && !el.disabled && el.checkVisibility({ checkVisibilityCSS: true }) && !layer(); },
+    /** Of these paths, those that are covered, and those that lie in what covers: { covered, over, by: what covers, as text }; and `keyed`, those no pointer gets to and the keyboard does. */
     sort(paths) {
-      const covered = [], by = new Set(), els = new Map();
+      const covered = [], keyed = [], by = new Set(), els = new Map();
       for (const p of paths) { let el = null; try { el = document.querySelector(p); } catch { /* no element's path: a key */ } if (el) els.set(p, el); }
-      for (const [p, el] of els) { const s = this.spot(el); if (!s || s.by) { covered.push(p); if (s?.by) by.add(s.by); } }
+      for (const [p, el] of els) { const s = this.spot(el); if (!s || s.by) { if (this.keyed(el)) { keyed.push(p); continue; } covered.push(p); if (s?.by) by.add(s.by); } }
       // what covers is the whole of it: up to where it no longer holds something that is covered
       const under = covered.map((p) => els.get(p)), whole = [...by].map((e) => { let t = e; while (t.parentElement && t.parentElement !== document.body && !under.some((u) => t.parentElement.contains(u))) t = t.parentElement; return t; });
       const gone = new Set(covered);
-      return { covered, over: [...els].filter(([p, el]) => !gone.has(p) && whole.some((w) => w.contains(el))).map(([p]) => p) };
+      const says = (e) => `<${e.localName}${e.id ? ` id="${e.id}"` : ''}>${(e.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}`;
+      return { covered, keyed, by: [...new Set(whole)].map(says), over: [...els].filter(([p, el]) => !gone.has(p) && whole.some((w) => w.contains(el))).map(([p]) => p) };
     },
   };
 };

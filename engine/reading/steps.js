@@ -6,6 +6,7 @@ export const STEPS = {
   dblclick: 'as click, twice',
   rightclick: 'as click, for a context menu',
   hover: 'put the pointer on it',
+  focus: 'go to it with the Tab key, to press a key there',
   fill: 'type value into a field; on is its label or placeholder. This replaces what was there',
   select: 'choose value, the text of an option, in a drop-down list; on is its label',
   check: 'tick a box; on is its label',

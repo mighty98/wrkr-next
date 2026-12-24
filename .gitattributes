@@ -8,3 +8,5 @@ gate/apps/** -text
 packages/worlds*/test/fixtures/** text=auto eol=lf
 packages/worlds*/test/golden/** text=auto eol=lf
 cli/ui.html linguist-generated=true text eol=lf
+# Built copies of other people's apps, kept to test against.
+gate/apps/*/dist/** linguist-generated

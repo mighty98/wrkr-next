@@ -86,6 +86,9 @@ export function toSarif(r) {
   };
 }
 
+/** What was not looked at, together by the reason. */
+function byReason(list) { const out = new Map(); for (const { file, reason } of list || []) { if (!out.has(reason)) out.set(reason, []); out.get(reason).push(file); } return out; }
+
 export function toText(r) {
   const L = [r.summary.headline, ''];
   for (const f of r.findings) {
@@ -96,6 +99,7 @@ export function toText(r) {
   }
   const b = r.blast_radius;
   L.push('', `Blast radius: ${b.changed_symbols.length} changed symbols, ${b.untouched_callers} outside call sites in ${b.affected_files.length} files, ${b.tests.length} related tests, ${b.routes.length} routes`);
+  for (const [why, files] of byReason(r.unchecked)) L.push(`Not looked at: ${files.join(', ')} (${why})`);
   L.push(r.ai?.mode === 'agent' ? `AI: ${r.ai.text}; ${r.cost.calls.length} calls` : `Cost: $${r.cost.total_usd.toFixed(4)} over ${r.cost.calls.length} calls (${r.mode})`);
   return L.join('\n');
 }

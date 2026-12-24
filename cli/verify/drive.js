@@ -87,7 +87,7 @@ class Visit extends Stage {
     this.open.clear(); this.inflight.clear(); this.deed = 0;
     for (const k of ['thrown', 'console', 'failed', 'said']) this.w[k].length = 0;
     this.writes = 0;
-    await this.cdp.askAgain?.();
+    await this.cdp.desk?.again();
     const r = await page.goto(side.at(path), { waitUntil: 'load', timeout: LOAD_MS });
     await this.cdp.send('Page.resetNavigationHistory').catch(() => {});
     await this.settle();
@@ -129,13 +129,13 @@ class Visit extends Stage {
 /**
  * A side of the comparison: { name, url, storageState? }. ours: a copy the wrkr started itself, where any button may be
  * pressed. ran: what watches for the changed lines (ran.js). outside: what stands between the app and servers that are
- * not ours to change (outside.js). aim: the ways back from the change (aim.js). app: the copy the wrkr runs (apps.js), which
+ * not ours to change (outside.js). aim: the ways back from the change (aim.js); ears: the one that knows where this version's functions stand. app: the copy the wrkr runs (apps.js), which
  * it can start anew. turns: both versions change the same data, so what is done is done by one after the other. signIn: how to get in once more, for an app started anew may have forgotten who was in.
  */
-export function side(browser, { name, url, storageState = null, ours = false, ran = null, outside = null, aim = null, app = null, signIn = null, turns = false }) {
+export function side(browser, { name, url, storageState = null, ours = false, ran = null, outside = null, aim = null, ears = aim, app = null, signIn = null, turns = false }) {
   const origin = new URL(url).origin, idle = [];
   return {
-    name, url, origin, ours, ran, aim, storageState, outside, app, signIn, turns,
+    name, url, origin, ours, ran, aim, ears, storageState, outside, app, signIn, turns,
     /** The app as it was before anybody used it. */
     async again() { await app.again(); if (signIn) this.storageState = await signIn().catch(() => this.storageState); },
     served: new Map(), rebuilt: 0,   // the scripts it was given, and how often one of them had become another
@@ -292,6 +292,7 @@ export async function runSteps(s, steps, { start = '/' } = {}) {
           case 'goto': if (opened) { await page.goto(s.at(st.path ?? '/'), { waitUntil: 'load', timeout: LOAD_MS }); await v.settle(); } else await v.goto(st.path ?? '/'); opened = true; break;
           case 'click': await loc().click(t); break;
           case 'hover': await loc().hover(t); break;
+          case 'focus': await loc().focus(t); break;
           case 'dblclick': await loc().dblclick(t); break;
           case 'rightclick': await loc().click({ button: 'right', ...t }); break;
           case 'fill': await field(page, st).fill(String(st.value ?? ''), t); break;

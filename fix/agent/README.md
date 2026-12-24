@@ -2,10 +2,8 @@
 
 Model-written accessibility fixes for the findings the rule-based fixers (`fix/fixers.js`) leave as
 suggestions. Every model fix goes through the same proof as a rule-based one, plus the repository's
-tests and a screenshot diff. What the check cannot measure (names, picture texts, roles, the
-language: `measured` in `fix/fixers.js`) is delivered as a suggestion, however sure the model is: no
-second look judges the words yet. A proven fix becomes a template in **fix memory**, and the next
-occurrence of that pattern is fixed with no model call.
+tests and a screenshot diff. No model judges another model's work. A proven fix becomes a
+template in **fix memory**, and the next occurrence of that pattern is fixed with no model call.
 
 ```bash
 ANTHROPIC_API_KEY=... node cli/accessibility.js fix ./my-app --agent --max-cost 2
@@ -18,17 +16,17 @@ node cli/accessibility.js fix ./my-app --agent --batch --max-cost 2             
 |---|---|---|
 | 0 | rule-based fixers first; the agent only sees what they did not fix | `fix/fixers.js` |
 | 1 | **group**: one task per (source line × rule); one edit covers every instance that line renders | `context.js` `groupTasks` |
-| 2 | **fix memory** (measured rules only): a proven template whose pattern matches exactly fixes the task deterministically; a task the model judged needs-human is not asked again while its source, element and prompt are unchanged | `memory.js` |
+| 2 | **fix memory**: a proven template whose pattern matches exactly fixes the task deterministically; a task the model judged needs-human is not asked again while its source, element and prompt are unchanged | `memory.js` |
 | 3 | **context pack**: numbered source around the line, the CSS rules that target the element (style rules), a locale file's head (text rules in i18n repos), the accessibility-snapshot excerpt and a screenshot crop from the running app, the rendered markup, what the checker said, why the rule-based fixer stopped | `context.js` `contextPack` |
 | 4 | **triage + plan**, `claude-haiku-5-5`, effort low, structured output: easy / hard / needs-human, the line ranges that will change, risk | `prompts.js` `TRIAGE_SCHEMA` |
 | 5 | **change**, `claude-sonnet-5-5`, effort medium: full new text of the planned line ranges, structured output; reduced to a minimal character edit and **validated**: inside the plan and the windows shown, still parses (TypeScript's parser, tag balance, JSON), no visible text added or removed, no non-accessibility attribute changed, new text through the repo's i18n function | `validate.js` |
-| 6 | **prove** (`fix/index.js`): rebuild, re-scan the same pages, finding gone and nothing new on any (rule, page); then the gates: the repo's tests (if they pass unmodified) and a screenshot diff of every page (any pixel changed outside the fixed elements, except where two captures of the unmodified app differ too) | `fix/prove.js`, `gates.js` |
+| 6 | **prove** (`fix/index.js`): rebuild, re-scan the same pages, finding gone and nothing new on any (rule, page); then the gates: the repo's tests (if they pass unmodified) and a screenshot diff of every page (pixels changed outside the fixed elements, with a second capture of the unmodified app as the noise floor) | `fix/prove.js`, `gates.js` |
 | 7 | **retry**: one in all per task. An edit rejected by validation is retried at once with the reason. An edit that fails its proof is retried on `claude-opus-5-5`, effort high, with what the measurement saw (the regressions, the test output, the pixels). Then it is a suggestion. | `index.js` `retry` |
 | 8 | **learn**: each proven model fix becomes a template | `memory.js` `learn` |
 
 Guardrails:
 
-- Alt text is written only from the image, which the pack attaches as the image itself, as rendered. The model must say needs-human if it was not shown the image or can't tell what it means. Alt text, and every other text the check cannot judge, is delivered in `suggestions.patch` as "to read before use" once its finding is gone, never in `fixes.patch`.
+- Alt text is written only from the image, which the pack attaches as the image itself, as rendered. The model must say needs-human if it was not shown the image or can't tell what it means. Alt text with `altConfidence` other than `high` is proven like any fix but delivered in `suggestions.patch` as "proven, review the wording", never in `fixes.patch`.
 - The validator rejects edits that change content or wording: visible words must be identical, and existing non-accessibility attributes must be unchanged. Style rules (contrast, target size, focus) may change `class`/`style`.
 - Contrast fixes use the app's own colours: the pack lists the tokens that pass on the measured background and shows the theme block; the validator rejects an inline style colour, a bare colour literal in a rule and a new value for an existing token (a new token in the theme block is how a new colour comes in). Fix memory templates are held to the same check.
 - With an i18n function (react-i18next, vue-i18n, svelte-i18n, ngx-translate, `$localize`, react-intl, lingui, detected by use count), a new literal `aria-label`/`alt`/`title`/`placeholder` is rejected. The repo's tests catch keys that are missing from the locale file (see the fixture).

@@ -1903,7 +1903,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   // Seed routes: the app's OWN route table (extract-routes, URL-only) fed in as
   // entry points, so coverage measures "can every defined route be rendered and
   // checked", not "is every route linked from a page we happened to reach". This
-  // is how a product uses the denominator: extract the routes, then check each.
+  // is how a product uses the denominator — extract the routes, then check each.
   // Each is a pattern of the table (/customers/create, /profile/@:user). They
   // are queued once the start page has rendered: on a hash router
   // (PocketBase's admin, react-admin) a route is `<base>#/customers/create`,
@@ -2077,7 +2077,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
 
   // Build the report from everything kept so far and write states.json. Called
   // after every route (incremental persistence) and by the crash guard, so no
-  // failure: not even an uncaught async one, can leave the run with no output.
+  // failure — not even an uncaught async one — can leave the run with no output.
   const flush = () => {
     const types = Object.fromEntries([...shapes.fields].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, f]) => [k, { type: f.type, evidence: f.evidence, alternatives: f.alternatives, ...(f.identity && { identity: f.identity }), ...(f.at && { at: f.at }) }]));
     const synthesized = Object.keys(shapes.toJSON()).filter((k) => !k.startsWith('storage:') && !k.startsWith('decoded:') && !k.includes(' ['));
@@ -2098,7 +2098,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   // async transport crash is contained to that route. A transport crash with no
   // route in flight (between routes, or during close) can't corrupt our own
   // state, so we flush and carry on rather than die with no output; anything
-  // else uncaught is a real fault: flush what we have, then let it stand.
+  // else uncaught is a real fault — flush what we have, then let it stand.
   let active = null;
   const onAsyncCrash = (e) => {
     if (active && isTransportCrash(e)) { const d = active; active = null; d.reject(new TransportCrash(String(e?.message ?? e).split('\n')[0].slice(0, 200))); return; }
@@ -2530,7 +2530,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     if (probe.crashed) probe = await renderer.render(route, { bodies: shapes.bodies(), storage: null, override: null }, { cache: false });
     // A client route can return a non-booting page when loaded cold (a host with
     // no SPA fallback): if none of the app's code ran, reach it the way a user
-    // would: boot at the entry, then navigate in-page, and probe again. (Not
+    // would — boot at the entry, then navigate in-page — and probe again. (Not
     // the entry itself, nor a hash route, which already loads the entry doc.)
     if (appScripts && !hasApp(probe) && route !== start && !route.includes('#') && !byHash()) {
       renderer.clientNav.add(route);

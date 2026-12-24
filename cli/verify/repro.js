@@ -17,6 +17,7 @@ function spec(name, steps) {
       case 'goto': return `  await page.goto(${q(st.path ?? '/')});`;
       case 'click': return `  await ${loc(st)}.click();`;
       case 'hover': return `  await ${loc(st)}.hover();`;
+      case 'focus': return `  await ${loc(st)}.focus();`;
       case 'dblclick': return `  await ${loc(st)}.dblclick();`;
       case 'rightclick': return `  await ${loc(st)}.click({ button: 'right' });`;
       case 'fill': return `  await ${fieldLoc(st)}.fill(${q(st.value)});`;

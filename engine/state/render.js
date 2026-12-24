@@ -464,8 +464,8 @@ const quietFrames = async (page, held, deadline) => {
 };
 
 // Settle like waitForIdle, but also wait for in-flight SCRIPT requests to drain.
-// A lazy route's chunk loads through dynamic import(): the browser's module
-// loader, not fetch/XHR: so the page-side idle check (which only counts fetch
+// A lazy route's chunk loads through dynamic import() — the browser's module
+// loader, not fetch/XHR — so the page-side idle check (which only counts fetch
 // and XHR) can read idle in the microtask gap right after a client-side redirect,
 // before the destination route's chunk has even begun loading. That measured the
 // page before the redirect and missed the route a valid session unlocks (the
@@ -543,12 +543,12 @@ const crashed = (route, world, e) => {
 export class Renderer {
   constructor(appUrl, { log = console.log, concurrency = availableParallelism(), vendor = null } = {}) {
     this.origin = new URL(appUrl).origin;
-    // Where the app BOOTS: its entry path (and start hash for a hash router).
+    // Where the app BOOTS — its entry path (and start hash for a hash router).
     // A client route that returns a non-booting page when loaded cold (a host
     // with no SPA fallback) is reached by booting here, then navigating in-page.
     this.boot = (() => { const u = new URL(appUrl); return u.pathname + (u.hash.length > 2 && u.hash.startsWith('#/') ? u.hash : ''); })();
     // Routes that must be reached by in-page (History API) navigation, not a
-    // cold document load: populated by explore when a cold probe runs none of
+    // cold document load — populated by explore when a cold probe runs none of
     // the app's code. Empty for apps whose host serves the app on any path.
     this.clientNav = new Set();
     this.log = log;
@@ -883,7 +883,7 @@ export class Renderer {
 
   // Bring `page` to `route` and settle it; returns whether it loaded cleanly.
   // Normally a cold document load. But a client (pushState/history) route on a
-  // host with no SPA fallback returns a non-booting page when loaded cold: the
+  // host with no SPA fallback returns a non-booting page when loaded cold — the
   // app only boots at its entry. Such a route (marked in this.clientNav after a
   // cold probe ran none of the app's code) is reached the way a user following
   // a link would: boot at the entry, then navigate in-page via the History API

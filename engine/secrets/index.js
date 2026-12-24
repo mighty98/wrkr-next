@@ -10,8 +10,6 @@
 //   outgoing(body)  what it sends, for whoever has to know how long that is
 //   keeper()        all of these with a memory of their own, for a server where one process works for many people
 //
-// When unsure it is hidden. What is reported as a secret (find) is decided by itself.
-//
 // One secret has one word while the process runs, so a reader can follow it. No line is added or taken away, and what
 // stands beside a secret on its line stays. Known words never leave this process: they are not logged or written down.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -25,11 +23,9 @@ const NUMBER = /^(?:\s*\d{1,7}[+ ]|\s{5}-|[+-])/;
 /** Where our texts say which file follows. In a file of settings a value stands as it is, without quotes; in a .env file the name alone says enough. */
 const FILE = /^(?:FILE |-- |diff --git |\+\+\+ )(\S+)|^(\S+?)(?: before the change)?, lines \d|^([^\s:]+):\d+[: ]/;
 const ENV = /(^|\/)\.env(\.[\w-]+)?$/, SETTINGS = /\.(ya?ml|properties|ini|conf|cfg|toml|tfvars)$|(^|\/)\.env/i;
-/** A text given to a name, or held against it: `signingKey: 'x'`, `const token = "x"`, `password === 'x'`. */
-const NAMED = /(?<![\w-])([A-Za-z_][\w-]*)["'\]]*\s*(?::=|=>|[!=]==?|\|\|=?|\?\?=?|[:=])\s*(["'`])((?:\\.|(?!\2)[^\\])+)\2/gd;
-/** What a request signs in with, as the web has it (RFC 6750, 7617): `"Bearer ..."` in quotes, or after the name of the header. */
-const SIGNED = /(?:["'`]|authorization["']?\s*[:=]\s*["'`]?)(?:Bearer|Basic)\s+([A-Za-z0-9._~+/-]+=*)(?=["'`]|\s*$)/gid;
-const VALUE = /^(\s*(?:-\s+|export\s+|ENV\s+)?["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*["']?)([^"'\s#][^"']*?)["']?\s*$/;
+/** A text given to a name, in code: `signingKey: 'x'`, `const token = "x"`. */
+const NAMED = /\b([A-Za-z_][A-Za-z0-9_]*)["']?\s*(?:[:=]|:=|=>)\s*(["'`])([^"'`\s,;?(){}]{12,200})\2/gd;
+const VALUE = /^(\s*(?:-\s+|export\s+|ENV\s+)?["']?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*["']?)([^"'\s#][^"'\s]{3,})["']?\s*$/;
 
 // ---- the same judgement as crate/src/secrets.rs
 export function entropy(v) {
@@ -40,26 +36,13 @@ export function entropy(v) {
 const placeholder = (v) => { const l = v.toLowerCase(); return LIST.placeholders.some((p) => l.includes(p)) || [...v].every((c) => c === v[0]) || l === 'password' || l.startsWith('akiaiosfodnn7'); };
 /** Random enough to be made by a machine, or by somebody who wanted it hard to guess. */
 const random = (v) => entropy(v) >= LIST.random.entropy && [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(v)).length >= LIST.random.classes && Buffer.byteLength(v) >= LIST.random.length && !v.includes(' ');
-/** The words of a name, as they are written together: `DB_PASSWORD`, `clientSecret`, `jwt.secret`. */
-const wordsOf = (name) => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-/** "password" or "key" when the name of a setting says that it holds one. What a name is about is its last word: `SECRET_NAME` holds a name, `REPORT_SECRET` a secret. */
+/** "password" or "key" when the name of a setting says that it holds one. */
 export function setting(name) {
-  const words = wordsOf(name), n = words.join('_'), last = words.at(-1) ?? '', s = LIST.setting;
-  if (words.includes('PUBLIC') || s.not.some((x) => x === last || x === `_${last}` || n.endsWith(`_${x}`)) || last.startsWith('EXPIR')) return null;
-  if (s.password.some((x) => words.some((w) => w.endsWith(x)))) return 'password';
-  return s.key.some((x) => words.some((w) => w.includes(x))) ? 'key' : null;
+  const n = name.toUpperCase().replaceAll('.', '_'), s = LIST.setting;
+  if (s.not.some((x) => n.includes(x))) return null;
+  if (s.password.some((x) => n.endsWith(x) || n.includes(`${x}_`))) return 'password';
+  return s.key.some((x) => n.includes(x)) ? 'key' : null;
 }
-/** What is hidden under a name: everything, when unsure. Only a sentence under a name that goes on after the word (`invalidPasswordMessage`) is shown, and what is certainly no secret. */
-function held(name, value) {
-  const what = setting(name);
-  if (!what || elsewhere(value) || /^(true|false|null|undefined|nil|None|\[\]|\{\})$/i.test(value.trim()) || /^\[an? [^\]]+\]$/.test(value)) return null;
-  // `key` alone, or `KEY_MAX`, is what lists and stores have too: there its look can add a value, as a name that says nothing else
-  const words = wordsOf(name), last = words.at(-1);
-  if (what === 'key' && !(words.length > 1 && /^KEYS?$/.test(last)) && !words.some((w) => LIST.setting.key.some((x) => x !== 'KEY' && w.includes(x)))) return random(value) && /\d/.test(value) && !refers(value) ? what : null;
-  return /\s/.test(value.trim()) && !setting(last) ? null : what;
-}
-/** The value is not written here but named: `${DB_PASSWORD}`, `{{token}}`, `$TOKEN`, `%s`. */
-const elsewhere = (v) => /^(\$\{[^}]*\}|\$\{\{[^}]*\}\}|\{\{[^}]*\}\}|\$[A-Za-z_]\w*|%[sdv]|<%=?[^%]*%>)+$/.test(v.trim());
 /** Text that repeats the name it is given to is a label, not a secret. */
 function label(name, value) {
   const letters = (s) => s.replace(/[^A-Za-z0-9]/g, '').toLowerCase(), n = letters(name), v = letters(value), last = letters(value.split(/[/.:]/).at(-1));
@@ -88,14 +71,10 @@ export function find(text) {
   return out;
 }
 
-/** One that is a word of the language as well, or too short to be told from the rest of a text. */
-const plainWord = (v) => v.length < 6 || /^(\p{L}+|\d+|[^\n]*\s[^\n]*)$/u.test(v);
 /** Something named, not the thing itself: `AWS_SECRET_NAME`, `window.api_token`, `/run/secrets/db.pem`, `login-password-field`. The security check may ask about it; a reader has to see it. */
 const refers = (v) => /^[a-z]+([-_][a-z]+)+$/.test(v) || /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(v) || /^[a-z_$][\w$]{0,24}(\.[a-z_$][\w$]{0,24})+$/i.test(v) || /^(\.{0,2}\/|[A-Z]:\\)[\w.\\/-]+$/i.test(v) && /\.\w{1,5}$/.test(v);
 
-// ---- taking them out: when unsure, a value is hidden
-/** Any of these texts, the longest first. */
-const anyOf = (l) => new RegExp([...l].sort((a, b) => b.length - a.length).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+// ---- taking them out
 const A = { 'database URL with password': 'a password', credential: 'a secret' };
 /** The lines of a private key below its first one, each with the piece of it that is the key: [{ line, from, to }]. */
 function* keyLines(lines) {
@@ -111,14 +90,13 @@ function* keyLines(lines) {
 }
 
 /** Every text in a value. One that is itself JSON, as a program sends it, is taken apart first: its lines are not ours
- * otherwise, and the name a text stands under in it is one of a file or a request. What stands beside a `path` or a `file`
- * is text of that file. */
-const through = (v, fn, path, inside = false, name = '') => {
-  if (typeof v === 'string') { const inner = /^[{[]/.test(v) ? parsed(v) : null; return inner ? JSON.stringify(through(inner, fn, undefined, true)) : fn(v, path, inside ? name : ''); }
-  if (Array.isArray(v)) return v.map((x) => through(x, fn, path, inside, name));
+ * otherwise. What stands beside a `path` or a `file` is text of that file. */
+const through = (v, fn, path) => {
+  if (typeof v === 'string') { const inner = /^[{[]/.test(v) ? parsed(v) : null; return inner ? JSON.stringify(through(inner, fn)) : fn(v, path); }
+  if (Array.isArray(v)) return v.map((x) => through(x, fn, path));
   if (!v || typeof v !== 'object') return v;
   const here = typeof v.path === 'string' ? v.path : typeof v.file === 'string' ? v.file : path;
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'data' && v.type === 'base64' ? x : through(x, fn, here, inside, k)]));
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'data' && v.type === 'base64' ? x : through(x, fn, here)]));
 };
 const parsed = (text) => { try { const v = JSON.parse(text); return v && typeof v === 'object' && JSON.stringify(v) === text ? v : null; } catch { return null; } };
 
@@ -139,11 +117,9 @@ export function keeper() {
   const bare = new Set();
   const remember = (value, kind) => { if (!words.has(value)) wordOf(value, kind); if (!bare.has(value)) { bare.add(value); all = null; } };
 
-  function hideText(text, path = '', name = '') {
-    const alone = name && held(name, text);
-    if (alone) return wordOf(text, alone === 'password' ? 'password' : 'credential');
+  function hideText(text, path = '') {
     if (text.length < 8) return text;
-    if (bare.size) { all ??= anyOf(bare); text = text.replace(all, (v) => words.get(v)); }
+    if (bare.size) { all ??= new RegExp([...bare].sort((a, b) => b.length - a.length).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'); text = text.replace(all, (v) => words.get(v)); }
     const lines = text.split('\n'), cuts = new Map(), cut = (i, from, to, w) => { if (!cuts.has(i)) cuts.set(i, []); const l = cuts.get(i); if (!l.some((c) => c.from < to && from < c.to)) l.push({ from, to, w }); };
     for (const k of keyLines(lines)) cut(k.line, k.from, k.to, wordOf(lines[k.line].slice(k.from, k.to), 'private key'));
     let file = path;
@@ -152,30 +128,29 @@ export function keeper() {
       if (named && !here) file = named[1] ?? named[2];
       // a key written on one line, its ends as \n
       for (const m of l.matchAll(/-----BEGIN [A-Z ]*PRIVATE KEY-----(.+?)(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gd)) if (body(m[1])) cut(i, ...m.indices[1], wordOf(m[1], 'private key'));
-      for (const k of known) if (k.id !== 'private-key') for (const m of l.matchAll(k.re)) cut(i, ...m.indices[1], wordOf(m[1], k.kind));
-      if (l.includes('://')) for (const m of l.matchAll(ADDRESS)) if (!elsewhere(m[1])) cut(i, ...m.indices[1], wordOf(m[1], 'password'));
-      for (const m of l.matchAll(SIGNED)) cut(i, ...m.indices[1], wordOf(m[1], 'credential'));
-      for (const m of l.matchAll(NAMED)) { const what = !/\btypeof\s[^=]*$/.test(l.slice(0, m.index)) && held(m[1], m[3]); if (what) cut(i, ...m.indices[3], wordOf(m[3], what === 'password' ? 'password' : 'credential')); }
-      for (const re of DEFAULTS) for (const m of l.matchAll(re)) if (held(m[1] || m[2] || '', m[4])) cut(i, ...m.indices[4], wordOf(m[4], 'credential'));
+      for (const k of known) if (k.id !== 'private-key') for (const m of l.matchAll(k.re)) if (!placeholder(m[1])) cut(i, ...m.indices[1], wordOf(m[1], k.kind));
+      if (l.includes('://')) for (const m of l.matchAll(ADDRESS)) if (!placeholder(m[1]) && /[^a-z]/.test(m[1].replace(/%[0-9A-F]{2}/gi, ''))) cut(i, ...m.indices[1], wordOf(m[1], 'password'));   // (`user:pass@` is a way to write it)
+      for (const m of l.matchAll(ASSIGNED)) if (secretly(m[1], m[2]) && !refers(m[2])) cut(i, ...m.indices[2], wordOf(m[2], setting(m[1]) === 'password' ? 'password' : 'credential'));
+      // a name that says key, token or password, with a value nobody would write by hand
+      for (const m of l.matchAll(NAMED)) if (!/^(\w*_)?key$/i.test(m[1]) && setting(m[1]) && secretly(m[1], m[3]) && /\d/.test(m[3]) && !refers(m[3])) cut(i, ...m.indices[3], wordOf(m[3], setting(m[1]) === 'password' ? 'password' : 'credential'));
+      for (const re of DEFAULTS) for (const m of l.matchAll(re)) if (setting(m[1] || m[2] || '') && random(m[4]) && !placeholder(m[4]) && !refers(m[4])) cut(i, ...m.indices[4], wordOf(m[4], 'credential'));
       const at = here ? named[0].length : NUMBER.exec(l)?.[0].length ?? 0, rest = l.slice(at), v = VALUE.exec(rest), path = (here || file).replace(/[,;:]$/, '');
       // NAME=value, as a shell or a container is given it, is plain in any file
       const plain = SETTINGS.test(path) || (v && /^\s*(-\s+|export\s+|ENV\s+)?[A-Z][A-Z0-9_]*=/.test(rest));
-      const what = v && plain && !/^[|>!&*]/.test(v[3]) && held(v[2], v[3]);
-      if (what) cut(i, at + v[1].length, at + v[1].length + v[3].length, wordOf(v[3], what === 'password' ? 'password' : 'credential'));
+      if (v && plain && setting(v[2]) && !placeholder(v[3]) && !label(v[2], v[3]) && !refers(v[3]) && !/^[$!&*]|[(){}]/.test(v[3]) && (ENV.test(path) || (random(v[3]) && /\d/.test(v[3])))) cut(i, at + v[1].length, at + v[1].length + v[3].length, wordOf(v[3], setting(v[2]) === 'password' ? 'password' : 'credential'));
     });
     if (!cuts.size) return text;
-    // the same value once more, where nothing beside it says what it is: a test that looks for it, a comment. Not one that
-    // is a word of the language or a name as well (`header`, `access_token`): that is hidden where it stands.
+    // the same value once more, where nothing beside it says what it is: a test that looks for it, a comment. (Not a plain word: `postgres` is one too.)
     const again = new Set();
-    for (const [i, l] of cuts) for (const c of l) { const v = lines[i].slice(c.from, c.to); if (!plainWord(v) && !refers(v)) { again.add(v); remember(v); } }
+    for (const [i, l] of cuts) for (const c of l) { const v = lines[i].slice(c.from, c.to); if (v.length >= 8 && /[^a-z]/.test(v)) again.add(v); if (random(v)) remember(v); }
     for (const [i, l] of cuts) for (const c of l.sort((a, b) => b.from - a.from)) lines[i] = lines[i].slice(0, c.from) + c.w + lines[i].slice(c.to);
     let out = lines.join('\n');
-    if (again.size) out = out.replace(anyOf(again), (v) => words.get(v));
+    for (const v of again) out = out.replaceAll(v, words.get(v));
     return out;
   }
 
   /** Text without its secrets; a list or an object with every text in it done. Pictures stay as they are. */
-  const hide = (v) => through(v, (t, path, name) => (t.startsWith('data:image/') ? t : hideText(t, path, name)));
+  const hide = (v) => through(v, (t, path) => (t.startsWith('data:image/') ? t : hideText(t, path)));
   /** The secrets put back: only for what stays on this computer. */
   const restore = (v) => through(v, (t) => (secrets.size && t.includes('[a') ? t.replace(/\[an? [^\]\n]{3,60}\]/g, (w) => secrets.get(w) ?? w) : t));
 
@@ -185,7 +160,6 @@ export function keeper() {
     const lines = text.split('\n');
     for (const k of keyLines(lines)) { const v = lines[k.line].slice(k.from, k.to); if (v.length >= 16) remember(v, 'private key'); }
     for (const f of find(text)) if (f.id !== 'private-key') remember(f.value, f.kind);
-    hideText(text);   // (what its names say is remembered on the way)
   }
 
   const seen = new Set();
@@ -199,9 +173,9 @@ export function keeper() {
       for (const l of readFileSync(join(dir, f), 'utf8').split(/\r?\n/)) {
         const m = /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(["']?)(.*?)\2\s*$/.exec(l);
         if (!m) continue;
-        const pass = [...m[3].matchAll(ADDRESS)][0]?.[1], what = held(m[1], m[3]);
-        if (pass && !plainWord(pass) && !elsewhere(pass)) remember(pass, 'password');
-        if (what && !plainWord(m[3])) remember(m[3], what === 'password' ? 'password' : 'credential');
+        const pass = [...m[3].matchAll(ADDRESS)][0]?.[1], what = setting(m[1]);
+        if (pass && random(pass)) remember(pass, 'password');
+        if (what && random(m[3]) && !placeholder(m[3])) remember(m[3], what === 'password' ? 'password' : 'credential');
       }
     } catch { /* unreadable: nothing of it is shown either */ }
   }

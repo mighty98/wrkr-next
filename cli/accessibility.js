@@ -126,8 +126,7 @@ Options
 Fix (wrkr fix <repo-dir>)
   Builds and serves a copy of the working tree, scans it, generates fixes, applies the automatic
   ones to a fresh copy, rebuilds and re-scans it. A fix is kept only if its finding is gone and no
-  page got a new or extra finding. Names, picture texts, roles and the language stay suggestions: a
-  check cannot see that they are right. Writes to --out (default .wrkr/fix): fixes.patch (proven
+  page got a new or extra finding. Writes to --out (default .wrkr/fix): fixes.patch (proven
   fixes only, \`git apply\` it), suggestions.patch (never applied), fixes.json, FIXES.md, evidence/.
   --build CMD         build command (default: npm run build when package.json has one; "" for none)
   --serve DIR         directory to serve after building (default: dist, build, out, … or the repo)
@@ -476,7 +475,7 @@ async function fixCommand(rest, opts) {
   acp?.close();
   const s = r.summary;
   const out = resolve(opts.out ?? FIX_DIR);
-  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.proven} fixed and proven, ${s.notProven + s.rejected} generated but not proven, ${s.suggested + s.findingGone} suggestions, ${s.notCovered} without a fixer`);
+  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.proven} fixed and proven, ${s.notProven + s.rejected} generated but not proven, ${s.suggested} suggestions, ${s.notCovered} without a fixer`);
   if (s.agent) console.log(`fix agent: ${s.provenBy.agent} proven by the model, ${s.provenBy.memory} from fix memory, ${s.provenBy.rules} by rules; ${s.agent.ledger.calls} model calls, cost $${s.agent.ledger.cost.toFixed(4)} (paid by ${s.agent.ledger.paidBy})${s.agent.ledger.simulated ? ' (simulated)' : ''}`);
   console.log(`source located for ${s.mapped} findings, ambiguous for ${s.ambiguous} (${s.measurements.length} measurements, ${s.seconds} s)`);
   if (s.proven && !opts.apply) console.log(`review, then apply from the repository's top level: git apply ${join(out, 'fixes.patch')}`);

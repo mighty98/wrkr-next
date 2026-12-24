@@ -142,7 +142,7 @@ export function serviceBatchWorldDigest(input) {
       const {inventoryDigest: _planDigest, ...plan} = rest.plan;
       // A candidate id is the digest of its boundary coordinate AND anchors, so it moves with the source; the world
       // identity must not. Replace each cut's candidate id with its position in the (comparison-stable) cut order, and
-      // re-key any per-cut datasets the same way, so base and head: the same boundaries with different ids, share one
+      // re-key any per-cut datasets the same way, so base and head — the same boundaries with different ids — share one
       // world identity. Cut order is preserved across a source comparison (comparisonWorldPlan maps cuts in place).
       if (Array.isArray(plan.cuts)) {
         const ordinal = new Map(plan.cuts.map((cut, index) => [record(cut) ? cut.candidateId : undefined, String(index)]));

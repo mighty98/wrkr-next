@@ -2,14 +2,14 @@
 //
 // Part of the completeness engine (GODMODE-PLAN Phase 2): build the static
 // vendor/app boundary that the dynamic engine needs to tell FRAMEWORK reads
-// (Vue reactivity traps, React fiber) from APP reads: the exact wall that parks
+// (Vue reactivity traps, React fiber) from APP reads — the exact wall that parks
 // Homebox and Vikunja on URL-only, which the dynamic engine concluded "needs
 // source maps". It does not: the served bundles are split into chunks, a read's
 // stack names its ORIGIN CHUNK even when minified, and we can label each chunk
 // framework-runtime vs app by the framework's own fingerprint in its code.
 //
 // Signatures are a framework's DEFINED protocol markers (Vue's ReactiveFlags,
-// React's fiber/props keys, Angular's ɵ compiler output, Svelte's codegen),
+// React's fiber/props keys, Angular's ɵ compiler output, Svelte's codegen) —
 // recognizing a framework by the code it ships, not a heuristic guess. A chunk
 // that CONTAINS the framework's core protocol is where its runtime lives, so
 // reads originating there are framework reads.

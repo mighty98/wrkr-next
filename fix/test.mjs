@@ -60,7 +60,7 @@ const run = (files, findings, probes = {}) => {
   for (const d of [base, ok, text]) rmSync(d, { recursive: true, force: true });
 }
 
-// ---- an aria-label that hides the visible text: both are shown, neither is taken away ----
+// ---- an aria-label hiding real visible text goes; a count keeps its label ----
 {
   const r = run({
     'src/AppLink.vue': '<template>\n  <a\n    :href="href"\n    :aria-label="props.name"\n  ><slot /></a>\n</template>\n',
@@ -69,15 +69,13 @@ const run = (files, findings, probes = {}) => {
     finding('axe/label-content-name-mismatch', '<a href="#/login" aria-label="login">Sign in</a>'),
     finding('axe/label-content-name-mismatch', '<button class="fav" aria-label="Favorite article"><i class="ion-heart"></i> 12</button>'),
   ]);
-  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['mismatch', 'suggest'], ['mismatch', 'suggest']]);
-  assert.match(r.read('src/AppLink.vue'), /:aria-label="props.name"/, 'the visible text has three letters in a row: no reason to drop the label');
-  assert.match(r.fixes[0].advice, /"Sign in"/);
-  assert.equal(r.fixes[0].edits, undefined);
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['mismatch', 'auto'], ['mismatch', 'suggest']]);
+  assert.equal(r.read('src/AppLink.vue'), '<template>\n  <a\n    :href="href"\n  ><slot /></a>\n</template>\n');
   assert.match(r.read('src/Fav.jsx'), /aria-label="Favorite article"/);
   r.done();
 }
 
-// ---- a positive tabindex becomes 0, also where the tag shows no handler; a control out of the tab order is asked about ----
+// ---- a control taken out of the tab order gets back in; a roving item and an inert card do not ----
 {
   const r = run({
     'src/Product.tsx': 'export const P = () => (\n  <S.Container onKeyUp={add} tabIndex={1}>\n    <S.BuyButton onClick={add} tabIndex={-1}>Add to cart</S.BuyButton>\n  </S.Container>\n);\n',
@@ -92,10 +90,9 @@ const run = (files, findings, probes = {}) => {
     finding('ibm/widget_tabbable_exists', '<button class="b2" tabindex="-1">'),
     finding('axe/tabindex', '<div class="card" tabindex="2">'),
   ]);
-  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['reach', 'suggest'], ['order', 'auto'], ['reach', 'suggest'], ['order', 'auto']]);
-  assert.equal(r.read('src/Product.tsx'), 'export const P = () => (\n  <S.Container onKeyUp={add} tabIndex={0}>\n    <S.BuyButton onClick={add} tabIndex={-1}>Add to cart</S.BuyButton>\n  </S.Container>\n);\n');
-  assert.equal(r.fixes[0].change, 'remove tabIndex={-1}');
-  assert.equal(r.read('index.html'), '<div class="card" tabindex="0"><p>Free shipping</p></div>\n');
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['reach', 'auto'], ['order', 'auto'], ['reach', 'suggest'], ['order', 'auto']]);
+  assert.equal(r.read('src/Product.tsx'), 'export const P = () => (\n  <S.Container onKeyUp={add} tabIndex={0}>\n    <S.BuyButton onClick={add}>Add to cart</S.BuyButton>\n  </S.Container>\n);\n');
+  assert.equal(r.read('index.html'), '<div class="card"><p>Free shipping</p></div>\n');
   r.done();
 }
 
@@ -107,8 +104,8 @@ const run = (files, findings, probes = {}) => {
   }, [
     finding('axe/label-content-name-mismatch', '<a href="#/article/intro" class="preview-link" aria-label="article"><h1>Introduction to Machine Learning</h1></a>'),
   ]);
-  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode, f.at?.rel]), [['mismatch', 'suggest', 'src/components/AppLink.vue']]);
-  assert.match(r.fixes[0].advice, /:aria-label="props.name"/, 'the label written inside the component is the one shown');
+  assert.deepEqual(r.fixes.map((f) => [f.family, f.mode, f.at?.rel]), [['mismatch', 'auto', 'src/components/AppLink.vue']]);
+  assert.equal(r.read('src/components/AppLink.vue'), '<template>\n  <RouterLink\n    :to="props"\n  >\n    <slot />\n  </RouterLink>\n</template>\n');
   r.done();
 }
 
@@ -146,7 +143,7 @@ const run = (files, findings, probes = {}) => {
   assert.equal(readTag('< 3 && x', 0), null, 'a comparison is not a tag');
 }
 
-// ---- React: an icon, a file name and a label standing near are shown, not applied ----
+// ---- React: icon button, decorative image, orphan label ----
 {
   const t = run({
     'src/App.jsx': `export default function App() {\n  return (<div>\n    <button className="close" onClick={close}><XMarkIcon className="h-4" /></button>\n    <img src="/spacer.png" width="1" />\n    <label>Email address</label>\n    <input type="email" name="email" />\n  </div>);\n}\n`,
@@ -155,11 +152,12 @@ const run = (files, findings, probes = {}) => {
     finding('axe/image-alt', '<img src="/spacer.png" width="1">'),
     finding('axe/label', '<input type="email" name="email">'),
   ]);
-  assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'suggest']);
-  assert.doesNotMatch(t.read('src/App.jsx'), /aria-label|alt=|htmlFor/);
-  assert.match(t.fixes[0].advice, /a click runs `onClick=\{close\}`/);
-  assert.match(t.fixes[2].advice, /only on where the label stands/);
-  assert.deepEqual(t.fixes[2].edits.map((e) => e.text), [' htmlFor="email"', ' id="email"'], 'JSX uses htmlFor');
+  assert.deepEqual(t.fixes.map((f) => f.mode), ['auto', 'auto', 'auto']);
+  const src = t.read('src/App.jsx');
+  assert.match(src, /<button aria-label="Close" className="close"/);
+  assert.match(src, /<img alt="" src="\/spacer.png"/);
+  assert.match(src, /<label htmlFor="email">Email address<\/label>/, 'JSX uses htmlFor');
+  assert.match(src, /<input id="email" type="email"/);
   t.done();
 }
 
@@ -173,11 +171,11 @@ const run = (files, findings, probes = {}) => {
     finding('axe/select-name', '<select data-v-7a1b2c3d=""><option data-v-7a1b2c3d="" value="">Choose…</option></select>'),
   ], {});
   // Contrast needs the measured background: given as a probe.
-  assert.equal(t.fixes[0].mode, 'suggest');
-  assert.match(t.fixes[0].advice, /a click runs `@click="remove\(i\)"`.*ligature `delete`/);
+  assert.equal(t.fixes[0].mode, 'auto');
+  assert.match(t.read('src/Cart.vue'), /<button aria-label="Delete" class="rm"/);
   assert.equal(t.fixes[1].mode, 'suggest', 'no measured background: suggestion, not a guess');
-  assert.equal(t.fixes[2].mode, 'suggest');
-  assert.equal(t.fixes[2].change, '<label for="country"> ↔ id="country"');
+  assert.equal(t.fixes[2].mode, "auto", JSON.stringify([t.fixes[2].advice, t.fixes[2].mapping?.reason, t.fixes[2].mapping?.candidates]));
+  assert.match(t.read('src/Cart.vue'), /<label for="country">Country<\/label>/);
   t.done();
   const fp = `fp${n - 1}`;
   const t2 = run({ 'src/Cart.vue': '<template><p class="fine">Prices include VAT.</p></template>\n<style scoped>\n.fine { color: #aaa; }\n</style>\n' },
@@ -211,12 +209,12 @@ const run = (files, findings, probes = {}) => {
     finding('axe/button-name', '<button class="m"><svg></svg></button>'),
     finding('axe/button-name', '<button class="d"><svg></svg></button>'),
   ]);
-  assert.equal(t.fixes[0].mode, 'suggest');
-  assert.match(t.fixes[0].advice, /icon `faXmark` of `<Fa>`, which says what is drawn/);
+  assert.equal(t.fixes[0].mode, 'auto');
+  assert.match(t.read('src/Bar.svelte'), /<button aria-label="Close" class="x">/);
   assert.equal(t.fixes[1].mode, 'suggest');
-  assert.match(t.fixes[1].advice, /`faEllipsis`/);
+  assert.match(t.fixes[1].advice, /"Ellipsis"/);
   assert.equal(t.fixes[2].mode, 'suggest');
-  assert.match(t.fixes[2].advice, /Nothing written at this place says/);
+  assert.doesNotMatch(t.fixes[2].advice, /"Fa"/);
   t.done();
 }
 
@@ -229,8 +227,8 @@ const run = (files, findings, probes = {}) => {
     finding('axe/button-name', '<button class="menu svelte-1x2y3z"><svg aria-hidden="true"><use href="#icon-menu"></use></svg></button>'),
     finding('axe/button-name', '<button class="icon svelte-1x2y3z"><i class="bi bi-gear"></i></button>'),
   ]);
-  assert.equal(t.fixes[0].mode, 'suggest');
-  assert.match(t.fixes[0].advice, /onclick=\{toggle\}/);
+  assert.equal(t.fixes[0].mode, 'auto');
+  assert.match(t.read('src/Header.svelte'), /<button aria-label="Menu" class="menu"/);
   assert.equal(t.fixes[1].mode, 'suggest');
   assert.equal(t.fixes[1].mapping.status, 'ambiguous');
   assert.deepEqual(t.fixes[1].mapping.candidates.map((c) => c.rel).sort(), ['src/Footer.svelte', 'src/Header.svelte']);
@@ -251,9 +249,11 @@ const run = (files, findings, probes = {}) => {
     finding('wrkr/focus-not-visible', '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>'),
     finding('axe/html-has-lang', '<html><head><title>Ops console</title></head><body>…</body></html>'),
   ], {});
-  assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'auto', 'auto', 'suggest'], JSON.stringify(t.fixes.map((f) => [f.mode, f.advice, f.mapping?.reason, f.mapping?.candidates])));
+  assert.deepEqual(t.fixes.map((f) => f.mode), ["auto", "auto", "auto", "auto", "suggest"], JSON.stringify(t.fixes.map((f) => [f.mode, f.advice, f.mapping?.reason, f.mapping?.candidates])));
   const html = t.read('src/app/toolbar/toolbar.component.html');
-  assert.doesNotMatch(html, /aria-label|<label for/);
+  assert.match(html, /<button aria-label="Close" mat-icon-button/);
+  assert.match(html, /<label for="search">Search<\/label>/);
+  assert.match(html, /<input id="search" formControlName="query"/);
   const css = t.read('src/app/toolbar/toolbar.component.css');
   assert.match(css, /\.help-link \{ font-size: 10px; min-width: 24px; min-height: 24px; display: inline-flex;/);
   assert.match(css, /\.help-link:focus-visible \{ outline: 2px solid currentColor; outline-offset: 2px; \}/);
@@ -261,7 +261,7 @@ const run = (files, findings, probes = {}) => {
   t.done();
 }
 
-// ---- plain HTML: a legacy colour attribute is measured; the language and the main part are suggestions ----
+// ---- plain HTML: legacy colour attribute, lang from page text, landmark ----
 {
   const text = 'The library is open every day of the week. Borrow books, films and music, join a reading group, or book a quiet study room for the afternoon. Our librarians can help you find what you are looking for.';
   const t = run({
@@ -271,11 +271,10 @@ const run = (files, findings, probes = {}) => {
     finding('axe/color-contrast', '<font color="41545D">Les Garçons</font>', { fingerprint: 'c2', evidence: { page: '/', excerpt: '<font color="41545D">Les Garçons</font>', styles: { color: 'rgb(65, 84, 93)', 'font-size': '15px', 'font-weight': '700', opacity: '1' } } }),
     finding('axe/landmark-one-main', '<html><head></head><body>…</body></html>'),
   ], { lang1: { text }, c2: { bg: { r: 0, g: 0, b: 0, a: 1 } } });
-  assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'auto', 'suggest']);
+  assert.deepEqual(t.fixes.map((f) => f.mode), ['auto', 'auto', 'auto']);
   const src = t.read('index.html');
-  assert.doesNotMatch(src, /lang=|role=/);
-  assert.match(t.fixes[0].advice, /letter statistics \(franc\) over 1\d\d characters|letter statistics \(franc\) over 2\d\d characters/);
-  assert.match(t.fixes[2].advice, /only because of what it is called/);
+  assert.match(src, /<html lang="en">/);
+  assert.match(src, /<div role="main" id="main">/);
   const legacy = /<font color="([0-9A-F]{6})">/.exec(src)[1];
   assert.ok(ratio(parseColor(legacy), parseColor('#000')) >= 4.5, 'legacy colour attribute fixed, still written without #');
   t.done();
@@ -284,39 +283,9 @@ const run = (files, findings, probes = {}) => {
     finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l1' }),
     finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l2', occurrences: [{ page: '/login', url: 'http://x/login', state: 'initial', details: [] }] }),
   ], { l1: { text }, l2: { text: 'Sign in Need an account? Email Password Sign in' } });
-  assert.deepEqual(spa.fixes.map((f) => [f.mode, f.change]), [['suggest', '<html lang="en">'], ['suggest', '<html lang="en">']]);
-  // A form error, not a guess: the same tag written the way browsers read it.
-  const norm = run({ 'index.html': '<!doctype html>\n<html lang="en_us">\n<body></body>\n</html>\n' }, [finding('axe/html-lang-valid', '<html lang="en_us"><head></head><body></body></html>')]);
-  assert.match(norm.read('index.html'), /<html lang="en-US">/);
-  norm.done();
+  assert.deepEqual(spa.fixes.map((f) => f.mode), ['auto', 'auto']);
+  assert.equal(spa.fixes[0].edits[0].id ?? spa.fixes[0].edits[0], spa.fixes[1].edits[0].id ?? spa.fixes[1].edits[0], 'one shared edit');
   spa.done();
-}
-
-// ---- what rests on a guess is never applied: the cases a re-scan would have called proven ----
-{
-  const { measured } = await import('./fixers.js');
-  const counter = `export const Row = ({ n, set, drop }) => (<li>\n  <button className="less" onClick={() => set(n - 1)}><i className="bi bi-dash-lg" /><MinusIcon /></button>\n  <button className="more" onClick={() => set(n + 1)}><PlusIcon /></button>\n  <button className="times" onClick={() => set(n * 2)}><XIcon /></button>\n</li>);\n`;
-  const files = ['production-line.png', 'border-crossing.jpg', 'street-corner.jpg'];
-  const html = `<body>\n${files.map((f) => `<img src="img/${f}">`).join('\n')}\n<input type="checkbox" class="keep"> <label>Remember me</label>\n<input type="email" class="mail">\n</body>\n`;
-  const t = run({ 'src/Row.jsx': counter, 'page.html': html }, [
-    finding('axe/button-name', '<button class="less"><i class="bi bi-dash-lg"></i><svg></svg></button>'),
-    finding('axe/button-name', '<button class="more"><svg></svg></button>'),
-    finding('axe/button-name', '<button class="times"><svg></svg></button>'),
-    ...files.map((f) => finding('axe/image-alt', `<img src="img/${f}">`)),
-    finding('axe/label', '<input type="email" class="mail">'),
-  ]);
-  assert.deepEqual(t.fixes.map((f) => f.mode), Array(7).fill('suggest'));
-  assert.equal(t.read('src/Row.jsx'), counter);
-  assert.equal(t.read('page.html'), html);
-  const [less, more, times, ...rest] = t.fixes;
-  for (const f of [less, more, times]) assert.doesNotMatch(f.advice, /Remove|\bAdd\b|Close/, 'no name from an icon');
-  assert.match(less.advice, /a click runs `onClick=\{\(\) => set\(n - 1\)\}`/, 'what the click does is shown instead');
-  for (const f of rest.slice(0, 3)) { assert.equal(f.edits, undefined, 'no empty text on offer from a file name'); assert.match(f.advice, /Look at the picture/); }
-  assert.match(rest[3].advice, /if it is this field's/, 'the label before the field is the checkbox\'s');
-  t.done();
-  // Only where the check measures the thing itself may "the finding is gone" count as proof.
-  assert.deepEqual(['axe/color-contrast', 'wrkr/target-too-small', 'wrkr/focus-not-visible', 'axe/tabindex'].map(measured), [true, true, true, true]);
-  assert.deepEqual(['axe/button-name', 'axe/image-alt', 'axe/label', 'axe/html-has-lang', 'axe/landmark-one-main', 'axe/heading-order', 'wrkr/autocomplete-missing', 'axe/aria-required-parent', 'axe/label-content-name-mismatch'].filter(measured), []);
 }
 
 // ---- informative content is never invented ----

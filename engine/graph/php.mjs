@@ -182,7 +182,8 @@ function call(f, list, at, n) {
   const got = args(list, at);
   a.push(...got.a); if (got.kw && f) f.kw = got.kw;
   a.forEach((x, i) => { if (x?.k === 'fn') x.fn.arg = { call: e, i }; });
-  return got.a.first ? f : e;
+  if (got.a.first) { delete f.call; delete f.args; return f; }   // `$this->total(...)` names the function and does not call it
+  return e;
 }
 
 function expr(n, at) {

@@ -798,7 +798,7 @@ function* definitions(unit, evaluator, frameworks) {
       }
       continue;
     }
-    // Spring @Value("${p:default}") Type name: on fields and on constructor or @Bean method parameters.
+    // Spring @Value("${p:default}") Type name — on fields and on constructor or @Bean method parameters.
     if ((language === 'java' || language === 'kotlin') && token.t === 'id' && token.v === '@Value' && tokens[index + 1]?.v === '(' && tokens[index + 2]?.t === 'str') {
       const close = closing(tokens, index + 1);
       const raw = stringValue(strings[tokens[index + 2].s]) ?? '';

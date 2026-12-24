@@ -19,7 +19,7 @@ const HOVER_MS = 800;    // how long something may take to appear under the poin
 const short = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 export const sigOf = (snap) => createHash('sha1').update(JSON.stringify([snap.path, snap.lines, snap.controls, ...(snap.asked?.length ? [snap.asked.map((x) => x.split(/[ ?]/).slice(0, 2).join(' '))] : [])])).digest('hex').slice(0, 14);
-const VERB = { type: 'type into', form: 'submit', keys: 'press', choose: 'choose in', hover: 'point at', dblclick: 'double-click', rightclick: 'right-click' };
+const VERB = { type: 'type into', fill: 'type into', form: 'submit', keys: 'press', choose: 'choose in', hover: 'point at', dblclick: 'double-click', rightclick: 'right-click' };
 const actionText = (a) => (a.kind === 'back' ? 'go back' : a.kind === 'reload' ? 'load the page again' : a.kind === 'keys' ? `press ${a.text}${a.rounds > 1 ? `, ${a.rounds} times over` : ''}` : `${VERB[a.kind] ?? 'click'} "${short(a.text || a.path, 40)}"${a.about ? ` (${short(a.about, 40)})` : ''}${a.brief ? ' and at once' : ''}`);
 export const actionsText = (acts) => (acts.length ? acts.map(actionText).join(', then ') : 'open the screen');
 
@@ -68,6 +68,8 @@ async function apply(v, a, passing) {
   const there = (path) => page.evaluate((p) => { const el = document.querySelector(p), at = el && window.__wrkrTouch.spot(el); return !!at && !at.by; }, path).catch(() => false), first = (path) => page.locator(path).first();
   switch (a.kind) {
     case 'click':
+      // no pointer gets there, the keyboard does: a link by Enter, any other control by the space bar
+      if (a.byKey) { const e = first(a.path); if (!(await e.focus({ timeout: 3000 }).then(() => true, () => false))) return false; await page.keyboard.press(a.href ? 'Enter' : 'Space'); break; }
       // shown when the pointer is on its row: go there first, and leave alone what stays unseen
       if (a.shown === false) {
         if (!(await point(page, a.path))) return false;
@@ -88,13 +90,20 @@ async function apply(v, a, passing) {
       await v.pass(20);
       await page.keyboard.press('Enter');
       break;
+    // a field of several: what is typed stands there when one goes on to the next thing
+    case 'fill':
+      if (!(await there(a.path))) return false;
+      if (a.value !== undefined) await first(a.path).fill(a.value, { timeout: 3000 }).catch(() => {}); else await first(a.path).focus({ timeout: 3000 }).catch(() => {});
+      await v.pass(20);
+      if (a.enter) await page.keyboard.press('Enter'); else await first(a.path).blur({ timeout: 3000 }).catch(() => {});
+      break;
     case 'choose':
       if (!(await there(a.path))) return false;
       await first(a.path).selectOption(a.value, { timeout: 3000 }).catch(() => {});
       break;
     case 'form':
       if (!(await there(a.form.submit?.path ?? a.form.fields[0]?.path ?? a.form.path))) return false;
-      await fillIn(page, a.form, a.values);
+      await fillIn(v, a.form, a.values);
       for (const f of a.form.fields) if (a.dates?.[f.path]) await fillEmpty(page, f.path, a.dates[f.path]);
       await v.pass(20);
       if (!a.form.submit) await page.keyboard.press('Enter');
@@ -110,8 +119,9 @@ async function apply(v, a, passing) {
   return true;
 }
 
-/** Fill in a form as a person does who types straight on: the page is waited for once, after the last field. */
-async function fillIn(page, form, values) {
+/** Fill in a form as a person does: what a field sets going (a choice that deals new cards) is done before the hand is at the next one. */
+async function fillIn(visit, form, values) {
+  const { page } = visit, goes = () => visit.ev(() => { const p = window.__wrkrState?.pending; return !!p && !!(p.timers || p.requests || p.messages); }).catch(() => false);
   const now = await page.evaluate((paths) => paths.map((p) => { const e = document.querySelector(p); return e && { value: e.value, checked: !!e.checked }; }), form.fields.map((f) => f.path));
   for (const [i, f] of form.fields.entries()) {
     const v = values[f.path], loc = page.locator(f.path).first(), box = f.type === 'checkbox' || f.type === 'radio';
@@ -125,13 +135,14 @@ async function fillIn(page, form, values) {
       // a field that listens to single keys (a mask) needs them
       if ((await page.evaluate((p) => document.querySelector(p)?.value, f.path).catch(() => v)) !== String(v)) { await page.keyboard.press('Control+A'); await page.keyboard.type(String(v)); }
     }
+    if (await goes()) await visit.settle({ brief: true });
   }
 }
 
 // A date the app has already set is left as it is.
 const fillEmpty = (page, path, value) => page.locator(path).first().evaluate((e) => !e.value).then((empty) => (empty ? page.locator(path).first().fill(value, { timeout: 2000 }) : null)).catch(() => {});
 
-const NOTHING = { ran: [], files: [], work: 0, used: false, near: false, ground: [] };
+const NOTHING = { ran: [], files: [], work: 0, used: false, near: false, ground: [], close: [], done: [] };
 const join = (a, b) => ({ ran: [...new Set([...a.ran, ...b.ran])], files: [...new Set([...a.files, ...b.files])], work: Math.max(a.work, b.work), used: a.used || b.used, ground: [] });
 /** What ran by the last action (did), and in the whole visit (change). */
 async function counted(v) { v.did = v.take ? await v.take() : NOTHING; v.change = join(v.change, v.did); }
@@ -243,7 +254,7 @@ export async function both(sides, route, acts, { cause = true, fresh = false, wa
     const now = await look(vs, (v, i) => one(v, i, see)), [b, h] = now, ran = vs[1].did.ran;
     if (!b || !h) return now;
     const held = differentlyHeld(b, h);
-    if (without(compare(b, h), wavers) || held.length) { const own = ran.filter((l) => !agreed.has(l)), at = causesOf(own.length ? own : ran.length ? ran : h.change.ran, held); if (at.length) parted = at; } else for (const l of ran) agreed.add(l);
+    if (without(compare(b, h, alone(acts)), wavers) || held.length) { const own = ran.filter((l) => !agreed.has(l)), at = causesOf(own.length ? own : ran.length ? ran : h.change.ran, held); if (at.length) parted = at; } else for (const l of ran) agreed.add(l);
     return now;
   };
   const one = async (v, i, fn, n = 0) => { if (failed[i] !== null) return null; try { return await fn(v); } catch (e) { failed[i] ??= n; errors[i] = String(e.message ?? e).split('\n')[0]; return null; } };
@@ -254,7 +265,7 @@ export async function both(sides, route, acts, { cause = true, fresh = false, wa
       // what the thing is called now: on a shorter way it can say something else
       if (a.path && a.text) called[n] = await vs[0].page.evaluate((p) => { const e = document.querySelector(p); return (e?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120); }, a.form?.submit?.path ?? a.path).catch(() => '') || a.text;
       if (n === acts.length - 1) before = now ?? await look(vs, (v, i) => one(v, i, see));
-      await inTurn(vs, (v, i) => one(v, i, async () => { if (!(await go(v, a, { passing: !cause && n < acts.length - 2 }))) { failed[i] = n; if (covered.has(v.page)) errors[i] = 'something else lies on it'; } }, n), flip);
+      await inTurn(vs, (v, i) => one(v, i, async () => { if (a.alone && i === 0) return; if (!(await go(v, a, { passing: !cause && n < acts.length - 2 }))) { failed[i] = n; if (covered.has(v.page)) errors[i] = 'something else lies on it'; } }, n), flip);
       now = await watch();
     }
     ends = now ?? await look(vs, (v, i) => one(v, i, see));
@@ -383,8 +394,11 @@ export const kindOf = ({ kind, d, h, act }) => JSON.stringify([kind, norm(d?.onl
  * equally far.
  */
 export const together = (b, h) => (b.waits ?? '') === (h.waits ?? '');
+/** Was something done on the way that only the new version has? Then the old one stands where it was, and only what goes wrong counts. */
+export const alone = (acts) => acts.some((a) => a.alone);
 /** What is different between two sides that did the same: { kind: 'state' | 'errors', d, h } or null, also when they cannot be compared. */
-export function compare(b, h) {
+export function compare(b, h, alone = false) {
+  if (alone) { const p = newProblems(b.problems, h.problems); return hasNew(p) ? { kind: 'errors', d: null, h: p } : null; }
   if (!together(b, h)) return null;
   const d = diffSnaps(b.snap, h.snap), fresh = troubles(b.problems, h.problems, b.snap, h.snap);
   return d ? { kind: 'state', d, h: fresh } : hasNew(fresh) ? { kind: 'errors', d: null, h: fresh } : null;
@@ -439,10 +453,10 @@ export async function settle({ sides, raw, always = new Set(), wavers = new Set(
     if (sides.length === 1) { const b = side('ends', 0, 'both'); return b && hasNew(b.problems) ? { kind: 'errors', d: null, h: b.problems, acts: r.acts, parted: r.parted, by: '' } : null; }
     if (r.failed[0] !== null || r2.failed[0] !== null) return null;
     if (r.failed[1] !== null || r2.failed[1] !== null) return r.failed[1] === r2.failed[1] && (r.failed[1] === acts.length - 1 || m.kind === 'gone') ? { kind: 'gone', d: null, step: acts[r.failed[1]] ?? last, at: r.failed[1], error: r.errors[1], acts: r.acts, parted: r.parted, by: '' } : null;
-    const b = side('ends', 0, 'either'), h = side('ends', 1, 'both'), c = b && h && besides(without(compare(b, h), wavers), second, twins && [0, 1].map((i) => [r.ends[i], r2.ends[i], ...twins[i].ends]));
+    const b = side('ends', 0, 'either'), h = side('ends', 1, 'both'), c = b && h && besides(without(compare(b, h, alone(acts)), wavers), second, twins && [0, 1].map((i) => [r.ends[i], r2.ends[i], ...twins[i].ends]));
     if (!c) { if (compare(r.ends[0], r.ends[1]) || compare(r2.ends[0], r2.ends[1])) noise++; return null; }
     // It did something on the base and does nothing now: that is broken, whatever the change meant to do.
-    const b0 = side('before', 0, 'either'), h0 = side('before', 1, 'both'), dead = !!last && !!b0 && !!h0 && !!diffSnaps(b0.snap, b.snap) && !diffSnaps(h0.snap, h.snap);
+    const b0 = side('before', 0, 'either'), h0 = side('before', 1, 'both'), dead = !!last && !alone(acts) && !!b0 && !!h0 && !!diffSnaps(b0.snap, b.snap) && !diffSnaps(h0.snap, h.snap);
     return { ...c, dead, must: c.d ? asBefore(b.snap, c.d) : null, acts: r.acts, parted: r.parted, by: through({ change: { ran: [...new Set([...b.change.ran, ...h.change.ran])] } }), answered: b.answered || h.answered };
   };
   const like = (m, c) => !!c && c.kind === m.kind && (m.kind !== 'state' || kindOf(c) === kindOf(m));
@@ -532,13 +546,14 @@ export function severityOf(verdict, d) {
 export function actionSteps(route, acts, { answered = false, must = null } = {}) {
   const steps = [...(answered ? [{ do: 'say_yes' }] : []), { do: 'goto', path: route }];   // to what a dialog asks
   for (const a of acts) {
-    if (a.kind === 'type') { steps.push({ do: 'fill', css: a.path, label: a.text || a.path, value: a.value }); steps.push({ do: 'press', key: 'Enter' }); }
+    if (a.kind === 'type' || a.kind === 'fill') { if (a.value !== undefined) steps.push({ do: 'fill', css: a.path, label: a.text || a.path, value: a.value }); if (a.kind === 'type' || a.enter) steps.push({ do: 'press', key: 'Enter' }); }
     else if (a.kind === 'form') {
       for (const f of a.form.fields) { const v = a.values[f.path]; if (typeof v === 'boolean') steps.push({ do: v ? 'check' : 'click', css: f.path, label: f.label || f.name || f.path }); else if (v !== undefined) steps.push({ do: f.type === 'select' ? 'select' : 'fill', css: f.path, label: f.label || f.placeholder || f.name || f.path, value: String(v) }); }
       steps.push(a.form.submit ? { do: 'click', css: a.form.submit.path, text: a.form.submit.text } : { do: 'press', key: 'Enter' });
     } else if (a.kind === 'back' || a.kind === 'reload') steps.push({ do: a.kind });
     else if (a.kind === 'keys') for (let n = 0; n < (a.rounds ?? 1); n++) for (const key of a.keys) steps.push({ do: 'press', key });
     else if (a.kind === 'choose') steps.push({ do: 'select', css: a.path, label: a.text || a.path, value: a.value });
+    else if (a.byKey) steps.push({ do: 'focus', css: a.path, text: a.text || undefined }, { do: 'press', key: a.href ? 'Enter' : 'Space' });
     else steps.push({ do: ['hover', 'dblclick', 'rightclick'].includes(a.kind) ? a.kind : 'click', css: a.path, text: a.text || undefined });
     if (a.brief) steps.at(-1).brief = true;
   }

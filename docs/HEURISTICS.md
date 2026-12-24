@@ -170,12 +170,12 @@ to stop.
 | ID | Where | What | Effect |
 |---|---|---|---|
 | V1 | held.js | Numbers and lengths the changed code holds count as none, one or many, and as below, at or above a number the change names; a text counts as itself when the code says it more than once, else as data | When a state is new and worth going on from. Two states taken for one are not both looked at |
-| V2 | reach.js | What was done before is done again where it meets something it has not met: two things that were not together before (pairs, not all combinations), or one more kind of thing the app keeps. Of those equally near to the change, the one that meets most that is new for the work it takes | A break that needs three independent things at once can be missed |
+| V2 | reach.js | What was done before is done again where it meets something it has not met: two things that were not together before (pairs, not all combinations), or one more kind of thing the app keeps. Only what leads to the change, by the graph or because it was seen to. Of those equally near to the change, the one that meets most that is new for the work it takes | A break that needs three independent things at once can be missed |
 | V3 | reach.js | 30 tries in a row with nothing new end that kind of action, for as long as it has the same reason to be done (the number measured for reveal.js) | The same |
 | V4 | reach.js `sample`, `offers` | What is typed: values that can be told apart, those the change names, and up to 20 entries of each table it looks things up in; a field too short for that is filled whole | A break behind another value is missed |
 | V5 | data.js | A folder git ignores that holds code (js, ts, css, html, wasm and the like) was made by a tool from the sources of the change; neither version gets it unless the app does not come up without, and then both get the same, and that is said | A change that only shows in such code is not seen; the note says so |
-| V6 | reach.js | What has no known way to the change is done again too, when nothing better is left of the work | Costs time, up to the limit. Whether it finds anything the known ways do not is being measured (`walks` and `first_seen` in the result) |
-| V7 | reach.js | Order: what the graph says leads to the change, the shortest way first; then what has no known way, on the page where the change is most at work before the others | What stands last is what the limit cuts off |
+| V6 | line.js, goals.js | A changed line of either version that has not run is gone for: what the code graph says is asked on the way, what the page has there now, and the step that changes it (seen to before, or the code says so). A way that was gone and did not lead there is not gone again; with no way known, what the function around the line asks and what was seen to change it lead on | A line nobody gets to is named with what it still needed, and one that ran only with values for which the old and the new code give the same is named too |
+| V7 | reach.js | Order: the changed lines that have not run (V6); then what the graph says leads to the change, the shortest way first; then what has no known way, on the page where the change is most at work before the others | What stands last is what the limit cuts off |
 | V8 | walk.js `gather` | Differences from the same changed line and of the same kind (text missing, new or other; controls; address; request; error) are one finding with the other places under it | Two breaks one line causes in the same way are told as one, with both places |
 
 What is not seen: on Windows and macOS, a file outside the project that both versions write to and no settings file names
@@ -189,7 +189,7 @@ one article) is not.
 
 Limits, said in the notes when they cut something off:
 
-- 5 changed pages are walked. 300 units of work a walk (an action 1, opening a page 4), a third of that signed out.
+- 5 changed pages are walked. 300 units of work a walk (an action 1, opening a page 4; steps on the way to a changed line are not counted), a third of that signed out.
 - By the clock, so a slow machine sees less: 300 s a walk, 60 s to confirm what it found.
 - 256 MB of data git ignores is copied.
 - 2 times the same action may bring a page down; then it is not done again.
@@ -199,27 +199,8 @@ not answer for 10 s is given up, one action may take 90 s with all its waits. Wh
 10 s is not waited for again; two versions that wait for different answers are not compared (that is said), two that wait
 for the same, or that go on moving by their own clock, are. After an action the page's clock goes on to the next mark, 20 s apart, and stands still
 while a server or the browser is at work; what nobody has been at work on for a quarter of a second waits for the clock.
-200 runs of one changed place are looked at an action, 400 parts of one value, two wrappers of a library around a
+200 runs of one changed place are looked at an action, 400 parts of one value, 500 entries of a list a condition asks, two wrappers of a library around a
 function; a worker silent for 3 s is not waited for again; 2,000 timers fire in one go.
-
-## What is hidden from an AI (engine/secrets)
-
-This is still decided by names, not by what a value is used for; that is to be replaced. Until then, when unsure, it is
-hidden: a value under a name that speaks of a password, secret, token, key or the like goes out as a word in brackets,
-whatever it looks like. No word in the value, no length and no measure of randomness lets it go out.
-
-| ID | Where | What | Effect |
-|---|---|---|---|
-| S1 | index.js `setting` | Which names hold a secret: the words of formats.json `setting`, and what the last word of the name is about (`SECRET_NAME` holds a name) | A secret under a name that does not say so goes out, unless its form is a published one or it stands in an address or after `Bearer` or `Basic` |
-| S2 | index.js `held` | Shown all the same: true, false and nothing; a reference such as `${DB_PASSWORD}`; a sentence under a name that goes on after the word (`invalidPasswordMessage`) | A pass phrase under such a name goes out |
-| S3 | index.js `held` | `key` alone and `KEY_MAX` are what lists have too: there only a value that looks random is hidden | A weak key under the name `key` goes out |
-| S4 | index.js `plainWord`, `refers` | A hidden value that is a plain word or a name as well is hidden where it stands, not everywhere in the file | The same weak password in a comment goes out |
-
-Measured on 2.28 million lines of six public projects (24 December 2026): 7,787 lines changed, 3,844 of them
-translations. Before, when the look of a value decided, it was 577. Nearly all of the difference is needless, and it is
-the price of the rule.
-
-What is reported as a secret is decided by a list of its own (formats.json `assigned`, `random`, `placeholders`).
 
 ## Run-time budgets (cost bounds, not decisions)
 

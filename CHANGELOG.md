@@ -45,9 +45,6 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - Keys, tokens, passwords and private keys in your code are taken out before anything goes to an AI, and put back only on
   your computer. A coding agent can still open files by itself, and a password that looks like an ordinary word is not
   recognised.
-- `wrkr fix` applies by itself only what its check can measure: colour, size, focus, order, a language tag written wrongly.
-  Names for buttons, picture texts and roles are suggestions now. Earlier versions guessed them, from an icon or a file
-  name, and could call a wrong one proven. **If you used `wrkr fix` before, look at the names and picture texts it wrote.**
 - The wrkr stops only programs it started itself. On Windows it could, in rare cases, have ended another one.
 - Both versions of your app run in copies, never in your folder, and begin with the same data. A local server they share
   is only read, unless you allow it (`verify.may_write` in `.wrkr.yml`).

@@ -112,6 +112,28 @@ test('tags that all go through one line: one break is told once, two are two', {
   assert.deepEqual(r.findings.map((x) => `${x.file}:${x.line}`), ['act.js:2', 'act.js:2']);
 });
 
+// Something lies on the whole page and has nothing to press that can be seen: a person presses Escape. When not even that
+// takes it away, nothing was done, and that is no quiet result.
+test('a page under a notice: Escape takes it away, or it is said that nothing could be done', { skip, timeout: 900_000 }, async () => {
+  const f = await once('notice', 'tip.js', '(bill * percent) / 100', '(bill * percent) / 10');
+  assert.equal(f.evidence.steps.find((s) => s.do === 'press').key, 'Escape');
+  await quiet('notice', 'tip.js', '(bill * percent) / 100', '(percent * bill) / 100');
+  const stays = (dir) => { const p = join(dir, 'app.js'); writeFileSync(p, readFileSync(p, 'utf8').replace('CLOSES = true', 'CLOSES = false')); };
+  const r = await changed('notice', 'tip.js', '(bill * percent) / 100', '(bill * percent) / 10', { more: stays });
+  assert.deepEqual([r.findings.length, r.compared], [0, false]); assert.match(r.not_compared, /nothing could be done on the page: \d+ things lie under <site-notice>/);
+});
+
+test('a form whose fields set something going each: one after the other, as a hand does it', { skip, timeout: 900_000 }, async () => {
+  const r = await quiet('deal', 'table.js', 'hands[0].length', 'hands.at(0).length');
+  assert.doesNotMatch(r.notes.join(' '), /went down or stopped answering/);
+  await once('deal', 'table.js', 'hands[0].length', '(hands.length > 3 ? 0 : hands[0].length)');
+});
+
+test('a box no pointer gets to: the keyboard does', { skip, timeout: 600_000 }, async () => {
+  const f = await once('boxes', 'list.js', 'packed: value', 'packed: !value');
+  assert.deepEqual(f.evidence.steps.filter((s) => ['focus', 'press'].includes(s.do)).slice(0, 2).map((s) => s.do + (s.key ?? '')), ['focus', 'pressSpace']);
+});
+
 // The first visit begins under a tutorial that fills the screen. Nobody can press what is under it, so nothing there is
 // pressed before it is closed, and then everything can be.
 test('a game under a tutorial: the tutorial first, then the game', { skip, timeout: 900_000 }, async () => {
@@ -131,4 +153,36 @@ test('a page that never rests is compared', { skip, timeout: 900_000 }, async ()
   const r = await quiet('dance', 'steps.js', "n === 1 ? 'step' : 'steps'", "n !== 1 ? 'steps' : 'step'");
   assert.doesNotMatch(r.notes.join(' '), /Not compared/);
   assert.equal((await once('dance', 'steps.js', "n === 1 ? 'step' : 'steps'", "n === 2 ? 'step' : 'steps'")).file, 'steps.js');
+});
+
+// What stands in the way of a line, in general: two fields that belong together, a number put together key by key, a row of
+// a list that has to be made first, three things that open one another, and a condition nobody can make true.
+test('lines behind conditions: the walk goes for them, says how, and names what it could not make true', { skip, timeout: 1_800_000 }, async (t) => {
+  const broken = [['two fields', 'weight * 2 + distance', 'weight * 3 + distance', 8], ['a number of keys', 'CODES.indexOf(code) + 1', 'CODES.indexOf(code) + 2', 20], ['a row of a list', 'Math.ceil(p.pieces / 25)', 'Math.floor(p.pieces / 25)', 8], ['three deep', 'Van in ${trip.days} days', 'Van in ${trip.days} weeks', 10]];
+  for (const [name, was, now, most] of broken) await t.test(name, async () => {
+    const r = await changed('depot', 'rules.js', was, now), w = r.walks[0];
+    assert.equal(r.findings.length, 1, titles(r).join('\n')); assert.equal(r.findings[0].file, 'rules.js');
+    assert.ok(w.lines.every((l) => l.ran && l.known !== false), JSON.stringify(w.lines)); assert.ok(w.change_ran_after <= most, `after ${w.change_ran_after} steps`);
+  });
+  await quiet('depot', 'rules.js', 'weight * 2 + distance', 'distance + weight * 2');
+  // it runs with any number, and only one of them, the border, tells the two apart
+  const border = await changed('depot', 'rules.js', 'p.pieces > 25', 'p.pieces >= 25');
+  assert.equal(border.findings.length, 1, titles(border).join('\n')); assert.ok(border.walks[0].lines.some((l) => l.apart), JSON.stringify(border.walks[0].lines));
+  const r = await changed('depot', 'rules.js', 'n * 100', 'n * 10');
+  assert.deepEqual(titles(r), []); assert.match(r.notes.join('\n'), /rules\.js:35 did not run\. It needs `globalThis\.depotLicence === 'gold'` to be true/);
+});
+
+// Most changes add something. The mistake sits in new code, behind a condition only the new version has, so no way of the old one leads there.
+test('new code behind a new condition: gone for by the conditions of the new version', { skip, timeout: 900_000 }, async () => {
+  const add = "export function delivery(weight, distance) {\n", bulk = (price) => `${add}  if (weight > 70 && distance > 300) {\n    return ${price};\n  }\n`;
+  const r = await changed('depot', 'rules.js', add, bulk('`Price ${distance * 2 - weight} with the trailer`')), w = r.walks[0];
+  assert.equal(r.findings.length, 1, titles(r).join('\n')); assert.deepEqual([r.findings[0].file, r.findings[0].line], ['rules.js', 5]);
+  assert.ok(w.lines.some((l) => l.of === 'the change' && l.line === 5 && l.ran), JSON.stringify(w.lines));
+  // what gives the same as before is no finding, though it ran
+  await quiet('depot', 'rules.js', add, bulk('`Price ${distance + weight * 2}`'));
+  // a button only the new version has: there is nothing to hold it against, but it must not break
+  const button = (does) => ['depot', 'app.js', "document.title = `Depot ${total(3)}`;", `document.title = \`Depot \${total(3)}\`;\nconst b = document.createElement('button');\nb.textContent = 'Track';\nb.addEventListener('click', () => {\n  if (parcels.length > 0) {\n    ${does}\n  }\n});\n$('new').after(b);`];
+  const titlesOf = async (does) => titles(await changed(...button(does)));
+  assert.ok((await titlesOf('say(parcels[0].place.name);')).some((t) => /Track/.test(t) && /threw or failed/.test(t)));
+  assert.ok(!(await titlesOf("say('On its way.');")).some((t) => /On its way/.test(t)));
 });

@@ -79,7 +79,7 @@ test('seed values reach an engine only as quoted literals into the columns the e
 test('the captured seeded dump replays as the full dataset: migration-inserted rows kept, generated-always columns left to the engine', () => {
   // A seeded postgres dump holds rows the repository's own migration INSERTed (ids 1-2, 'member') plus a model-seeded
   // row (id 4), and a generated-always column the engine owns ('search'). The between-case reset reseeds from this
-  // dataset through the client, so it must carry every row: including the migration rows and the explicit serial id,
+  // dataset through the client, so it must carry every row — including the migration rows and the explicit serial id —
   // but must NOT re-insert the generated column, or the engine refuses it. (The missing migration rows were why a
   // postgres world could not return to its seeded state between cases: it reseeded only the model dataset.)
   const dump = new Map([['accounts', [

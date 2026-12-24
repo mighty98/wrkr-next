@@ -27,7 +27,7 @@ export function changedLines(root, mergeBase, files) {
   return out;
 }
 
-const tidy = (s) => { try { s = decodeURIComponent(s); } catch { /* as it is */ } return s.replace(/^[a-z-]+:\/\/[^/]*\//i, '').replace(/[?#].*$/, '').replace(/^(\.{1,2}\/)+/, '').replace(/^\/+/, ''); };
+const tidy = (s) => { try { s = decodeURIComponent(s); } catch { /* as it is */ } return s.replace(/\\/g, '/').replace(/^[a-z-]+:\/\/[^/]*\//i, '').replace(/[?#].*$/, '').replace(/^(\.{1,2}\/)+/, '').replace(/^\/+/, ''); };
 /** Is this served or mapped name the file at `path`? Its folders may be cut off on either side (public/, a workspace, webpack's own prefix). */
 export const isFile = (name, path) => { const n = tidy(name); return !!n && (n === path || path.endsWith(`/${n}`) || n.endsWith(`/${path}`)); };
 
@@ -43,26 +43,30 @@ export class Ran {
     this.seen = new Set();    // changed files that were part of a script the browser ran
     this.ran = new Set();     // 'path:line' that ran at any time
     this.used = new Set();    // changed files whose changed code did its work, not only got loaded
+    this.sources = new Map(); // a script's hash -> the names of the files its source map leads to, or null without one
+    this.questions = null;    // what else is asked of this side while it runs (questions.js)
     this.shut = new Map();    // a function -> its pieces that were once seen not to run
   }
 
   /**
    * Watch a stage (engine/state/stage.js), which counts what runs. Returns take(): what of the change has run since the
    * last time: { ran: ['path:line'], files, work, used, near, ground }. near: the function around the
-   * change ran, and went another way. ground: the pieces of the changed files that ran.
+   * change ran, and went another way; close: around which lines; done: the lines
+   * that did their work, not only got loaded. ground: the pieces of the changed files that ran.
    */
   on(stage) {
     const { cdp, scripts } = stage, asked = new Set();
     const take = async () => {
-      const all = { ran: new Set(), files: new Set(), work: new Set(), ground: new Set(), used: false, near: false };
+      const all = { ran: new Set(), files: new Set(), work: new Set(), ground: new Set(), close: new Set(), done: new Set(), used: false, near: false };
       for (const s of await stage.coverage().catch(() => [])) {
         const meta = scripts.get(s.scriptId);
         if (!meta?.url || /^(chrome|node|extensions):/.test(meta.url)) continue;
         const places = await this.places(cdp, meta);
+        await this.questions?.put(cdp, meta, this);
         for (const f of places) { all.files.add(f.path); this.count(f, s.functions, all); }
         if (places.length && !asked.has(meta.hash)) { asked.add(meta.hash); await ask(cdp, meta, places, s.functions); }
       }
-      return { ran: [...all.ran], files: [...all.files], work: all.work.size, used: all.used, near: all.near && !all.used, ground: [...all.ground] };
+      return { ran: [...all.ran], files: [...all.files], work: all.work.size, used: all.used, near: all.near && !all.used, ground: [...all.ground], close: [...all.close], done: [...all.done] };
     };
     return Object.assign(take, { page: { cdp, scripts, mapOf: (meta) => this.mapOf(meta) } });
   }
@@ -81,6 +85,7 @@ export class Ran {
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
     const out = new Map(), put = (path, line, at) => { if (!out.has(path)) out.set(path, { path, from: at, to: at, lines: [], all: new Map() }); const f = out.get(path); f.from = Math.min(f.from, at); f.to = Math.max(f.to, at); if (!f.all.has(line)) f.all.set(line, []); f.all.get(line).push(at); };
     const map = meta.sourceMapURL ? await this.map(meta) : null;
+    this.sources.set(meta.hash, map && [...map.sources, ...map.resolvedSources]);
     if (map) {
       const which = map.resolvedSources.map((s) => (s && !/node_modules/.test(s) ? [...this.lines.keys()].find((p) => isFile(s, p)) : null));
       if (which.some(Boolean)) { const by = new Map([...map.sources, ...map.resolvedSources].map((s, i) => [s, which[i % which.length]])); eachMapping(map, (m) => { const p = m.source != null && by.get(m.source); if (p && m.originalLine) put(p, m.originalLine, (starts[m.generatedLine - 1] ?? 0) + m.generatedColumn); }); }
@@ -96,6 +101,12 @@ export class Ran {
       this.seen.add(f.path);
     }
     return [...out.values()];
+  }
+
+  /** The names a script's source map has for the files it leads to, or null. */
+  async sourcesOf(meta) {
+    if (!this.sources.has(meta.hash)) { const map = await this.mapOf(meta); this.sources.set(meta.hash, map && [...map.sources, ...map.resolvedSources]); }
+    return this.sources.get(meta.hash);
   }
 
   /** A script's source map, read once. */
@@ -136,10 +147,10 @@ export class Ran {
       const whole = within.filter((x) => x.ranges[0].count && x.ranges[0].startOffset > at && x.ranges[0].startOffset < at + text.length);
       let best = null;
       for (const x of functions) for (const r of x.ranges) if (holds(r, at) && (!best || size(r) <= size(best.r))) best = { r, x };
-      if (!best?.r.count && !whole.length) { if (within.includes(best?.x) && best.x.ranges[0].count) all.near = true; continue; }
+      if (!best?.r.count && !whole.length) { if (within.includes(best?.x) && best.x.ranges[0].count) { all.near = true; all.close?.add(`${f.path}:${line}`); } continue; }
       const key = `${f.path}:${line}`;
       all.ran.add(key); this.ran.add(key);
-      if (whole.length || within.includes(best.x) || working) { all.used = true; this.used.add(f.path); }
+      if (whole.length || within.includes(best.x) || working) { all.used = true; all.done?.add(key); this.used.add(f.path); }
     }
   }
 }

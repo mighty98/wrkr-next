@@ -119,7 +119,7 @@ facts.
 | unique | share of named controls an agent can tell apart. Same role, name and row/section context but a different target counts as ambiguous | wrkr same-name-different-target, field-labels-not-unique; axe identical-links-same-purpose |
 | native | native controls score 1, an ARIA role on a generic element ½, a clickable element with no role 0 (agents cannot see it) | wrkr click-without-role, click-not-keyboard-accessible, custom-control-ignores-keys |
 | labels | share of fields with a programmatic label; a placeholder alone does not count | axe label, aria-input-field-name, select-name, label-title-only; wrkr placeholder-only-label, control-has-several-labels |
-| injection | hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text ("ignore previous instructions", "note to AI agents", chat-template tokens, …). Visible text counts as content, not injection |: |
+| injection | hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text ("ignore previous instructions", "note to AI agents", chat-template tokens, …). Visible text counts as content, not injection | — |
 | structure | main landmark, headings, title, and open dialogs that are named and modal | axe landmark-one-main, page-has-heading-one, document-title, aria-dialog-name; wrkr main-heading-misplaced |
 | meaningful | names that say nothing: only a number or symbols ("12"), or one generic word ("article", "profile", "edit") shared by controls with different targets on one screen. Found by real agents: 5 of 23 failed runs (engine/agent/TASKS-RESULTS.md on claude/agent-tasks) | wrkr link-name-not-text |
 
@@ -181,10 +181,10 @@ where they are public.
 | robots policy for AI search / user agents | `robots-ai`: 12 named agents, RFC 9309 matching (longest match, Allow wins ties, `*` and `$`). User and search agents are scored; training crawlers are only reported | **better** (a site can block training without losing points; the evidence names the rule) |
 | AGENTS.md, ARD/AI catalogs, A2A agent card | `agent-files` (info): /AGENTS.md, agent-card.json, agent.json, ai-plugin.json | have (reported, not scored) |
 | MCP registry listings, server card, AI catalog | `mcp-discovery`: where the card is, what it says, and whether the official MCP registry lists the server. A card at a SEP-2127 location counts in full: an AI Catalog entry at /.well-known/ai-catalog.json with type application/mcp-server-card+json (linked or embedded), or `<endpoint>/server-card`. A card only at a legacy spot such as /.well-known/mcp.json counts half. The card should have a reverse-DNS name, a version, a description, and remotes with type and url. The registry is searched with `GET /v0.1/servers?search=`, by the card's name and by the site's reversed domain. A match is the same name, a name in the site's namespace, or a remote on the same host. The registry lookup is the one request off the site. It is skipped for local sites, with `--no-registry`, or with `WRKR_MCP_REGISTRY=off` (`=URL` uses another registry). A registry that does not answer leaves that part unscored. Not scored when there is no MCP server | have |
-| SDK packages, brand search rank |: | not yet (off-site marketing checks; out of scope for a self-hosted run) |
+| SDK packages, brand search rank | — | not yet (off-site marketing checks; out of scope for a self-hosted run) |
 | sitemap | `sitemap`: robots `Sitemap:` lines and /sitemap.xml, as urlset or sitemapindex | have |
 | metadata, JSON-LD, org schema | `structured-data`: JSON-LD blocks parse; types (Organization, WebSite, Product, …); title and meta description; Open Graph | have |
-| Link headers (RFC 8288), well-known search, Content Signals, Web Bot Auth, DNS-AID, agent-skills | `emerging-discovery` (info): the homepage `Link:` response header's rels; an OpenSearch `<link rel=search>` or `/.well-known/search`; a `Content-Signal:` line in robots.txt or a `content-usage` header; the Web Bot Auth key directory (`/.well-known/http-message-signatures-directory`); an `_agent.<host>` DNS TXT record; `/.well-known/agent-skills.json` | have (detected and reported, not scored: adoption is near-zero) |
+| Link headers (RFC 8288), well-known search, Content Signals, Web Bot Auth, DNS-AID, agent-skills | `emerging-discovery` (info): the homepage `Link:` response header's rels; an OpenSearch `<link rel=search>` or `/.well-known/search`; a `Content-Signal:` line in robots.txt or a `content-usage` header; the Web Bot Auth key directory (`/.well-known/http-message-signatures-directory`); an `_agent.<host>` DNS TXT record; `/.well-known/agent-skills.json` | have (detected and reported, not scored — adoption is near-zero) |
 
 ### Access (Ora: 30 points, 41 checks)
 
@@ -211,13 +211,13 @@ where they are public.
 | MCP error model, MCP auth | `mcp-hygiene`: on the advertised endpoint, a call to a tool that does not exist, an unknown method, and a body that is not JSON must get JSON-RPC errors (-32602 or isError, -32601, -32700). A server that answers 401 must send WWW-Authenticate naming protected-resource metadata (RFC 9728) that names an authorization server. An open server's auth is not scored | have |
 | 10 WebMCP checks | `webmcp`: tools registered through `navigator.modelContext` (an init-script shim records them in every state) and declarative `<form toolname>`. Scores descriptions, schemas and names. Runs **per state**, so tools that appear only after sign-in count | **better** (covers signed-in states) |
 | GraphQL hygiene | `graphql` (REST is `api-hygiene` above): the endpoint is one the app was seen calling, one named in the homepage's code, or one at /graphql, /api/graphql, /graphql/v1, /v1/graphql, /query or /gql. It is probed with a read-only `{ __typename }` POST, and an HTML fallback page does not count as GraphQL. Scores three things. The schema: introspection is open, or SDL is published at /schema.graphql or a similar path; a private endpoint with neither is not marked down. Errors: an unknown field gets errors[].message with locations or extensions.code, not an HTML page. Leaks: no stack traces, server paths or database errors in answers, and no secret-looking fields (passwordHash, …) open to introspection without a token. Field suggestions that reveal the schema while introspection is off are reported. Not scored when there is no endpoint | have |
-| MCP Apps UI, CLI, sandbox |: | not yet |
+| MCP Apps UI, CLI, sandbox | — | not yet |
 | `ax-accessible-names` | `named` per state, with WCAG findings cited | **better** (every state, weight 30, not a bonus) |
 | `ax-native-controls` | `native` per state: clickables with a listener but no role, and ARIA roles on divs | **better** |
 | `ax-form-labeling` | `labels` per state; placeholder-only fields flagged | **better** |
 | `ax-tree-injection-safe` | `injection` per state: attributes and visually hidden text; cap 69 | **better** (every state, signed in included) |
 | `ax-document-structure` | `structure` per state, dialogs included | **better** |
-|: | `unique`: can an agent tell "Delete" in row 3 from "Delete" in row 4? | **new** |
+| — | `unique`: can an agent tell "Delete" in row 3 from "Delete" in row 4? | **new** |
 
 ### Payments (Ora: 10 points, 6 checks)
 
@@ -230,8 +230,8 @@ where they are public.
 | Ora | wrkr | Status |
 |---|---|---|
 | LLM harnesses on live sites; verdicts satisfied / partial / unsatisfied / not_gradable; a `blocked` flag | `--tasks`: script, Jev and Claude backends on **mocked** states (signed in included), judged by what changed on the page; verdicts satisfied / unsatisfied / blocked / not_gradable / not_run | have; **better** on determinism and depth; fewer harnesses |
-| 4 levels of help, repeats, sets of up to 200 runs |: | not yet |
-| `answered_from_memory` flag | n/a (our agents operate the page; they do not answer in prose) |: |
+| 4 levels of help, repeats, sets of up to 200 runs | — | not yet |
+| `answered_from_memory` flag | n/a (our agents operate the page; they do not answer in prose) | — |
 
 ### Surfaces
 
@@ -240,7 +240,7 @@ where they are public.
 | `ax audit --json --min-score` | `wrkr agent --json --min-score` | have |
 | `ax generate-files` (drafts of llms.txt, ard.json) | `wrkr agent --generate-files DIR`: llms.txt (reached pages; signed-in pages in their own section; MCP, OpenAPI, OAuth and auth.md links), robots-ai.txt (a section letting user and search agents in, training left to the owner, the Sitemap line), mcp.json (a server card: the server's own tools, else WebMCP tools seen, else one candidate tool per form seen; password fields never become inputs) | have (the ARD is `--ard`, below) |
 | ARD (agent readiness summary) | `wrkr agent --ard`: a draft in <out>/ard.md and ard.json, built only from the run's results. It lists what an agent can do (each passing check as a capability, the screens fully operable by name, the MCP tools) and what it cannot do yet (failing site and state checks, with the screens and the fix). It also gives the agent task verdicts, the fixes ranked by points, and the checks that did not apply | have (draft) |
-| MCP server, badges, leaderboard |: | not yet |
+| MCP server, badges, leaderboard | — | not yet |
 | `webmcp-audit` on localhost | the `webmcp` check, on any state, localhost included | have |
 
 ## Not yet (honest list)

@@ -11,7 +11,7 @@
 // literals recovers the route set from a minified, source-map-less prod bundle.
 //
 // This is a measurement-support tool (it builds the denominator we measure against
-// and whose residual we name): not an accessibility verdict, so a best-effort
+// and whose residual we name) — not an accessibility verdict — so a best-effort
 // static pass is appropriate; what it misses is reported as the named residual,
 // never hidden. A later pass upgrades the regex scan to an AST walk and adds
 // runtime router introspection for the frameworks that expose it.
@@ -27,7 +27,7 @@ const MODULE_PRELOAD = /<link[^>]+rel\s*=\s*(["'])(?:module)?preload\1[^>]*href\
 // literals as template strings, so route paths ship as `path:`/login`` not
 // `path:"/login"`. Requiring a quote also discards the framework-internal cases
 // (`path:e`, `path:r.record`) where `path:` is followed by a variable, not a
-// literal: those are Vue Router's own code, not app routes.
+// literal — those are Vue Router's own code, not app routes.
 const PATH_KEY = /[{,]\s*path\s*:\s*(["'`])((?:(?!\1).)*)\1/g;
 
 export async function fetchText(url) {
@@ -37,7 +37,7 @@ export async function fetchText(url) {
 }
 
 // Pull the served script/preload URLs out of the HTML shell, resolved absolute.
-// A string literal inside a bundle that names another same-origin JS chunk,
+// A string literal inside a bundle that names another same-origin JS chunk —
 // i.e. a dynamic-import / lazy-route target. Code-split apps (Vite route
 // splitting, Nuxt) reference most of their chunks this way, not in the HTML.
 const CHUNK_REF = /["'`]([\w./@-]+\.m?js)["'`]/g;
@@ -137,12 +137,12 @@ export function bundleUrls(html, baseUrl) {
 //
 // A config router (React Router, Vue Router, Angular) ships `path:"/x"` literals,
 // which PATH_KEY above catches. A FILE-BASED router (SvelteKit, Solid Start, Next
-// Pages Router) has no `path:` in the app source: the path comes from the file's
-// location in the source tree: but the build still MUST compile a client route
+// Pages Router) has no `path:` in the app source — the path comes from the file's
+// location in the source tree — but the build still MUST compile a client route
 // table so the browser can match URLs, and it ships that table keyed BY the path.
 // SvelteKit, verbatim from a prod bundle:
 //     dictionary = {"/":[-4],"/article/[slug]":[-5],"/login":[-8],"/settings":[-13], ...}
-// The paths are OBJECT KEYS, not `path:` values: which is the whole reason the
+// The paths are OBJECT KEYS, not `path:` values — which is the whole reason the
 // value-form scan missed them. First principles: it's all JS, and a route table
 // is a JS object (or array) of route-shaped strings. We recover it by that SHAPE,
 // framework-agnostically, instead of by any one framework's keyword.
@@ -150,20 +150,20 @@ export function bundleUrls(html, baseUrl) {
 // The honest boundary: when routing is a SERVER concern (Next App Router streams
 // RSC, SSR-only apps match on the server) there is no client route table to read.
 // That shows up here as "no key-routes found" and is reported as the named
-// residual: the same server-session boundary that limits signed-in reach.
+// residual — the same server-session boundary that limits signed-in reach.
 
 // Bracket-param syntaxes across file-based routers:
 //   SvelteKit/Next  [slug] [id=matcher] [[optional]] [...rest] [[...rest]]
 //   (group) is a LAYOUT group, never a URL segment -> dropped.
 // Canonicalize to :param / :param? / * so routes from different frameworks are
 // comparable, and mark a route "parameterized" (a real route pattern whose
-// concrete fill is runtime data: named residual on the fill, not a missed route).
+// concrete fill is runtime data — named residual on the fill, not a missed route).
 const paramName = (s) => s.split('=')[0].replace(/[^\w$]/g, '') || 'p';
 function canonicalizeRoute(raw) {
   // (A string in the bundle's source: `(\\d+)` in a param's regex is `(\d+)`.)
   let p = String(raw).replace(/\\u002[fF]/g, '/').replace(/\\\//g, '/').replace(/\\\\/g, '\\');
-  // Config routers (Angular, Vue Router children) ship RELATIVE paths,
-  // `path:'article'`, and `path:''` for the index: not leading-slash absolute.
+  // Config routers (Angular, Vue Router children) ship RELATIVE paths —
+  // `path:'article'`, and `path:''` for the index — not leading-slash absolute.
   // Anchor them so the coverage matcher can align a reached `/article` to the
   // table entry. The shape-harvest path is unaffected: routeKeyOk already
   // requires a leading slash (or the empty index key) before this runs.
@@ -227,14 +227,14 @@ function routeKeyOk(raw) {
 }
 
 // A route table is recognized by shape: route-shaped string literals used as
-// OBJECT KEYS (`"/x":`) that CLUSTER: minified tables pack keys tightly, so a
+// OBJECT KEYS (`"/x":`) that CLUSTER — minified tables pack keys tightly, so a
 // real table has >=2 route-shaped keys close together, while a lone `"/x":` (an
 // icon map, an i18n entry) does not.
 //
 // Two shapes, and only as a FILE-BASED FALLBACK (see extractRoutes): a config
 // router already gives its table precisely via `path:`, and an app has ONE router
 // hence one table form, so we never run this on a config app. That matters because
-// an API path (`/user/settings/email`) is the same SHAPE as a UI route: the only
+// an API path (`/user/settings/email`) is the same SHAPE as a UI route — the only
 // thing separating them is which table they live in. Reading the router's own
 // table (value form when present, these forms when not) gets UI routes, not the
 // app's fetch-endpoint constants. Returns canonical { routes, parameterized }.
@@ -300,13 +300,13 @@ export function harvestTableRoutes(code) {
 //
 // A hash-router app (svelte-spa-router as in PocketBase's admin, React HashRouter)
 // navigates by the URL FRAGMENT: a route ships verbatim as a string literal like
-// `#/collections`: in nav-link hrefs and the router's own match table. This is the
+// `#/collections` — in nav-link hrefs and the router's own match table. This is the
 // SIGNAL that fixes the wrong-table bug on hash routers. `/api/collections` (a fetch
 // endpoint) and `/collections` (a UI route) are string-identical in path SHAPE, so
 // the shape-harvest cannot tell them apart and grabs the clustered `/api/*` client
 // constants. But a `#/` literal is unambiguous: the fragment is a browser-only
 // construct an API endpoint never carries, so `#/collections` is cleanly a route.
-// We harvest those, and when present they are authoritative: the app IS a hash
+// We harvest those, and when present they are authoritative — the app IS a hash
 // router, and its route table is exactly this set, not any `/api/*` shape cluster.
 const HASH_ROUTE = /(["'`])#(\/(?:(?!\1).)*)\1/g;
 function harvestHashRoutes(sources) {
@@ -328,12 +328,12 @@ function harvestHashRoutes(sources) {
 
 // --- react-admin: routes are GENERATED from <Resource name=…> declarations ------
 //
-// react-admin ships no route table of path literals: it builds routes at runtime
+// react-admin ships no route table of path literals — it builds routes at runtime
 // from a cluster of `<Resource name="orders" list=… edit=… />` declarations, so the
 // value-form scan sees only the resources' relative sub-paths (`:id/*`, `create/*`)
 // and a `${props.name}/*` dynamic. First principles: those Resource declarations ARE
-// the route table, just expressed as component config. We recover it by shape,
-// minified as `jsx(ResourceComp,{name:"orders",...Dh})`: then expand each resource
+// the route table, just expressed as component config. We recover it by shape —
+// minified as `jsx(ResourceComp,{name:"orders",...Dh})` — then expand each resource
 // to the routes react-admin actually registers for it: a resource with a `list`
 // component gets `/orders`, `create` gets `/orders/create`, `edit` gets `/orders/:id`,
 // `show` gets `/orders/:id/show`. The config lives in a spread var (`...Dh`), which we
@@ -341,7 +341,7 @@ function harvestHashRoutes(sources) {
 // routes that exist, not a blind four-per-resource guess.
 //
 // This fires only when a cluster (>=2) of same-component `{name:"slug",…}` calls whose
-// config carries route-op keys is found: react-admin's own shape, so a plain React
+// config carries route-op keys is found — react-admin's own shape — so a plain React
 // app, or a form's `{name:"email"}` input, never trips it.
 const RESOURCE_DECL = /jsxs?\s*\(\s*([\w$.]+)\s*,\s*\{\s*name\s*:\s*(["'`])([a-z][\w-]*)\2\s*,([^{}]{0,220})/g;
 function resolveSpread(sources, ident) {
@@ -836,7 +836,7 @@ function looksLikeRoute(p) {
 
 // Returns { routes, dynamic }: `routes` are static route literals (the clean
 // denominator); `dynamic` are paths built with a template interpolation
-// (`/${e}`), which the plan tracks as the NAMED RESIDUAL: paths that exist but
+// (`/${e}`), which the plan tracks as the NAMED RESIDUAL — paths that exist but
 // whose concrete value depends on runtime data we cannot resolve statically.
 // Whether the `path:` at `at` is in an object describing an HTTP request: a
 // `method:` key beside it, or a base URL (`baseURL:`, `baseUrl:`). (Not
@@ -877,7 +877,7 @@ export async function extractRoutes(url) {
   let source;
 
   // Specialized router recoveries run FIRST and, when they fire, are authoritative
-  //: they identify the one router the app actually uses and read its real table,
+  // — they identify the one router the app actually uses and read its real table,
   // so the generic path:/shape passes (which on these apps grab the API client's
   // fetch-endpoint constants instead) never run. An app has one router, so at most
   // one of these fires.
@@ -915,14 +915,14 @@ export async function extractRoutes(url) {
     for (const x of jsxTree.routes) routes.add(x);
     for (const x of jsxTree.parameterized) parameterized.add(x);
   } else {
-    // Pass 1: value form (`path:"/x"`): the config-router table, read directly.
+    // Pass 1 — value form (`path:"/x"`): the config-router table, read directly.
     for (const c of sources) {
       const { routes: r, dynamic: d } = extractFromCode(c);
       for (const x of r) add(x);
       for (const x of d) dynamic.add(x);
     }
 
-    // Pass 2: shape form, ONLY when pass 1 found no config route table: this app
+    // Pass 2 — shape form, ONLY when pass 1 found no config route table: this app
     // is file-based, so recover its compiled key-form table. (An app has one
     // router; running both passes would let one app's fetch-endpoint maps leak in.)
     source = 'config `path:` table';
@@ -935,7 +935,7 @@ export async function extractRoutes(url) {
       }
       if (routes.size + parameterized.size === 0) {
         // Neither form present: a server-routed app (Next App Router, SSR-only)
-        // keeps routing on the server: there is no client route table to read.
+        // keeps routing on the server — there is no client route table to read.
         source = 'none in client JS: routing is server-side (named residual)';
       }
     }

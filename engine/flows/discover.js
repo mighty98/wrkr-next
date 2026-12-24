@@ -59,12 +59,12 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
   };
   const nearer = (a, b) => (a.far ?? Infinity) - (b.far ?? Infinity);
   const ownEar = (el, events) => (ears.get(el) ?? []).filter((h) => events.includes(h.event)).sort(nearer)[0];
-  // The function that answers for an element: its own, else that of what it stands in.
+  // The function that answers for an element: its own, else that of what it stands in. ears: all of that one's, { event, at, to }.
   const way = (el, ...kinds) => {
     if (!app) return {};
     const events = kinds.flatMap((k) => app.EVENTS[k] ?? [k]);
-    for (let x = el; x; x = x.parentElement) { const h = ownEar(x, events); if (h) return { far: h.far, at: h.at, shown: F.isVisible(el) }; }
-    return { far: null, at: null, shown: F.isVisible(el) };
+    for (let x = el; x; x = x.parentElement) { const h = ownEar(x, events); if (h) return { far: h.far, at: h.at, ears: ears.get(x).filter((e) => events.includes(e.event)), shown: F.isVisible(el) }; }
+    return { far: null, at: null, ears: [], shown: F.isVisible(el) };
   };
   const boxed = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility({ checkVisibilityCSS: true }) && !el.matches(':disabled, [aria-disabled=true]'); };
   const visible = (el) => (app ? boxed(el) : F.isVisible(el));
@@ -79,19 +79,19 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
   };
   const forms = [...document.forms].filter(inScope).map((form) => {
     const fields = [...form.elements].filter((f) => f.matches(FIELD) && visible(f) && !f.disabled).map((f) => ({
-      path: pathOf(f), tag: f.localName, type: f.localName === 'input' ? (f.type || 'text') : f.localName, name: f.name || null,
+      path: pathOf(f), tag: f.localName, type: f.localName === 'input' ? (f.type || 'text') : f.localName, name: f.name || null, ...(app ? { id: f.id } : {}),
       required: f.required, pattern: f.getAttribute('pattern'), min: f.getAttribute('min'), max: f.getAttribute('max'), step: f.getAttribute('step'),
       minlength: f.minLength >= 0 ? f.minLength : null, maxlength: f.maxLength >= 0 ? f.maxLength : null,
       label: labelOf(f), placeholder: f.getAttribute('placeholder'),
       options: f.localName === 'select' ? [...f.options].map((o) => ({ value: o.value, text: o.text.trim(), disabled: o.disabled })) : null,
-      group: f.type === 'radio' ? f.name : null, ...(app ? { value: f.value, checked: !!f.checked } : {}),
+      group: f.type === 'radio' ? f.name : null, ...(app ? { value: f.value, checked: !!f.checked, ears: way(f, 'typing', 'click').ears } : {}),
     }));
     // HTML: the form's default button is the first submit button in tree order.
     const submit = [...form.elements].find((e) => (e.localName === 'button' && (e.type === 'submit')) || (e.localName === 'input' && ['submit', 'image'].includes(e.type)));
     return {
       path: pathOf(form), novalidate: form.noValidate, method: form.method, action: form.getAttribute('action'), actionUrl: form.action, fields,
       submit: submit && visible(submit) ? { path: pathOf(submit), text: text(submit) || submit.value || submit.getAttribute('aria-label') || '' } : null,
-      ...(app ? [way(form, 'submit'), ...(submit ? [way(submit, 'click')] : []), ...[...form.elements].map((x) => way(x, 'typing'))].sort(nearer).find((w) => w.at) ?? { far: null, at: null } : {}),
+      ...(app ? { ...[way(form, 'submit'), ...(submit ? [way(submit, 'click')] : []), ...[...form.elements].map((x) => way(x, 'typing'))].sort(nearer).find((w) => w.at) ?? { far: null, at: null }, ears: [way(form, 'submit'), ...(submit ? [way(submit, 'click')] : [])].flatMap((w) => w.ears) } : {}),
     };
   }).filter((f) => f.fields.length);
   const inForm = new Set(forms.flatMap((f) => [...f.fields.map((x) => x.path), f.submit?.path]).filter(Boolean));
@@ -167,7 +167,7 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
   }).filter(Boolean);
   const asked = (f) => ({ type: f.localName === 'input' ? f.type : f.localName, min: f.getAttribute('min'), max: f.getAttribute('max'), step: f.getAttribute('step'), pattern: f.getAttribute('pattern'), minlength: f.minLength >= 0 ? f.minLength : null, maxlength: f.maxLength >= 0 ? f.maxLength : null });
   const editable = app ? all.filter((e) => e.matches('[contenteditable=""], [contenteditable=true]')) : [];
-  const fields = [...fieldEls.filter((f) => visible(f) && f.localName !== 'select' && !['checkbox', 'radio', ...(app ? ['color', 'file'] : ['range', 'color', 'file'])].includes(f.type) && !(app && f.readOnly)), ...editable.filter(visible)].map((f) => ({ path: pathOf(f), text: nameOfField(f), tag: f.localName, role: f.getAttribute('role'), field: true, inForm: !!f.form, native: true, focusable: true, ...placeOf(f), ...(app ? { ...way(f, 'typing'), heard: ears.has(f), meta: asked(f), filled: !!(f.value ?? f.textContent) } : {}) }));
+  const fields = [...fieldEls.filter((f) => visible(f) && f.localName !== 'select' && !['checkbox', 'radio', ...(app ? ['color', 'file'] : ['range', 'color', 'file'])].includes(f.type) && !(app && f.readOnly)), ...editable.filter(visible)].map((f) => ({ path: pathOf(f), text: nameOfField(f), tag: f.localName, role: f.getAttribute('role'), field: true, inForm: !!f.form, native: true, focusable: true, ...placeOf(f), ...(app ? { ...way(f, 'typing'), heard: ears.has(f), meta: asked(f), filled: !!(f.value ?? f.textContent), value: f.value ?? f.textContent, name: f.name || f.id } : {}) }));
   // Links outside navigation landmarks are tasks only inside shown content.
   const inNav = new Set(navLinks.map((n) => n.path));
   const contentLinks = scope || app ? few(all.filter((a) => a.matches('a[href]') && a.target !== '_blank' && !inNav.has(pathOf(a))), (a) => way(a, 'click')).map((a) => ({ path: pathOf(a), text: text(a), href: a.href, ...way(a, 'click') })) : [];

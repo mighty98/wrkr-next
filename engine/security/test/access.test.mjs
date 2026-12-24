@@ -113,7 +113,7 @@ test("a finding of the engine is followed through the code by the reading a revi
   const settled = (n, happens, kind, more) => ({ n, walk: ["notes.js:1"], happens, stopped_by: null, before: "new", meant: "no", who: "a reader", when: "on request", way: "anybody may ask for a note", reached: "ordinary", change: "Check it.", kind, severity: "medium", same_as: null, title: "t", why: `Why ${n}.`, run: null, untested: "no run", ...more });
   const answer = { settled: [
     settled(1, "no", "noise", { stopped_by: { file: "notes.js", line: 1, code: "if (!/^[a-z]+$/.test(name)) return res.end();" } }),
-    settled(2, "yes", "breaks"), settled(3, "yes", "less"), settled(4, "no", "noise", { stopped_by: { file: "notes.js", line: 1, code: "not in the file" } }), settled(5, "yes", "breaks", { same_as: 2 }),
+    settled(2, "yes", "breaks"), settled(3, "yes", "less"), settled(4, "no", "noise", { stopped_by: { file: "notes.js", line: 1, code: "not in the file" } }),
   ] };
   fs.writeFileSync(path.join(dir, "agent.mjs"), `import readline from "node:readline";
 const say = (m) => console.log(JSON.stringify({ jsonrpc: "2.0", ...m }));
@@ -122,7 +122,7 @@ for await (const l of readline.createInterface({ input: process.stdin })) { cons
   if (m.id !== undefined) say({ id: m.id, result: m.method === "session/new" ? { sessionId: "s" } : { protocolVersion: 1, stopReason: "end_turn" } }); }
 `);
   const f = (id, line, more) => ({ id, kind: "code", rule: "path-traversal", title: "Path traversal", severity: "high", confidence: "reachable", file: "notes.js", line, message: "A value reaches a path.", ...more });
-  const report = { notes: [], questions: [], findings: [f("a", 2), f("b", 3), f("c", 4), f("d", 3), f("h", 4, { title: "The same path, read again" }), f("e", 9, { kind: "dependency" }), f("g", 9, { kind: "secret" })] };
+  const report = { notes: [], questions: [], findings: [f("a", 2), f("b", 3), f("c", 4), f("d", 3), f("e", 9, { kind: "dependency" }), f("g", 9, { kind: "secret" })] };
   process.env.WRKR_AGENT_CMD = `"${process.execPath}" "${path.join(dir, "agent.mjs")}"`;
   const t = new Triage({ root: app });
   try {
@@ -132,8 +132,8 @@ for await (const l of readline.createInterface({ input: process.stdin })) { cons
     delete process.env.WRKR_AGENT_CMD;
   }
   assert.deepEqual(report.findings.map((x) => x.id), ["e", "g", "b"], "what is a fact stays without being asked about");
-  assert.deepEqual([report.findings[2].message, report.findings[2].severity, report.findings[2].fix], ["A value reaches a path. Why 2. The same mistake: The same path, read again (notes.js:4).", "medium", "Check it."]);
+  assert.deepEqual([report.findings[2].message, report.findings[2].severity, report.findings[2].fix], ["A value reaches a path. Why 2.", "medium", "Check it."]);
   assert.deepEqual(report.dismissed.map((x) => [x.id, x.ai.stopped_by.line]), [["a", 1]], "a line that is there clears it");
   assert.deepEqual([report.hardening, report.questions].map((l) => l.map((x) => x.id)), [["c"], ["d"]], "a line that is not there clears nothing");
-  assert.ok(report.notes[0].startsWith("findings: 5 of 5 followed through the code: 1 do harm, 1 are advice, 1 dropped, 1 not settled, 1 tell of one of these again and stand under it"), report.notes[0]);
+  assert.ok(report.notes[0].startsWith("findings: 4 of 4 followed through the code: 1 do harm, 1 are advice, 1 dropped, 1 to ask a person about"), report.notes[0]);
 });

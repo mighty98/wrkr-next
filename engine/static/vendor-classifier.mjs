@@ -3,11 +3,11 @@
 // GODMODE-PLAN Phase 2 integration. engine/state/appcode.js today, when a chunk
 // has no source map, treats the WHOLE chunk as app code (`() => true`), so a
 // framework's reactivity reads (Vue `.value`/`__v_isShallow`, React fiber) are
-// learned as app data: the bug that parks Homebox and Vikunja on URL-only.
+// learned as app data — the bug that parks Homebox and Vikunja on URL-only.
 //
 // This builds, from the app URL alone, the set of served chunks that host the
 // framework RUNTIME (via detect-framework). The engine calls `vendor(url)` with
-// the origin chunk from a read's stack; true means "framework code: drop its
+// the origin chunk from a read's stack; true means "framework code — drop its
 // reads and its coverage." No source maps needed; the chunk map is the boundary.
 //
 // AppCode hook (as agreed with engine/state): pass `vendor` into AppCode; in its
@@ -33,7 +33,7 @@ export async function makeVendorClassifier(appUrl) {
     chunks,
     // True => framework/vendor runtime code; the engine drops its reads and
     // coverage. Fast path: a chunk the initial scan already flagged. On-demand
-    // path: a lazily-loaded chunk the initial HTML never referenced: classify it
+    // path: a lazily-loaded chunk the initial HTML never referenced — classify it
     // from its `source` (the engine passes the chunk body) so code-split apps are
     // covered too. Verdicts are cached by url.
     vendor(url, source) {

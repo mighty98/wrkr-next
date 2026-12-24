@@ -2,7 +2,7 @@
 //
 // GODMODE-PLAN Phase 1c wiring: joins the dynamic engine's output (which routes
 // it REACHED) to the static denominator (which routes EXIST) and prints
-// "reached X of Y; here are the Z we missed": the miss-nothing number, per app,
+// "reached X of Y; here are the Z we missed" — the miss-nothing number, per app,
 // from the URL alone.
 //
 // Reached = each kept state's `at` (where the page ended up after client

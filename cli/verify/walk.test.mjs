@@ -210,6 +210,9 @@ test('walk: two sides that did the same are compared, and one kind of difference
   assert.equal(sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"ONE","sum":1}'), sends('POST app/n {"name":"two","sum":2}', 'POST app/n {"name":"TWO","sum":2}'));
   assert.notEqual(sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"ONE","sum":1}'), sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"one","sum":2}'));
   assert.equal(compare(see(['1 left']), see(['1 left'], ['TypeError: x'])).kind, 'errors');
+  // after a step only the new version has, what it shows is held against nothing; what goes wrong is
+  assert.equal(compare(see(['1 left']), see(['2 left']), true), null);
+  assert.equal(compare(see(['1 left']), see(['2 left'], ['TypeError: x']), true).kind, 'errors');
 });
 
 test('held: the names the changed lines use, and what kinds their values are of', async () => {

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { alike, runnable, settle, sorted } from "../../reading/index.js";
+import { runnable, settle, sorted } from "../../reading/index.js";
 import { proving } from "../../secrets/index.js";
 import { REQUEST_IS, REQUEST_RUN } from "../../reading/prompts.js";
 import { LOOKUPS, lookUp } from "../../reading/lookup.js";
@@ -341,12 +341,7 @@ export class Triage {
           // (Each by itself, on versions that nothing has been changed on.)
           prove: this.base && this.prove ? async (all) => { const said = []; for (const s of all) said.push(...await this.prove([s])); return said; } : null,
         });
-        const read = settled.map(weighed);
-        for (const [first, later] of alike(read)) {
-          (read[first - 1].also ??= []).push(`${list[later - 1].title} (${list[later - 1].file}:${list[later - 1].line})`);
-          read[later - 1].told = true;
-        }
-        list.forEach((f, i) => { if (!read[i].unsettled) out.set(f, { ...f, reading: read[i] }); });
+        list.forEach((f, i) => { if (!settled[i].unsettled) out.set(f, { ...f, reading: weighed(settled[i]) }); });
       } catch (e) {
         this.failed(list[0].file, e);
       }
@@ -416,13 +411,12 @@ export class Triage {
     report.findings = report.findings.filter((f) => !open.includes(f));
     for (const { reading: r, ...f } of settled) {
       if (!r) { report.findings.push(f); continue; }
-      if (r.told) continue; // (it stands under the first one that tells of the same mistake)
       const verdict = { breaks: "true_positive", less: "true_positive", open: "uncertain" }[r.says] ?? "false_positive";
-      const x = { ...f, severity: r.severity, message: [f.message, r.why, r.ran, r.also && `The same mistake: ${r.also.join(", ")}.`].filter(Boolean).join(" "), ...(r.proof?.verdict === "broken" ? { confidence: "verified" } : {}), ...(r.change ? { fix: r.change } : {}), ai: { verdict, reason: r.why, walk: r.walk, who: r.who, when: r.when, ...(r.also ? { also: r.also } : {}), ...(r.stopped ? { stopped_by: r.stopped } : {}) } };
+      const x = { ...f, severity: r.severity, message: [f.message, r.why, r.ran].filter(Boolean).join(" "), ...(r.proof?.verdict === "broken" ? { confidence: "verified" } : {}), ...(r.change ? { fix: r.change } : {}), ai: { verdict, reason: r.why, walk: r.walk, who: r.who, when: r.when, ...(r.stopped ? { stopped_by: r.stopped } : {}) } };
       (r.says === "breaks" ? report.findings : r.says === "less" ? (report.hardening ||= []) : r.says === "open" ? questions : dismissed).push(x);
     }
-    const n = (says) => settled.filter((f) => f.reading?.says === says && !f.reading.told).length, again = settled.filter((f) => f.reading?.told).length, left = settled.filter((f) => !f.reading).length;
-    if (open.length) notes.push(`findings: ${open.length - left} of ${open.length} followed through the code: ${n("breaks")} do harm, ${n("less")} are advice, ${n("cleared") + n("noise")} dropped, ${n("open")} not settled${again ? `, ${again} tell of one of these again and stand under it` : ""}${left ? `; ${left} nobody answered for, left as the engine told them` : ""}`);
+    const n = (says) => settled.filter((f) => f.reading?.says === says).length, left = settled.filter((f) => !f.reading).length;
+    if (open.length) notes.push(`findings: ${open.length - left} of ${open.length} followed through the code: ${n("breaks")} do harm, ${n("less")} are advice, ${n("cleared") + n("noise")} dropped, ${n("open")} to ask a person about${left ? `; ${left} nobody answered for, left as the engine told them` : ""}`);
 
     // Who may use each handler, and on whose record? The reader names what looks wrong, a run on a copy decides; what
     // could not be run stays a question for a person, with why; a page nobody answered is said so.
