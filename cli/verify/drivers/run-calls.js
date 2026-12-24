@@ -1,6 +1,7 @@
 // Call-diff inside verify: for each changed source file, the exports the change reaches are called on
 // base and on head with the inputs the repo itself uses (calls.js), twice per side, and every input
-// that gives a different answer on head is a difference. With an AI the differences are judged
+// that gives a different answer on head is a difference. That is observeCalls: it asks no AI and says
+// what was seen, also which changed functions the calls came to. verifyCalls judges it: with an AI
 // (broken / intended / unsure) with the diff, as the screen flows are; with no AI a crash or a hang
 // on an input the repo itself uses is broken and anything else needs a look.
 //
@@ -22,7 +23,7 @@ import { firstDifference, record } from './play.js';
 import { watch } from './ways.js';
 import {
   loadTypescript, isCallable, isSearchable, changedRanges, scanModule, changedEntries,
-  mineCalls, inputsFor, methodInputs, seedsFor, encode, literalsIn, mergeShapes, aligned, onlyRead, valuesFromShape, testedInputs, fewValues, sequenceText, lacks, compareRuns, outcomeText, callText, differenceText, printedText, effectsText, 
+  functionsOf, mineCalls, inputsFor, methodInputs, seedsFor, encode, literalsIn, mergeShapes, aligned, onlyRead, valuesFromShape, testedInputs, fewValues, sequenceText, lacks, compareRuns, outcomeText, callText, differenceText, printedText, effectsText, 
 } from './calls.js';
 
 const idOf = (...p) => createHash('sha1').update(p.join('\u0000')).digest('hex').slice(0, 12);
@@ -66,10 +67,10 @@ function entriesOf(ts, root, change, path) {
   const ranges = rangesOf(root, change, path);
   const headText = readSafe(join(root, path));
   const baseText = git(root, ['show', `${change.mergeBase}:${path}`]);
-  if (headText == null || baseText == null) return { entries: [], literals: ranges.literals, text: '' };
+  if (headText == null) return { entries: [], literals: ranges.literals, text: '' };
   const byPath = new Map();
   let headScan = null;
-  for (const [text, r, side] of [[headText, ranges.head, 'head'], [baseText, ranges.base, 'base']]) {
+  for (const [text, r, side] of [[headText, ranges.head, 'head'], [baseText ?? '', ranges.base, 'base']]) {
     let scan;
     try { scan = scanModule(ts, text, path); } catch { continue; }
     if (side === 'head') headScan = scan;
@@ -82,6 +83,30 @@ function entriesOf(ts, root, change, path) {
     }
   }
   return { entries: [...byPath.values()], literals: ranges.literals, text: headText, changed: ranges.head, scan: headScan };
+}
+
+/**
+ * The functions of one JavaScript or TypeScript file that the change touches, each by the innermost one with a name:
+ * [{ file, name, state, line, base?, head? }], a side as { from, to, lines } with the changed lines that hold code.
+ *   state  'changed', 'new' (nothing by this name before) or 'gone'
+ * `loose` counts the changed lines of code that stand in no function.
+ */
+export function changedFunctions(ts, root, change, path) {
+  const { hunks } = rangesOf(root, change, path), read = (text) => (text == null ? { functions: [], code: new Set() } : functionsOf(ts, text, path));
+  const head = read(readSafe(join(root, path))), base = read(git(root, ['show', `${change.mergeBase}:${path}`])), touched = new Map();
+  const around = (side, l) => side.functions.filter((f) => f.from[0] <= l && l <= f.to[0]).sort((a, b) => (a.to[0] - a.from[0]) - (b.to[0] - b.from[0]) || b.from[1] - a.from[1])[0];
+  const of = (side, name) => side.functions.find((f) => f.name === name), linesOf = ([from, n], side) => Array.from({ length: n }, (_, i) => from + i).filter((l) => side.code.has(l));
+  let loose = 0;
+  const touch = (f, side, l) => { if (!f) { loose++; return; } if (!touched.has(f.name)) touched.set(f.name, { base: [], head: [] }); touched.get(f.name)[side].push(l); };
+  for (const h of hunks) {
+    for (const l of linesOf(h.head, head)) touch(around(head, l), 'head', l);
+    for (const l of linesOf(h.base, base)) touch(around(base, l), 'base', l);
+  }
+  const functions = [...touched].map(([name, lines]) => {
+    const b = of(base, name), h = of(head, name), side = (f, own) => (f ? { from: f.from, to: f.to, lines: own } : undefined);
+    return { file: path, name, state: b && h ? 'changed' : h ? 'new' : 'gone', line: (h ?? b).from[0], base: side(b, lines.base), head: side(h, lines.head) };
+  });
+  return { functions, loose };
 }
 
 /** The inputs for an entry from the repo's own literal calls, or from the change's literals: { inputs, ctorMined }. */
@@ -305,7 +330,7 @@ function givenOut(r) {
 }
 
 /** Does a callable read a top-level name, itself or through the module's functions it calls? */
-function reads(scan, id, name, seen = new Set()) {
+export function reads(scan, id, name, seen = new Set()) {
   const c = scan.callables.get(id);
   if (!c || seen.has(id)) return false;
   seen.add(id);
@@ -339,12 +364,19 @@ async function playBoth({ sides, crew, lang, file, object, literals, until }) {
 const shapeOf = (r) => (r?.ways ? r.ways.reduce((a, b) => mergeShapes(a, b), undefined) : r?.shape);
 
 /**
- * Returns { findings, notes, differences }. `checkout`, `provider`/`judge` are injectable for tests.
- * opts: { root, change, log, provider?, judge?, goal?, checkout?, maxFiles?, maxEntries? }
+ * What the changed code does when it is called, on base and on head, with the same inputs. No AI, and no word on what is
+ * right. `probesFor` may add calls somebody wrote for these targets; `fresh` also calls the files that are new, which
+ * have nothing to be compared with.
+ * Returns { differences, notes } and, when something was called:
+ *   plan       per file { path, lang, scan, calls, idle (those nothing was found to call with) }, a call with its `entry`, its `inputs` and what was `seen`: { base, head }, each
+ *              { load, missing, stoodIn, results, ran } by input (guests.js), `differ`, the inputs that differ again,
+ *              and `unfit`, those that differ but are left out because the declared types do not allow them
+ *   functions  the changed functions (changedFunctions)
+ *   places     of each side: { n, file, from, to, line? }, the function at n, and each changed line of it; `ran` counts in this list
  */
-export async function verifyCalls({ root, change, log = () => {}, provider = null, judge = null, writeProbe = null, goal = null, checkout = checkoutBase, maxFiles = 12, maxEntries = 24 }) {
+export async function observeCalls({ root, change, log = () => {}, probesFor = null, fresh = false, checkout = checkoutBase, maxFiles = 12, maxEntries = 24 }) {
   const here = change.files.filter((f) => f.status !== 'D' && (isCallable(f.path) || isWritten(f.path)));
-  if (!here.length) return { findings: [], notes: [], differences: [] };
+  if (!here.length) return { notes: [], differences: [] };
   forget();
   const ts = loadTypescript();
   // A language whose own tools are not here is left out, and said.
@@ -352,8 +384,8 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   for (const lang of new Set(here.map((f) => languageOf(f.path)))) { const why = lang === 'ecma' ? (ts ? null : 'TypeScript is not installed (it parses and loads the changed code)') : unable(lang, root); if (why) without.set(lang, why); }
   const left = [...without.values()].map((why) => `call check skipped: ${why}`);
   const able = here.filter((f) => !without.has(languageOf(f.path)));
-  if (!able.length) return { findings: [], notes: left, differences: [] };
-  const files = able.filter((f) => f.status !== 'A').map((f) => f.path).slice(0, maxFiles);
+  if (!able.length) return { notes: left, differences: [] };
+  const files = able.filter((f) => fresh || f.status !== 'A').map((f) => f.path).slice(0, maxFiles), added = new Set(able.filter((f) => f.status === 'A').map((f) => f.path));
   const linked = able.map((f) => f.path).filter(isCallable);
 
   // Links first: a name imported from a file of the repo that does not export it (no run needed).
@@ -364,6 +396,9 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     differences.push({ id: idOf('call-link', l.file, l.name, l.target), file: l.file, line: l.line, name: l.file, kind: 'link', hard: true, base: 'loaded', head: `does not link: it ${l.text}`, call: null });
   }
   if (links.length) log(`  links: ${links.length} name${links.length === 1 ? '' : 's'} asked of a module that does not export ${links.length === 1 ? 'it' : 'them'} (${links.slice(0, 3).map((l) => `${l.file}: ${l.name}`).join(', ')})`);
+
+  const inFunctions = files.filter(isCallable).map((path) => ({ path, ...changedFunctions(ts, root, change, path) })), functions = inFunctions.flatMap((f) => f.functions);
+  const places = Object.fromEntries(['base', 'head'].map((side) => [side, functions.flatMap((f, n) => { const { from, to, lines } = f[side] ?? { lines: [] }; return from ? [{ n, file: f.file, from, to }, ...lines.map((line) => ({ n, file: f.file, from, to, line }))] : []; })]));
 
   // What to call, and with what.
   const plan = [];
@@ -392,14 +427,14 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     }
     if (calls.length) plan.push({ path, lang: languageOf(path), calls, scan, words });
   }
-  // The AI's probes reach what literal inputs cannot.
+  // Probes somebody writes reach what literal inputs cannot.
   let probes = [];
-  if (provider && targets.length) {
-    try { probes = await (writeProbe ?? writeProbes)(provider, { root, change, goal, targets }); log(`  the AI wrote ${probes.length} probe${probes.length === 1 ? '' : 's'}`); }
+  if (probesFor && targets.length) {
+    try { probes = await probesFor(targets); log(`  the AI wrote ${probes.length} probe${probes.length === 1 ? '' : 's'}`); }
     catch (e) { log(`  the AI could not write probes (${String(e.message).slice(0, 160)})`); }
   }
   for (const lang of new Set(probes.map((p) => languageOf(p.file) ?? 'ecma'))) plan.push({ path: null, lang, calls: probes.filter((p) => (languageOf(p.file) ?? 'ecma') === lang).map((p) => ({ entry: { path: [], line: null, id: p.name }, name: p.name, probe: p, inputs: [{ args: [], mined: false }] })) });
-  if (!plan.length && !differences.length) return { findings: [], notes: [...left, 'calls: the change reaches no exported function'], differences: [] };
+  if (!plan.length && !differences.length) return { notes: [...left, 'calls: the change reaches no exported function'], differences: [], functions, inFunctions };
 
   let loadFailures = 0;
   let cut = 0;       // objects there was no time left for
@@ -418,11 +453,11 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   if (plan.length) {
     const dir = join(tmpdir(), `wrkr-verify-calls-${change.mergeBase.slice(0, 8)}-${randomBytes(3).toString('hex')}`);
     try { co = checkout(root, change.mergeBase, dir, { log }); }
-    catch (e) { if (!differences.length) return { findings: [], notes: [`call check skipped: could not check out the base (${e.message})`], differences: [] }; plan.length = 0; }
+    catch (e) { if (!differences.length) return { notes: [`call check skipped: could not check out the base (${e.message})`], differences: [], functions, inFunctions }; plan.length = 0; }
     modLinks = co?.dir ? linkWorkspaceModules(root, co.dir) : [];
   }
   if (plan.length) try {
-    const sides = [{ root: co.dir, home: root }, { root, home: root }];
+    const sides = [{ root: co.dir, home: root, places: places.base }, { root, home: root, places: places.head }];
     // Each export runs in its own processes (a few at a time): one that never returns cannot hide the others.
     const jobs = plan.flatMap((f) => f.calls.map((c) => ({ f, c })));
     const callOf = (c, extra) => (c.probe ? { probe: c.probe.code, inputs: ['[]'] } : { path: c.entry.path, ...(c.entry.method ? { method: c.entry.method } : {}), ...extra });
@@ -485,8 +520,13 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
         for (const args of values) add({ ctor, args }, full);
       } else { const values = valuesFromShape(shape, c.lits, { max: MAX_INPUTS, none }); for (const args of values) add(args, values[0]); }
     }));
-    for (const f of plan) {
+    await pool(plan.map((f) => async () => {
+      f.idle = f.calls.filter((c) => !c.inputs.length);
       f.calls = f.calls.filter((c) => c.inputs.length);
+      // (Nothing to call it with, or could it not even be loaded?)
+      if (f.idle.length) { const [base, head] = await Promise.all(f.idle[0].crew.map((guest) => guest.ask(callOf(f.idle[0], { inputs: [] })))); for (const c of f.idle) c.seen = { base, head }; }
+    }));
+    for (const f of plan) {
       if (f.path) log(`  ${f.path}: ${f.calls.map((c) => `${c.name} (${c.inputs.filter((i) => i.mined).length} calls in the repo, ${c.inputs.length} inputs)`).join(', ') || 'nothing to call it with'}`);
       total += f.calls.reduce((m, c) => m + c.inputs.length, 0);
     }
@@ -500,6 +540,8 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     await pool(jobs.filter(({ f, c }) => f.calls.includes(c)).map(({ f, c }) => async () => {
       const inputs = c.inputs.map((i) => encode(i.args));
       const [b1, h1] = await Promise.all(c.crew.map((guest) => guest.ask(callOf(c, { inputs }))));
+      c.seen = { base: b1, head: h1 };
+      if (added.has(f.path)) return;
       let found = compareRuns({ inputs: c.inputs, base: [b1.results, b1.results], head: [h1.results, h1.results] });
       if (found.length || (h1.load && !b1.load)) {
         // (A call a test makes stands alone: of those, only the ones that differ.)
@@ -512,8 +554,9 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
         if (h1.load && (!h2.load || b2.load)) return;
         found = compareRuns({ inputs: c.inputs, base: [b1.results, b2.results[0]], head: [h1.results, h2.results[0]] });
         // (What the repo itself does is no question of types.)
-        if (found.length && f.path && f.lang === 'ecma') { f.may ??= typedCalls(ts, root, f.path); found = found.filter((d) => d.input.mined || d.input.args.$test || f.may(c.entry, d.input.args)); }
+        if (found.length && f.path && f.lang === 'ecma') { f.may ??= typedCalls(ts, root, f.path); const fits = (d) => d.input.mined || d.input.args.$test || f.may(c.entry, d.input.args); c.unfit = found.filter((d) => !fits(d)).map((d) => d.at); found = found.filter((d) => !c.unfit.includes(d.at)); }
       }
+      c.differ = found.map((d) => d.at);
       // A module missing on head only: the change asks for something that is not there.
       const headOnly = h1.stoodIn.filter((m) => !b1.stoodIn.includes(m));
       if (f.path && headOnly.length && !b1.load) {
@@ -578,6 +621,18 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     try { co?.remove?.(); } catch { /* best effort */ }
   }
 
+  return { differences, notes: left, plan, functions, inFunctions, places, probes: probes.length, entryCount, total, called, failed, cut, stoodIn, loadFailures, loadErrors };
+}
+
+/**
+ * Returns { findings, notes, differences }. `checkout`, `provider`/`judge` are injectable for tests.
+ * opts: { root, change, log, provider?, judge?, goal?, checkout?, maxFiles?, maxEntries? }
+ */
+export async function verifyCalls({ root, change, log = () => {}, provider = null, judge = null, writeProbe = null, goal = null, ...rest }) {
+  const observed = await observeCalls({ root, change, log, ...rest, ...(provider ? { probesFor: (targets) => (writeProbe ?? writeProbes)(provider, { root, change, goal, targets }) } : {}) });
+  const { differences, notes, plan, probes, entryCount, total, called, failed, cut, stoodIn, loadFailures, loadErrors } = observed;
+  if (!plan) return { findings: [], notes, differences };
+
   // The verdict.
   let verdicts = {};
   // A broken link is not behaviour to judge: the file does not compile or load, whatever was meant.
@@ -616,7 +671,6 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   for (const f of findings) delete f.key;
   const linkFindings = findings.filter((f) => f.rule === 'verify/broken-link').length;
   const callFindings = findings.length - linkFindings;
-  const notes = left;
   if (linkFindings) notes.push(`calls: ${linkFindings} file${linkFindings === 1 ? '' : 's'} ask${linkFindings === 1 ? 's' : ''} a module of the repo for a name it does not export`);
   if (plan.length) {
     notes.push(callFindings
@@ -625,7 +679,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
         : total && !failed.length ? 'calls: no changed export could be called on both versions'
         : total ? null
         : `calls: nothing to call the ${entryCount} changed export${entryCount === 1 ? '' : 's'} with (no literal calls in the repo, and nothing read of the arguments)`);
-  } else if (!entryCount && !probes.length) notes.push('calls: the change reaches no exported function');
+  } else if (!entryCount && !probes) notes.push('calls: the change reaches no exported function');
   const early = [...new Set(plan.filter((f) => f.path).map((f) => EARLY[f.lang]).filter(Boolean))];
   if (early.length) notes.push(`calls: calling ${early.join(' and ')} code is new here and still misses many bugs: a difference it shows is real, silence proves little`);
   if (failed.length) notes.push(`calls: ${failed.length} changed export${failed.length === 1 ? '' : 's'} not checked, ${failed.length === 1 ? 'it fails' : 'they fail'} on every input outside the app (${failed.slice(0, 2).map(([n, why]) => `${n}: ${String(why ?? 'an error').split('\n')[0].slice(0, 100)}`).join('; ')})`);

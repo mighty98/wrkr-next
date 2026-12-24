@@ -8,6 +8,7 @@
 // The guest reads one JSON object per line. The first says where: { root, home, file, timeoutMs, ... } (`home` has the
 // installed libraries). Then questions:
 //   { path, method?, inputs: [text] }                call it with each input, twice on the same objects
+//     (the first line may name `places` of the change; the JavaScript guest says with each input which of them `ran`)
 //   { path, method?, ctor?, inner?, make?, shape, turns? }   watch it: what does it read of its arguments?
 //   { path, fresh: 'module'|'instance'|'answer', make? }   a fresh copy of what is used in a sequence
 //   { step: name, args }                             use one function of that copy
@@ -183,7 +184,7 @@ export const spent = {};
  * stopped when it takes longer than `limitMs` in all, or `ms` for this one question. `about` is what there is to say of
  * it: { load, stoodIn, killed, spoke }.
  */
-export async function open({ lang = 'ecma', root, home = root, file, timeoutMs = 3000, limitMs = 150_000 }) {
+export async function open({ lang = 'ecma', root, home = root, file, places, timeoutMs = 3000, limitMs = 150_000 }) {
   let command, args, more;
   // (Code that does not build is code that does not load.)
   try { [command, args, more] = await commandOf(lang, home, root, file); } catch (e) { return { ask: async () => null, count: () => 0, lines: () => [], over: () => true, about: { load: { name: 'Error', message: e.message }, stoodIn: [], killed: false, spoke: true }, end: async () => {} }; }
@@ -192,14 +193,14 @@ export async function open({ lang = 'ecma', root, home = root, file, timeoutMs =
   const took = (what) => { if (!process.env.WRKR_DEBUG) return; const now = Date.now(), s = spent[what] ??= { n: 0, ms: 0, worst: 0 }; s.n++; s.ms += now - since; s.worst = Math.max(s.worst, now - since); since = now; };
   const about = { load: null, stoodIn: [], killed: false, spoke: false };
   const asked = [];
-  let work = null, rest = '', done = null, over = false, places = [];
+  let work = null, rest = '', done = null, over = false, standsFor = [];
   const stop = () => { about.killed = true; try { child.kill('SIGKILL'); } catch { /* gone */ } };
   const timer = setTimeout(stop, limitMs);
   const hear = (line) => {
     if (!line.trim()) return;
     let r;
-    if (!work) { try { r = JSON.parse(line); } catch { return; } if (r.work) { work = r.work; places = placesOf(work, root); return; } }
-    for (const [place, as] of places) if (line.includes(place)) line = line.replaceAll(place, as);
+    if (!work) { try { r = JSON.parse(line); } catch { return; } if (r.work) { work = r.work; standsFor = placesOf(work, root); return; } }
+    for (const [place, as] of standsFor) if (line.includes(place)) line = line.replaceAll(place, as);
     for (const [what, as] of NOISE[lang]) line = line.replace(what, as);
     try { r = JSON.parse(line); } catch { return; }
     about.spoke = true;
@@ -226,7 +227,7 @@ export async function open({ lang = 'ecma', root, home = root, file, timeoutMs =
     done();
   });
   child.stdin.on('error', () => {});
-  child.stdin.write(`${JSON.stringify({ root, home, file, timeoutMs, ...factsOf(lang, root) })}\n`);
+  child.stdin.write(`${JSON.stringify({ root, home, file, ...(lang === 'ecma' ? { places } : {}), timeoutMs, ...factsOf(lang, root) })}\n`);
   return {
     ask: (question, ms) => new Promise((said) => {
       const own = ms && setTimeout(stop, ms), answer = (x) => { clearTimeout(own); said(x); };
@@ -242,24 +243,25 @@ export async function open({ lang = 'ecma', root, home = root, file, timeoutMs =
 
 /** One question asked of a guest: { load, stoodIn, missing, results: [one per input] }. */
 async function answered(guest, call, ms) {
-  const n = guest.count(), said = await guest.ask(call, ms), results = [];
+  const n = guest.count(), said = await guest.ask(call, ms), results = [], ran = [];
   let missing = false;
-  for (const { input, missing: gone, ...rest } of said ?? guest.lines(n)) if (gone) missing = true; else results[input] = rest;
+  // (Where a call came to is told apart from what it answered: only the answer is compared.)
+  for (const { input, missing: gone, ran: places, ...rest } of said ?? guest.lines(n)) if (gone) missing = true; else { results[input] = rest; if (places) ran[input] = places; }
   // One that did not come to its end was in the call after the last one it reported: stuck in it when it was stopped for
   // taking too long, else ended by it.
   if (!said && !guest.about.load && !missing && (n === 0 || guest.over(n - 1))) {
     const at = Array.from({ length: call.inputs?.length ?? 1 }).findIndex((_, i) => !results[i]);
     if (at >= 0 && !call.visits && !call.inputs?.[at]?.includes('"$test"')) results[at] = guest.about.killed ? { timeout: true } : { ok: false, error: { name: 'Error', message: 'the program ended' } };
   }
-  return { load: guest.about.load, stoodIn: guest.about.stoodIn, missing, results };
+  return { load: guest.about.load, stoodIn: guest.about.stoodIn, missing, results, ran };
 }
 
-/** Ask one side all of these questions, of a guest of their own. Resolves to { load, missing, results: [[result per input] per call], stoodIn }. */
+/** Ask one side all of these questions, of a guest of their own. Resolves to { load, missing, results: [[result per input] per call], ran: [[places per input] per call], stoodIn }. */
 export async function runSide({ calls, ...where }) {
   const guest = await open(where), all = calls.map((c) => answered(guest, c));
   await guest.end();
   const said = await Promise.all(all);
-  return { load: guest.about.load, stoodIn: guest.about.stoodIn, missing: new Set(said.flatMap((r, n) => (r.missing ? [n] : []))), results: said.map((r) => r.results) };
+  return { load: guest.about.load, stoodIn: guest.about.stoodIn, missing: new Set(said.flatMap((r, n) => (r.missing ? [n] : []))), results: said.map((r) => r.results), ran: said.map((r) => r.ran) };
 }
 
 /**
@@ -270,7 +272,7 @@ export async function runSide({ calls, ...where }) {
 export function keep({ stays = false, ...where }) {
   let guest = null, last = Promise.resolve();
   const one = async (call, ms) => {
-    if ((where.lang ?? 'ecma') === 'ecma' && !stays) { const { results, missing, ...rest } = await runSide({ ...where, calls: [call], ...(ms ? { limitMs: ms } : {}) }); return { ...rest, missing: missing.has(0), results: results[0] }; }
+    if ((where.lang ?? 'ecma') === 'ecma' && !stays) { const { results, ran, missing, ...rest } = await runSide({ ...where, calls: [call], ...(ms ? { limitMs: ms } : {}) }); return { ...rest, missing: missing.has(0), results: results[0], ran: ran[0] }; }
     guest ??= await open({ ...where, limitMs: 2 ** 31 - 1 });
     const said = await answered(guest, call, ms ?? 150_000);
     if (!guest.over(guest.count() - 1)) { await guest.end(); if (!said.load) guest = null; }

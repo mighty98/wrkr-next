@@ -1,5 +1,8 @@
 // What the graph can prove wrong without a model. Each one must be certain: when anything about a call is unknown
 // (a spread, a decorator that may change the signature, an overload elsewhere), nothing is said.
+import { BY_FOLDER, BY_PATH } from './load.mjs';
+/** What every object of C# has, with its versions: a method of ours of that name is one more. */
+const OBJECT = new Set(['Equals', 'ReferenceEquals', 'GetHashCode', 'ToString', 'GetType', 'MemberwiseClone']);
 
 /** Languages where a call that does not fit is an error, and what counts. */
 const STRICT = { java: 1, kotlin: 1, csharp: 1, go: 1, python: 1, ruby: 1, php: 1, ecma: 1 };
@@ -24,7 +27,8 @@ function accepts(f, e, drop, lang) {
   if (lang === 'ruby' && kw.length && !t.keys && !t.open) { n += 1; return n >= t.min && n <= t.max; }
   if (kw.length) {
     if (!t.open && kw.some((k) => !t.names.has(k))) return false;
-    const by = new Set([...t.place.slice(0, n), ...kw]);
+    // a block behind the call is its last argument
+    const own = e.args.free ? e.args.free.map((i) => t.place[i]) : t.place.slice(0, e.args.tail ? n - 1 : n), by = new Set([...own, ...(e.args.tail ? [t.place.at(-1)] : []), ...kw]);
     return n <= t.max && (t.max === Infinity || t.must.every((m) => by.has(m)));
   }
   if (lang === 'php' || lang === 'ecma') return n >= t.min;   // more than asked for does no harm
@@ -36,6 +40,8 @@ function sure(r, e, env, fns) {
   if (e.k === 'attr') {
     if (fns.some((f) => f.is?.abstract && f.is?.overload)) return false;
     const on = e.o?.k === 'super' ? r.above(e.n, env) : r.expr(e.o, env);
+    // `bags().clear()`, where one `bags` gives another thing than the other
+    if (e.o?.k === 'call' && e.o.f?.n && fns.some((f) => r.owners.get(f).mod.lang !== 'ecma') && new Set([...r.targets(e.o.f, env)].flatMap(([f]) => { const c = r.owners.get(f).cls; return c ? (c.fns || []).filter((x) => x.name === f.name).map((x) => JSON.stringify(x.ret ?? null, (k, v) => (k === 'l' ? undefined : v))) : []; })).size > 1) return false;
     if (![...on].every((v) => v.k === 'inst' || v.k === 'class' || v.k === 'mod')) return false;
     // a function kept in a class under a name (`update = update`), or in a field, may get its object as well
     return fns.every((f) => r.owners.get(f).cls || [...on].every((v) => v.k === 'mod'));
@@ -47,12 +53,19 @@ function sure(r, e, env, fns) {
 }
 const direct = (s) => s.k === 'def' || s.k === 'import' || (s.k === 'expr' && s.e?.k === 'fn');
 
+/** Does another thing go by this name in the classes around the code: a field that holds a function, a method of the class outside? */
+function furtherOut(r, n, env, f) {
+  for (let x = env; x; x = x.up) for (let c = x.self?.c; c; c = r.owners.get(c)?.cls) if (c.fields.some((y) => y.n === n) || (c.fns || []).some((y) => (y.name === n && y !== f && r.owners.get(f).cls !== c) || (y.is?.ctor && y.params.some((p) => p.n === n)))) return true;
+  return false;
+}
+
 /** A call no version of the function it reaches can take, or null. */
 export function misfit(r, e, site) {
   const lang = site.mod.lang;
   if (!STRICT[lang] || !e.call || !e.args || e.args.rest || (lang === 'ecma' && !/\.(ts|tsx|mts|cts)$/.test(site.mod.path))) return null;
   if (lang === 'go' && e.args.length === 1 && e.args[0]?.k === 'call') return null;  // f(g()) with g giving several values
   if (lang === 'ruby' && e.k === 'name' && site.x.is?.lambda) return null;            // a block may run as something else
+  if (site.mod.broken) return null;
   const env = site.env(), hit = [...r.targets(e, env)];
   if (!hit.length || hit.some(([, via]) => via)) return null;
   if (!sure(r, e, env, hit.map(([f]) => f))) return null;
@@ -61,15 +74,34 @@ export function misfit(r, e, site) {
   const all = new Set();
   for (const [f] of hit) {
     if (f.is?.implied || f.is?.wrapped || f.is?.lambda || r.owners.get(f).mod.lang !== lang) return null;
+    if (r.owners.get(f).mod.broken) return null;
     all.add(f);
     const o = r.owners.get(f);
     const near = o.cls ? r.line(r.inst(o.cls)).flatMap((b) => (b.c.fns || []).filter((x) => x.name === f.name)) : (o.up || o.mod).fns.filter((x) => x.name === f.name);
     for (const x of near) all.add(x);
     // a class with a base we cannot see may have more versions of it
-    if (o.cls && !f.is?.ctor && r.line(r.inst(o.cls)).some((b) => (b.c.bases || []).some((t) => t && !r.type(t, r.classEnv(b.c)).size)) && lang !== 'ruby' && lang !== 'python') return null;
+    if (o.cls && !f.is?.ctor && r.line(r.inst(o.cls)).some((b) => (b.c.bases || []).some((t) => t && ![...r.type(t, r.classEnv(b.c))].some((v) => v.k === 'inst'))) && lang !== 'ruby' && lang !== 'python') return null;
   }
+  // one name taken from two places: which one is meant is up to what it takes
+  if (e.k === 'name' && site.mod.imports.filter((i) => i.as === e.n).length > 1) return null;
+  if (lang === 'csharp') {
+    // `new Key(...)` makes a Key, also where a field of that name stands nearer; an extension is only meant on a value of ours
+    if (e.made ? hit.some(([f]) => !f.is?.ctor) : OBJECT.has(e.n)) return null;
+    if (!e.args.length && hit.some(([f]) => f.is?.ctor && r.owners.get(f).cls?.kind === 'struct')) return null;   // every struct can be made of nothing
+    if (hit.some(([f]) => f.is?.ext) && (e.k !== 'attr' || !r.expr(e.o, env).size)) return null;
+  }
+  // `Shop.open(self)`: the object is handed over as the first argument
+  if (lang === 'python' && e.k === 'attr' && hit.every(([f]) => f.params?.[0]?.self && f.params[0].self !== 'class') && [...r.expr(e.o, env)].every((v) => v.k === 'class')) e = { ...e, args: Object.assign(e.args.slice(1), { rest: e.args.rest }) };
   const drop = (f) => (f.is?.ext && lang === 'csharp' && e.k === 'attr' && ![...r.expr(e.o, env)].some((v) => v.k === 'class') ? 1 : 0);
-  if ([...all].some((f) => f.is?.wrapped || f.is?.implied || accepts(f, e, drop(f), lang))) return null;
+  // a method of the value itself comes before an extension, and what a value of a library has is not known here
+  if (lang === 'kotlin' && hit.some(([f]) => f.on)) return null;
+  // Kotlin looks further out when what is nearest cannot take the call: also in what the file imports
+  // (and in a block, `file.apply { write(text) }`, what the block is about)
+  if (lang === 'kotlin' && e.k === 'name' && hit.every(([f]) => r.owners.get(f).cls && !f.is?.ctor) && (site.x.is?.lambda || site.mod.imports.some((i) => i.as === e.n || i.name === '*') || furtherOut(r, e.n, env, hit[0][0]))) return null;
+  const fits = (l) => l.some((f) => f.is?.wrapped || f.is?.implied || accepts(f, e, drop(f), lang));
+  if (fits([...all])) return null;
+  // where files are found by the names in them, another of that name can be meant: one for each platform, or one further out
+  if (!BY_PATH.has(lang) && !BY_FOLDER.has(lang) && fits([...r.owners].filter(([x, y]) => y.kind === 'fn' && !all.has(x) && y.mod.lang === lang && hit.some(([f]) => f.name === x.name && (y.cls ? y.cls.name === r.owners.get(f).cls?.name || x.is?.ext : !y.up))).map(([x]) => x))) return null;
   const f = hit[0][0], t = takes(f, drop(f)), kw = Object.keys(e.kw || {});
   return { to: f, line: e.line, given: e.args.length + (lang === 'python' || lang === 'ruby' ? kw.length : 0), min: t.min, max: t.max, must: t.must, unknown: kw.map((k) => k.replace(/^\$/, '')).filter((k) => !t.names.has(k) && !t.open) };
 }

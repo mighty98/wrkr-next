@@ -47,12 +47,13 @@ export function literalsIn(text) {
 
 /** Changed line ranges of one file from a zero-context diff, both sides, and the literals the changed lines use. */
 export function changedRanges(diff) {
-  const head = [], base = [], literals = new Set(), words = new Set();
+  const head = [], base = [], hunks = [], literals = new Set(), words = new Set();
   for (const line of String(diff ?? '').split('\n')) {
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (m) {
       const bs = Number(m[1]), bc = m[2] === undefined ? 1 : Number(m[2]);
       const hs = Number(m[3]), hc = m[4] === undefined ? 1 : Number(m[4]);
+      hunks.push({ base: [bs, bc], head: [hs, hc] });
       // A side with no lines (a pure deletion or insertion) is the gap between two lines.
       head.push(hc ? [hs, hs + hc - 1] : [hs, hs + 1]);
       base.push(bc ? [bs, bs + bc - 1] : [bs, bs + 1]);
@@ -66,7 +67,7 @@ export function changedRanges(diff) {
       for (const w of code.match(/[\p{L}_$][\p{L}\p{N}_$]*/gu) ?? []) words.add(w);
     }
   }
-  return { head, base, literals: [...literals].slice(0, 12), words };
+  return { head, base, hunks, literals: [...literals].slice(0, 12), words };
 }
 
 const overlaps = ([a, b], ranges) => ranges.some(([c, d]) => a <= d && c <= b);
@@ -107,8 +108,44 @@ function refsIn(ts, node) {
   return refs;
 }
 
+const plainOf = (ts, n) => (ts.isParenthesizedExpression(n) ? plainOf(ts, n.expression) : n);
 const isModuleExports = (ts, n) => ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'module' && n.name.text === 'exports';
 const isExportsObject = (ts, n) => (ts.isIdentifier(n) && n.text === 'exports') || isModuleExports(ts, n);
+
+/**
+ * Every function of a module that has a name of its own, however deep it stands: [{ name, from, to }], places as
+ * [line, column] from 1 and 0; `name` leads through the functions and classes around it. A function without a name
+ * belongs to the one around it. `code` are the lines that hold more than comments and brackets.
+ */
+export function functionsOf(ts, text, fileName) {
+  const sf = parse(ts, text, fileName), out = [], code = new Set(), times = new Map();
+  const at = (pos) => { const { line, character } = sf.getLineAndCharacterOfPosition(pos); return [line + 1, character]; };
+  const nameOf = (n) => {
+    const p = n.parent;
+    if (n.name) return propName(ts, n);
+    if (ts.isConstructorDeclaration(n)) return 'constructor';
+    if ((ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p)) && p.initializer === n) return propName(ts, p);
+    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right === n) return p.left.getText(sf);
+    return ts.isExportAssignment(p) || hasMod(ts, n, ts.SyntaxKind.DefaultKeyword) ? 'default' : null;
+  };
+  const walk = (n, inside) => {
+    let own = inside;
+    if (!n.getChildCount(sf)) { if (n.end > n.getStart(sf) && !(n.kind >= ts.SyntaxKind.FirstPunctuation && n.kind <= ts.SyntaxKind.LastPunctuation)) for (let l = at(n.getStart(sf))[0], last = at(n.end)[0]; l <= last; l++) code.add(l); }
+    const isFunction = ts.isFunctionLike(n) && n.body, name = isFunction || ts.isClassLike(n) ? nameOf(n) : null;
+    if (name) {
+      own = [...inside, name];
+      if (isFunction) {
+        // (two of one name in one place: told apart by their order)
+        const full = own.join(' > '), k = (times.get(full) ?? 0) + 1;
+        times.set(full, k);
+        out.push({ name: k > 1 ? `${full} (${k})` : full, from: at(n.getStart(sf)), to: at(n.end) });
+      }
+    }
+    for (const c of n.getChildren(sf)) walk(c, own);
+  };
+  walk(sf, []);
+  return { functions: out, code };
+}
 
 /**
  * The callables of one module and the paths its exports reach them by. A path is the property chain
@@ -134,6 +171,7 @@ export function scanModule(ts, text, fileName) {
       const k = propName(ts, p);
       if (k == null) continue;
       if (ts.isMethodDeclaration(p) || (ts.isPropertyAssignment(p) && isFnNode(ts, p.initializer))) keys.set(k, add(`${prefix}.${k}`, p));
+      else if (ts.isPropertyAssignment(p) && ts.isClassExpression(p.initializer)) keys.set(k, classOf(k, p.initializer));
       else if (ts.isShorthandPropertyAssignment(p)) keys.set(k, p.name.text);
       else if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer)) keys.set(k, p.initializer.text);
     }
@@ -154,6 +192,8 @@ export function scanModule(ts, text, fileName) {
     objects.set(name, keys);
     classes.set(name, inst);
   };
+  // A class that is given out where it is written: by its own name, else by the one it is given out as.
+  const classOf = (as, node) => { const name = node.name?.text ?? as, id = classes.has(name) ? `exports.${as}` : name; classMembers(id, node); return id; };
   // An exported name: a callable, or an object whose callable members are each reachable.
   const exportLocal = (path, local) => {
     if (callables.has(local)) exported.push({ path, id: local });
@@ -189,17 +229,23 @@ export function scanModule(ts, text, fileName) {
       for (const e of st.exportClause.elements) exportLocal([e.name.text], (e.propertyName ?? e.name).text);
     } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression)) {
       exportLocal(['default'], st.expression.text);
+    } else if (ts.isExportAssignment(st) && ts.isClassExpression(plainOf(ts, st.expression))) {
+      exportLocal(['default'], classOf('default', plainOf(ts, st.expression)));
+    } else if (ts.isClassDeclaration(st) && !st.name) {
+      exportLocal(['default'], classOf('default', st));
     } else if (ts.isExportAssignment(st) && isFnNode(ts, st.expression)) {
       exported.push({ path: ['default'], id: add('default', st.expression) });
     } else if (ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const { left, right } = st.expression;
       if (isModuleExports(ts, left)) {
         if (ts.isIdentifier(right)) exportLocal([], right.text);
+        else if (ts.isClassExpression(right)) exportLocal([], classOf('exports', right));
         else if (isFnNode(ts, right)) exported.push({ path: [], id: add('module.exports', right) });
         else if (ts.isObjectLiteralExpression(right)) for (const [k, local] of objectMembers('module.exports', right)) exportLocal([k], local);
       } else if (ts.isPropertyAccessExpression(left) && isExportsObject(ts, left.expression)) {
         const k = left.name.text;
         if (ts.isIdentifier(right)) exportLocal([k], right.text);
+        else if (ts.isClassExpression(right)) exportLocal([k], classOf(k, right));
         else if (isFnNode(ts, right)) exported.push({ path: [k], id: add(`exports.${k}`, right) });
       }
     }
@@ -653,7 +699,8 @@ export function testedInputs(made, literals = [], { max = 80 } = {}) {
   return out;
 }
 
-const outcomeOf = (r) => (!r ? 'none' : r.timeout ? 'timeout' : r.ok ? 'value' : 'error');
+/** How a call ended. */
+export const outcomeOf = (r) => (!r ? 'none' : r.timeout ? 'timeout' : r.ok ? 'value' : 'error');
 
 /** How two calls with the same input differ (the kinds are compareRuns'), or null. */
 function kindOf(b, h) {
@@ -805,9 +852,9 @@ export function printedText(base = '', head = '') {
 }
 
 /** Arguments as they are written; the last ones that are not given are not. */
-const argsText = (args) => args.slice(0, args.findLastIndex((a) => a !== undefined) + 1).map((a) => show(a, 80)).join(', ');
-export const callText = (name, args) => (args?.$test
-  ? `${name}(${[...args.given.map((a) => show(a, 80)), ...Object.entries(args.named).map(([k, v]) => `${k}=${show(v, 80)}`)].join(', ')}), ${args.$test.turn ? 'nearly ' : ''}as ${args.$test.name} calls it${args.$test.turn ? ` (with ${show(args.$test.turn[1], 60)} for ${show(args.values[args.$test.turn[0]], 60)})` : ''}`
+const argsText = (args, n) => args.slice(0, args.findLastIndex((a) => a !== undefined) + 1).map((a) => show(a, n)).join(', ');
+export const callText = (name, args, n = 80) => (args?.$test
+  ? `${name}(${[...args.given.map((a) => show(a, n)), ...Object.entries(args.named).map(([k, v]) => `${k}=${show(v, n)}`)].join(', ')}), ${args.$test.turn ? 'nearly ' : ''}as ${args.$test.name} calls it${args.$test.turn ? ` (with ${show(args.$test.turn[1], 60)} for ${show(args.values[args.$test.turn[0]], 60)})` : ''}`
   : Array.isArray(args)
-  ? `${name}(${argsText(args)})`
-  : `new ${name.slice(0, name.lastIndexOf('.'))}(${argsText(args.ctor)}).${name.slice(name.lastIndexOf('.') + 1)}(${argsText(args.args)})`);
+  ? `${name}(${argsText(args, n)})`
+  : `new ${name.slice(0, name.lastIndexOf('.'))}(${argsText(args.ctor, n)}).${name.slice(name.lastIndexOf('.') + 1)}(${argsText(args.args, n)})`);

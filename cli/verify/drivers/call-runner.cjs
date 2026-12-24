@@ -145,11 +145,12 @@ const importMeta = (fileName) => (context) => (file) => {
   return ts.visitNode(file, visit);
 };
 const compiled = new Map();
-const transpile = (src, fileName) => compiled.get(fileName) ?? compiled.set(fileName, ts.transpileModule(src, {
+const transpile = (src, fileName) => compile(src, fileName).outputText;
+const compile = (src, fileName) => compiled.get(fileName) ?? compiled.set(fileName, ts.transpileModule(src, {
   fileName,
   transformers: { before: [importMeta(fileName)] },
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, allowJs: true, jsx: ts.JsxEmit.React, sourceMap: false },
-}).outputText).get(fileName);
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true, allowJs: true, jsx: ts.JsxEmit.React, sourceMap: true },
+})).get(fileName);
 const inRepo = (f) => !f.split(path.sep).includes('node_modules');
 if (ts) {
   for (const ext of ['.ts', '.tsx', '.cts', '.mts']) Module._extensions[ext] = (m, f) => m._compile(transpile(fs.readFileSync(f, 'utf8'), f), f);
@@ -232,6 +233,58 @@ Module._resolveFilename = function (request, parent, ...rest) {
     throw e;
   }
 };
+
+// ---- which places of the change a call came to ----
+// Asked of the engine itself, which counts what it runs. A place is { file, from, to, line? }: a function, or only one
+// line of it. What it is called here is where it stands in the list it was given.
+function watcher(places) {
+  const { Session } = require('node:inspector'), session = new Session();
+  session.connect();
+  const post = (method, params) => { let said; session.post(method, params, (e, r) => { said = r; }); return said; };
+  post('Profiler.enable');
+  post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+  const byFile = new Map(), spots = new Map();
+  places.forEach((p, i) => { let f = path.resolve(root, p.file); try { f = fs.realpathSync(f); } catch { /* not on this side */ } byFile.set(f, [...(byFile.get(f) ?? []), [i, p]]); });
+  // Where the code of each place begins in what the engine runs.
+  const spotsIn = (file) => {
+    const pairs = [], done = compiled.get(file), text = done ? done.outputText : fs.readFileSync(file, 'utf8'), starts = [0];
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+    if (done) for (const [line, column, from, at] of mapped(JSON.parse(done.sourceMapText).mappings)) pairs.push([starts[line] + column, from + 1, at]);
+    else starts.forEach((s, l) => { for (const m of text.slice(s, starts[l + 1] ?? text.length).matchAll(/[\w$]+|[^\s\w$]/g)) pairs.push([s + m.index, l + 1, m.index]); });
+    const after = (l, c, [fl, fc]) => l > fl || (l === fl && c >= fc);
+    return byFile.get(file).map(([i, p]) => [i, pairs.filter(([, l, c]) => after(l, c, p.from) && !after(l, c, p.to) && (!p.line || p.line === l)).map(([o]) => o)]);
+  };
+  /** The places that ran since it was asked last. */
+  return () => {
+    const came = [];
+    for (const s of post('Profiler.takePreciseCoverage')?.result ?? []) {
+      let file = s.url;
+      if (file.startsWith('file:')) try { file = require('node:url').fileURLToPath(file); } catch { continue; }
+      if (!byFile.has(file)) continue;
+      if (!spots.has(file)) spots.set(file, spotsIn(file));
+      const ranges = s.functions.flatMap((f) => f.ranges).sort((a, b) => (a.endOffset - a.startOffset) - (b.endOffset - b.startOffset));
+      for (const [i, offsets] of spots.get(file)) if (offsets.some((o) => ranges.find((r) => r.startOffset <= o && o < r.endOffset)?.count)) came.push(i);
+    }
+    return came;
+  };
+}
+/** The mappings of a source map: [line, column, line in the source, column in the source], from 0. */
+function mapped(text) {
+  const out = [], digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let from = 0, at = 0;
+  text.split(';').forEach((row, line) => {
+    let column = 0;
+    for (const one of row.split(',')) {
+      const n = [];
+      let value = 0, shift = 0;
+      for (const c of one) { const d = digits.indexOf(c); value += (d & 31) << shift; shift += 5; if (!(d & 32)) { n.push(value & 1 ? -(value >> 1) : value >> 1); value = shift = 0; } }
+      if (n.length) column += n[0];
+      if (n.length > 3) { from += n[2]; at += n[3]; out.push([line, column, from, at]); }
+    }
+  });
+  return out;
+}
+const visited = job.places?.length ? watcher(job.places) : null;
 
 // ---- what came back ----
 function ser(v, stack = [], d = 0) {
@@ -505,6 +558,7 @@ async function handout(fn, holder, args) {
       printed = null;
       return { ...r, ...(effects ? { effects } : {}), ...(said ? { printed: said } : {}) };
     };
+    visited?.();
     for (let i = 0; i < call.inputs.length; i++) {
       // Every input starts from an empty temp folder: what is there after the call, it wrote.
       clear(work);
@@ -520,7 +574,7 @@ async function handout(fn, holder, args) {
         // emptied, a flag not reset) shows only now.
         if (!first.timeout) again = await once(run, args);
       } catch (e) { first = { ok: false, error: errOf(e) }; }
-      write({ call: c, input: i, ...first, ...(again ? { again } : {}) });
+      write({ call: c, input: i, ...first, ...(again ? { again } : {}), ...(visited ? { ran: visited() } : {}) });
     }
   };
   for (let c = 0, call = nextLine(); call; c++, call = nextLine()) { await reply(c, call); write({ done: c }); }

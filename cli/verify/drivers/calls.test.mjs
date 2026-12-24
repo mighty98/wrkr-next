@@ -13,6 +13,14 @@ import { changes } from '../git.js';
 
 const ts = loadTypescript();
 
+test('a class is seen where it is given out, also without a name of its own', { skip: !ts }, () => {
+  const body = '{\n  get(x) { return x; }\n  static of(x) { return x; }\n}';
+  for (const [text, path, file] of [[`exports.Box = class ${body};`, ['Box'], 'a.js'], [`module.exports.Box = class Inner ${body};`, ['Box'], 'a.js'], [`module.exports = class ${body};`, [], 'a.js'], [`module.exports = { Box: class ${body} };`, ['Box'], 'a.js'], [`export default class ${body}`, ['default'], 'a.ts'], [`export default (class ${body});`, ['default'], 'a.ts']]) {
+    const found = changedEntries(scanModule(ts, text, file), [[1, 9]]).map((e) => [...e.path, ...(e.method ? [`#${e.method}`] : [])]);
+    assert.deepEqual(found, [[...path, 'of'], [...path, '#get']], text);
+  }
+});
+
 test('changed ranges: both sides, pure insertions and deletions, literals of changed lines', () => {
   const r = changedRanges([
     'diff --git a/x.js b/x.js', '--- a/x.js', '+++ b/x.js',

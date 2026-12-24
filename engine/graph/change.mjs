@@ -8,11 +8,12 @@
 import { serialize } from 'node:v8';
 import { BY_FOLDER, BY_PATH, isConfig, isPage, languageOf, load, prepare } from './load.mjs';
 import { look } from './ports/look.mjs';
-import { LONG, changedBetween, filesWith, treeIdOf } from './project.mjs';
+import { LONG, changedBetween, filesWith, oursOf, treeIdOf } from './project.mjs';
 import { extractRouteInventory } from './routes/index.mjs';
-import { isGenerated, isTest } from './kinds.mjs';
+import { isTest } from './kinds.mjs';
 import { WAIT } from './early.mjs';
 import { givenOut } from './roots.mjs';
+import { openReaches } from './reaches/index.mjs';
 import { REST, changedUnits, pathOf, unit } from './units.mjs';
 import { rounds, versionsRead } from './rounds.mjs';
 import { differ, ids, read, reads, side } from './version.mjs';
@@ -32,10 +33,11 @@ export class Change {
     this.say = say;
     this.root = root; this.base = base; this.head = head; this.first = false; this.opened = 0; this.asked = new Map(); this.alone = null; this.room = null;
     this.between = changedBetween(root, base, head);
-    this.paths = [...this.between.keys()].filter((p) => languageOf(p) && !isGenerated(p));
+    const ours = [oursOf(root, base), oursOf(root, head)], theirs = (p) => !!ours[this.between.get(p) ? 1 : 0].not(p);
+    this.paths = [...this.between.keys()].filter((p) => languageOf(p) && !theirs(p));
     const store = this.store = looksOf(root), key = this.key = treeIdOf(root, base), same = this.same = read(store, key), texts = new Map();
     const was = side(root, base, same ? new Map(same.ids.map((f) => [f.path, f])) : null, texts), files = new Map(was.files);
-    for (const [p, f] of this.between) if (!f) files.delete(p); else if (reads(p)) files.set(p, f);
+    for (const [p, f] of this.between) if (!f) files.delete(p); else if (reads(p) && !theirs(p)) files.set(p, f);
     this.versions = [was, side(root, head, files, texts)];
     // (what was kept is of the older version: there nothing has changed)
     was.changed = new Set(); this.versions[1].changed = new Set(this.paths);
@@ -165,6 +167,9 @@ export class Change {
     };
     return { users, inFile: (path) => (asked.has(path) ? fresh : who).inFile(path, find), takers: (paths) => [...who.takers(paths).filter((p) => !asked.has(p)), ...fresh.takers(paths)].sort() };
   }
+
+  /** What has to be true for a line of one version to run (reaches/index.mjs). */
+  async reaches(which) { return openReaches(await this.graph(which), await this.links(which)); }
 
   /** What was kept of one commit, for another one; null when there is too much between them. */
   static async onwards(then, now, who) {

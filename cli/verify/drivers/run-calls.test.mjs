@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { changes } from '../git.js';
 import { unable } from './guests.js';
-import { verifyCalls } from './run-calls.js';
+import { observeCalls, verifyCalls } from './run-calls.js';
 
 /** The findings of verify's calls for one file changed from `before` to `after`. */
 async function changed(before, after, file = 'src/a.js', others = {}) {
@@ -89,6 +89,36 @@ test('a store shows it after other functions have run', async () => {
   const text = (n) => `const tabs = [{ id: 'a' }];\nlet next = 0;\nexport const all = () => tabs;\nexport function open() { tabs.push({ id: 'tab' + next++ }); }\nexport function close(id) {\n  const i = tabs.findIndex((t) => t.id === id);\n  if (i < 0 || tabs.length === 1) return;\n  tabs.splice(i, ${n});\n}\n`;
   const [m] = await changed(text(1), text(2));
   assert.match(m, /Called all\(\), then open\(\), then close\("a"\)/);
+});
+
+test('what was seen, without an AI: which changed functions the calls came to, on which side, and why not', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wrkr-calls-test-'));
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...a], { cwd: root, encoding: 'utf8' });
+  try {
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(root, 'package.json'), '{"name":"a","version":"1.0.0"}');
+    const ts = (n) => `interface Row {\n  sum: number;\n}\nconst part = (r: Row): number => {\n  return r.sum * ${n};\n};\nexport function total(rows: Row[]) {\n  return rows.reduce((n, r) => n + part(r), 0);\n}\nexport function register(app: any) {\n  const answer = () => {\n    return ${n};\n  };\n  app.table.answer = answer;\n}\nfunction alone() {\n  return ${n};\n}\n${n === 3 ? 'export const fresh = (x: number) => x + 1;\n' : ''}`;
+    const cjs = (n) => `function a(x) {\n  if (x === 'never') {\n    return ${n};\n  }\n  return 0;\n}\nmodule.exports = { a };\n`;
+    writeFileSync(join(root, 'a.ts'), ts(2)); writeFileSync(join(root, 'b.js'), cjs(2)); git('add', '-A'); git('commit', '-qm', 'before'); git('switch', '-qc', 'change');
+    writeFileSync(join(root, 'a.ts'), ts(3)); writeFileSync(join(root, 'b.js'), cjs(3).replace('return 0;', '// nothing of note\n  return 0;')); writeFileSync(join(root, 'c.js'), "document.title = 'x';\nexports.c = () => 1;\n"); git('add', '-A'); git('commit', '-qm', 'after');
+    const { rowsOf, seenOf, sumsOf } = await import('../bench/calls-count.mjs');
+    const observed = await observeCalls({ root, change: changes(root, 'main'), fresh: true }), rows = rowsOf(observed), of = (name) => { const { ran, reason, changed_lines_ran: lines, differs } = rows.find((r) => r.name === name); return { ran, reason, lines, differs }; };
+    assert.deepEqual(rows.map((r) => r.name).sort(), ['a', 'alone', 'exports.c', 'fresh', 'part', 'register > answer']);
+    assert.deepEqual(of('part'), { ran: 'both', reason: null, lines: 'all', differs: true });
+    assert.deepEqual(of('a'), { ran: 'both', reason: null, lines: 'all', differs: true });
+    assert.deepEqual(of('register > answer'), { ran: 'no', reason: 'called, but no input came to it', lines: 'none', differs: false });
+    assert.deepEqual(of('alone'), { ran: 'no', reason: 'no exported function of its file leads to it', lines: 'none', differs: false });
+    assert.deepEqual(of('fresh'), { ran: 'after', reason: 'new, runs as it is now', lines: 'all', differs: false });
+    assert.deepEqual(of('exports.c'), { ran: 'no', reason: 'its file does not load', lines: 'none', differs: false });
+    assert.deepEqual([sumsOf(rows).ran_on_both_sides, sumsOf(rows).ran_on_both_sides_with_changed_lines], [2, { all: 2 }]);
+    // Of the calls that take the same way through the changed lines, one, with what came back.
+    const seen = seenOf(observed, root), way = (name) => { const s = seen.find((x) => x.name === name); return s.ways.map((w) => [w.call, w.differs, w.before?.value, w.after?.value, w.lines.before, w.lines.after]); };
+    assert.deepEqual(way('part'), [['total([{"sum":1}])', true, 2, 3, [5], [5]], ['total([{"sum":0}])', false, 0, 0, [5], [5]]]);
+    assert.deepEqual(way('a'), [['a("never")', true, 2, 3, [3], [3]]]);
+    assert.deepEqual(way('fresh').map(([call, differs, before, after, , lines]) => [call, differs, before, after, lines]), [['fresh(2)', false, undefined, 3, [19]]]);
+    assert.deepEqual(way('alone'), []);
+    assert.deepEqual(seen.find((x) => x.name === 'alone').after.never_ran, [17]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 const python = !unable('python', process.cwd());

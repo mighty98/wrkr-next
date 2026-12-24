@@ -1,0 +1,85 @@
+{
+ "repo": "https://github.com/usebruno/bruno.git",
+ "changes": [
+  {
+   "id": "49088e98",
+   "base": "b43a5e6e0a9ac3cc4b3ffd904a034d47240f22bf",
+   "head": "49088e98c8e829935c2587331c5ede13c46adcda"
+  },
+  {
+   "id": "506a8354",
+   "base": "a3e4224c206acd64c2e261019f2a53bc0bf99626",
+   "head": "506a8354516df7cabe45750e55a7313805fd9d41"
+  },
+  {
+   "id": "3838848b",
+   "base": "5274d7766065d326936e3acd7cc915556fc94b8d",
+   "head": "3838848b03cdf928eb48afecf3696488b857ae69"
+  },
+  {
+   "id": "753a576c",
+   "base": "3ad4eda861aeadb75b1f0213140e65011bc72afe",
+   "head": "753a576c3c86b2bf603d20dd30388c09aede17e6"
+  },
+  {
+   "id": "f23e406e",
+   "base": "db91dbf192b230fd676ba3861ab446491b392371",
+   "head": "f23e406ef88beaa44724784914112cf64a5f64e0"
+  },
+  {
+   "id": "c6c39314",
+   "base": "10e872c6ab829ed4a69857cc45ea38910dd44639",
+   "head": "c6c39314465ca1d8122ef778da111d1b98e19837"
+  },
+  {
+   "id": "fd4c188c",
+   "base": "97678b05fc88049f8496ed33020663977015b15c",
+   "head": "fd4c188c9588b769d617e783aed576b93db0d678"
+  },
+  {
+   "id": "ecc6c160",
+   "base": "e89a240237403d9a52753b7d9b44b50e85087fd2",
+   "head": "ecc6c1604c00ed73815adbd9fff7fc611e8965bb"
+  },
+  {
+   "id": "2103ab20",
+   "base": "f0e22cb5df4983a6e9849a5cc3683efea18adf8a",
+   "head": "2103ab20bf5b624234679632821f81e23b9a98f3"
+  },
+  {
+   "id": "31027cb2",
+   "base": "60a0a32743e3e5ffe55fbb260b7a64c253dd5e84",
+   "head": "31027cb2e07b8ec6c592b5c84cbe7d7e25b1b5a6"
+  },
+  {
+   "id": "d70d4a48",
+   "base": "c82203a059ef946a8f179f27965d35a6a848a48d",
+   "head": "d70d4a482b3c1f40644be4b973634ab00b1bc22f"
+  },
+  {
+   "id": "a0860feb",
+   "base": "bc70bba0b614c8e190cd704f0e5893bfd9cd3198",
+   "head": "a0860febee4b7ad7e149311e0b963ca4cead49f2"
+  },
+  {
+   "id": "ddddab81",
+   "base": "f8f38802a97f7c22134e25c1b218c5f7ce96f6eb",
+   "head": "ddddab811290c82e15a7008c4027792fe7772bf7"
+  },
+  {
+   "id": "58942b38",
+   "base": "476d30a49e08aa0fd26320d1910de90500285f7e",
+   "head": "58942b383d87e562f9706f5a823bd6553d55dac7"
+  },
+  {
+   "id": "f998da8f",
+   "base": "5a34504828d96742f925c4a610a8b13caecd1832",
+   "head": "f998da8fde18f5b2db487e45312fb43534e3220c"
+  },
+  {
+   "id": "3169e6cd",
+   "base": "4e88cbf31888e0390f0734da0c65e8bfba545669",
+   "head": "3169e6cdf4d1cfa55e922a9ffa6b6534a2e7a4b4"
+  }
+ ]
+}
