@@ -97,7 +97,7 @@ test('wrkr with no command, and every help: no Cloud, no login, no upload, no cr
   assert.match(start, /wrkr mcp install claude/);
   assert.match(start, /security +(ready|The wrkr security engine)/);
   assert.match(start, /verify +ready for changed functions/);
-  for (const text of [start, run('--help'), run('accessibility', '--help'), run('agents', '--help'), run('ai'), run('doctor')]) assert.doesNotMatch(text.replaceAll(join(CLI, '..', '..'), '').replace(/Bitbucket Cloud/g, ''), /\bcloud\b|wrkr login|\bcredits?\b|--upload|waitlist|@thewrkr\/review|wrkr-(review|security)\b(?!\.exe|\S*(bin|package))/i);
+  for (const text of [start, run('--help'), run('accessibility', '--help'), run('agents', '--help'), run('ai'), run('doctor')]) assert.doesNotMatch(text.replaceAll(join(CLI, '..', '..'), '').replace(/Bitbucket Cloud/g, ''), /\bcloud\b|wrkr login|\bcredits?\b|--upload|waitlist|@thewrkr\/review|(?<![\\/])wrkr-(review|security)\b(?!\S*(bin|package))/i);
   for (const gone of ['login', 'logout', 'sync', 'whoami', 'setup']) assert.match(run(gone), new RegExp(`unknown command "${gone}"`));
   assert.match(run('check', '--upload'), /unknown option --upload/);
   assert.match(run('review', '--where', 'cloud'), /unknown option --where/);

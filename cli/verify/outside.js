@@ -3,8 +3,6 @@
 // data there may leave this machine. What each version tried to send is kept and compared instead. What it reads
 // there is fetched once and given to both versions, so that data that moves meanwhile is not taken for a difference.
 
-import { blankText } from './own-address.js';
-
 /** A server on this machine: the user's own, started for development. */
 const NEAR = /^(localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|::1)$/i;
 export const near = (host) => NEAR.test(host);
@@ -34,29 +32,17 @@ export function reads(method, body) {
 
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 /** A held request in words that are the same for the same request: `POST api.example.com/users {"name":"A"}`. */
-function said(method, url, body, host, own = (t) => t) {
+function said(method, url, body, host) {
   const u = new URL(url);
   let text = body ?? '';
   try { text = JSON.stringify(sorted(JSON.parse(text))); } catch { /* not JSON: as it is, but for the random line between the parts of a form */ text = text.replace(/-{4,}\w*(Boundary|formdata)\w*(--)?/gi, '--').replace(/\s+/g, ' '); }
-  return own(`${method} ${host}${u.pathname}${u.search} ${text}`.trim()).slice(0, 600);
+  return `${method} ${host}${u.pathname}${u.search} ${text}`.trim().slice(0, 600);
 }
-
-/** What to write into .wrkr.yml so that these may be written to. */
-export const allowing = (addresses) => `If both versions may change data there, say so in .wrkr.yml: verify: { may_write: [${addresses.map((a) => `"${a}"`).join(', ')}] }`;
 
 const KEEP_MS = 20_000;
 
 export class Outside {
-  /**
-   * mayWrite: servers on this machine that may be changed though both versions use them ('http://localhost:3999'), as the
-   * one they belong to has allowed.
-   */
-  constructor({ mayWrite = [] } = {}) {
-    this.may = new Set(mayWrite.flatMap((a) => { try { const u = new URL(a); return near(u.hostname) && u.port ? [Number(u.port)] : []; } catch { return []; } }));
-    this.sent = new WeakMap(); this.answers = new Map(); this.held = new Map(); this.beside = new Set(); this.asked = new Set(); this.runs = new Map(); this.ready = null; this.why = null;
-  }
-  /** May the place that `shared` (data.js) names be written to? */
-  allows(place) { const port = /^localhost:(\d+)$/.exec(place)?.[1]; return !!port && this.may.has(Number(port)); }
+  constructor() { this.sent = new WeakMap(); this.answers = new Map(); this.held = new Map(); this.asked = new Set(); this.runs = new Map(); this.why = null; }
 
   /**
    * Stand between a browser context and every server that is not the app's own. app: the app's address. own: the wrkr
@@ -64,18 +50,14 @@ export class Outside {
    * it (runs: app -> the ports it listens on); any other is one place for both versions, and somebody's.
    */
   async guard(context, app, { own = true } = {}) {
-    const mine = [], port = (url) => Number(url.port || (/^(https|wss):$/.test(url.protocol) ? 443 : 80));
-    const theirs = (url) => !(near(url.hostname) && this.may.has(port(url))) && !(own && (url.origin === app || (near(url.hostname) && this.runs.get(app)?.has(port(url)))));
+    const mine = [], theirs = (url) => !(own && (url.origin === app || (near(url.hostname) && this.runs.get(app)?.has(Number(url.port || (url.protocol === 'https:' ? 443 : 80))))));
     if (!own) this.asked.add('app');
     this.sent.set(context, mine);
     await context.route((url) => /^https?:$/.test(url.protocol) && theirs(url), async (route) => {
       const rq = route.request(), method = rq.method(), body = rq.postData(), to = new URL(rq.url()), home = to.origin === app;
       try {
-        // (which servers here are its own may not be known yet)
-        if (near(to.hostname) && !home && this.ready) { await this.ready; if (!theirs(to)) return await route.continue(); }
         if (!reads(method, body)) {
-          if (!home && near(to.hostname)) this.beside.add(`${to.protocol}//localhost:${port(to)}`);
-          const host = home ? 'app' : to.host, text = said(method, rq.url(), body, host, (t) => blankText(t, app));   // two versions have two addresses, and name them
+          const host = home ? 'app' : to.host, text = said(method, rq.url(), body, host);   // two versions have two addresses
           mine.push(text);
           this.held.set(host, [...(this.held.get(host) ?? []), text.split(/[ ?]/).slice(0, 2).join(' ')]);
           return await route.abort('blockedbyclient');
@@ -96,15 +78,15 @@ export class Outside {
       const u = new URL(url), host = u.host === new URL(app).host ? 'app' : u.host, say = `SEND ${host}${u.pathname}`;
       if (page) { mine.push(say); this.held.set(host, [...(this.held.get(host) ?? []), say]); }
     });
-    await context.addInitScript(([app, own, near, may]) => {
+    await context.addInitScript(([app, own, near]) => {
       const isNear = new RegExp(near, 'i'), send = WebSocket.prototype.send, home = new URL(app).host;
       WebSocket.prototype.send = function (...data) {
         const u = new URL(this.url);
-        if (u.host === home || isNear.test(u.hostname) ? own || may.includes(Number(u.port)) : false) return send.apply(this, data);
+        if (u.host === home || isNear.test(u.hostname) ? own : false) return send.apply(this, data);
         window.__wrkrHeldBack(this.url);
         return undefined;
       };
-    }, [app, own, NEAR.source, [...this.may]]);
+    }, [app, own, NEAR.source]);
   }
 
   /** The answer to a question asked before is the one given then; a server in trouble is asked again. */
@@ -132,21 +114,11 @@ export class Outside {
   /** How many of them went to a server the app also reads from: its own data, not a report to somebody's statistics. */
   changes(context) { return this.tried(context).filter((x) => this.asked.has(x.split(' ')[1].split('/')[0])).length; }
 
-  /**
-   * Whose data was only read although the app tried to change it in this run: the app itself, a server beside it, one it
-   * gets its data from; or the places both versions share, when there are such. What is only reported to, statistics, is
-   * not among them, and an app that never tried to save anything was checked in full: then there is nobody.
-   */
-  readOnly(places = []) {
-    const kept = [...this.held.keys()].filter((h) => h === 'app' || this.beside.has(`http://${h}`) || this.beside.has(`https://${h}`) || this.asked.has(h));
-    return kept.length && places.length ? places : kept;
-  }
-
   /** What the user should know, or null. */
   note() {
     if (!this.held.size) return null;
     const n = [...this.held.values()].flat().length, some = [...new Set([...this.held.values()].flat())].slice(0, 4);
     const far = [...this.held.keys()].filter((h) => h !== 'app');
-    return `${far.length ? `Your app talks to ${far.join(', ')}. ` : ''}${this.held.has('app') ? this.why ?? 'This app was not started by the wrkr, so nothing on it was changed. ' : ''}${n === 1 ? 'One request that does more than read was' : `${n} requests that do more than read were`} not sent (${some.join(', ')}); what the two versions tried to send was compared. What only shows after such a request goes through was not checked.${this.beside.size ? ` ${allowing([...this.beside])}` : ''}`;
+    return `${far.length ? `Your app talks to ${far.join(', ')}. ` : ''}${this.held.has('app') ? this.why ?? 'This app was not started by the wrkr, so nothing on it was changed. ' : ''}${n === 1 ? 'One request that does more than read was' : `${n} requests that do more than read were`} not sent (${some.join(', ')}); what the two versions tried to send was compared. What only shows after such a request goes through was not checked.`;
   }
 }

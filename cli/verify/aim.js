@@ -77,29 +77,21 @@ const HUNG = (had, EVENTS) => {
     const n = String(typeof key === 'symbol' ? key.description ?? '' : key).toLowerCase().replace(/^[^a-z]+/, '').replace(/^on/, '').replace(/capture$/, '');
     return n && `on${n}` in el ? n : null;
   };
-  const owned = new Map(), own = (o) => { let l = owned.get(o); if (!l) owned.set(o, l = parts(o)); return l; };
-  const parts = (o) => Reflect.ownKeys(o).flatMap((k) => { const d = Object.getOwnPropertyDescriptor(o, k); return d && 'value' in d && d.value && (typeof d.value === 'object' || typeof d.value === 'function') ? [[k, d.value]] : []; });
-  // The functions in something an element keeps, by event name. A library keeps the same things on many elements (Vue its
-  // whole component): within one look nothing changes, so each is gone through once for each depth it is met at.
-  const met = new Map(), under = [];
-  const within = (v, name, deep, el) => {
-    if (v instanceof Node || v === window || under.includes(v)) return [];
-    if (typeof v === 'function') return name ? [[name, v], ...own(v).flatMap(([, w]) => (typeof w === 'function' ? [[name, w]] : []))] : [];
-    // (what an element can be told of is the same for all, but for those of a drawing)
-    const at = `${name ?? ''} ${deep} ${el instanceof HTMLElement}`;
-    let of = met.get(v);
-    if (!of) met.set(v, of = new Map()); else if (of.has(at)) return of.get(at);
-    const inside = own(v), out = [];
-    // a library's own tree of the page leads everywhere: what holds elements is not a list of listeners
-    if (deep <= 3 && !inside.some(([, w]) => w instanceof Node || w === window)) {
-      under.push(v);
-      for (const [k, w] of inside) out.push(...within(w, event(k, el) ?? name, deep + 1, el));
-      under.pop();
+  const own = (o) => Reflect.ownKeys(o).flatMap((k) => { const d = Object.getOwnPropertyDescriptor(o, k); return d && 'value' in d && d.value && (typeof d.value === 'object' || typeof d.value === 'function') ? [[k, d.value]] : []; });
+  const kept = (el, mine) => {
+    const seen = new Set(), todo = mine.map(([k, v]) => [k, v, null, 0]), out = [];
+    while (todo.length) {
+      const [k, v, under, deep] = todo.shift(), name = event(k, el) ?? under;
+      if (seen.has(v) || v instanceof Node || v === window) continue;
+      seen.add(v);
+      if (typeof v === 'function') { if (name) { out.push([name, v]); for (const [, w] of own(v)) if (typeof w === 'function') out.push([name, w]); } continue; }
+      const inside = own(v);
+      // a library's own tree of the page leads everywhere: what holds elements is not a list of listeners
+      if (deep > 3 || inside.some(([, w]) => w instanceof Node || w === window)) continue;
+      for (const [k2, w] of inside) todo.push([k2, w, name, deep + 1]);
     }
-    of.set(at, out);
     return out;
   };
-  const kept = (el, mine) => { const seen = new Set(); return mine.flatMap(([k, v]) => within(v, event(k, el), 0, el)).filter(([, f]) => !seen.has(f) && seen.add(f)); };
   const written = new Set(document.querySelectorAll(EVENTS.map((t) => `[on${t}]`).join()));
   const added = (on) => { const l = window.__wrkrEars?.get(on), out = []; if (l) for (const [type, set] of l) for (const f of set) { const g = typeof f === 'function' ? f : f.handleEvent; if (typeof g === 'function') out.push([type, g]); } if (window.__wrkrGiven?.has(on) || written.has(on)) for (const t of EVENTS) { const g = on[`on${t}`]; if (typeof g === 'function') out.push([t, g]); } return out; };
   const by = new Map(), all = [];

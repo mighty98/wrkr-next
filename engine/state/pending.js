@@ -10,11 +10,7 @@ export function installPending() {
   const SHORT_TIMER_MS = 1000;
   // (later: what waits for more time than that: a message that fades, a save once one stops typing, an interval, a
   // loop. Not waited for; who drives the page may let the time pass.)
-  // (work: those of the requests that the browser itself is at, a file read, a picture unpacked: no server is asked.
-  // begun: how often anything was asked for so far.)
-  let open = 0;
-  S.begun = 0;
-  S.pending = { get requests() { return open; }, set requests(n) { if (n > open) S.begun += n - open; open = n; }, work: 0, timers: 0, frames: 0, later: 0 };
+  S.pending = { requests: 0, timers: 0, frames: 0, later: 0 };
   // (requested: the data requests the page made, by URL, to tell which of
   // them something in the browser answered before they reached the engine.)
   S.requested = [];
@@ -53,7 +49,7 @@ export function installPending() {
   let link = 0; // the chain link of the timer callback running now (0: none)
   window.setTimeout = function (fn, ms, ...rest) {
     const mine = link + 1;
-    const run = () => { const outer = link, by = S.by; link = mine; S.by = 'timer'; try { if (typeof fn === 'function') fn(...rest); } finally { link = outer; S.by = by; } };
+    const run = () => { const outer = link; link = mine; try { if (typeof fn === 'function') fn(...rest); } finally { link = outer; } };
     const kind = ms > SHORT_TIMER_MS || mine > LOOP_LINKS ? 'later' : 'timers';
     S.pending[kind]++;
     let done = false;
@@ -64,7 +60,7 @@ export function installPending() {
   };
   window.clearTimeout = function (id) { finishers.get(id)?.(); return _clearTimeout(id); };
   const intervals = new Set(), _setInterval = window.setInterval, _clearInterval = window.clearInterval;
-  window.setInterval = function (fn, ...a) { const id = _setInterval.call(this, typeof fn === 'function' ? (...x) => { const by = S.by; S.by = 'timer'; try { fn(...x); } finally { S.by = by; } } : fn, ...a); intervals.add(id); S.pending.later++; return id; };
+  window.setInterval = function (...a) { const id = _setInterval.apply(this, a); intervals.add(id); S.pending.later++; return id; };
   window.clearInterval = function (id) { if (intervals.delete(id)) S.pending.later--; return _clearInterval(id); };
   // In a live session (window.__wrkrCountIdle, live.js), an idle callback is
   // pending work too, until it has run or is cancelled: the session's fake
@@ -160,7 +156,7 @@ export function installPending() {
   let frameLink = 0; // the chain link of the frame callback running now (0: none)
   window.requestAnimationFrame = function (fn) {
     const mine = frameLink + 1;
-    const run = (t) => { const outer = frameLink, by = S.by; frameLink = mine; S.by = 'frame'; try { fn(t); } finally { frameLink = outer; S.by = by; } };
+    const run = (t) => { const outer = frameLink; frameLink = mine; try { fn(t); } finally { frameLink = outer; } };
     if (mine > FRAME_LINKS) {
       // (Its id is a timer's until the frame is asked for: cancelling either stops it.)
       const late = { raf: null };
@@ -183,7 +179,7 @@ export function installPending() {
   };
   // Work the browser does for the page and answers later: what it promises, and what it says by an event. Counted as
   // requests are, until the page has been told.
-  const until = (p) => { S.pending.requests++; S.pending.work++; const over = () => { S.pending.requests--; S.pending.work--; }; p.then(over, over); return p; };
+  const until = (p) => { S.pending.requests++; const over = () => { S.pending.requests--; }; p.then(over, over); return p; };
   const promised = (on, names) => { for (const k of names) { const f = on?.[k]; if (typeof f === 'function') try { on[k] = function (...a) { const p = f.apply(this, a); return p instanceof Promise ? until(p) : p; }; } catch { /* sealed */ } } };
   promised(window.WebAssembly, ['compile', 'instantiate', 'compileStreaming', 'instantiateStreaming']);
   promised(window.SubtleCrypto?.prototype, ['encrypt', 'decrypt', 'sign', 'verify', 'digest', 'generateKey', 'deriveKey', 'deriveBits', 'importKey', 'exportKey', 'wrapKey', 'unwrapKey']);

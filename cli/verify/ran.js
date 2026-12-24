@@ -131,15 +131,13 @@ export class Ran {
       for (const k of shut) { const [a, b] = k.split('-').map(Number); if (!idle.some((r) => r.startOffset <= a && b <= r.endOffset)) all.ground?.add(`${key} ${k}`); }
     }
     const working = within.some((x) => x.ranges[0].count > 0);
-    for (const { line, at, text = '' } of f.lines) {
-      // a line may hold a function whole (`const f = (x) => x + 1;`): where the line begins is not where that begins
-      const whole = within.filter((x) => x.ranges[0].count && x.ranges[0].startOffset > at && x.ranges[0].startOffset < at + text.length);
+    for (const { line, at } of f.lines) {
       let best = null;
       for (const x of functions) for (const r of x.ranges) if (holds(r, at) && (!best || size(r) <= size(best.r))) best = { r, x };
-      if (!best?.r.count && !whole.length) { if (within.includes(best?.x) && best.x.ranges[0].count) all.near = true; continue; }
+      if (!best?.r.count) { if (within.includes(best?.x) && best.x.ranges[0].count) all.near = true; continue; }
       const key = `${f.path}:${line}`;
       all.ran.add(key); this.ran.add(key);
-      if (whole.length || within.includes(best.x) || working) { all.used = true; this.used.add(f.path); }
+      if (within.includes(best.x) || working) { all.used = true; this.used.add(f.path); }
     }
   }
 }
@@ -153,29 +151,10 @@ export function fate(...sides) {
   return { state: used.size ? 'ran' : ran.size ? 'loaded' : seen.size ? 'not run' : 'unseen', files: [...seen] };
 }
 
-/**
- * One roll of the dice for both sides: the same random numbers and ids, so what differs is the change. (The time: stage.js.)
- * Whoever rolls has dice of his own: what is done by hand, by a timer, by a frame of an animation (pending.js says which),
- * and each script from elsewhere, for nobody knows which of them comes first. New ones with every action: `__wrkrDeal`.
- */
+/** One roll of the dice for both sides: the same random numbers and ids, so what differs is the change. (The time: stage.js.) */
 export const SAME_DICE = (seed) => {
-  let dice = new Map(), round = 0, whose = '', same = 0;
-  window.__wrkrDeal = (n) => { dice = new Map(); round = n; same = 0; };
-  // (Who asks is read off the stack; not each time for one who asks thousands of times.)
-  const asks = () => {
-    if (same > 64 && same % 64) { same++; return whose; }
-    const was = Error.stackTraceLimit; Error.stackTraceLimit = 6;
-    const line = (new Error().stack ?? '').split('\n').slice(1).find((l) => /https?:/.test(l) && !/wrkr-probe/.test(l)), host = /https?:\/\/([^/:)]+(:\d+)?)/.exec(line ?? '')?.[1];
-    Error.stackTraceLimit = was;
-    const who = !host || host === location.host ? '' : host;
-    same = who === whose ? same + 1 : 0;
-    return whose = who;
-  };
-  const next = () => {
-    const who = `${window.__wrkrState?.by ?? ''} ${asks()}`;
-    let a = dice.get(who);
-    if (a === undefined) { a = (seed + Math.imul(round, 0x9e3779b1)) | 0; for (let i = 0; i < who.length; i++) a = Math.imul(a ^ who.charCodeAt(i), 0x01000193); }
-    a = (a + 0x6d2b79f5) | 0; dice.set(who, a); let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let a = seed >>> 0;
+  const next = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   Math.random = next;
   if (globalThis.crypto) {
     const fill = (b) => { const v = new Uint8Array(b.buffer, b.byteOffset, b.byteLength); for (let i = 0; i < v.length; i++) v[i] = next() * 256; return b; };

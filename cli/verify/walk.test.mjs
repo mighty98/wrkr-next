@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sample } from './reach.js';
-import { diffSnaps, compare, kindOf, describeDiff, actionSteps, actionsText, gather, isCore, shapeOf, severityOf, newProblems, sameAddress, blankOwn } from './walk.js';
+import { diffSnaps, compare, kindOf, describeDiff, actionSteps, actionsText, isCore, severityOf, newProblems, sameAddress, blankOwn } from './walk.js';
 
 test('walk: two renders of a state are compared line by line and control by control', () => {
   const base = { path: '/#/', lines: ['todos', '1 item left', 'Clear completed'], controls: ['button "Clear completed"', 'a "All" → /#/'] };
@@ -115,11 +115,9 @@ test('base copy of a workspace: outside packages are shared, its own packages ar
 
 test('ran: a function on the last line, a file of one function, and what only got loaded', async () => {
   const { Ran, fate } = await import('./ran.js'), text = "// prices\nexport const price = (c) => c / 100;\n";
-  const run = (functions) => { const r = new Ran(new Map([['p.js', { base: new Set([2]), head: new Set([2]) }]]), 'head'), all = { ran: new Set(), files: new Set(), work: new Set(), used: false }; r.seen.add('p.js'); r.count({ path: 'p.js', from: 0, to: text.length, lines: [{ line: 2, at: 10, text: 'export const price = (c) => c / 100;' }] }, functions, all); return [all.used, all.work.size, fate(r).state]; };
+  const run = (functions) => { const r = new Ran(new Map([['p.js', { base: new Set([2]), head: new Set([2]) }]]), 'head'), all = { ran: new Set(), files: new Set(), work: new Set(), used: false }; r.seen.add('p.js'); r.count({ path: 'p.js', from: 0, to: text.length, lines: [{ line: 2, at: 10 }] }, functions, all); return [all.used, all.work.size, fate(r).state]; };
   const file = { functionName: '', ranges: [{ startOffset: 0, endOffset: text.length, count: 1 }] }, price = (count) => ({ functionName: 'price', ranges: [{ startOffset: 31, endOffset: 45, count }] });
   assert.deepEqual(run([file, price(3)]), [true, 1, 'ran']);
-  // the file is read once, the function in its one line runs again and again
-  assert.deepEqual(run([{ functionName: '', ranges: [{ startOffset: 0, endOffset: text.length, count: 0 }] }, price(3)]), [true, 1, 'ran']);
   assert.deepEqual(run([file, price(0)]), [false, 0, 'loaded']);
   assert.deepEqual(run([{ functionName: 'price', ranges: [{ startOffset: 0, endOffset: text.length, count: 2 }] }]), [true, 1, 'ran']);
   assert.deepEqual(run([{ functionName: './src/p.js', ranges: [{ startOffset: 0, endOffset: text.length, count: 1 }] }]), [false, 0, 'loaded']);
@@ -273,7 +271,7 @@ test('a saved test asks for what differed, as often as the old version had it', 
 });
 
 test('walk: the same steps show the same, however fast the browser is: an address that changed, sizes, movement, answers by event', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 120_000 }, async () => {
-  const { chromium } = await import('playwright'), { createServer } = await import('node:http'), { launchOptions } = await import('../../engine/browser.js'), { side } = await import('./drive.js'), { each, enter, go, look } = await import('./walk.js');
+  const { chromium } = await import('playwright'), { createServer } = await import('node:http'), { launchOptions } = await import('../../engine/browser.js'), { side } = await import('./drive.js'), { each, enter, go, see } = await import('./walk.js');
   // the button lies far down, under something that slides in, and is only where it is seen once that has arrived
   const html = `<!doctype html><style>@keyframes in { from { transform: translateY(900px); } } #card { animation: in 700ms; height: 60px; background: #eee; }</style>
 <a href="#a">A</a> <a href="#b">B</a><p id="at"></p><div id="box" style="width:100px"></div><p id="size"></p><p id="kept"></p><div id="card">Card</div><div style="height:1500px"></div><button>Keep</button><p id="n">0</p><script>
@@ -291,18 +289,9 @@ document.querySelector('button').onclick = async () => { const s = (await db).tr
     for (let i = 0; i < 6; i++) await each(vs, async (v) => {
       await enter(v, '/');
       const lines = [];
-      for (const a of ['a:nth-of-type(1)', 'button', 'a:nth-of-type(2)', 'button']) { await go(v, click(a)); lines.push((await look([v]))[0].snap.lines.slice(1).join(' | ')); }
+      for (const a of ['a:nth-of-type(1)', 'button', 'a:nth-of-type(2)', 'button']) { await go(v, click(a)); lines.push((await see(v)).snap.lines.slice(1).join(' | ')); }
       shown.add(lines.join('\n'));
     });
     assert.deepEqual([...shown], [['at #a | size 200 | Card | Keep | 0', 'at #a | size 200 | kept #a | Card | Keep | 1', 'at #b | size 300 | kept #a | Card | Keep | 1', 'at #b | size 300 | kept #b | Card | Keep | 2'].join('\n')]);
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
-});
-
-test('walk: one cause is told once; another kind of difference, another line and a line nobody knows stay apart', () => {
-  const at = (line) => [{ file: 'a.js', line }], d = (name, steps, cause, diff, more = {}) => { const x = { onlyBase: [], onlyHead: [], controlsBase: [], controlsHead: [], path: null, ...diff }; return { name, steps: Array(steps).fill({}), cause, shape: shapeOf({ kind: 'state', diff: x, ...more }) }; };
-  const list = [d('click dragons', 3, at(7), { onlyBase: ['dragons'] }), d('click git', 2, at(7), { onlyBase: ['git'] }), d('click git, signed out', 4, at(7), { onlyBase: ['git'] }),
-    d('the button stays', 2, at(7), { controlsHead: ['button "Remove"'] }), d('another line', 2, at(9), { onlyBase: ['x'] }), d('no line', 2, null, { onlyBase: ['y'] }), d('no line either', 2, null, { onlyBase: ['y'] })];
-  // what has been shown while the walk went on is not taken back for a shorter way
-  assert.deepEqual(gather([list[1], { ...list[0], early: true }]).map((x) => [x.name, x.also.length]), [['click dragons', 1]]);
-  assert.deepEqual(gather(list).map((x) => [x.name, x.also.map((y) => y.name)]), [['click git', ['click dragons', 'click git, signed out']], ['the button stays', []], ['another line', []], ['no line', []], ['no line either', []]]);
 });

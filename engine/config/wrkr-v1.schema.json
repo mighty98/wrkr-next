@@ -114,13 +114,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean", "default": true },
-        "fail_on": { "$ref": "#/$defs/severity_gate", "default": "high" },
-        "may_write": {
-          "description": "Servers on this machine that both versions of the app may change data on, though they share them: http://localhost:3999",
-          "type": "array",
-          "items": { "type": "string", "pattern": "^[a-z][a-z0-9+.-]*://(localhost|127\\.0\\.0\\.1|\\[::1\\]):[0-9]+/?$" },
-          "default": []
-        }
+        "fail_on": { "$ref": "#/$defs/severity_gate", "default": "high" }
       }
     },
     "scope": { "enum": ["auto", "change", "whole"], "default": "auto", "description": "What the checks look at: the change (compared with the base branch), the whole project, or auto: the change on a pull request, in a hook or when there are changes here; the whole project on the default branch, on a schedule or when nothing changed. --scope and --only override it for one run." }

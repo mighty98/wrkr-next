@@ -6,12 +6,11 @@ import { PENDING_SCRIPT } from '../../engine/state/pending.js';
 import { Stage, pauseTime } from '../../engine/state/stage.js';
 import { EARS_SCRIPT } from './aim.js';
 import { HOLD_SCRIPT } from './held.js';
-import { OWN_SCRIPT, blankText } from './own-address.js';
 import { SAME_DICE } from './ran.js';
-import { TOUCH_SCRIPT } from './touch.js';
 
 export const VIEWPORT = { width: 1280, height: 900 };
 const LOAD_MS = 30_000;
+const FADE_MS = 10_000;     // time let go by after an action, when something in the page waits for time: a message fades, a save is made
 const REBUILDS = 3;          // a file that changed more often than this is made anew for every request
 const SAME_MOMENT = 1000;   // so many looks at the clock are one moment; a loop that waits for time makes more
 
@@ -30,7 +29,7 @@ const STILL = () => {
 
 /** A window of one side, used for one visit after another. */
 class Visit extends Stage {
-  constructor(side) { super(); this.drawn = true; this.awaited = () => [...this.open.values()].filter((k) => !this.endless.has(k)); this.side = side; this.deed = 0; this.w = null; this.endless = new Set(); this.open = new Map(); }
+  constructor(side) { super(); this.drawn = true; this.side = side; this.w = null; this.endless = new Set(); this.open = new Map(); }
 
   async make(browser) {
     const { side } = this, { origin, outside, ours, aim } = side;
@@ -38,7 +37,7 @@ class Visit extends Stage {
     const c = await browser.newContext({ viewport: VIEWPORT, reducedMotion: 'reduce', ...(outside ? { serviceWorkers: 'block' } : {}) });
     await pauseTime(c, { at: DICE.now, patience: SAME_MOMENT });
     await c.addInitScript(SAME_DICE, DICE.seed);
-    await c.addInitScript({ content: `${PENDING_SCRIPT}\n${EYES_SCRIPT}\n${EARS_SCRIPT}\n${TOUCH_SCRIPT}\n${OWN_SCRIPT(origin)}` });
+    await c.addInitScript({ content: `${PENDING_SCRIPT}\n${EYES_SCRIPT}\n${EARS_SCRIPT}` });
     if (aim) await c.addInitScript({ content: HOLD_SCRIPT(aim) });
     if (ours) await c.grantPermissions(['clipboard-read', 'clipboard-write'], { origin }).catch(() => {});
     if (outside) await outside.guard(c, origin, { own: ours });
@@ -84,7 +83,7 @@ class Visit extends Stage {
       if (kept?.length) await this.context.addInitScript(([kept, n]) => { try { if (Number(sessionStorage.wrkrSignedIn ?? 0) >= n) return; sessionStorage.wrkrSignedIn = n; for (const { name, value } of kept) localStorage.setItem(name, value); } catch { /* no storage here */ } }, [kept, this.times]);
     }
     side.outside?.begin(this.context);
-    this.open.clear(); this.inflight.clear(); this.deed = 0;
+    this.open.clear(); this.inflight.clear();
     for (const k of ['thrown', 'console', 'failed', 'said']) this.w[k].length = 0;
     this.writes = 0;
     await this.cdp.askAgain?.();
@@ -95,30 +94,21 @@ class Visit extends Stage {
   }
 
   /**
-   * Until the page is done. Then the time goes on to the next mark (stage.js), and what waits for time gets it: a message
-   * fades, a save is made. Not when `brief`: whoever acts at once finds what is there only for a moment. soon: what was
-   * shown at rest before that, words and controls, and at what moment. fleeting: was there more to act on then?
-   * waits: what it still waits for, '' when for nothing: then what it shows is halfway to something,
+   * Until the page is done. Then the time goes by that something in it waits for, unless `brief`: whoever acts at once
+   * finds what is there only for a moment. soon: what was shown at rest before that, words and controls. fleeting: was there more to act on then?
+   * rest: has it come to rest, everything it asked for answered and drawn? If not, what it shows is halfway to something,
    * and is held against nothing. What was once not answered in all the time there is, is not waited for so long again.
    */
-  async settle({ brief = false, passing = false } = {}) {
+  async settle({ brief = false } = {}) {
     const known = () => [...this.open.values()].filter((k) => this.endless.has(k)).length;
-    const drain = async () => {
-      const ok = await this.drain({ held: known, settling: () => this.ev(STILL).catch(() => false) });
-      // (One that goes on by its own clock waits for nobody: that is no reason not to look at it.)
-      if (!ok && this.waits) for (const k of this.open.values()) this.endless.add(k);
-      this.waits = blankText([...new Set([...this.waits.split(', '), ...[...this.open.values()].filter((k) => this.endless.has(k))])].filter(Boolean).sort().join(', '), this.side.origin);
-    };
+    const drain = async () => { const ok = await this.drain({ held: known, settling: () => this.ev(STILL).catch(() => false) }); if (!ok) for (const k of this.open.values()) this.endless.add(k); this.rest = ok && !known(); };
     const usable = () => this.ev(() => [...document.querySelectorAll('a[href], button, input, select, textarea, summary')].filter((e) => window.__flows?.isVisible(e)).map((e) => window.__flows.pathOf(e))).catch(() => []);
     this.soon = null; this.fleeting = false;
     await drain();
-    if (brief) return;
-    if (!(await this.ev(() => window.__wrkrState?.pending.later).catch(() => 0))) { await this.mark(); return; }
-    if (passing) { await this.mark(); await drain(); return; }   // nobody looks here: a step of a way that is gone once more
+    if (brief || !(await this.ev(() => window.__wrkrState?.pending.later).catch(() => 0))) return;
     this.soon = await this.ev(SNAP, LINES).catch(() => null);
-    if (this.soon) this.soon.at = await this.ev(() => Date.now()).catch(() => null);
     const before = await usable();
-    await this.mark();
+    await this.pass(FADE_MS, 'fastForward');
     await drain();
     const after = new Set(await usable());
     this.fleeting = before.some((p) => !after.has(p));
@@ -130,23 +120,21 @@ class Visit extends Stage {
  * A side of the comparison: { name, url, storageState? }. ours: a copy the wrkr started itself, where any button may be
  * pressed. ran: what watches for the changed lines (ran.js). outside: what stands between the app and servers that are
  * not ours to change (outside.js). aim: the ways back from the change (aim.js). app: the copy the wrkr runs (apps.js), which
- * it can start anew. turns: both versions change the same data, so what is done is done by one after the other. signIn: how to get in once more, for an app started anew may have forgotten who was in.
+ * it can start anew. signIn: how to get in once more, for an app started anew may have forgotten who was in.
  */
-export function side(browser, { name, url, storageState = null, ours = false, ran = null, outside = null, aim = null, app = null, signIn = null, turns = false }) {
+export function side(browser, { name, url, storageState = null, ours = false, ran = null, outside = null, aim = null, app = null, signIn = null }) {
   const origin = new URL(url).origin, idle = [];
   return {
-    name, url, origin, ours, ran, aim, storageState, outside, app, signIn, turns,
+    name, url, origin, ours, ran, aim, storageState, outside, app, signIn,
     /** The app as it was before anybody used it. */
     async again() { await app.again(); if (signIn) this.storageState = await signIn().catch(() => this.storageState); },
     served: new Map(), rebuilt: 0,   // the scripts it was given, and how often one of them had become another
     at: (path) => new URL(path, url).href,
     /** A window nobody uses, or with `fresh` one that nobody ever used. Give it back with `back`. */
-    async window({ fresh = false } = {}) { const v = (!fresh && idle.pop()) || await made(new Visit(this), browser); v.fresh = fresh; return v; },
-    async back(v) { if (v.fresh || v.stuck || v.page.isClosed()) await v.within(v.context.close(), 'could not be closed').catch(() => {}); else idle.push(v); },
+    async window({ fresh = false } = {}) { const v = (!fresh && idle.pop()) || await new Visit(this).make(browser); v.fresh = fresh; return v; },
+    async back(v) { if (v.fresh || v.stuck || v.page.isClosed()) await v.context.close().catch(() => {}); else idle.push(v); },
   };
 }
-
-const made = (v, browser) => v.within(v.make(browser), 'could not be made', 60_000);
 
 /** What an error says, without its stack: that names the folder and the build of the copy it came from. */
 export const told = (text) => text.split(/\n\s+at |\n\S*@https?:/)[0].trim().slice(0, 300);
@@ -179,7 +167,7 @@ export const LINES = 2000;      // of a screen's text, and of its controls
 // In page: what a person sees, as lines and controls, for comparing two renders of a state.
 export const SNAP = (LINES) => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const own = window.__wrkrOwn ?? ((t) => t), clean = (s) => own(String(s ?? '')).replace(/\s+/g, ' ').trim();
+  const clean = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
   const lines = (document.body?.innerText ?? '').split('\n').map(clean).filter(Boolean).map((l) => l.slice(0, 160)).slice(0, LINES);
   const nameOf = (e) => clean(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('placeholder') || '').slice(0, 60);
   const controls = [];

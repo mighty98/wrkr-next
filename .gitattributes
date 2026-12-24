@@ -1,3 +1,6 @@
+# Text is stored with LF, whatever machine and setting it is committed from: a file stored with CRLF breaks scripts,
+# and every file whose hash is written down somewhere.
+* text=auto
 infra/orca/** text eol=lf
 *.sh text eol=lf
 infra/public-manifest.txt text eol=lf
@@ -5,6 +8,6 @@ gate/apps/** -text
 
 # Worlds test fixtures and golden files are compared byte-for-byte (hashes, inventories).
 # Keep LF on every checkout, including Windows with core.autocrlf=true.
-packages/worlds*/test/fixtures/** text=auto eol=lf
-packages/worlds*/test/golden/** text=auto eol=lf
+engine/worlds*/test/fixtures/** text=auto eol=lf
+engine/worlds*/test/golden/** text=auto eol=lf
 cli/ui.html linguist-generated=true text eol=lf

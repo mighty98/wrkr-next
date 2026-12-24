@@ -163,44 +163,25 @@ steps 250, opening an explored state 3 attempts, one page state in the bench run
 
 ## Test & verify, in the browser (cli/verify/)
 
-What is wrong is never decided by these: a finding is a difference between two running versions that shows again when the
-same steps are done twice more on both, in windows nobody has used. These decide where to look, in what order, and when
-to stop.
+What is wrong is never decided by these: a finding is a difference between two running versions that shows again on two
+fresh windows. These decide where to look, and when to stop looking.
 
 | ID | Where | What | Effect |
 |---|---|---|---|
 | V1 | held.js | Numbers and lengths the changed code holds count as none, one or many, and as below, at or above a number the change names; a text counts as itself when the code says it more than once, else as data | When a state is new and worth going on from. Two states taken for one are not both looked at |
-| V2 | reach.js | What was done before is done again where it meets something it has not met: two things that were not together before (pairs, not all combinations), or one more kind of thing the app keeps. Of those equally near to the change, the one that meets most that is new for the work it takes | A break that needs three independent things at once can be missed |
-| V3 | reach.js | 30 tries in a row with nothing new end that kind of action, for as long as it has the same reason to be done (the number measured for reveal.js) | The same |
-| V4 | reach.js `sample`, `offers` | What is typed: values that can be told apart, those the change names, and up to 20 entries of each table it looks things up in; a field too short for that is filled whole | A break behind another value is missed |
+| V2 | reach.js | What leads to the change is done again when two things come together that were not together before (pairs, not all combinations) | A break that needs three independent things at once can be missed |
+| V3 | reach.js | 30 tries of one kind in a row with nothing new end that kind (the number measured for reveal.js) | The same |
+| V4 | reach.js `sample` | What is typed: values that can be told apart, those the change names, and the entries of tables it looks things up in (20 of each at most) | A break behind another value is missed |
 | V5 | data.js | A folder git ignores that holds code (js, ts, css, html, wasm and the like) was made by a tool from the sources of the change; neither version gets it unless the app does not come up without, and then both get the same, and that is said | A change that only shows in such code is not seen; the note says so |
-| V6 | reach.js | What has no known way to the change is done again too, when nothing better is left of the work | Costs time, up to the limit. Whether it finds anything the known ways do not is being measured (`walks` and `first_seen` in the result) |
-| V7 | reach.js | Order: what the graph says leads to the change, the shortest way first; then what has no known way, on the page where the change is most at work before the others | What stands last is what the limit cuts off |
-| V8 | walk.js `gather` | Differences from the same changed line and of the same kind (text missing, new or other; controls; address; request; error) are one finding with the other places under it | Two breaks one line causes in the same way are told as one, with both places |
 
 What is not seen: on Windows and macOS, a file outside the project that both versions write to and no settings file names
 (on Linux the system tells). A server both use is found by its open connections, when the walk begins and when it ends:
 one that is opened and closed again in between is missed.
 
-A server both versions share that this project has allowed to be changed (`verify: { may_write: [...] }`, addresses on
-this machine only): what one version does the other finds there. A difference counts when one version shows it in all of
-its runs and the other in none. So what a version saved itself is compared, and a number both of them raise (likes on
-one article) is not.
-
-Limits, said in the notes when they cut something off:
-
-- 5 changed pages are walked. 300 units of work a walk (an action 1, opening a page 4), a third of that signed out.
-- By the clock, so a slow machine sees less: 300 s a walk, 60 s to confirm what it found.
-- 256 MB of data git ignores is copied.
-- 2 times the same action may bring a page down; then it is not done again.
-
-Limits that are not said, because nothing is held against a page for them, or they only bound one look: a page that does
-not answer for 10 s is given up, one action may take 90 s with all its waits. What is waited for longer than
-10 s is not waited for again; two versions that wait for different answers are not compared (that is said), two that wait
-for the same, or that go on moving by their own clock, are. After an action the page's clock goes on to the next mark, 20 s apart, and stands still
-while a server or the browser is at work; what nobody has been at work on for a quarter of a second waits for the clock.
-200 runs of one changed place are looked at an action, 400 parts of one value, two wrappers of a library around a
-function; a worker silent for 3 s is not waited for again; 2,000 timers fire in one go.
+Limits: 300 units of work an app (an action 1, opening a page 4), said when it cuts something off; 256 MB of ignored
+data copied, and what is left out is named; 10 s of the page's
+time let go by after an action when something in the page waits for time; 200 runs of one changed place looked at an
+action; 400 parts of one value; a worker silent for 3 s is not waited for again; 2,000 timers fired in one go.
 
 ## What is hidden from an AI (engine/secrets)
 
@@ -225,7 +206,6 @@ What is reported as a secret is decided by a list of its own (formats.json `assi
 
 | Name | Value | Where |
 |---|---|---|
-| MOST_PARKED | 3 pairs | cli/verify/reach.js: windows left standing at places of the app that are not done with, so that nobody has to go there again; only while 1 GB and room for another pair stay free. The order and the count of the work are the same with none |
 | SETTLE_BUDGET_MS | 2000 | engine/idle.js: longest wait for a page to finish reacting to input (v0.7: only work caused by the input counts) |
 | OP_BUDGET_MS | 5000 | engine/check.js: one screenshot or similar browser operation |
 | CHECK_BUDGET_MS | 120000 | engine/check.js: one check on one page |

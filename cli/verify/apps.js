@@ -96,9 +96,8 @@ const stopped = (child) => new Promise((ok) => {
  * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment.
  */
 export async function startApp(o) {
-  // between finding a free port and the app taking it, something else may; and a build falls over now and then. Then once
-  // more, on another port
-  try { return await startOnce(o); } catch (e) { if (!e.ended) throw e; o.log?.(`  ${o.name ?? 'app'}: stopped before it served a page; once more`); return startOnce(o); }
+  // between finding a free port and the app taking it, something else may: then once more, on another
+  try { return await startOnce(o); } catch (e) { if (!e.taken) throw e; return startOnce(o); }
 }
 async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null }) {
   port ??= await freePort();
@@ -113,7 +112,7 @@ async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs 
   const started = Date.now();
   log(`  ${name}: ${cmd} (PORT=${port})`);
   while (Date.now() - started < timeoutMs) {
-    if (exited !== null) { stop(); throw Object.assign(new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.${TAKEN.test(output) ? ` Its port is taken: verify runs two copies at once and gives each a free one as PORT, so let the command use it (for example "npx serve -l $PORT").` : ''}\n${plain(output).trim().split('\n').slice(-8).join('\n')}`), { ended: true }); }
+    if (exited !== null) { stop(); throw Object.assign(new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.${TAKEN.test(output) ? ` Its port is taken: verify runs two copies at once and gives each a free one as PORT, so let the command use it (for example "npx serve -l $PORT").` : ''}\n${plain(output).trim().split('\n').slice(-8).join('\n')}`), { taken: TAKEN.test(output) }); }
     for (const u of [...urlsIn(output), `http://localhost:${port}/`]) {
       if (await answers(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, stop, output: () => output, child, async again() { await stopped(child); await this.reset?.(); Object.assign(this, await startOnce({ cmd, cwd, name, env, timeoutMs, port, log: () => {} })); } }; }
     }

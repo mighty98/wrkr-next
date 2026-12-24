@@ -2,8 +2,8 @@
 //
 // Two screens that look alike can hold different memory: a declined payment stays in a list, and the next one finds it
 // there. What a screen shows cannot tell them apart; the code can. Where the changed lines stand, the browser is asked,
-// each time they run, for the values they name. The names are kept, not copies, and looked at again after every
-// action, whoever changed what they stand for. So it is known that something new was stored, and that the two versions store
+// each time they run, for the values they name. The values are kept, not copied, and looked at again after every
+// action, whoever changed them. So it is known that something new was stored, and that the two versions store
 // something different, before a screen shows it.
 //
 // Values without end are sorted into kinds, or a counter would be new for ever. The kinds come from the code: none, one
@@ -37,7 +37,7 @@ export const HOLD = ([cuts, words, values]) => {
       if (left-- <= 0) return;
       if (v === null || v === undefined || typeof v === 'boolean') { exact.push(String(v)); return say(place, String(v)); }
       if (typeof v === 'number' || typeof v === 'bigint') { exact.push(String(v)); sizes[place] = Number(v); return say(place, at(Number(v))); }
-      if (typeof v === 'string') { exact.push(JSON.stringify(window.__wrkrOwn?.(v) ?? v)); if (texts && place === '[]') texts.add(v); return say(place, text(v)); }
+      if (typeof v === 'string') { exact.push(JSON.stringify(v)); if (texts && place === '[]') texts.add(v); return say(place, text(v)); }
       if (typeof v !== 'object' || opaque(v)) { exact.push(typeof v); return say(place, typeof v); }
       if (seen.has(v)) { exact.push('again'); return; }
       seen.add(v);
@@ -62,7 +62,7 @@ export const HOLD = ([cuts, words, values]) => {
       const n = (runs.get(place) ?? 0) + 1; runs.set(place, n);
       if (n > MOST_RUNS) { if (n === MOST_RUNS + 1) window.__wrkrEnough?.(place); return false; }   // (Visit takes the question away)
       const now = {};
-      for (const k in get) try { now[k] = get[k](); last.set(`${place.slice(0, place.lastIndexOf('|'))} ${k}`, { was: now[k], get: get[k] }); } catch { /* not there, or not yet */ }
+      for (const k in get) try { now[k] = get[k](); last.set(`${place.slice(0, place.lastIndexOf('|'))} ${k}`, now[k]); } catch { /* not there, or not yet */ }
       given.push(now);
       return false;   // never stop here
     },
@@ -72,8 +72,7 @@ export const HOLD = ([cuts, words, values]) => {
      */
     look(stored = []) {
       const held = {}, kinds = new Set();
-      // (asked for again by its name: the app may have put another thing in its place since)
-      for (const [k, { was, get }] of last) { let v = was; try { v = get(); } catch { /* gone: as it was */ } if (!opaque(v)) { const t = new Set(); held[k] = { ...look(v, t), entries: [...t].slice(0, ENTRIES) }; } }
+      for (const [k, v] of last) if (!opaque(v)) { const t = new Set(); held[k] = { ...look(v, t), entries: [...t].slice(0, ENTRIES) }; }
       for (const [k, v] of stored) { let x = v; try { x = JSON.parse(v); } catch { /* a text */ } held[`stored ${k}`] = look(x); }
       for (const g of given) for (const [k, v] of Object.entries(g)) if (!opaque(v)) for (const p of look(v).parts) kinds.add(`${k}${p}`);
       given = []; runs.clear();

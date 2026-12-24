@@ -2,7 +2,6 @@
 // The one command line of the wrkr: `wrkr` (npm package thewrkr). Everything runs on this computer: no
 // login, no upload. Accessibility and agent readiness keep their full options in cli/accessibility.js.
 import '../engine/env.js';
-import { complete } from '../engine/first.js';
 import { existsSync, statSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -133,9 +132,6 @@ async function legacy(argv) {
   if (shown?.length) listFindings(shown, { more: 'the report has them all' });
 }
 
-/** Does somebody sit in front of this and read along? Not a program, a server, a hook, a run in the background. */
-export const inFront = (opts, { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) => !opts.quiet && !opts.json && !opts.sarif && !opts.hookRun && !env.CI && !env.WRKR_JOB_DIR && !!stdout.isTTY && !!stderr.isTTY;
-
 function depsFor(opts) {
   return import('./mcp-tools.js').then(({ defaultDeps }) => {
     const runs = [];
@@ -144,7 +140,7 @@ function depsFor(opts) {
     d.record = async (...a) => { const r = await record(...a); runs.push(r); return r; };
     d.log = opts.quiet || opts.json ? () => {} : err;
     // Only somebody who sits in front of it gets a first part; everything else waits for the whole, one result.
-    d.early = inFront(opts);
+    d.early = !opts.quiet && !opts.json && !opts.sarif && !opts.hookRun && !process.env.CI && !process.env.WRKR_JOB_DIR && !!process.stdout.isTTY && !!process.stderr.isTTY;
     return { deps: d, runs };
   });
 }
@@ -371,7 +367,7 @@ async function hookCommand(rest, opts) {
       const { spawnSync } = await import('node:child_process');
       const runChecks = async ({ base, checks }) => {
         err(`wrkr: ${checks.replace(/,/g, ' + ')} on what you are pushing${base ? ` (since ${base.slice(0, 8)})` : ''}...`);
-        const r = spawnSync(process.execPath, [(await import('node:url')).fileURLToPath(import.meta.url), 'check', '--checks', checks, '--scope', 'change', ...(base ? ['--base', base] : [])], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, WRKR_HOOK_RUN: '1' } });
+        const r = spawnSync(process.execPath, [(await import('node:url')).fileURLToPath(import.meta.url), 'check', '--checks', checks, '--scope', 'change', ...(base ? ['--base', base] : [])], { stdio: ['ignore', 'inherit', 'inherit'] });
         return r.status ?? 2;
       };
       const r = await h.runHook(name, { stdin, runChecks });
@@ -443,12 +439,12 @@ function printRuns(rs, opts, ai) {
   if (ai?.source === 'none' && rs.some((r) => r.check === 'review')) out('To run the AI review: `wrkr ai signin claude` (or codex, gemini, opencode, copilot), or set ANTHROPIC_API_KEY.');
   if (all.length) out(NEXT);
 }
-/** What came first was only a part (engine/first.js): that this is all of it is the last thing said. */
+/** What came first was only a part (engine/review/src/graph/early.js): that this is all of it is the last thing said. */
 function whole(rs) {
-  const first = rs.filter((r) => r.details?.first_look), look = first.some((r) => r.check === 'review');
-  if (!first.length) return;
+  const first = rs.map((r) => r.details?.first_look).find(Boolean);
+  if (!first) return;
   if (rs.some((r) => r.details?.others_not_checked)) return;   // it says why above
-  out(`${complete(look ? 'the whole project has been looked at' : 'the check is through', first.reduce((n, r) => n + r.details.first_look.shown, 0))}${look ? ' From now on this takes seconds.' : ''}`);
+  out(`Complete: the whole project has been looked at.${first.shown ? ` ${first.shown} of these ${first.shown === 1 ? 'was' : 'were'} in the first part.` : ''} From now on this takes seconds.`);
 }
 const NEXT = 'Next: wrkr fix 1  (or wrkr explain 1, wrkr dismiss 1 "reason")';
 
@@ -866,7 +862,6 @@ export async function run(argv = process.argv.slice(2)) {
   if (LEGACY.includes(cmd)) return legacy(argv);
   let opts;
   try { opts = parseArgs(argv); } catch (e) { fail(e.message); }
-  if (process.env.WRKR_HOOK_RUN) opts.hookRun = true;   // started by our own hook (hookCommand), whose terminal it inherits
   const rest = opts._.slice(1);
   if (opts.help && cmd) { out(HELP); return; }
   if (!opts.json && !opts.sarif && !opts.quiet && !opts.hookRun && cmd !== 'init' && existsSync(join(process.cwd(), '.wrkr', 'graph', 'looking.json'))) {

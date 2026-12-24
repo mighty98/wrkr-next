@@ -68,8 +68,7 @@ function pointed(root, dir, homes) {
       if (!/[\\/]/.test(path) || /^\w+:\/\//.test(path)) continue;
       const at = resolve(dirname(f), path), there = isAbsolute(path) ? at : resolve(root, relative(dir, dirname(f)), path);
       if (inside(dir, at) || inside(root, there)) continue;
-      // (the root of the disk is no place to keep things: `/` is where the pages of the app begin)
-      if (kind(there) === 'dir' && dirname(there) !== there) outside.push(name);
+      if (kind(there) === 'dir') outside.push(name);
       if (kind(there) !== 'file' || statSync(there).size > MOST) continue;
       const to = join(dir, '.wrkr', 'kept', basename(there));
       if (!existsSync(to)) for (const end of ['', '-wal', '-journal']) if (kind(there + end) === 'file') copy(there + end, to + end);   // what a database has not yet put into its file lies beside it

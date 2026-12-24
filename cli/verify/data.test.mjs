@@ -42,11 +42,11 @@ test('data: what git ignores goes into the copies, packages and caches do not, a
 
 test('data: settings lead into the copy, and a file they name outside the project is copied too', project({ '.gitignore': '.env\n', 'a.js': '1' }, async ({ top, dir, put }) => {
   mkdirSync(join(top, 'far')); writeFileSync(join(top, 'far/app.db'), 'rows'); mkdirSync(join(top, 'uploads'));
-  put({ '.env': `HERE="${join(dir, 'mine.db')}"\nTHERE=file:${join(top, 'far/app.db').replace(/\\/g, '/')}?mode=rw\nBESIDE=../far/app.db\nFILES=../uploads\nPAGE=https://a.example/x\nBASE_URL=/\n` });
+  put({ '.env': `HERE="${join(dir, 'mine.db')}"\nTHERE=file:${join(top, 'far/app.db').replace(/\\/g, '/')}?mode=rw\nBESIDE=../far/app.db\nFILES=../uploads\nPAGE=https://a.example/x\n` });
   const copy = checkoutNow(dir, join(top, 'x/copy'));
   try {
     const data = carry(dir, [copy.dir]), env = parseEnv(readFileSync(join(copy.dir, '.env'), 'utf8')), kept = join(copy.dir, '.wrkr/kept/app.db').replace(/\\/g, '/');
-    assert.deepEqual(env, { HERE: join(copy.dir, 'mine.db'), THERE: `file:${kept}?mode=rw`, BESIDE: kept, FILES: '../uploads', PAGE: 'https://a.example/x', BASE_URL: '/' });
+    assert.deepEqual(env, { HERE: join(copy.dir, 'mine.db'), THERE: `file:${kept}?mode=rw`, BESIDE: kept, FILES: '../uploads', PAGE: 'https://a.example/x' });
     assert.deepEqual(data.outside, ['FILES']);
     const back = await settled(copy.dir, data);
     writeFileSync(kept, 'other'); await back();

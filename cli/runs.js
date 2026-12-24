@@ -169,10 +169,10 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
   const kept = Object.fromEntries(Object.entries(security).filter(([, v]) => v.length));
   const unchecked = name === 'security' ? raw?.details?.unchecked ?? [] : [];
   const aiFailed = name === 'review' ? raw?.details?.ai_failed ?? null : null;
-  const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = (name === 'review' ? raw?.details?.first_look : name === 'verify' ? raw?.first_look : null) ?? null;
+  const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = name === 'review' ? raw?.details?.first_look ?? null : null;
   const unused = name === 'security' ? (raw?.details?.unreachable ?? []).map((f) => ({ id: f.id, title: f.title, file: f.file ?? null, severity: f.severity })) : [];
   // verify that never ran the change has not verified it: say so wherever "nothing found" would stand
-  const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': 'your change was never run by this check', unseen: 'your change was not seen running in the browser' }[raw?.exercised?.state] ?? (raw?.read_only ? `checked read only: ${raw.read_only}` : undefined) : undefined;
+  const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': 'your change was never run by this check', unseen: 'your change was not seen running in the browser' }[raw?.exercised?.state] : undefined;
   const st = status ?? (blocking ? 'fail' : noAi ? 'skipped' : 'pass');
   const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${name}-${randomBytes(3).toString('hex')}`;
   const repo = repoInfo(root);
@@ -186,7 +186,7 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     created_at: new Date().toISOString(),
     result: unproven ? 'neutral' : st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
     summary: {
-      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${name === 'verify' && raw?.read_only ? ', checked read only' : ''}` : unproven ? `nothing found, but ${unproven}` : 'nothing found'),
+      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}` : unproven ? `nothing found, but ${unproven}` : 'nothing found'),
       findings: open.length, bySeverity: by, blocking, fail_on: failOn, status: st,
       ...(note ? { note } : {}), ...(unproven ? { unproven } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(notListed ? { less_important: notListed } : {}),
     },

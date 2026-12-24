@@ -10,7 +10,6 @@ import { Repo } from '../source/repo.js';
 import { analyzeChange } from '../graph/analyze.js';
 import { analyzeEarly } from '../graph/early.js';
 import { minutes } from '../../../graph/whole.mjs';
-import { onlyFirst, tellFinding } from '../../../first.js';
 import { relevantLearnings, learningsUnitText, dismissedBy } from '../check/learnings.js';
 import { Ledger, DEFAULT_MODELS, hasAI, agentMode, aiSource, setAgentCwd } from '../model/llm.js';
 import { isGenerated } from '../source/lang.js';
@@ -39,9 +38,9 @@ const PROVEN = {
 async function tellEarly(repo, files, first, say) {
   say(`${first.running ? 'The first look at this project is on its way' : 'First look at this project'}: ${minutes(first.seconds)}, once. What your change reaches comes first.`);
   const { facts, later } = await analyzeEarly(repo, files).catch(() => ({ facts: [], later: [] }));
-  for (const x of facts) tellFinding(say, { file: x.file, line: x.line, title: PROVEN[x.kind].title(x), detail: x.detail });
+  for (const x of facts) { say(`${x.file}:${x.line} ${PROVEN[x.kind].title(x)}`); say(`  ${x.detail}`); }
   const wait = later.length ? ` Who uses ${later.slice(0, 3).map((n) => `\`${n}\``).join(', ')}${later.length > 3 ? ` and ${later.length - 3} more` : ''} is known then: too many files write ${later.length === 1 ? 'that name' : 'those names'}.` : '';
-  say(`${onlyFirst('the whole project has been looked at', { none: !facts.length })}${wait}`);
+  say(`This is only the first part${facts.length ? '' : ', and nothing in it is certainly wrong'}. The rest comes when the whole project has been looked at.${wait}`);
   return { facts };
 }
 const sameFact = (x, y) => x.kind === y.kind && x.file === y.file && x.line === y.line && x.symbol === y.symbol;

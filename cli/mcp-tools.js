@@ -430,7 +430,7 @@ export function makeTools(deps) {
             if (x.isError) throw new Error(x.content[0].text);
             return JSON.parse(x.content[1].text);
           };
-          r = await deps.verify({ root: dir, base, read, versions: start || url ? null : await deps.versions?.(), later: deps.later, early: !!deps.early, url, baseUrl, start, goal, login, provider, aiLabel: ai.label, log: deps.log, ...(world.ok ? { worldAvailability: world } : { world: false }) });
+          r = await deps.verify({ root: dir, base, read, versions: start || url ? null : await deps.versions?.(), later: deps.later, url, baseUrl, start, goal, login, provider, aiLabel: ai.label, log: deps.log, ...(world.ok ? { worldAvailability: world } : { world: false }) });
         } catch (e) {
           return { ...problem(`Test & verify could not run: ${e.message}`), exitCode: 2 };
         } finally { try { provider?.close?.(); } catch { /* gone */ } }
@@ -438,7 +438,7 @@ export function makeTools(deps) {
         if (!provider && ai.source !== 'none') r.notes.push(`The AI source ${ai.source} is not used by test & verify on this computer; it ran without AI (set up a coding agent or a key, see \`wrkr ai\`).`);
         saveLatest(deps.root, 'verify', { target: dir, result: r });
         await deps.record?.('verify', r, ai);
-        const problems = (r.read_only ? `checked READ ONLY (${r.read_only}); ` : '') + (r.findings.length ? `${r.findings.length} problem${r.findings.length === 1 ? '' : 's'}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'nothing broke on the screens, but your change was not seen running in the browser' : 'nothing broke');
+        const problems = r.findings.length ? `${r.findings.length} problem${r.findings.length === 1 ? '' : 's'}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'nothing broke on the screens, but your change was not seen running in the browser' : 'nothing broke';
         const L = r.mode === 'world'
           ? [`Test & verify in a world: ${r.flows.length} request${r.flows.length === 1 ? '' : 's'} to ${r.world.entry}, base (${r.target.base}) and the change: ${problems}.`, ...(await import('./verify/world.js')).worldLines(r.world)]
           : r.mode === 'code' ? [`Test & verify on the code (no app run): ${r.changed.length} changed file${r.changed.length === 1 ? '' : 's'}, base (${r.target.base}) and the change: ${problems}.`]
