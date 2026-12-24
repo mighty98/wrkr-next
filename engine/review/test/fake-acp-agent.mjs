@@ -7,6 +7,7 @@
 //   perm      before answering, ask permission to edit a file and to read one; log the outcomes
 //   signin-acp       offers an agent-managed auth method; `authenticate` signs in
 //   signin-terminal  offers a terminal auth method; running this file with --login signs in
+//   pictures         says that it takes pictures
 //   policy           answers every prompt with an organization-policy refusal
 // With FAKE_SIGNED=<file>, session/new needs that file to exist (the agent's own sign-in).
 // Every prompt and permission outcome is appended to FAKE_LOG as JSON lines.
@@ -48,7 +49,7 @@ function answerFor(prompt) {
   // the reader who settles: every suspicion happens and breaks something, unless FAKE_VERDICT says otherwise
   if (schema.properties?.settled) {
     const v = process.env.FAKE_VERDICT, list = prompt.split('# THE SUSPICIONS')[1].split('# WHAT THE READERS SAW')[0];
-    out.settled = [...list.matchAll(/^(\d+)\. \S+:\d+ /gm)].map((m) => ({ n: Number(m[1]), walk: [`${at} stops before the end`], happens: v === 'no' ? 'no' : 'yes', stopped_by: v === 'no' ? { file: 'a.py', line: 5, code: 'return s' } : null, before: 'new', way: 'total() is called by every order', reached: 'ordinary', meant: 'no', who: 'whoever adds up a list', when: 'on every call', change: 'Loop to the end of the list.', kind: { less: 'less', noise: 'noise' }[v] ?? 'breaks', severity: 'high', same_as: null, title: 'Off-by-one in the loop', why: 'The loop stops one item early.', run: null, untested: 'Not JavaScript.' }));
+    out.settled = [...list.matchAll(/^(\d+)\. \S+:\d+ /gm)].map((m) => ({ n: Number(m[1]), walk: [`${at} stops before the end`], happens: v === 'no' ? 'no' : 'yes', needs: [], beyond: '', words: '', stopped_by: v === 'no' ? { file: 'a.py', line: 5, code: 'return s' } : null, before: 'new', way: 'total() is called by every order', reached: 'ordinary', meant: 'no', who: 'whoever adds up a list', when: 'on every call', change: 'Loop to the end of the list.', kind: { less: 'less', noise: 'noise' }[v] ?? 'breaks', severity: 'high', same_as: null, title: 'Off-by-one in the loop', why: 'The loop stops one item early.', run: null, untested: 'Not JavaScript.' }));
   }
   if (schema.properties?.text) out.text = 'Plain explanation from the fake agent.';
   return JSON.stringify(out);
@@ -74,7 +75,7 @@ async function handle(m) {
       // Copilot CLI's shape: no type, the command in _meta["terminal-auth"]
       : mode === 'signin-meta' ? [{ id: 'fake-meta', name: 'Log in with Fake CLI', _meta: { 'terminal-auth': { command: process.execPath, args: [process.argv[1], '--login'], label: 'Fake Login' } } }] : [];
     log({ init: m.params.clientCapabilities });
-    return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods } });
+    return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: mode === 'pictures' } }, authMethods } });
   }
   if (m.method === 'authenticate') {
     log({ authenticate: m.params.methodId });
@@ -86,8 +87,8 @@ async function handle(m) {
     log({ cwd: m.params.cwd }); return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: `s${++n}` } });
   }
   if (m.method === 'session/prompt') {
-    const text = m.params.prompt.map((p) => p.text).join('');
-    log({ prompt: text.slice(0, 200000) });
+    const text = m.params.prompt.map((p) => p.text ?? '').join(''), pictures = m.params.prompt.filter((p) => p.type === 'image');
+    log({ prompt: text.slice(0, 200000), ...(pictures.length ? { pictures } : {}) });
     if (mode === 'auth') return send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
     if (mode === 'perm') {
       const edit = await ask('session/request_permission', { sessionId: m.params.sessionId, toolCall: { toolCallId: 't1', title: 'Edit a.py', kind: 'edit' }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });

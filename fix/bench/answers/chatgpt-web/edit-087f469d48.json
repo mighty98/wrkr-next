@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/lib/Sidebar.svelte",
+   "startLine": 59,
+   "endLine": 59,
+   "replacement": "            <button class=\"button\" aria-haspopup=\"true\" aria-label=\"Sort chats\" aria-controls=\"dropdown-menu3\" on:click|preventDefault|stopPropagation={() => { showSortMenu = !showSortMenu }}>"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The sort trigger shows only an icon, so aria-label=\"Sort chats\" gives it a name that says what it does, with no visible text change."
+}

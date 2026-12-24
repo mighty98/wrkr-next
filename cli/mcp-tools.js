@@ -145,6 +145,8 @@ function summarizeCode(area, data) {
   if (data.findings.length) L.push('Use explain_finding or fix_finding with an id.');
   const gaps = area === 'security' ? uncheckedLines(data.details?.unchecked) : [];
   if (gaps.length) L.push('Dependencies not checked for known vulnerabilities:', ...gaps.map((g) => `- ${g}`));
+  const apart = area === 'review' ? uncheckedLines(data.details?.unchecked) : [];
+  if (apart.length) L.push('What the review did not look at, or not to the end:', ...apart.map((g) => `- ${g}`));
   const unused = area === 'security' ? unusedLine(data.details?.unreachable) : '';
   if (unused) L.push(unused);
   if (area === 'security') {
@@ -754,7 +756,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
-    try { const { quickFindings, baseRef } = await import('./trust.js'); r.data.findings.push(...quickFindings(dir, base ?? baseRef(dir))); } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
+    try { const { quickFindings, baseRef } = await import('./trust.js'); const quick = quickFindings(dir, base ?? baseRef(dir)); r.data.findings.push(...quick.findings); const had = new Set((r.data.details?.unchecked ?? []).map((u) => u.file)), more = quick.unchecked.filter((u) => !had.has(u.file)); if (more.length) r.data.details = { ...r.data.details, unchecked: [...r.data.details?.unchecked ?? [], ...more] }; } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
   }
   // The project's own linters (ESLint, Ruff, Hadolint, Gitleaks) on the changed lines, folded in
   // without repeating what the review said (cli/linters.js).

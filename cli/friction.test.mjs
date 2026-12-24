@@ -42,11 +42,14 @@ test('no AI: secrets and eval in what changed are found without any AI; a clean 
   const d = repo();
   git(d, 'checkout', '-q', '-b', 'feat');
   writeFileSync(join(d, 'ok.js'), 'export const add = (a, b) => a + b;\n');
-  assert.deepEqual(quickFindings(d, 'master'), []);
+  assert.deepEqual(quickFindings(d, 'master'), { findings: [], unchecked: [] });
   writeFileSync(join(d, 'bad.js'), 'const k = "sk_' + 'live_abcdefghijklmnop1234567890";\nconst v = eval(req.body);\n');
+  // a folder called build is looked at like any other; what is not is named
+  mkdirSync(join(d, 'build')); writeFileSync(join(d, 'build', 'run.js'), 'eval(x);\n'); writeFileSync(join(d, 'yarn.lock'), 'eval(x)\n'); writeFileSync(join(d, 'wide.js'), `a("${'x'.repeat(3000)}");\n`);
   git(d, 'add', '.'); git(d, 'commit', '-qm', 'x');
-  const f = quickFindings(d, 'master');
-  assert.deepEqual(f.map((x) => [x.file, x.line, x.rule]).sort(), [['bad.js', 1, 'quick/secret-key'], ['bad.js', 2, 'quick/eval']]);
+  const { findings: f, unchecked } = quickFindings(d, 'master');
+  assert.deepEqual(f.map((x) => [x.file, x.line, x.rule]).sort(), [['bad.js', 1, 'quick/secret-key'], ['bad.js', 2, 'quick/eval'], ['build/run.js', 1, 'quick/eval']]);
+  assert.deepEqual(unchecked.map((u) => [u.file, u.reason]).sort(), [['wide.js', 'has lines longer than 2000 letters: those were not looked at'], ['yarn.lock', 'the package manager writes it']]);
   assert.ok(f.every((x) => x.severity === 'high' && x.how_checked.includes('AI-free')));
 });
 
@@ -97,7 +100,7 @@ test('wrkr with no command, and every help: no Cloud, no login, no upload, no cr
   assert.match(start, /wrkr mcp install claude/);
   assert.match(start, /security +(ready|The wrkr security engine)/);
   assert.match(start, /verify +ready for changed functions/);
-  for (const text of [start, run('--help'), run('accessibility', '--help'), run('agents', '--help'), run('ai'), run('doctor')]) assert.doesNotMatch(text.replaceAll(join(CLI, '..', '..'), '').replace(/Bitbucket Cloud/g, ''), /\bcloud\b|wrkr login|\bcredits?\b|--upload|waitlist|@thewrkr\/review|wrkr-(review|security)\b(?!\.exe|\S*(bin|package))/i);
+  for (const text of [start, run('--help'), run('accessibility', '--help'), run('agents', '--help'), run('ai'), run('doctor')]) assert.doesNotMatch(text.replaceAll(join(CLI, '..', '..'), '').replace(/Bitbucket Cloud/g, ''), /\bcloud\b|wrkr login|\bcredits?\b|--upload|waitlist|@thewrkr\/review|(?<![\\/])wrkr-(review|security)\b(?!\S*(bin|package))/i);
   for (const gone of ['login', 'logout', 'sync', 'whoami', 'setup']) assert.match(run(gone), new RegExp(`unknown command "${gone}"`));
   assert.match(run('check', '--upload'), /unknown option --upload/);
   assert.match(run('review', '--where', 'cloud'), /unknown option --where/);

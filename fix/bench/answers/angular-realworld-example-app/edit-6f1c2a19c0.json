@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 45,
+   "endLine": 45,
+   "replacement": "  --text-light: #bbb;\n  --text-light-strong: #757575;"
+  },
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 1185,
+   "endLine": 1185,
+   "replacement": "  color: var(--text-light-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added the token --text-light-strong (#757575, 4.61:1) and pointed the article date rule at it; the span has no link."
+}

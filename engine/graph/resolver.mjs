@@ -19,7 +19,7 @@
 //             { k: 'class', t } { k: 'self' } { k: 'obj', p } { k: 'of', e }  (the type of an expression)
 
 import { BY_FOLDER, BY_PATH, languageOf } from './load.mjs';
-import { isTest } from './kinds.mjs';
+import { Aliases } from './aliases.mjs';
 import { Roots } from './roots.mjs';
 import { inFile } from './who.mjs';
 
@@ -58,7 +58,8 @@ function objectTypes(parts) {
 /** What everything written belongs to, and for each file what is written in it: a method can stand in another file than its class. */
 class Owners extends Map {
   of = new Map();
-  set(x, o) { if (!this.has(x)) { if (!this.of.has(o.mod)) this.of.set(o.mod, []); this.of.get(o.mod).push(x); } return super.set(x, o); }
+  called = new Set();   // names of functions
+  set(x, o) { if (o.kind === 'fn' && x.name) this.called.add(x.name); if (!this.has(x)) { if (!this.of.has(o.mod)) this.of.set(o.mod, []); this.of.get(o.mod).push(x); } return super.set(x, o); }
 }
 
 export class Resolver {
@@ -71,6 +72,7 @@ export class Resolver {
    * @param pages the html files: { paths() , text(path) }, for modules that are named from the root of a page (roots.mjs)
    */
   constructor(modules, langs, config = [], known = null, more = null, around = null, pages = { paths: () => [], text: () => '' }) {
+    this.named = new Aliases(this);
     this.rooted = new Roots(this, pages.paths, pages.text, around?.givenOut);
     this.known = known; this.more = more; this.around = around; this.brought = new Set(); this.wanted = new Set(); this.still = false;
     this.mods = new Map(modules.map((m) => [m.path, m]));
@@ -132,12 +134,14 @@ export class Resolver {
     this.take([m]);
     return m;
   }
+  /** Is this file a test: does the project's test tool pick it up, or is it written with a test library (tests.mjs)? */
+  isTest(path) { return !!this.tests?.is(path); }
   /** Takes in a folder whose files are one piece of code, or what is missing of it. `also`: one of its tests, that nothing else needs. */
   folder(dir, also = null) {
     if (this.still || !this.known) return;
     if (!this.inFolder) { this.inFolder = new Map(); for (const p of this.known.keys()) if (BY_FOLDER.has(languageOf(p))) { const d = p.slice(0, p.lastIndexOf('/') + 1); if (!this.inFolder.has(d)) this.inFolder.set(d, []); this.inFolder.get(d).push(p); } }
     const out = [];
-    for (const p of this.inFolder.get(dir) || []) if (!this.mods.has(p) && (p === also || !isTest(p))) { const m = this.more?.(p); if (m) out.push(m); else this.wanted.add(p); }
+    for (const p of this.inFolder.get(dir) || []) if (!this.mods.has(p) && (p === also || !p.endsWith('_test.go'))) { const m = this.more?.(p); if (m) out.push(m); else this.wanted.add(p); }
     if (out.length) this.take(out);
   }
   /** Adds the facts of more files. */
@@ -613,11 +617,11 @@ export class Resolver {
    * Where a member of this name is held, nearest first: [[base, entries]]. Where a language keeps class methods apart
    * (Ruby), a class answers with its own and with those of the modules it extends.
    */
-  held(v, n) {
+  held(v, n, on = null) {
     const out = [], lang = this.langs[this.owners.get(v.c).mod.lang];
     if (!lang.apart) {
       for (const b of this.line(v)) {
-        const own = this.own1(b.c, n), c = !own && b.c.companion && b.c.classes.find((x) => x.name === b.c.companion), near = c && this.held(this.inst(c), n);
+        const own = this.own1(b.c, n), c = !own && b.c.companion && b.c.classes.find((x) => x.name === b.c.companion), near = c && !on?.has(c) && this.held(this.inst(c), n, new Set([...on || [], c]));   // (`companion object : Shop()` has a companion again)
         if (own) out.push([b, own]); else if (near?.length) out.push(...near);
       }
       if (!out.length && lang.behind && v.c.deref && !v.seen) { v.seen = true; for (const x of lang.behind(this, v)) if (x.k === 'inst') out.push(...this.held(x, n)); v.seen = false; }
@@ -850,9 +854,8 @@ export class Resolver {
       if (d) this.use(d, e.line, site, out);
     }
     for (const [f, via] of t) if (f !== from || e.call) out.refs.push({ from, mod, to: f, line: e.line, call: !!e.call, via, e, site });
-    this.functions ||= new Set([...this.owners].filter(([x, o]) => o.kind === 'fn' && x.name).map(([x]) => x.name));
     const blind = e.k === 'attr' ? !this.expr(e.o, env).size : e.k === 'path' && !!e.t && !this.type(e.t, env).size;
-    if (!t.size && e.call && blind && this.functions.has(e.n) && !this.expr(e, env).size) out.unseen.push({ from, mod, name: e.n, line: e.line });
+    if (!t.size && e.call && blind && (this.owners.called.has(e.n) || this.around?.functions.has(e.n)) && !this.expr(e, env).size) out.unseen.push({ from, mod, name: e.n, line: e.line });
   }
 
   /** A type name in the code, into `out`. */

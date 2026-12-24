@@ -8,11 +8,11 @@
 import { serialize } from 'node:v8';
 import { BY_FOLDER, BY_PATH, isConfig, isPage, languageOf, load, prepare } from './load.mjs';
 import { look } from './ports/look.mjs';
-import { LONG, changedBetween, filesWith, treeIdOf } from './project.mjs';
+import { LONG, changedBetween, filesWith, oursOf, treeIdOf } from './project.mjs';
 import { extractRouteInventory } from './routes/index.mjs';
-import { isGenerated, isTest } from './kinds.mjs';
 import { WAIT } from './early.mjs';
 import { givenOut } from './roots.mjs';
+import { openReaches } from './reaches/index.mjs';
 import { REST, changedUnits, pathOf, unit } from './units.mjs';
 import { rounds, versionsRead } from './rounds.mjs';
 import { differ, ids, read, reads, side } from './version.mjs';
@@ -32,10 +32,11 @@ export class Change {
     this.say = say;
     this.root = root; this.base = base; this.head = head; this.first = false; this.opened = 0; this.asked = new Map(); this.alone = null; this.room = null;
     this.between = changedBetween(root, base, head);
-    this.paths = [...this.between.keys()].filter((p) => languageOf(p) && !isGenerated(p));
+    const ours = [oursOf(root, base), oursOf(root, head)], theirs = (p) => !!ours[this.between.get(p) ? 1 : 0].not(p);
+    this.paths = [...this.between.keys()].filter((p) => languageOf(p) && !theirs(p));
     const store = this.store = looksOf(root), key = this.key = treeIdOf(root, base), same = this.same = read(store, key), texts = new Map();
     const was = side(root, base, same ? new Map(same.ids.map((f) => [f.path, f])) : null, texts), files = new Map(was.files);
-    for (const [p, f] of this.between) if (!f) files.delete(p); else if (reads(p)) files.set(p, f);
+    for (const [p, f] of this.between) if (!f) files.delete(p); else if (reads(p) && !theirs(p)) files.set(p, f);
     this.versions = [was, side(root, head, files, texts)];
     // (what was kept is of the older version: there nothing has changed)
     was.changed = new Set(); this.versions[1].changed = new Set(this.paths);
@@ -95,7 +96,7 @@ export class Change {
 
   /** Misfits between two sides that this change brought: see Graph.brokenSince. Throws when the project could not be looked at. */
   async broken() {
-    const changed = this.paths.filter((p) => !isTest(p));
+    const changed = this.paths.filter((p) => !this.versions.some((v) => v.tests.is(p)));
     if (!changed.length || this.whole) return [];
     const kept = await this.kept(), touched = await touchedBy(kept, ...this.versions, changed);
     if (!touched.length) return [];
@@ -105,6 +106,8 @@ export class Change {
       this.said = b.brokenSince(a);
     });
     this.opened = graphs[1].resolver.mods.size;
+    // where a value could not be followed to its end, connections that hang on it were not compared
+    this.short = graphs.flatMap((g) => [...g.http.trace?.short || []]).filter((p, i, l) => p && l.indexOf(p) === i).sort();
     return this.said;
   }
 
@@ -165,6 +168,9 @@ export class Change {
     };
     return { users, inFile: (path) => (asked.has(path) ? fresh : who).inFile(path, find), takers: (paths) => [...who.takers(paths).filter((p) => !asked.has(p)), ...fresh.takers(paths)].sort() };
   }
+
+  /** What has to be true for a line of one version to run (reaches/index.mjs). */
+  async reaches(which) { return openReaches(await this.graph(which), await this.links(which)); }
 
   /** What was kept of one commit, for another one; null when there is too much between them. */
   static async onwards(then, now, who) {
@@ -262,8 +268,8 @@ async function caughtUp(kept, now, store, key, who) {
   // most of it is another project now
   if (between.length * 2 > v.files.size) return null;
   if (who) { v.around = new Who(who); v.changed = new Set(between); }
-  const old = await touchedBy(kept, then, v, between.filter((p) => !isTest(p))), gone = new Set(old), stay = kept.joins.filter((j) => !gone.has(j)), had = new Set(stay.map((j) => j.key));
-  const always = [...between.filter((p) => !isTest(p)), ...kept.joins.flatMap((j) => j.inner)], found = [[kept, stay]], tried = new Set();
+  const old = await touchedBy(kept, then, v, between.filter((p) => !v.tests.is(p))), gone = new Set(old), stay = kept.joins.filter((j) => !gone.has(j)), had = new Set(stay.map((j) => j.key));
+  const always = [...between.filter((p) => !v.tests.is(p)), ...kept.joins.flatMap((j) => j.inner)], found = [[kept, stay]], tried = new Set();
   let routes = kept.routes;
   for (let start = old.flatMap((j) => filesOf(kept, j)); start;) {
     for (const p of start) tried.add(p);

@@ -77,8 +77,10 @@ export function takesFrom(r, path) {
   if (!lang?.module) return [];
   const add = (i) => { for (const m of lang.module(r, i, mod) || []) if (m !== mod) out.add(m.path); };
   for (const s of mod.stars || []) add(s);
+  for (const from of mod.loads || []) add({ from, name: '*' });   // `make(() => import('./a'))`
   for (const { x } of r.sitesOf(path)) {
-    for (const i of x.imports || []) add(i);
+    // (Python: `from . import views` takes a file of the folder)
+    for (const i of x.imports || []) { add(i); if (mod.lang === 'python' && i.from && i.name && i.name !== '*') add({ ...i, from: `${i.from}${i.from.endsWith('.') ? '' : '.'}${i.name}`, name: '*' }); }
     // `const { a } = require('./a')`, `(await import('./a')).default`
     for (const b of x.binds || []) for (let v = b.v; v && typeof v === 'object'; v = v.e ?? v.of ?? v.o ?? v.f) if (v.k === 'call' && v.from) { add({ from: v.from, name: '*' }); break; }
   }
