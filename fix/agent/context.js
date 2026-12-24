@@ -1,6 +1,6 @@
 // Tasks and their context packs.
 //
-// Group: one task per (source line x rule). One component line renders many
+// Group: one task per (source line x rule), and for a colour per line that sets it. One component line renders many
 // instances (every row of a list, every page that shows it); one fix there
 // covers all of them.
 //
@@ -22,11 +22,16 @@ import { openKey } from '../prove.js';
 import { selectorTargets } from '../css.js';
 import { lineOf } from '../source.js';
 import { familyOf, isLarge } from '../fixers.js';
-import { parseColor, ratio, luminance, toHex } from '../color.js';
+import { nearestPassing, parseColor, ratio, luminance, sameTint, seenOn, toHex } from '../color.js';
 import { recipeFor } from './recipes.js';
+import { AROUND, aroundText } from './colours.js';
+import { FIELDS } from './fields.js';
+import { pageText, placesIn } from './parts.js';
+import { PICTURE, picturesOf } from './pictures.js';
 
 const STYLE_FAMILIES = new Set(['contrast', 'target', 'focus']);
 const TEXT_FAMILIES = new Set(['name', 'label', 'alt']);
+const AROUND_PLACE = 6; // lines shown on both sides of a place the page's parts are written at
 
 // Findings the deterministic fixers did not fix, grouped by where they are written.
 export function groupTasks(report, fixes, ctx) {
@@ -37,10 +42,11 @@ export function groupTasks(report, fixes, ctx) {
     const f = report.findings.find((x) => x.fingerprint === fx.fingerprint);
     // A contrast "review" is an uncertain pixel measurement, not a failure: nothing to fix yet.
     if (familyOf(f.rule) === 'contrast' && f.kind && f.kind !== 'fail') { skipped.push({ fingerprint: f.fingerprint, rule: f.rule, why: `a ${f.kind} contrast measurement, not a failure` }); continue; }
-    if (!recipeFor(f.rule)) { skipped.push({ fingerprint: f.fingerprint, rule: f.rule, why: 'no recipe for this rule' }); continue; }
-    const m = f.tag === 'html' ? (ctx.htmlTags().length === 1 ? ctx.htmlTags()[0] : { status: 'ambiguous', reason: 'several <html> shells' }) : ctx.locate(f);
+    if (!recipeFor(f.rule) && !fx.drop) { skipped.push({ fingerprint: f.fingerprint, rule: f.rule, why: 'no recipe for this rule' }); continue; }
+    const m = ctx.locate(f);
     if (m.status !== 'mapped') { skipped.push({ fingerprint: f.fingerprint, rule: f.rule, why: `source ${m.status}: ${m.reason}` }); continue; }
-    const key = `${m.rel}:${m.line}\u0000${f.rule}`;
+    // (A colour is repaired where it is written: elements that take it from one line are one task, wherever they stand.)
+    const col = familyOf(f.rule) === 'contrast' ? ctx.colour?.(f) : null, key = `${col?.decl ? `${col.sheet.rel}:${col.decl.start}` : `${m.rel}:${m.line}`}\u0000${f.rule}`;
     const t = byKey.get(key) ?? { id: `${m.rel}:${m.line} ${f.rule}`, rule: f.rule, family: familyOf(f.rule), rel: m.rel, line: m.line, m, findings: [], det: [] };
     t.findings.push(f);
     t.det.push(fx);
@@ -87,15 +93,18 @@ export async function probeTasks(tasks, serverUrl, viewport, reportDir, states =
             if (!found) { t.live.note = 'element not found on a fresh load'; continue; }
             t.live.aria = (await page.locator('[data-wrkr-agent="parent"]').first().ariaSnapshot({ timeout: 3000 }).catch(() => '')).slice(0, 1200);
             // (Contrast: the text's colour and its links', which a darker text may bring within 3:1 of.)
+            const place = f.occurrences.find((o) => o.page === key && o.path);
+            if (place && ['label', 'autocomplete', 'lang'].includes(t.family)) t.live.fields = await page.evaluate(FIELDS, { path: place.path, tag: f.tag }).catch(() => null);
+            if (PICTURE.has(t.rule)) t.live.picture = await picturesOf(page, browser, { paths: t.findings.flatMap((x) => x.occurrences.filter((o) => o.page === key && o.path).map((o) => o.path)), tag: f.tag, seed: t.id }).catch((e) => ({ none: e.message.split('\n')[0] }));
+            if (place && t.family === 'contrast') t.live.around = await page.evaluate(AROUND, { path: place.path, tag: f.tag }).catch(() => null);
             if (t.family === 'contrast') t.live.links = await page.evaluate(() => {
               const el = document.querySelector('[data-wrkr-agent="el"]');
               const links = [...el.querySelectorAll('a[href]')].slice(0, 6);
               return links.length ? { text: getComputedStyle(el).color, links: links.map((a) => ({ name: (a.textContent ?? '').trim().slice(0, 40), color: getComputedStyle(a).color, underline: /underline/.test(getComputedStyle(a).textDecorationLine) })) } : null;
             }).catch(() => null);
-            // (Contrast and the other style rules: the stylesheet rules that set the property on the
-            // element or the nearest ancestor that sets it, the cascade's winner first: vue3's tagline
-            // takes its colour from ".home-page .banner p", which a static match of four rules missed.)
-            if (STYLE_FAMILIES.has(t.family)) t.live.setBy = await page.evaluate((prop) => {
+            // (Target size and focus: the stylesheet rules that set the property on the element or the nearest ancestor
+            // that sets it, the cascade's winner first. Which one sets the colour, the browser said itself: places.js.)
+            if (STYLE_FAMILIES.has(t.family) && t.family !== 'contrast') t.live.setBy = await page.evaluate((prop) => {
               const spec = (sel) => { const s = sel.replace(/::?[\w-]+(\([^)]*\))?/g, (m) => (m.startsWith('::') ? ' x' : ' .x')); return [(s.match(/#[\w-]+/g) ?? []).length, (s.match(/\.[\w-]+|\[[^\]]+\]/g) ?? []).length, (s.match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length]; };
               const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
               const rules = [];
@@ -110,7 +119,7 @@ export async function probeTasks(tasks, serverUrl, viewport, reportDir, states =
                 if (hits.length) return { depth, rules: hits.sort((a, b) => cmp(b.spec, a.spec) || b.i - a.i).slice(0, 3).map(({ selector, value }) => ({ selector, value })) };
               }
               return null;
-            }, t.family === 'contrast' ? 'color' : t.family === 'focus' ? 'outline' : 'min-height').catch(() => null);
+            }, t.family === 'focus' ? 'outline' : 'min-height').catch(() => null);
             const el = page.locator('[data-wrkr-agent="el"]').first();
             const box = await el.boundingBox();
             if (box && box.width > 1 && box.height > 1) {
@@ -137,23 +146,28 @@ export async function probeTasks(tasks, serverUrl, viewport, reportDir, states =
 const numbered = (text, from, to) => text.split('\n').slice(from - 1, to).map((l, i) => `${String(from + i).padStart(4)}| ${l}`).join('\n');
 
 // Contrast: the app's own colours first. The tokens that pass on the measured
-// background (nearest to the current colour first), and the theme block where
+// background and are the same colour, lighter or darker (another colour that
+// passes changes what the text looks like: grey text turned green), and the theme block where
 // a new token belongs when none does (a window: the model may add one there).
 function themeColours(f, ctx, bg, windows) {
   const out = [];
   const st = f.evidence?.styles ?? {};
-  const fg = parseColor(st.color);
+  const own = parseColor(st.color), fg = own && bg ? seenOn(own, bg) : own;
   const target = isLarge(st) ? 3 : 4.5;
-  const tokens = [...ctx.tokens()].filter(([, l]) => l.length === 1).map(([name, [o]]) => ({ name, o }));
+  // (Those that hold at this element, with their value there: a name given under another part of the page is nothing here.)
+  const tokens = ctx.colours(f).map((o) => ({ name: o.name, o }));
   if (bg && tokens.length) {
     const near = (t) => (fg ? Math.abs(luminance(t.o.color) - luminance(fg)) : 0);
-    const pass = tokens.map((t) => ({ ...t, r: ratio(t.o.color, bg) })).filter((t) => t.r >= target).sort((a, b) => near(a) - near(b)).slice(0, 6);
-    out.push(pass.length
-      ? `Colour tokens that reach ${target}:1 on this background (nearest to the current ${fg ? toHex(fg) : 'colour'} first): ${pass.map((t) => `${t.name} = ${t.o.original} (${t.r.toFixed(2)}:1)`).join('; ')}`
-      : `No colour token reaches ${target}:1 on this background: add one in the theme block below.`);
+    const pass = tokens.map((t) => ({ ...t, r: ratio(t.o.color, bg) })).filter((t) => t.r >= target).sort((a, b) => near(a) - near(b)), list = (l) => l.slice(0, 6).map((t) => `${t.name} = ${t.o.original} (${t.r.toFixed(2)}:1, used for ${ctx.where(t.name).slice(0, 6).join(', ') || 'nothing yet'})`).join('; ');
+    const same = fg ? pass.filter((t) => sameTint(fg, t.o.color)) : [], other = pass.filter((t) => !same.includes(t)), best = fg && nearestPassing(fg, bg, target);
+    out.push(same.length ? `Colour tokens that are ${toHex(fg)} lighter or darker and reach ${target}:1 on this background (nearest first): ${list(same)}`
+      : `No colour token that is ${fg ? toHex(fg) : 'this colour'} lighter or darker reaches ${target}:1 on this background: add one in the theme block below${best ? `, with the nearest value that does: ${toHex(best.color)} (${best.ratio.toFixed(2)}:1)` : ''}.`);
+    if (other.length) out.push(`Tokens of another colour that reach it: ${list(other)}. Take one of these only when this is the kind of text it is meant for.`);
   }
-  let best = null;
-  for (const sh of ctx.sheets) for (const r of sh.rules) {
+  // The block a new name goes into: where the one this text has its colour from is given, for that holds here; else the one with the most names.
+  const from = Object.values(ctx.colour(f)?.tokens ?? {})[0];
+  let best = from ? { sh: from.sheet, r: from.rule, n: 1 } : null;
+  if (!best) for (const sh of ctx.sheets) for (const r of sh.rules) {
     const n = r.decls.filter((d) => d.prop.startsWith('--')).length;
     if (n && (!best || n > best.n)) best = { sh, r, n };
   }
@@ -183,13 +197,23 @@ export function contextPack(t, ctx, conv, { radius = 18 } = {}) {
   parts.push(`Finding: ${f.rule} (${t.instances} instance(s) on ${t.pages.join(', ')})`);
   parts.push(`Checker says: ${(f.occurrences[0].details ?? []).map((d) => (typeof d === 'string' ? d : d.message ?? JSON.stringify(d))).join(' | ').slice(0, 500) || f.locator}`);
   parts.push(`Rendered element: ${f.evidence.excerpt.slice(0, 500)}`);
-  parts.push(`Written at ${t.rel}:${t.line} (mapped by tag and attributes).`);
+  parts.push(`Written at ${t.rel}:${t.line} ${t.m.drawn ? ', where the part of a library that draws it is used' : ''}.`);
   parts.push(`\n--- ${t.rel} lines ${from}-${to} ---\n${numbered(text, from, to)}`);
 
+  if (t.family === 'structure') {
+    const what = { headings: /head/.test(t.rule) }, open = t.pages.map((k) => [k, ctx.page(k)]).filter(([, p]) => p), near = new Map();
+    for (const [k, p] of open) parts.push(`\n${pageText(k, p, what)}`);
+    for (const p of open.flatMap(([, x]) => placesIn(x, what))) if (p.path !== t.rel || p.line < from || p.line > to) near.set(p.path, new Set([...near.get(p.path) ?? [], p.line]));
+    for (const [rel, on] of near) {
+      const file = join(ctx.root, rel), src = readFileSync(file, 'utf8'), last = src.split('\n').length, spans = [];
+      for (const l of [...on].sort((a, b) => a - b)) { const a = Math.max(1, l - AROUND_PLACE), b = Math.min(last, l + AROUND_PLACE); if (spans.length && a <= spans.at(-1)[1] + 1) spans.at(-1)[1] = b; else spans.push([a, b]); }
+      for (const [a, b] of spans) { windows.push({ rel, file, from: a, to: b }); parts.push(`\n--- ${rel} lines ${a}-${b} of ${last} ---\n${numbered(src, a, b)}`); }
+    }
+  }
   if (STYLE_FAMILIES.has(t.family)) {
     const el = ctx.element(f, t.m);
     const rules = [];
-    // The rules the browser says set the property (t.live.setBy, the winner first), then others that target the element.
+    // The rules that set the property (of a colour the one the browser named, else t.live.setBy, the winner first), then others that target the element.
     const norm = (s) => String(s).replace(/\s+/g, ' ').replace(/\s*([>+~,])\s*/g, '$1').trim();
     const winners = (t.live?.setBy?.rules ?? []).map((r) => norm(r.selector));
     const add = (sh, r, why) => {
@@ -197,6 +221,8 @@ export function contextPack(t, ctx, conv, { radius = 18 } = {}) {
       if (b - a > 25 || rules.some((x) => x.rel === sh.rel && x.from === a)) return;
       rules.push({ rel: sh.rel, file: sh.file, from: a, to: b, text: numbered(sh.text, a, b), why });
     };
+    const own = t.family === 'contrast' && ctx.colour(f);
+    if (own?.rule) { add(own.sheet, own.rule, 'the rule that sets it, as the browser applies it'); for (const x of Object.values(own.tokens)) if (!x.rule.selector.includes(':root')) add(x.sheet, x.rule, `gives ${x.decl.prop} here`); }
     for (const w of winners) for (const sh of ctx.sheets) for (const r of sh.rules) if (r.selector !== '&' && norm(r.selector) === w) add(sh, r, w === winners[0] ? `the rule that sets it${t.live.setBy.depth ? ` (on an ancestor, ${t.live.setBy.depth} up: the element inherits it)` : ''}, as the browser applies it` : 'another rule that sets it, which this one beats');
     for (const sh of ctx.sheets) for (const r of sh.rules) {
       if (rules.length >= 4 || r.selector === '&' || !selectorTargets(r.selector, el)) continue;
@@ -215,11 +241,13 @@ export function contextPack(t, ctx, conv, { radius = 18 } = {}) {
     parts.push(`\n--- ${rel} lines 1-${Math.min(n, 30)} of ${n} (locale file; you may add a key) ---\n${numbered(lt, 1, Math.min(n, 30))}`);
   }
   if (t.live?.aria) parts.push(`\nAccessibility snapshot (the element's parent):\n${t.live.aria}`);
+  if (t.live?.around) parts.push(aroundText(t.live.around));
   if (t.live?.links) parts.push(`Links inside the element (text colour ${t.live.links.text}): ${t.live.links.links.map((l) => `"${l.name}" ${l.color}${l.underline ? ', underlined' : ', not underlined'}`).join('; ')}.`);
   if (t.live?.note) parts.push(`Live probe: ${t.live.note}`);
-  if (t.live?.image) parts.push(`Attached image: ${t.live.image.what}.`);
+  const images = [t.live?.image, t.live?.picture?.with, t.live?.picture?.without].filter(Boolean);
+  if (images.length) parts.push(`Attached: ${images.map((x) => x.what).join('; ')}.`);
   else if (t.family === 'alt') parts.push('No image could be captured: you have not seen it.');
   const advice = [...new Set(t.det.map((d) => d.advice).filter(Boolean))];
   if (advice.length) parts.push(`Why the rule-based fixer did not fix it: ${advice.join(' / ').slice(0, 400)}`);
-  return { text: parts.join('\n'), windows, images: t.live?.image ? [t.live.image] : [] };
+  return { text: parts.join('\n'), windows, images };
 }

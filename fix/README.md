@@ -22,42 +22,52 @@ node cli/accessibility.js fix ./my-app --apply              # or let the wrkr ap
 | `evidence/` | screenshot of each element before and after |
 | `reports/before`, `reports/confirm-N` | the full scan reports the proof compared |
 
-## 1. Finding → source (`source.js`)
+## 1. Finding → source (`places.js`, `engine/components/marks.js`)
 
-The scanner records each element's markup as Chrome rendered it. The wrkr reads every opening tag in
-the repository's templates (HTML, JSX/TSX, Vue SFC `<template>`, Svelte, Angular `*.component.html`)
-with its attributes, telling static values from bound ones (`{expr}`, `:x`, `v-bind:x`, `[x]`,
-`[attr.x]`, `bind:x`, interpolated strings), and scores each against the rendered element: tag,
-attribute names and static values (asset names compared without bundler hashes, names compared
-case-insensitively, framework-added attributes like `data-v-*` and `_ngcontent-*` ignored), and the
-text at the start of the element. Static attributes in source that the element lacks count against.
+Which source made this element is asked of the running page, not worked out from how alike two texts
+are. The project is copied once more, and in that copy every element the source writes (JSX, Vue,
+Svelte, HTML, Angular templates; `engine/graph/elements.mjs`) gets a mark: an attribute whose name is
+its number. The copy is built and its pages are opened. The finding's element is found by its place on
+the page and has to read the same there; the marks on it say what it was made by:
 
-- one best candidate: **mapped** (file, line, column). It is the closest match, not a place that was
-  followed: a fix applied there counts only when the finding's own element measures as fixed;
-- several candidates scoring the same: **ambiguous**, every candidate listed, nothing applied;
-- nothing that agrees: **unmapped**, with the reason (e.g. the element comes from a library
-  component or is created by script).
+- the tag itself, when the project writes it; when a library draws it, the place where the library's
+  part is used, from the inside out;
+- **several places**: elements that read alike on several pages are written in several places: every one
+  is listed, nothing applied;
+- **not known**, with the reason: a script or a library made it, the page was different when opened
+  again, or the copy with marks did not build.
+
+What gives a text its colour is asked the same way: behind every `color:` and every custom property a
+number of its own is written that wins and loses with it, so the browser itself says which declaration
+counts and which value of a name holds here, whatever Sass, CSS modules or a bundler made of the file.
+
+The copy with marks is only for asking: nothing is measured or delivered with marks in it. Server
+templates (ERB, Handlebars, Pug) and `.astro` files get no marks, so their findings are suggestions, and
+the report names these files. Read is what the project's people wrote: what git, the build's settings or
+a file itself call made by a tool is left out, and so is a file over 512 KB; both are named.
 
 ## 2. Fixes, per rule family (`fixers.js`)
 
 A fix is applied by itself only where the check measures the thing it changes, so a wrong edit leaves
 the finding there and the proof fails: a colour, a size, a focus outline, the tab order. A name, a
 picture's text, a role, the page's language or its main part can be wrong while the finding is gone.
-Those are suggestions that say what they rest on, whoever wrote them (these fixers or a model).
+Those are suggestions that say what they rest on, when these fixers wrote them. With an AI such a text is applied
+when a second reader, who is not told what was written, comes to the same: [agent/README.md](agent/README.md) says how
+for each kind. Else it is a suggestion too, with what that reader said.
 
-| family | rules | applied by itself when | otherwise a suggestion |
+| family | rules | applied without an AI when | otherwise a suggestion |
 |---|---|---|---|
 | accessible name | `axe/button-name`, `link-name`, `input-button-name`, `aria-command-name`, `svg-img-alt`, `role-img-alt` | never | what the source shows: what a click runs, where a link leads, which icon is drawn. No name is written from an icon: a minus removes a row here and lowers a number there |
 | form label | `axe/label`, `axe/select-name` | never | a `<label>` with text, attached to nothing, is the last one before the field: `for` + `id` as an edit (`htmlFor` in JSX), if it is this field's. No edit when the markup renders several fields or an id is computed |
 | image alt | `axe/image-alt`, `input-image-alt`, `area-alt`, `alt-is-filename`, `alt-is-generic`, `decorative-image-with-title` | never | look at the picture: its file name does not say what it tells the reader |
-| contrast | `axe/color-contrast` | the colour is written once where it applies (the element's `color`/`style` attribute, one CSS rule targeting it, one CSS-in-JS template such as `styled.p`…`` with the colour as a literal, or one custom-property token) and the background measured on the live page is one opaque colour: the colour moved to the **nearest passing lightness, hue and saturation kept** (4.5:1, or 3:1 for large text, +0.1 margin), written in its original notation | translucent text, background images/gradients, the same markup on several backgrounds, the colour written in several places, a token whose new value would move past or onto a sibling token of its scale (`--brand` darker than `--brand-hover`) |
+| contrast | `axe/color-contrast` | the line that gives the element its colour is this project's and has it as a literal (a declaration, CSS-in-JS, the `color`/`style` attribute of the element or of one around it) and the background measured on the live page is one opaque colour: the colour moved to the **nearest passing lightness, hue and saturation kept** (4.5:1, or 3:1 for large text), written in its original notation | translucent text, background images/gradients, the same markup on several backgrounds, a colour a library sets or that is put together, a colour that comes from a named colour of the project |
 | target size | `wrkr/target-too-small`, `axe/target-size` | the element has a class rule (or a descendant rule like `.pager a` whose ancestor class is around it in the source) without a size: `min-width/min-height: 24px` (+ `inline-flex` centring for inline elements); else an inline style | the rule already sets a size; bound styles |
 | focus visible | `wrkr/focus-not-visible` | an `outline: none/0` rule that applies to the element is found: a `:focus-visible` rule right after it restores a 2px `currentColor` outline (`!important` kept, Svelte `:global()` kept) | no such rule (focus hidden some other way) |
 | tab order | `axe/tabindex`, `wrkr/positive-tabindex` | a positive number written there: 0 | a computed value |
 | out of the tab order | `ibm/widget_tabbable_exists` | never | remove `tabindex="-1"`, unless the widget moves focus itself |
 | label and visible text | `axe/label-content-name-mismatch` | never | both texts are shown; which one is right is the author's |
 | language | `axe/html-has-lang`, `html-lang-valid` | a `lang` written as `en_US` is written as `en-US` | `lang` from letter statistics (franc) over the page's text, said as such; nothing with too little text or several candidate `<html>` |
-| structure | `axe/landmark-one-main`, `heading-order`, `heading-level-skipped`, `page-has-heading-one`, `empty-heading`, `main-heading-misplaced` | never | the one container called `main` or `content`, said to rest only on that; the outline and wording are the author's |
+| structure | `axe/landmark-one-main`, `heading-order`, `heading-level-skipped`, `page-has-heading-one`, `empty-heading`, `main-heading-misplaced` | never | advice only without a model. With one: it is shown what the page holds and where each part is written, a second reader picks the parts the page is there for, and the repaired page is asked whether its main part holds these and none of the others (`agent/parts.js`). Headings stay advice: the outline and wording are the author's |
 | autocomplete | `wrkr/autocomplete-missing` | never | the token from the field's type/name, as an edit in `suggestions.patch` |
 
 Every other rule: no fixer, reported as such.
@@ -81,6 +91,10 @@ one), served, and scanned with the same checker and pages each time.
   regression, not as fixed. A page that no longer checks cleanly blocks the claim.
 - If the full set regresses, each patch unit is measured alone (`--max-isolation`, default 15); units
   that regress alone are rejected.
+- **Nothing else looks different**: every page is captured from two builds of the unchanged project, and
+  what differs between those is that page's own noise, pixel by pixel. Anything else that differs
+  outside the fixed elements, from one pixel on, makes the fix a suggestion with the pictures beside it
+  (`visual/`). A page that changes its height by itself is not judged, and named.
 - The delivered set is then measured **as delivered**; units whose finding is still there are dropped
   and the rest measured again (up to 3 rounds). If units that passed alone regress together, nothing
   is claimed.
@@ -93,5 +107,10 @@ login and session, with the app's own API moved to the copy's host. A finding th
 in a state is fixed and proven in that state. Flows are not part of a fix run yet. The fixture
 test is `node fix/states.test.mjs` (a finding that exists only signed in; browser).
 
-Benchmark: [bench/fix/RESULTS.md](../bench/fix/RESULTS.md) (in-sample fixtures, `node bench/fix/run.mjs`). Real repositories: [RESULTS-real.md](RESULTS-real.md) (`node bench/fix/real.mjs`). "Proven" does not include the repository's own tests: run them before merging (snapshot tests of CSS-in-JS class names change with any style fix).
-Unit tests: `node fix/test.mjs`.
+Real projects: `node fix/bench/real.mjs` (what it does and takes is at its head).
+A repair can be right by itself and break something beside it. Where one lets the keyboard get to a control that
+it did not get to before, the control is used both ways in a copy, and Enter has to do what the pointer does.
+The project's own tests are a gate: they run on the unchanged copy and with the fixes, and a fix that makes one fail that
+passed is not delivered. End-to-end tests run all, each time. A command that did not start, one in whose output no test can
+be read, and one whose failures cannot be read are named as that, never as passed or as a gate (`fix/suite.js` `outcome`).
+Unit tests: `node fix/test.mjs`; with a browser, `node fix/parts.test.mjs` and its neighbours.

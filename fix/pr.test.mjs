@@ -112,7 +112,7 @@ test('@wrkr fix on a pull request: the applied fix is committed on its branch an
   assert.equal(r.error, undefined, r.error);
   assert.equal(r.pushed, true);
   assert.equal(git(bare, ['rev-parse', 'change']), r.commit);
-  assert.match(git(bare, ['log', '-1', '--format=%B', 'change']), /fix: lastN drops the newest value[\s\S]*proven; repro before failed, as it should/);
+  assert.match(git(bare, ['log', '-1', '--format=%B', 'change']), /fix: lastN drops the newest value[\s\S]*proven \(its own test failed before it and passes after it; build green; the project's tests pass as before\); repro before failed, as it should/);
 });
 
 test('dependency versions: npm keeps ^ and ~, requirements, Cargo, go.mod; unknown entries are named', () => {

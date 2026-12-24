@@ -1,4 +1,6 @@
 // The code graph: who calls what, in every language it has a reader for, from source text alone.
+import { Sources } from './sources/index.mjs';
+import { Uses } from './sources/uses.mjs';
 import { field } from './field.mjs';
 import { READERS, isConfig, isPage, languageOf, load } from './load.mjs';
 import { Ports } from './ports/index.mjs';
@@ -8,7 +10,7 @@ import { alive, broughtIn, readsAfter, takesFrom } from './scope.mjs';
 import { kindsIn, namesIn } from './who.mjs';
 
 export { isConfig, isPage, languageOf };
-export { isGenerated, isTest } from './kinds.mjs';
+export { isTest } from './kinds.mjs';
 
 const POLICIES = Object.fromEntries(Object.entries(READERS).map(([lang, r]) => [lang, r.policy]));
 
@@ -134,6 +136,15 @@ export class Graph {
   /** The files of the project a file imports, requires or passes on from. */
   takesFrom(path) { return takesFrom(this.resolver, path); }
 
+  /**
+   * Where a value comes from, whoever brings it: the ends of an argument of a call, or of a `field` written on a line, as
+   * sources/index.mjs has them; null when there is no such place. { path, line, call, arg, field }.
+   */
+  origins(place) { return (this.sources ||= new Sources(this)).of(place); }
+
+  /** Where a text that is written on a line ends up, or the setting on a line of a settings file: { text, uses }, as sources/uses.mjs has them; null when there is no such file. */
+  uses(place) { const source = this.texts([place.path]).get(place.path); return source === undefined ? null : (this.used ||= new Uses(this.sources ||= new Sources(this))).of(place, source); }
+
   /** The routes the project answers: [{ title, at: { path, line }, handler: place or null }]. */
   routes() { return this.http.routes(); }
 
@@ -174,8 +185,9 @@ export class Graph {
   brokenSince(before) { return this.http.brokenSince(before.http).map((m) => ({ ...m, from: this.http.view(m.from), to: m.to && this.http.view(m.to) })); }
 
   /**
-   * What changed lines (Map path -> Set of line numbers) touch: { functions: [place + far], ports: [{ port, across }],
+   * What changed lines (Map path -> Set of line numbers) touch: { functions: [place + far, way], ports: [{ port, way, across }],
    * unseen: { calls, left, requests, libraries } }. Callers are followed to the end, or for `ms` milliseconds.
+   * `way`: how it gets there, [{ name, by, path, line }] down to the change: `by` 'calls' or 'reads' the next on that line, 'changed' for the last.
    */
   impact(lines, options) { return this.http.impact(lines, options); }
 

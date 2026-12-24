@@ -22,6 +22,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - For a change, accessibility lists what the change brings. What was there before is counted, not listed.
 - One problem is one finding: the same mistake seen by two checks, or on five buttons, is told once with its places.
 
+**Fixes know the place a finding comes from.**
+
+- Which line made an element, and which line gives a text its colour, is asked of the running page. It used to be worked
+  out from how alike two texts are.
+- When an element is written in several places, all of them are listed and nothing is changed. When the place is not
+  known, the report says why.
+- A fix counts as proven only when the finding is gone and nothing else on the page looks different, not by one pixel.
+  Otherwise it is a suggestion, with the pictures.
+- A colour that comes from a named colour of the design is a suggestion: changing it would change every place that uses it.
+
 **Review and verify work together.** (With an AI.)
 
 - The change is read once for both. What the reading suspects comes with a test, and the wrkr runs that test on the
@@ -30,6 +40,8 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - The review lists what gives somebody a wrong result, and only counts what is less important. `--show all`, or
   `review.show: all` in `.wrkr.yml`, lists both.
 - Findings of the security engine are settled the same way. What stays unclear is listed as not settled, with its reason.
+- When a search in the project breaks off, the review goes on and says so. Whatever is cut from what the AI is shown is
+  told to it, with how much is missing.
 
 **Without an AI too**
 
@@ -39,6 +51,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
   difference with the clicks that lead to it and the changed line behind it.
 - The test it saves for a broken flow asks for what differed, so it fails while the bug is there. It used to ask only for
   a page without errors. There is a Playwright version of each.
+
+**Reads more of a project**
+
+- Scripts inside HTML pages and templates are read, so a button of a plain page leads to the code it runs.
+- Calls that are right are no longer reported as "called with the wrong arguments" in many cases in Kotlin, C#, Java, PHP,
+  Ruby and Python: default values of `null`, records, extensions, blocks behind a call.
+- Django: a view that a file only passes on is found behind its address.
+- Code of your own in a folder called `build`, `out` or `target` is reviewed. What is left out is named, with the reason.
+- A file that is nested too deeply is left out and named. It used to end the whole review.
+- The first look takes at most half of the memory that is free.
 
 **Safer**
 
@@ -78,6 +100,16 @@ uploads and dragging are not compared; a very large app is walked up to a limit,
 
 **Wrong before, right now.**
 
+- `wrkr fix` could call a fix proven when no test had run again after it: a test that left itself out once the code was
+  changed counted as passed. If you took over fixes of a code review or security finding, run `wrkr fix` again on the
+  code as it was before them.
+- A proven fix now says what stands behind it, for example "a new scan no longer finds it; no tests in this project".
+  Where a check cannot tell right from wrong (a name, a picture's text, which colour), it says that a second AI judged it.
+- For Python projects "build: green" beside a fix meant only that the files in the top folder compiled, also when the fix
+  changed files elsewhere. Now every changed file is read for syntax errors, in every language the wrkr reads.
+- When the place of an accessibility problem in your code cannot be found (a picture written in a script's string, say),
+  the report names the nearest place that is known.
+- Test commands that did not start were told as run ("4 of 4 specs") in `wrkr fix` for accessibility. They are named now.
 - `wrkr verify` calls changed functions on both versions again. In the npm package a file was missing, so it called
   nothing and still said "nothing found".
 - When the AI does not answer, the review says that the change was not reviewed. It used to say "nothing found".
