@@ -23,6 +23,20 @@ This puts the versions, the app and their packages into a folder in your temp di
 delete afterwards, and lets Playwright install the Chromium they use. A case takes from half a minute to several minutes
 for each version. The tables are in `out/RESULTS.md`, everything a run said is in `out/results.json`.
 
+## An app against itself
+
+    node trial/verify/run.mjs --itself 3 --slow 6 --versions main --only word-peaks
+
+A page also changes with the time, with chance and with the speed of the computer. verify must not take that for the work
+of a change. So each app is played against itself: the change is one space at the end of a line of code, which the app
+cannot notice, and any finding is a failure. In the first round both sides are equally fast, in the second the old side
+has a processor so many times slower, in the third the new one, and so on (on GitHub: the inputs "itself" and "slow").
+
+The table shows for each round what was found and how many steps were taken, the first step at which two rounds did not do
+the same, and the first at which the two sides were not at the same moment of the page's own time. The last two need a
+version that writes down its steps (`trace` in each of `walks`); for an older one the steps are read from its log, where
+long ones are cut off, and the table says so.
+
 ## How it counts
 
 - A `broken` case is right when verify reports anything at all on it, a `same` case when it reports nothing.

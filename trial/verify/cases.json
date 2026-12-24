@@ -6,6 +6,7 @@
  "needs": ["svgomg"],
  "start": "npx --prefix %APPS%/svgomg sirv . --port %PORT% --dev --no-clear",
  "message": "Tidy up",
+ "itself": "1",
  "cases": [
   {"id":"1","kind":"broken","what":"merge two tiles","edits":[{"file":"js/game_manager.js","find":"tile.value * 2","replace":"tile.value * 4"}]},
   {"id":"2","kind":"broken","what":"start a new game","edits":[{"file":"js/game_manager.js","find":"  this.storageManager.clearGameState();\n  this.actuator.continueGame();","replace":"  this.actuator.continueGame();"}]},
@@ -21,6 +22,7 @@
  "without": ["dist"],
  "install": "npm ci",
  "start": "npx webpack serve --config webpack.dev.js --port auto --host 127.0.0.1",
+ "itself": "es-r01",
  "cases": [
   {"id":"es-r01","kind":"broken","what":"the counter says \"1 items left\" and \"2 item left\"","edits":[{"file":"src/template.js","find":"const plural = activeTodos === 1 ? \"\" : \"s\";","replace":"const plural = activeTodos > 1 ? \"\" : \"s\";"}]},
   {"id":"es-r02","kind":"broken","what":"Clear completed appears only with two or more completed todos","edits":[{"file":"src/template.js","find":"return completedTodos > 0 ? \"Clear completed\" : \"\";","replace":"return completedTodos > 1 ? \"Clear completed\" : \"\";"}]},
@@ -49,6 +51,7 @@
  "without": ["dist"],
  "install": "npm ci",
  "start": "npx vite --host 127.0.0.1",
+ "itself": "vt-r02",
  "cases": [
   {"id":"vt-r01","kind":"broken","what":"the counter says \"1 items left\" and \"2 item left\"","edits":[{"file":"src/components/TodoFooter.vue","find":"{{ remaining === 1 ? \"item\" : \"items\" }}","replace":"{{ remaining === 1 ? \"items\" : \"item\" }}"}]},
   {"id":"vt-r02","kind":"broken","what":"the items-left counter counts completed todos too","edits":[{"file":"src/components/TodoFooter.vue","find":"const remaining = computed(() => props.todos.filter(todo => !todo.completed).length);","replace":"const remaining = computed(() => props.todos.length);"}]},
@@ -78,6 +81,7 @@
  "start": "npx vite --host 127.0.0.1",
  "login": {"path":"/#/login","user":"demo@example.invalid","password":"demo-pass"},
  "api": true,
+ "itself": "rw-h07",
  "cases": [
   {"id":"rw-r01","kind":"broken","what":"article previews show the updated date instead of the published date","edits":[{"file":"src/components/ArticlesListArticlePreview.vue","find":"{{ new Date(article.createdAt).toDateString() }}","replace":"{{ new Date(article.updatedAt).toDateString() }}"}]},
   {"id":"rw-r02","kind":"broken","what":"the favorite count on article previews is one too high","edits":[{"file":"src/components/ArticlesListArticlePreview.vue","find":"<i class=\"ion-heart\" /> {{ article.favoritesCount }}","replace":"<i class=\"ion-heart\" /> {{ article.favoritesCount + 1 }}"}]},
@@ -111,6 +115,7 @@
  "install": "npm ci",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Tidy up",
+ "itself": "1",
  "cases": [
   {"id":"1","kind":"broken","what":"delete a habit","edits":[{"file":"src/context/HabitProvider.tsx","find":"curr.filter(h => h.id !== id)","replace":"curr.filter(h => h.id === id)"}]},
   {"id":"2","kind":"broken","what":"untick a day","edits":[{"file":"src/context/HabitProvider.tsx","find":"h.completions.filter(c => !isSameDay(c, date))","replace":"h.completions.filter(c => isSameDay(c, date))"}]},
@@ -125,6 +130,7 @@
  "install": "npx -y pnpm@10.33.0 install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Tidy up",
+ "itself": "2",
  "cases": [
   {"id":"1","kind":"broken","what":"add a team","edits":[{"file":"src/components/App/App.tsx","find":"Math.min(teamsCount.teamsCount + 2, maxTeams)","replace":"Math.min(teamsCount.teamsCount + 1, maxTeams)"}]},
   {"id":"2","kind":"broken","what":"filter by stars","edits":[{"file":"src/components/App/App.tsx","find":"filterRarity.includes(character.stars)","replace":"!filterRarity.includes(character.stars)"}]},
@@ -139,6 +145,7 @@
  "install": "npx -y pnpm@10.33.0 install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Tidy up",
+ "itself": "2",
  "cases": [
   {"id":"1","kind":"broken","what":"delete an expense","edits":[{"file":"client/src/pages/Home.tsx","find":"current.filter((item) => item.id !== id)","replace":"current.filter((item) => item.id === id)"}]},
   {"id":"2","kind":"broken","what":"total spent","edits":[{"file":"client/src/pages/Home.tsx","find":"const total = visibleExpenses.reduce((sum, expense) => sum + expense.amount, 0);","replace":"const total = visibleExpenses.reduce((sum, expense) => sum + 1, 0);"}]},
@@ -153,6 +160,7 @@
  "install": "npx -y pnpm@10.33.0 install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Tidy up",
+ "itself": "1",
  "cases": [
   {"id":"1","kind":"broken","what":"price of a line","edits":[{"file":"src/lib/calc.ts","find":"(item.quantity || 0) * (item.unitPrice || 0)","replace":"(item.quantity || 0) + (item.unitPrice || 0)"}]},
   {"id":"2","kind":"broken","what":"due date","edits":[{"file":"src/lib/factory.ts","find":"addDays(new Date(), days)","replace":"addDays(new Date(), -days)"}]},
@@ -167,6 +175,7 @@
  "install": "npx -y pnpm@10.33.0 install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Tidy up",
+ "itself": "1",
  "cases": [
   {"id":"1","kind":"broken","what":"close a tab closes two","edits":[{"file":"src/stores/tabs.js","find":"tabsState.tabs.splice(index, 1)","replace":"tabsState.tabs.splice(index, 2)"}]},
   {"id":"2","kind":"broken","what":"close a tab does nothing","edits":[{"file":"src/stores/tabs.js","find":"if (tabsState.tabs.length === 1) {","replace":"if (tabsState.tabs.length >= 1) {"}]},
@@ -181,6 +190,7 @@
  "install": "npx -y pnpm@10.33.0 install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Tidy up",
+ "itself": "2",
  "cases": [
   {"id":"1","kind":"broken","what":"when a cell is born","edits":[{"file":"src/lib/game/Play.svelte","find":"state === 0 && neighbors === 3","replace":"state === 0 && neighbors === 2"}]},
   {"id":"2","kind":"broken","what":"count the generations","edits":[{"file":"src/lib/game/Play.svelte","find":"$generation += 1;","replace":"$generation += 2;"}]},
@@ -195,6 +205,7 @@
  "install": "npm ci",
  "start": "npx gulp build && npx sirv build --port %PORT% --dev --no-clear",
  "message": "Tidy up",
+ "itself": "2",
  "cases": [
   {"id":"1","kind":"broken","what":"size saved","edits":[{"file":"src/js/page/ui/results.js","find":"(size / comparisonSize) * 100","replace":"(comparisonSize / size) * 100"}]},
   {"id":"2","kind":"broken","what":"switches of the plugins","edits":[{"file":"src/js/page/ui/settings.js","find":"output.plugins[inputEl.name] = inputEl.checked;","replace":"output.plugins[inputEl.name] = !inputEl.checked;"}]},
@@ -209,6 +220,7 @@
  "install": "npx -y pnpm@12.30.1 install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b2",
  "cases": [
   {"id":"b1","kind":"broken","what":"Delete in the history removes the entry below","edits":[{"file":"src/components/history.tsx","find":"newHistoryItems.splice(index, 1);","replace":"newHistoryItems.splice(index + 1, 1);"}]},
   {"id":"b2","kind":"broken","what":"the days between two dates come out negative","edits":[{"file":"src/components/date-difference-page.tsx","find":"const diff = endDate.diff(startDate, UNIT);","replace":"const diff = startDate.diff(endDate, UNIT);"}]},
@@ -224,6 +236,7 @@
  "install": "npm ci --engine-strict=false",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b2",
  "cases": [
   {"id":"b1","kind":"broken","what":"the new name of a list is gone after a reload","edits":[{"file":"src/applications/applicationService.ts","find":"              return l.id === listId ? { ...l, name: name } : l\n            }),\n          }\n        } else {\n          return b\n        }\n      }),\n    }\n    this.repository.set(updated)\n","replace":"              return l.id === listId ? { ...l, name: name } : l\n            }),\n          }\n        } else {\n          return b\n        }\n      }),\n    }\n"}]},
   {"id":"b2","kind":"broken","what":"Delete this list does nothing","edits":[{"file":"src/applications/applicationService.ts","find":"lists: b.lists.filter((l) => l.id !== id)","replace":"lists: b.lists.filter((l) => l.name !== id)"}]},
@@ -239,6 +252,7 @@
  "install": "npm ci",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b2",
  "cases": [
   {"id":"b1","kind":"broken","what":"the plan counts a session with the length of a break","edits":[{"file":"src/components/TaskPanel.tsx","find":"state.settings.focus","replace":"state.settings.short"}]},
   {"id":"b2","kind":"broken","what":"a thought made into a task stays among the thoughts","edits":[{"file":"src/lib/model.ts","find":"thoughts: state.thoughts.filter((item) => item.id !== action.id),","replace":"thoughts: state.thoughts,"}]},
@@ -254,6 +268,7 @@
  "install": "npm ci",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b3",
  "cases": [
   {"id":"b1","kind":"broken","what":"leaving out the valuation does not change the purchase cost","edits":[{"file":"src/App.tsx","find":"valuation: state.costEnabled.valuation ? state.valuation : 0,","replace":"valuation: state.costEnabled.notary ? state.valuation : 0,"}]},
   {"id":"b2","kind":"broken","what":"a one-off repayment is made a month late","edits":[{"file":"src/App.tsx","find":"month: state.overpaymentLumpSumMonth,","replace":"month: state.overpaymentLumpSumMonth + 1,"}]},
@@ -269,6 +284,7 @@
  "install": "npx -y -p node@18 -p pnpm@7.33.7 pnpm install --frozen-lockfile",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b1",
  "cases": [
   {"id":"b1","kind":"broken","what":"a flag raises the number of mines left","edits":[{"file":"src/pages/index.vue","find":"a - (b.flagged ? 1 : 0)","replace":"a + (b.flagged ? 1 : 0)"}]},
   {"id":"b2","kind":"broken","what":"Medium has the mines of Easy","edits":[{"file":"src/pages/index.vue","find":"play.reset(16, 16, 40)","replace":"play.reset(16, 16, 10)"}]},
@@ -284,6 +300,7 @@
  "install": "npm ci",
  "start": "npx vite --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b2",
  "cases": [
   {"id":"b1","kind":"broken","what":"cards drawn earlier are lost when the deck starts again","edits":[{"file":"src/stores/flop.ts","find":"this.cards = this.cards.concat(this.flop);\n      this.flop = newFlop;","replace":"this.flop = newFlop;"}]},
   {"id":"b2","kind":"broken","what":"moves are not counted","edits":[{"file":"src/stores/game.ts","find":"countMove: true,","replace":"countMove: false,"}]},
@@ -299,6 +316,7 @@
  "install": "npm ci",
  "start": "npx vite dev --port %PORT% --strictPort",
  "message": "Small change",
+ "itself": "b1",
  "cases": [
   {"id":"b1","kind":"broken","what":"the hints point the wrong way","edits":[{"file":"src/lib/game.ts","find":"alphabet.indexOf(letter) - alphabet.indexOf(answer[tile])","replace":"alphabet.indexOf(answer[tile]) - alphabet.indexOf(letter)"}]},
   {"id":"b2","kind":"broken","what":"a letter known to be too late is still offered","edits":[{"file":"src/lib/game.ts","find":"letter >= prevTile.letter","replace":"letter > prevTile.letter"}]},
@@ -314,6 +332,7 @@
  "install": "npx -y pnpm@10.33.0 install --frozen-lockfile",
  "start": "npx next dev --webpack -p %PORT%",
  "message": "Small change",
+ "itself": "b1",
  "cases": [
   {"id":"b1","kind":"broken","what":"the width that belongs to a new height is wrong","edits":[{"file":"features/AspectRatio/utils.ts","find":"(Number(values.originalWidth) / Number(values.originalHeight)) *","replace":"(Number(values.originalHeight) / Number(values.originalWidth)) *"}]},
   {"id":"b2","kind":"broken","what":"a new list is saved without its items","edits":[{"file":"features/TodoList/useTodoListFormControls.tsx","find":"addList({ list, items });","replace":"addList({ list, items: list.items });"}]},

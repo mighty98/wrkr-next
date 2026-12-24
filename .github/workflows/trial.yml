@@ -1,6 +1,7 @@
 # A round of `wrkr verify` over real apps with known changes: does it notice the bugs, and is it quiet on the rest?
 # Started by hand. Give it one or more versions and, if wanted, the cases; it shares the cases out over up to 20 jobs
 # and ends with one table (on the page of the run, and as the artifact "table"). What the cases are: trial/verify/README.md.
+# With "itself" it plays each app against itself in place of the cases, so many times, one side slowed down in turn.
 #
 # It uses no secret and no AI, and its token can only read. The apps are cloned from their own repositories while it runs.
 name: Trial
@@ -16,11 +17,23 @@ on:
         description: 'Cases, comma separated: <app> or <app>:<case>+<case> (nothing: all)'
         required: false
         default: ''
+      itself:
+        description: 'Each app against itself, so many times (0: the cases)'
+        required: false
+        default: '0'
+      slow:
+        description: 'How many times slower one side is then'
+        required: false
+        default: '6'
 
-run-name: Trial of ${{ inputs.versions }}
+run-name: Trial of ${{ inputs.versions }}${{ inputs.itself != '0' && format(', against itself {0} times, {1}x slower', inputs.itself, inputs.slow) || '' }}
 
 permissions:
   contents: read
+
+env:
+  ITSELF: ${{ inputs.itself }}
+  SLOW: ${{ inputs.slow }}
 
 jobs:
   plan:
@@ -42,7 +55,7 @@ jobs:
           VERSIONS: ${{ inputs.versions }}
           ONLY: ${{ inputs.only }}
         run: |
-          node trial/verify/run.mjs --plan 20 --versions "$VERSIONS" --only "$ONLY" > plan.json
+          node trial/verify/run.mjs --plan 20 --itself "$ITSELF" --versions "$VERSIONS" --only "$ONLY" > plan.json
           echo "jobs=$(node -p 'JSON.stringify(require("./plan.json").jobs)')" >> "$GITHUB_OUTPUT"
           echo "versions=$(node -p 'require("./plan.json").versions.join()')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -73,7 +86,7 @@ jobs:
         env:
           VERSIONS: ${{ needs.plan.outputs.versions }}
           ONLY: ${{ matrix.only }}
-        run: node trial/verify/run.mjs --versions "$VERSIONS" --only "$ONLY" --out out
+        run: node trial/verify/run.mjs --itself "$ITSELF" --slow "$SLOW" --versions "$VERSIONS" --only "$ONLY" --out out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -100,7 +113,7 @@ jobs:
       - name: One table of all jobs
         run: |
           files=$(find got -path 'got/results-*' -name results.json | sort | paste -sd, -)
-          node trial/verify/run.mjs --table "${files:-none}" --due got/plan/plan.json --out table
+          node trial/verify/run.mjs --table "${files:-none}" --due got/plan/plan.json --itself "$ITSELF" --out table
           cat table/RESULTS.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
