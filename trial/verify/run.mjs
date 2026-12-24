@@ -155,6 +155,7 @@ function slowDown(code, side, slow, where) {
         const p = await page(...d), goto = p.goto.bind(p);
         let slowed = false;
         p.goto = async (url, ...e) => {
+          if (!/^https?:/.test(url)) return goto(url, ...e);   // about:blank, between two visits, is nobody's
           const { origin } = new URL(url), whose = Object.keys(where).find((k) => where[k] === origin);
           if (!whose && !done.unknown) done.unknown = origin;
           if (whose === side && !slowed) { slowed = true; done.pages++; await (await c.newCDPSession(p)).send('Emulation.setCPUThrottlingRate', { rate: slow }); }
@@ -236,7 +237,7 @@ function alike(rows, versions) {
   const short = (t) => String(t ?? 'nothing more').replaceAll('|', '/').replace(/\s+/g, ' ').slice(0, 90), md = ['# verify, each app against itself', '', ...versions.map((v) => `- ${v.ref}${v.commit === v.ref ? '' : `: commit ${v.commit}`}`), '',
     'Both sides run the same app, so any finding is a failure. "Slow" is the side whose processor was slowed down, and how many times.', ''];
   for (const v of versions) {
-    const mine = rows.filter((r) => r.version === v.ref), apps = [...new Set(mine.map((r) => r.app))], table = [], sums = { quiet: 0, same: 0, whole: 0, still: 0 };
+    const mine = rows.filter((r) => r.version === v.ref), apps = [...new Set(mine.map((r) => r.app))], table = [], sums = { quiet: 0, same: 0, cut: 0, whole: 0, still: 0 };
     for (const app of apps) {
       const runs = mine.filter((r) => r.app === app).sort((a, b) => a.round - b.round), whole = runs.every((r) => !r.error), took = runs.map(steps), logged = runs.some((r) => !r.error && !r.walks?.some((w) => w.trace));
       const each = (f) => runs.map((r, i) => (r.error ? '-' : f(r, i))).join(' / ');
@@ -246,7 +247,9 @@ function alike(rows, versions) {
       for (let i = first + 1; first >= 0 && i < runs.length; i++) {
         if (runs[i].error) continue;
         const [a, b] = [took[first], took[i]], n = Math.max(a.length, b.length), at = Array.from({ length: n }, (_, k) => k).find((k) => a[k]?.is !== b[k]?.is);
-        if (at !== undefined && (!part || at < part.at)) part = { at, text: `step ${at + 1}: round ${runs[first].round} "${short(a[at]?.said)}", round ${runs[i].round} "${short(b[at]?.said)}"${a[at] && b[at] && a[at].said === b[at].said ? ' (another state)' : ''}` };
+        // a round that the clock stopped earlier did not do anything else: it did less
+        const cut = at !== undefined && ((!a[at] && worth(runs[first]).stopped === 'clock') || (!b[at] && worth(runs[i]).stopped === 'clock'));
+        if (at !== undefined && (!part || part.cut > cut || (part.cut === cut && at < part.at))) part = { at, cut, text: `step ${at + 1}: round ${runs[first].round} "${short(a[at]?.said)}", round ${runs[i].round} "${short(b[at]?.said)}"${a[at] && b[at] && a[at].said === b[at].said ? ' (another state)' : ''}${cut ? ', stopped by the clock' : ''}` };
       }
       // and the first at which the two sides were not at the same moment, or not at the same chance
       let sides = null;
@@ -255,10 +258,11 @@ function alike(rows, versions) {
       if (whole) sums.whole++;
       if (quiet) sums.quiet++;
       if (whole && some && !part) sums.same++;
+      if (whole && part?.cut) sums.cut++;
       if (whole && runs.every((r) => !worth(r).actions)) sums.still++;
       table.push(`| ${app} | ${runs.map((r) => (r.slowed ? `${r.slowed.side} ${r.slowed.slow}x` : r.error ? '-' : 'none')).join(' / ')} | ${!whole ? 'not finished' : quiet ? 'right' : 'failed'} | ${each((r) => r.findings.length)} | ${each((_, i) => took[i].length)} | ${part ? part.text : some ? 'none' : first < 0 ? '-' : 'no steps'}${logged ? ' (from the log)' : ''} | ${sides ? sides.text : first < 0 ? '-' : logged ? 'not said' : 'none'} | ${each((r) => worth(r).stopped || 'done')} | ${each((r) => worth(r).apart || 'no')} | ${each((r) => r.seconds)} |`);
     }
-    md.push(`## ${v.ref}`, '', `Of ${apps.length} apps ${sums.whole} finished in every round, ${sums.quiet} of them without a finding; ${sums.same} took the same steps every time.${sums.still ? ` In ${sums.still} nothing was done but opening pages, which shows little.` : ''}`, '',
+    md.push(`## ${v.ref}`, '', `Of ${apps.length} apps ${sums.whole} finished in every round, ${sums.quiet} of them without a finding; ${sums.same} took the same steps every time, ${sums.cut} more the same as far as the clock let them.${sums.still ? ` In ${sums.still} nothing was done but opening pages, which shows little.` : ''}`, '',
       '| App | Slow | Result | Findings | Steps | First step at which two rounds differ | First step at which the two sides part | Walk ended by | Page not compared | s |', '|---|---|---|---|---|---|---|---|---|---|', ...table, '');
     const found = mine.filter((r) => !r.error && r.findings.length);
     if (found.length) md.push('Findings, all of them wrong:', '', ...found.flatMap((r) => r.findings.map((f) => `- ${r.app}, round ${r.round}: ${short(f.title)}`)), '');
