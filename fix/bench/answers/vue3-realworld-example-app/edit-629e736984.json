@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "public/main.css",
+   "startLine": 44,
+   "endLine": 44,
+   "replacement": "  --text-muted: #999;\n  --text-muted-strong: #757575;"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1252,
+   "endLine": 1252,
+   "replacement": "  color: var(--text-muted-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added --text-muted-strong #757575 (4.61:1 on white) and pointed the banner paragraph's rule at it, lifting the 2.85:1 grey to a passing contrast without changing any existing token."
+}

@@ -1,8 +1,8 @@
 # Heuristics register
 
-This page covers the accessibility checks and `wrkr verify`. It is not complete: code review, security
-and fix have word lists and chosen numbers of their own that are not written down here yet. An earlier
-version of this page said that every heuristic in the code was listed. That was wrong.
+This page covers the accessibility checks, `wrkr verify`, what is hidden from an AI, and `wrkr fix`. It is not
+complete: code review and security have word lists and chosen numbers of their own that are not written down here yet. An
+earlier version of this page said that every heuristic in the code was listed. That was wrong.
 
 The wrkr's rule: a **fail** must rest on a specification (WCAG success criterion, ACT rule, HTML or
 ECMAScript spec, W3C accname) or on a direct measurement in a real browser. Anything that rests on
@@ -242,3 +242,38 @@ Exceeding a budget is recorded (checkErrors) and never turned into a finding.
 
 4.5:1 / 3:1 contrast, 24 px targets, 320 CSS px reflow, 200% text, text-spacing values (1.5 / 0.12em /
 0.16em / 2em), 3 s audio, 5 s moving content: all from WCAG 2.2.
+
+## Fix (`fix/`)
+
+What the fixer decides by a number, a list or a name today. "Applied" means that it can decide whether an edit is
+delivered as proven; everything else only shapes a suggestion or is a limit. Facts are at the end.
+
+**Applied**
+
+| What | Where | What can go wrong | What replaces it |
+|---|---|---|---|
+| Which checks measure the thing itself (colour, size, focus outline, tab order, underline of links in text) | fixers.js `MEASURED` | A list made by hand, by reading the checks. A check on it that measures less than it seems calls a wrong edit proven | Each check says itself what it measures |
+| "The same colour, lighter or darker": hue and saturation kept as HSL has them, give or take the rounding to eight bits | color.js `sameTint` | A definition, not a taste, and a strict one: a designer may see two of the project's greens as one colour and this does not. Then the edit is handed over | The second reader sees before and after |
+| A new focus outline is 2 pixels wide, 2 pixels away, in the colour of the text | fixers.js `fixFocus` | Visible, and perhaps not the project's look | The project's own focus style, seen on its other controls |
+| Which rule removes the outline or sizes a target: the selector is compared with the element's tag, id and classes | css.js `selectorTargets` | The wrong rule; then the finding stays, and the edit is not delivered | The browser says it, as it does for colours |
+| An element in a second scan is the same one when its tag reads the same without the attributes a fix sets, and the first 80 characters in it | prove.js `identity` | Two elements that read alike are one | Its mark |
+| Whether the project has a translation function: names of seven libraries and how their calls look, three calls | agent/conventions.js | An edit of a model is turned down, or text goes past the translation | The graph: what the texts on the page go through |
+| Which end-to-end specs run for a change: names of its files and pages in them | agent/gates.js `specsFor` | A spec that would have failed does not run | The graph says which spec reaches the file |
+| Which snapshots of tests may be written anew: only lines where class names or single declarations changed, or an attribute a fix changed | agent/gates.js `snapshotEdits` | A line that looks like a declaration and is content is let through | The snapshot written by the fixed copy, read by somebody |
+| Which parts of `npm test` are tests: the names of eight runners in its scripts | agent/gates.js `testSuites` | A runner nobody listed is not run; it is named in the report | Run every part, and see which one reports tests |
+| A test that fails with all fixes and passes the second time is taken for one that fails by chance | index.js `gate` | A fix that breaks something now and then passes | The unchanged copy run as often |
+| Whether a target's class rule is its own: the classes around it in the 3,000 characters before | fixers.js `fixTarget` | A size given to other elements too; it is measured, and pixels outside make it a suggestion | The browser says which rules match |
+| Fix memory: the same attributes and markup, or the same lines within 40 lines, is the same case; two failures end a template | agent/memory.js | For measured kinds only, and measured again each time | The line that decides, by its mark |
+| Without git: folders called `dist`, `build`, `out` and the like at the top are made by a build | copy.js `BUILT` | Somebody's own folder is not copied | Nothing: git says it |
+| What a model may change: accessibility attributes, for colours and sizes also style and class | agent/validate.js | A right edit is turned down | Stays: it keeps a model from changing more than was asked |
+
+**Limits**, said in the log or in FIXES.md: 2 explored states a fix is proven in and asked for its place in; 6 pages to
+find which fix made something worse; 15 measurements for that; 4 rounds of measuring what is left; 4,000 pixels of a page
+are compared; files over 512 KB are not read. Not said: of the files of a project the first 300 names go to the model that
+repairs review and security findings, and 60,000 characters of a file (code.js).
+
+**Only suggestions:** the last label within 600 characters before a field; the field's name for `autocomplete`; the page's
+language from letter statistics over at least 200 characters; the names of icons, shown as what is drawn.
+
+**Facts:** 4.5:1 and 3:1, large text from 24 px or 18.66 px bold, 24 by 24 px (WCAG 2.2); which tags of Vue, Svelte and
+Angular are not drawn; how test runners print a failure.
