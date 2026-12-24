@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 46,
+   "endLine": 46,
+   "replacement": "  --text-lighter: #aaa;\n  --text-lighter-strong: #757575;"
+  },
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 1056,
+   "endLine": 1056,
+   "replacement": "  color: var(--text-lighter-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added the token --text-lighter-strong (#757575, 4.61:1) and pointed the outlined tag rule at it; border and background are unchanged."
+}

@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/lib/Footer.svelte",
+   "startLine": 23,
+   "endLine": 23,
+   "replacement": "      <a target=\"_blank\" class=\"ml-4\" href=\"https://github.com/Niek/chatgpt-web\" aria-label=\"View source on GitHub\"><span style=\"position:absolute\" class=\"icon default-text\"><Fa size=\"2x\" icon=\"{faGithub}\"/></span></a>"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The link contains only the GitHub icon, so aria-label=\"View source on GitHub\" names where it leads, with no visible text change."
+}
