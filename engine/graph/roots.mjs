@@ -1,6 +1,7 @@
 // Where an address that starts with `/` is found: `import { rate } from '/loan.js'`. That is up to whoever gives the files
 // out: a server that names a folder, a dev server whose manual names one, or the page that loads the first of them.
 import { posix } from 'node:path';
+import { HTML, scriptsOf } from './html.mjs';
 import { Trace } from './ports/trace.mjs';
 
 /**
@@ -53,7 +54,7 @@ function folder(trace, e, frame) {
   return at.startsWith('..') ? null : at;
 }
 /** { whole } from the top of the project, { rest } from wherever the program is started, or null. */
-function place(trace, e, frame, deep) {
+export function place(trace, e, frame, deep = 0) {
   if (!e || deep > 8) return null;
   const file = frame.env.mod.path, next = (x, f = frame) => place(trace, x, f, deep + 1), join = (a, b) => (!a || b?.rest === undefined ? null : a.whole !== undefined ? { whole: posix.join(a.whole, b.rest) } : { rest: posix.join(a.rest, b.rest) });
   if (e.k === 'name' && e.n === '__dirname') return { whole: posix.dirname(file) };
@@ -76,16 +77,11 @@ function place(trace, e, frame, deep) {
   return null;
 }
 
-/** The module scripts a page loads, as they are written: `src`, and what a script inside it imports. */
-function scriptsOf(html) {
-  const out = [];
-  for (const [, tag, code] of html.replace(/<!--[^]*?-->/g, '').matchAll(/<script\b([^>]*)>([^]*?)<\/script\s*>/gi)) {
-    if (!/\btype\s*=\s*["']?module\b/i.test(tag)) continue;
-    const src = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
-    if (src) out.push(src[1] ?? src[2] ?? src[3]); else for (const m of code.matchAll(/\b(?:from|import)\s*\(?\s*(["'])([^"']+)\1/g)) out.push(m[2]);
-  }
-  return out.map((s) => s.split(/[?#]/)[0]);
-}
+/** The addresses of the modules a page loads, as they are written: `src`, and what a script inside it imports. */
+const modulesOf = (html) => scriptsOf(html).filter((x) => /module/i.test(x.attrs.type ?? '')).flatMap((x) => (x.attrs.src !== undefined ? [x.attrs.src] : [...x.code.matchAll(/\b(?:from|import)\s*\(?\s*(["'])([^"']+)\1/g)].map((m) => m[2]))).map(bare);
+/** Those of its other scripts. */
+const classicOf = (html) => scriptsOf(html).filter((x) => !/module/i.test(x.attrs.type ?? '') && x.attrs.src !== undefined).map((x) => bare(x.attrs.src));
+const bare = (s) => s.split(/[?#]/)[0];
 
 export class Roots {
   /** @param pages paths of the project's html files; @param text (path) => its text; @param before folders given out by files that are not here: [{ file, dir, under }] */
@@ -111,11 +107,30 @@ export class Roots {
     }
     return null;
   }
+  /** The other scripts of the pages that load this one, from a folder around it: what stands at the top of one, all of them have. */
+  beside(path) {
+    this.shared ||= new Map();
+    if (this.shared.has(path)) return this.shared.get(path);
+    const out = new Set();
+    for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
+      for (const p of this.inFolder(dir)) {
+        // (the scripts written into the page itself share theirs too)
+        const l = [p, ...classicOf(this.text(p) || '').filter((s) => !/^([a-z]+:)?\/\//i.test(s)).map((s) => posix.join(dir, s))];
+        if (l.includes(path)) for (const x of l) if (this.r.known?.has(x) || this.r.mods.has(x)) out.add(x);
+      }
+      if (dir === '.' || dir === '/') break;
+    }
+    out.delete(path);
+    this.shared.set(path, [...out]);
+    return this.shared.get(path);
+  }
   /** The nearest folder around a module with a page in it that loads a module of that folder. */
   byPage(from, at, file) {
     for (let dir = posix.dirname(from); ; dir = posix.dirname(dir)) {
+      // a page asks for it itself: it is in the nearest folder around the page that has it
+      if (HTML.test(from)) { const hit = file(posix.join(dir, at)); if (hit) return new Set([hit]); }
       for (const p of this.inFolder(dir)) {
-        if (!this.loads.has(p)) this.loads.set(p, scriptsOf(this.text(p) || ''));
+        if (!this.loads.has(p)) this.loads.set(p, modulesOf(this.text(p) || ''));
         if (!this.loads.get(p).some((s) => /^(\/(?!\/)|\.\.?\/)/.test(s) && file(posix.join(dir, s)))) continue;
         const hit = file(posix.join(dir, at));
         if (hit) return new Set([hit]);

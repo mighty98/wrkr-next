@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The #app div holds the whole app (sidebar and main content), so it is the element that should become the page's main landmark. Changing it to <main id=\"app\"> keeps the Svelte mount point and id. The aside landmark inside main is allowed. Risk is medium because a CSS selector may target div#app, which the shown window does not show.",
+ "sites": [
+  {
+   "file": "index.html",
+   "startLine": 14,
+   "endLine": 14,
+   "change": "change <div id=\"app\"></div> to <main id=\"app\"></main>"
+  }
+ ],
+ "risk": "medium"
+}

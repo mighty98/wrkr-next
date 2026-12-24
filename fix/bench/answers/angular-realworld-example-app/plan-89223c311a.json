@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The page has no main landmark. src/index.html only holds app-root, and the page's main content is rendered by the Angular app shell (the layout and router outlet), which is not in the files shown. Turning app-root into main would also wrap the header and footer, which are inside it. Choosing the element that holds the main content is a structure decision, and the fix belongs in the layout component, not in index.html. It needs the app-shell source.",
+ "sites": [],
+ "risk": "high"
+}

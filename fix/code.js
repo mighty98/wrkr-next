@@ -20,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { learn, learnEnv, restore as putBack } from '../engine/secrets/index.js';
 import { copyRepo, removeCopy } from './copy.js';
-import { projectChecks, pythonBin, run, runSuite, show, suiteWorse } from './suite.js';
+import { projectChecks, pythonBin, run, outcome, runSuite, show, suiteWorse, testsRead, told } from './suite.js';
 
 export const LABEL = { proven: 'proven', unproven: 'no proven fix', suggestion: 'suggestion' };
 const CODE_AREAS = ['review', 'security', 'verify'];
@@ -104,7 +104,7 @@ export function testCommand(file, dir) {
   if (/\.py$/.test(file)) {
     const py = pythonBin();
     const hasPytest = spawnSync(py, ['-c', 'import pytest'], { cwd: dir, windowsHide: true }).status === 0;
-    return hasPytest ? { cmd: py, args: ['-m', 'pytest', '-q', file] } : { cmd: py, args: [file] };
+    return hasPytest ? { cmd: py, args: ['-m', 'pytest', '-q', file] } : { cmd: py, args: [file], script: true }; // (a plain script names no test: its exit code is all it says)
   }
   return null;
 }
@@ -332,7 +332,8 @@ export function stillThere(f0, findings) {
 function runTest(dir, file) {
   const c = testCommand(file, dir);
   if (!c) return { code: null, out: `no runner for ${file}` };
-  return { ...run(c.cmd, c.args, { cwd: dir, timeoutMs: 5 * 60_000 }), cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args) };
+  const r = run(c.cmd, c.args, { cwd: dir, timeoutMs: 5 * 60_000 }), o = outcome(r);
+  return { ...o, out: r.out, cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), ran: c.script ? o.state === 'no test' : testsRead(o) };
 }
 
 /**
@@ -362,8 +363,10 @@ async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = 
         if (area !== 'security') return fail(`the test passed on the code as it is, so it does not show the problem (${before.cmd})`);
         test = null; // security: the re-scan proves it; a test that does not show the problem is dropped
         restore(); for (const k of Object.keys(changedAll)) delete changedAll[k];
-      } else if (before.code == null) {
-        if (area !== 'security') return fail(before.out);
+      } else if (before.code == null || !before.ran) { // (red because it never ran shows no problem)
+        const why = before.code == null ? before.out : `the test did not run on the code as it is: ${before.cmd} ${told(before)}`;
+        steps.push({ name: 'repro before', result: 'could not run', detail: why });
+        if (area !== 'security') return fail(why);
         test = null; restore(); for (const k of Object.keys(changedAll)) delete changedAll[k];
       } else steps.push({ name: 'repro before', result: 'failed, as it should', detail: before.cmd });
     } else if (area !== 'security') {
@@ -376,8 +379,9 @@ async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = 
     let reproOk = false;
     if (test) {
       const after = runTest(dir, test.file.replace(/\\/g, '/').replace(/^\.\//, ''));
-      steps.push({ name: 'repro after', result: after.code === 0 ? 'passed' : 'failed', detail: after.code === 0 ? after.cmd : `${after.cmd}\n${after.out.slice(-1500)}` });
-      if (after.code !== 0) return fail(`the test still fails after the edits:\n${after.out.slice(-1500)}`);
+      const green = after.code === 0 && after.ran;
+      steps.push({ name: 'repro after', result: green ? 'passed' : 'failed', detail: green ? after.cmd : `${after.cmd} ${told(after)}\n${after.out.slice(-1500)}` });
+      if (!green) return fail(after.code === 0 ? `after the edits no test ran: ${after.cmd} ${told(after)}` : `the test still fails after the edits:\n${after.out.slice(-1500)}`);
       reproOk = true;
     }
     // Security: the finding must not fire on a scan of the changed copy.
@@ -410,7 +414,8 @@ async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = 
     if (suiteBefore) {
       const after = runSuite(dir);
       const worse = suiteWorse(suiteBefore, after);
-      steps.push({ name: 'tests', result: worse ? 'worse' : 'unchanged or better', detail: `${after.cmd}: ${after.passed ?? '?'} passed, ${after.failed ?? '?'} failed (before ${suiteBefore.passed ?? '?'} / ${suiteBefore.failed ?? '?'})` });
+      if (!testsRead(suiteBefore)) steps.push({ name: 'tests', result: 'not known', detail: `before the change ${after.cmd} ${told(suiteBefore)}; after it, it ${told(after)}` });
+      else steps.push({ name: 'tests', result: worse ? 'worse' : 'unchanged or better', detail: `${after.cmd}: ${after.passed ?? '?'} passed, ${after.failed ?? '?'} failed (before ${suiteBefore.passed ?? '?'} / ${suiteBefore.failed ?? '?'})` });
       if (worse) return fail(`the tests got worse: ${worse}`);
     }
     const shown = reproOk || scanOk;
@@ -442,7 +447,7 @@ export async function fixOne({ root, area, finding, model, scan, log = () => {},
     const baseline = [...projectChecks(copy.dir), ...(extraChecks ? extraChecks(copy.dir) : [])].map((c) => ({ ...c, before: run(c.cmd, c.args, { cwd: copy.dir }).code === 0 }));
     for (const c of baseline) log(`  ${c.name} before the change: ${c.before ? 'green' : 'red'}`);
     const suiteBefore = suite ? runSuite(copy.dir) : null;
-    if (suiteBefore) log(`  tests before the change: ${suiteBefore.passed ?? '?'} passed, ${suiteBefore.failed ?? '?'} failed`);
+    if (suiteBefore) log(`  tests before the change: ${suiteBefore.cmd} ${told(suiteBefore)}`);
     let preSteps = [], scanBefore = null;
     if (area === 'security' && scan) {
       const r = await scan(copy.dir);

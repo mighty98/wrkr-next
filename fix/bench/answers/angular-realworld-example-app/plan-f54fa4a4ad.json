@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The page text is English (the Conduit/RealWorld UI shown in the screenshots), so lang='en' on the html element is correct. It is a single attribute on line 2 of index.html and changes nothing visible.",
+ "sites": [
+  {
+   "file": "src/index.html",
+   "startLine": 2,
+   "endLine": 2,
+   "change": "add lang='en' to the html tag"
+  }
+ ],
+ "risk": "low"
+}

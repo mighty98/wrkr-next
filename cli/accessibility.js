@@ -476,7 +476,7 @@ async function fixCommand(rest, opts) {
   acp?.close();
   const s = r.summary;
   const out = resolve(opts.out ?? FIX_DIR);
-  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.proven} fixed and proven, ${s.notProven + s.rejected} generated but not proven, ${s.suggested + s.findingGone} suggestions, ${s.notCovered} without a fixer`);
+  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.repairs.proven} change${s.repairs.proven === 1 ? '' : 's'} proven (${s.proven} findings gone), ${s.repairs.notProven + s.repairs.rejected} not proven (${s.notProven + s.rejected} findings), ${s.repairs.suggested + s.repairs.findingGone} to read (${s.suggested + s.findingGone} findings), ${s.notCovered} findings without a fixer`);
   if (s.agent) console.log(`fix agent: ${s.provenBy.agent} proven by the model, ${s.provenBy.memory} from fix memory, ${s.provenBy.rules} by rules; ${s.agent.ledger.calls} model calls, cost $${s.agent.ledger.cost.toFixed(4)} (paid by ${s.agent.ledger.paidBy})${s.agent.ledger.simulated ? ' (simulated)' : ''}`);
   console.log(`source located for ${s.mapped} findings, ambiguous for ${s.ambiguous} (${s.measurements.length} measurements, ${s.seconds} s)`);
   if (s.proven && !opts.apply) console.log(`review, then apply from the repository's top level: git apply ${join(out, 'fixes.patch')}`);

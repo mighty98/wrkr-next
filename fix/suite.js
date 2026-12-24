@@ -87,21 +87,58 @@ export function readRun(out) {
   return { passed, failed, failing };
 }
 
+/**
+ * What became of a command that runs tests, the one answer everything said about it is made from:
+ *   passed       it ended without an error, and passed tests were read in what it printed;
+ *   failed       it names the tests that failed;
+ *   unreadable   tests ran, and which of them failed cannot be read, or it was stopped before its end;
+ *   no test      it ended, and names no test and counts none: whatever its exit code, nothing is known to have been tested;
+ *   not started  the shell found no such command.
+ * (Windows ends a missing command like any other failure: there it is "no test".)
+ * `said`: the last thing it printed that has words in it.
+ */
+export function outcome(r) {
+  const { passed, failed, failing } = readRun(r.out), names = r.code !== 0 || failed ? [...failing].sort() : [], read = (passed ?? 0) + (failed ?? 0) > 0 || names.length > 0;
+  const state = r.killed ? 'unreadable'
+    : !read ? ([126, 127, 9009].includes(r.code) ? 'not started' : 'no test')
+      : r.code === 0 && !names.length ? (passed ? 'passed' : 'no test')
+        : names.length ? 'failed' : 'unreadable';
+  const said = r.killed ? `stopped by ${r.killed}` : r.out.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /\p{L}{2}/u.test(l)).at(-1)?.slice(0, 160) ?? '';
+  return { state, code: r.code, passed, failed, failing: names, said };
+}
+
+/** The same in words, after the command's name. */
+export const told = (o) => ({
+  passed: `${o.passed} passed`,
+  failed: `${o.failing.length} failed by name, ${o.passed ? `${o.passed} passed` : 'and no test is known to have passed'}`,
+  unreadable: `failed, and which tests failed could not be read (${o.said})`,
+  'no test': `ended with exit code ${o.code}, and no test could be read in what it printed${o.said ? ` (${o.said})` : ''}`,
+  'not started': `did not start (${o.said})`,
+  'not run': `not run (${o.said})`,
+})[o.state];
+
+/** Tests were read in it: only then does it say something about tests. */
+export const testsRead = (o) => o.state === 'passed' || o.state === 'failed';
+
 export function runSuite(dir) {
   const c = suiteCommand(dir);
   if (!c) return null;
   const r = run(c.cmd, c.args, { cwd: dir, timeoutMs: 20 * 60_000 });
-  return { ...readRun(r.out), code: r.code, cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), out: r.out };
+  return { ...outcome(r), cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), out: r.out };
 }
 
-/** Tests unchanged or better: nothing that passed before fails now, and no fewer pass. null, or what is worse. */
-export function suiteWorse(before, after) {
+/**
+ * Tests unchanged or better: nothing that passed before fails now, and no fewer pass. null, or what is worse.
+ * `part`: only some of them ran after, so how many is no comparison.
+ */
+export function suiteWorse(before, after, { part = false } = {}) {
   if (!before || !after) return null;
+  if (testsRead(before) && !testsRead(after)) return `tests were read before, and now it ${told(after)}`;
   const was = new Set(before.failing);
   const newFail = [...(after.failing ?? [])].filter((t) => !was.has(t));
   if (newFail.length) return `${newFail.length} test(s) fail now that passed before: ${newFail.slice(0, 5).join('; ')}`;
-  if (before.passed != null && after.passed != null && after.passed < before.passed) return `${before.passed - after.passed} fewer test(s) pass (${before.passed} → ${after.passed})`;
-  if (before.failed != null && after.failed != null && after.failed > before.failed) return `${after.failed - before.failed} more test(s) fail (${before.failed} → ${after.failed})`;
+  if (!part && before.passed != null && after.passed != null && after.passed < before.passed) return `${before.passed - after.passed} fewer test(s) pass (${before.passed} → ${after.passed})`;
+  if (!part && before.failed != null && after.failed != null && after.failed > before.failed) return `${after.failed - before.failed} more test(s) fail (${before.failed} → ${after.failed})`;
   if (before.code === 0 && after.code !== 0) return 'the test suite passed before and fails now';
   return null;
 }

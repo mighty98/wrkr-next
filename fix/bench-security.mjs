@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import '../engine/env.js';
 import { copyRepo, removeCopy } from './copy.js';
 import { fixOne, modelFor, findingsOf, LABEL } from './code.js';
+import { outcome } from './suite.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -253,8 +254,8 @@ if (arg('cves') && !merging) {
           }
           const py = process.platform === 'win32' ? 'python' : 'python3';
           const t = sh(py, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', ...upTests], copy.dir, 15 * 60_000);
-          const txt = t.stdout + t.stderr;
-          r.upstreamTests = t.code === 0 ? 'pass' : /ModuleNotFoundError|ImportError|error collecting|No module named/.test(txt) ? 'could not run here (dependencies not installed)' : `fail: ${txt.split('\n').filter((l) => /FAILED|Error/.test(l)).slice(0, 3).join(' | ')}`;
+          const txt = t.stdout + t.stderr, ran = outcome({ code: t.code, out: txt }); // (all skipped also ends with 0)
+          r.upstreamTests = ran.state === 'passed' ? 'pass' : t.code === 0 ? `no test ran: ${ran.said}` : /ModuleNotFoundError|ImportError|error collecting|No module named/.test(txt) ? 'could not run here (dependencies not installed)' : `fail: ${txt.split('\n').filter((l) => /FAILED|Error/.test(l)).slice(0, 3).join(' | ')}`;
         } finally { removeCopy(copy.dir); }
       }
       delete r.changed;

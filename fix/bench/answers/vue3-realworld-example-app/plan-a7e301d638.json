@@ -1,0 +1,1 @@
+{"difficulty":"easy","reason":"The link colour comes from the single shared a rule, and switching that rule to the passing --brand-dark token fixes this link (and every other link, which the measured run will show) in one line.","sites":[{"file":"public/main.css","startLine":114,"endLine":114,"change":"a rule color: var(--brand) becomes var(--brand-dark)"}],"risk":"medium"}

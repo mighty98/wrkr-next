@@ -235,6 +235,16 @@ test('suite output: node:test TAP and spec, pytest, jest', async () => {
   assert.match(suiteWorse(py, readRun('FAILED tests/test_x.py::test_c\n2 failed, 6 passed\n')), /test_c/);
 });
 
+test('a suite that names no test is not called unchanged or better', async () => {
+  const dir = tmp(), fx = writeFixture('off-by-one', dir), pkg = JSON.parse(read(dir, 'package.json'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...pkg, scripts: { ...pkg.scripts, test: 'node -e "console.log(1)"' } }));
+  const model = () => scripted({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST });
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: model() });
+  assert.equal(r.label, LABEL.proven, 'its own test shows it');
+  const t = r.steps.find((x) => x.name === 'tests');
+  assert.equal(t.result, 'not known'); assert.match(t.detail, /no test could be read/);
+});
+
 // ---- the patch a finding came with
 
 const OWN_PATCH = `--- a/src/users.js

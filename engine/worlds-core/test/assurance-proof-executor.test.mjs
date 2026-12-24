@@ -175,7 +175,7 @@ test('dynamic source authority is required, checked before and after resolution,
   assert.equal(checks.length, 2); assert.deepEqual(checks[0], { tenantId: 'tenant-a', repositoryId: 'repo-a', sourceAccessRef: 'source-ref-1', revision: REVISION });
   assert.deepEqual(result.receipt.sourceAuthority, sourceAuthority);
   await assert.rejects(harness({ dynamicGrants: true }).executor.execute(envelopeFor()), /source authority is missing or invalid/);
-  await assert.rejects(harness({ dynamicGrants: true }).executor.execute(envelopeFor({ sourceAuthority: { ...sourceAuthority, extra: 1 } })), /source authority is missing or invalid/);
+  await assert.rejects(harness({ dynamicGrants: true }).executor.execute(envelopeFor({ sourceAuthority: { ...sourceAuthority, extra: 1 } })), /source authority is malformed/);
   const stale = harness({ dynamicGrants: true, grantGeneration: 2 });
   await assert.rejects(stale.executor.execute(envelopeFor({ sourceAuthority })), /inactive or its generation changed/);
   assert.equal(stale.resolves.length, 0);
@@ -265,8 +265,9 @@ test('daemon admission seals the result before cleanup and never reports complet
   const { post, calls, ledger } = await daemonHarness(t, { 'http-service': () => {
     file = path.join(os.tmpdir(), `pw-assurance-swapped-${process.pid}-${Date.now()}`); fs.writeFileSync(file, 'owned');
     const stat = fs.statSync(file); registerAssuranceResource({ kind: 'temporary-file', path: file, device: stat.dev, inode: stat.ino });
-    // Another writer replaces the owned file: its identity no longer matches.
-    fs.rmSync(file); fs.writeFileSync(`${file}.tmp`, 'foreign'); fs.renameSync(`${file}.tmp`, file);
+    // Another writer replaces the owned file: its identity no longer matches. (The new file is written while the old one
+    // is still there: a number that is free again is given to the next file on many Linux file systems.)
+    fs.writeFileSync(`${file}.tmp`, 'foreign'); fs.renameSync(`${file}.tmp`, file);
     return { status: 'passed', output: { body: { amount: 42 } } };
   } });
   t.after(() => fs.rmSync(file, { force: true }));
