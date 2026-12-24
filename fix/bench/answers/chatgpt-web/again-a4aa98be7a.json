@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/lib/ChatOptionMenu.svelte",
+   "startLine": 163,
+   "endLine": 163,
+   "replacement": "    <button class=\"button is-ghost default-text\" aria-haspopup=\"true\" aria-label=\"Chat options\" "
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The trigger has only an icon, so aria-label=\"Chat options\" gives it a name for the menu it opens; the line keeps its original trailing space and no visible text changes."
+}

@@ -3,7 +3,7 @@
 Model-written accessibility fixes for the findings the rule-based fixers (`fix/fixers.js`) leave as
 suggestions. Every model fix goes through the same proof as a rule-based one, plus the repository's
 tests and a screenshot diff. What the check cannot measure (names, picture texts, roles, the
-language: `measured` in `fix/fixers.js`) is delivered as a suggestion, however sure the model is: no
+language: every finding whose check does not say what it measured, `measure`) is delivered as a suggestion, however sure the model is: no
 second look judges the words yet. A proven fix becomes a template in **fix memory**, and the next
 occurrence of that pattern is fixed with no model call.
 
@@ -31,6 +31,8 @@ Guardrails:
 - Alt text is written only from the image, which the pack attaches as the image itself, as rendered. The model must say needs-human if it was not shown the image or can't tell what it means. Alt text, and every other text the check cannot judge, is delivered in `suggestions.patch` as "to read before use" once its finding is gone, never in `fixes.patch`.
 - The validator rejects edits that change content or wording: visible words must be identical, and existing non-accessibility attributes must be unchanged. Style rules (contrast, target size, focus) may change `class`/`style`.
 - Contrast fixes use the app's own colours: the pack lists the tokens that pass on the measured background and shows the theme block; the validator rejects an inline style colour, a bare colour literal in a rule and a new value for an existing token (a new token in the theme block is how a new colour comes in). Fix memory templates are held to the same check.
+- Which colour belongs to a text is a question of meaning, and two readers have to agree on it. The model that writes the edit chooses; a second one gets a picture of the place in every colour that can be read there, with their names and uses, and is not told which was written (`colours.js`). The same choice: proven, when it measures. Another one, none, or a coding agent that is not sent pictures: a suggestion that says why.
+- Names come from what the control was seen to do, pressed twice in a copy (`../press.js`), and a second reader has to find that again from the name alone (`names.js`).
 - With an i18n function (react-i18next, vue-i18n, svelte-i18n, ngx-translate, `$localize`, react-intl, lingui, detected by use count), a new literal `aria-label`/`alt`/`title`/`placeholder` is rejected. The repo's tests catch keys that are missing from the locale file (see the fixture).
 - Every delivered fix carries the same before/after evidence as a rule-based one (`evidence/`).
 
@@ -71,5 +73,6 @@ fixed finding. Prices are per million tokens in `pricing.js`. Cache writes are 1
 ## Tests and benchmarks
 
 - `node fix/agent/test.mjs`: pricing, cap, validator guards, memory templates, provider fallback.
-- `node bench/fix/agent-run.mjs`: the fixture `bench/fix/agent-apps/react-i18n` twice, with a scripted model (no cost). The second run starts from the first run's memory.
-- `node bench/fix/real-agent.mjs <repos> <out> --max-cost USD`: the real repositories of [RESULTS-real.md](../RESULTS-real.md), run twice each, with the independent `git apply` check. Results are in [RESULTS-agent.md](../RESULTS-agent.md).
+- `node fix/bench/real.mjs <projects> <out> --get yes --answers fix/bench/answers`: real open-source projects, with the independent
+  `git apply` check. The questions for the model are written to files, and what stands beside them as an answer is used: no paid
+  call. `--ai key` asks with your key instead; `--with` runs the same with a released version, to compare.

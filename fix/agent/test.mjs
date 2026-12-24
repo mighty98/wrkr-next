@@ -125,6 +125,34 @@ await test('validate: i18n repos route new text through their function', async (
   assert.ok(ok.ok, ok.why);
 });
 
+await test('validate: an attribute on a line of its own is an attribute', async () => {
+  const text = '<template>\n  <input\n    placeholder="Name"\n    @keyup="go"\n  >\n  <p>Hi</p>\n</template>\n', file = join(repo, 'src/F.vue');
+  writeFileSync(file, text);
+  const w = [{ rel: 'src/F.vue', file, from: 1, to: 7 }], at = (n) => [{ file: 'src/F.vue', startLine: n, endLine: n, change: 'x' }], edit = (n, replacement) => validateChange([{ file: 'src/F.vue', startLine: n, endLine: n, replacement }], at(n), w, { family: 'label', conv });
+  const ok = await edit(3, '    placeholder="Name"\n    aria-label="Name"');
+  assert.ok(ok.ok, ok.why);
+  assert.match((await edit(4, '    @keyup="stop"')).why, /it changes `@keyup="go"`/);
+  assert.match((await edit(6, '  <p>Hello</p>')).why, /visible text/);
+});
+
+await test('contrast: which colour belongs to a text, a second reader says who was not told which one was written', async () => {
+  const { newColour } = await import('./validate.js'), { belongsRequest, choices } = await import('./colours.js');
+  const known = new Map([['--muted', '#767676'], ['--soft', 'var(--muted)']]), now = (line) => newColour([{ newLines: line }], 'rgb(187, 187, 187)', known).now;
+  assert.deepEqual([now('  color: var(--soft);'), now('  color: #288636;'), now('  text-decoration: underline;')], ['#767676', '#288636', null]);
+  const rgb = (n) => ({ r: n, g: n, b: n, a: 1 }), f = { evidence: { excerpt: '<p class="date">24 December</p>', styles: { color: 'rgb(170, 170, 170)', 'font-size': '16px', 'font-weight': '400' } } };
+  const at = { probe: () => ({ bg: rgb(255) }), colours: () => [{ name: '--pale', color: rgb(170) }, { name: '--ink', color: rgb(51) }, { name: '--ink-too', color: rgb(51) }, { name: '--meta', color: rgb(110) }], where: (n) => ({ '--ink': ['body { color }'], '--meta': ['.by { color }'] })[n] ?? [] };
+  // Every colour that can be read, those that look the same as one, and one of its own.
+  assert.deepEqual(choices(f, at, rgb(51)).map((o) => [o.color.r, o.names.map((n) => n.name).join()]), [[51, '--ink,--ink-too'], [110, '--meta'], [118, '']]);
+  assert.deepEqual(choices(f, at, rgb(115)).map((o) => o.color.r), [51, 110, 115], 'the one that was written, when the project has no name for it');
+  const q = belongsRequest({ task: { id: 'x', findings: [f] }, options: choices(f, at, rgb(51)), now: rgb(51), picture: null }), of = (hex) => new RegExp(`^([A-Z])\\. ${hex}`, 'm').exec(q.request.user)[1];
+  assert.match(q.request.user, /`--meta`, used for \.by \{ color \}/);
+  assert.doesNotMatch(q.request.user, /written/, 'it is not told that one was');
+  assert.equal(q.right({ belongs: of('#333333') }).ok, true);
+  const no = q.right({ belongs: of('#6e6e6e'), why: 'a date steps back' });
+  assert.deepEqual([no.ok, no.chose], [false, '#6e6e6e (`--meta`)']);
+  assert.deepEqual([q.right({ belongs: 'none' }).ok, q.right(null).ok], [false, false]);
+});
+
 await test('memory: attr template matches the same element elsewhere, literal matches exact lines', () => {
   const tagAt = (text, needle) => readTag(text, text.indexOf(needle));
   const m = { rel: 'src/A.jsx', file: join(repo, 'src/A.jsx'), text: jsx, tag: tagAt(jsx, '<button'), ...lineOf(jsx, jsx.indexOf('<button')) };
@@ -169,7 +197,7 @@ await test('words a model wrote are handed over to be read; a measured fix is de
   const agent = new Agent({ provider: null, ledger: new Ledger({}), memory: mem });
   agent.conv = conv; agent.system = 's';
   const name = { id: 'n', rule: 'axe/button-name', family: 'name', rel: 'src/A.jsx', line: 4, m: at('<button'), source: 'agent', plan: { sites: site }, pack: { windows: win, images: [{}] }, findings: [{ fingerprint: 'f1' }] };
-  const size = { id: 's', rule: 'wrkr/target-too-small', family: 'target', rel: 'src/A.jsx', line: 3, m: at('<div'), source: 'agent', plan: { sites: [{ file: 'src/a.css', startLine: 2, endLine: 2 }] }, pack: { windows: [{ rel: 'src/a.css', file: css, from: 1, to: 3 }], images: [] }, findings: [{ fingerprint: 'f2' }] };
+  const size = { id: 's', rule: 'wrkr/target-too-small', family: 'target', rel: 'src/A.jsx', line: 3, m: at('<div'), source: 'agent', plan: { sites: [{ file: 'src/a.css', startLine: 2, endLine: 2 }] }, pack: { windows: [{ rel: 'src/a.css', file: css, from: 1, to: 3 }], images: [] }, findings: [{ fingerprint: 'f2', measure: { what: 'size in px', is: '4 x 4', needs: 24 } }] };
   const answer = (file, line, replacement) => ({ data: { outcome: 'fixed', altConfidence: 'high', explanation: 'e', edits: [{ file, startLine: line, endLine: line, replacement }] }, model: 'm', provider: 'p' });
   assert.ok(await agent.accept(name, answer('src/A.jsx', 4, line4.replace('onClick', 'aria-label="Save recipe" onClick')), 'm'));
   assert.ok(await agent.accept(size, answer('src/a.css', 2, '  min-width: 24px;'), 'm'), size.why);
@@ -204,20 +232,20 @@ await test('visual diff: changes outside the fixed element count, noise does not
   const { visualDiff, visualRegressed } = await import('./gates.js');
   const img = (paint) => { const p = new PNG({ width: 100, height: 100 }); p.data.fill(255); paint?.(p); return p; };
   const px = (p, x, y, v) => { const i = (y * 100 + x) * 4; p.data[i] = p.data[i + 1] = p.data[i + 2] = v; };
-  const box = { x: 10, y: 10, w: 20, h: 20 };
-  const a = { '/': { png: img(), boxes: [box] } };
-  // Only the fixed element changed: no regression.
-  const inside = { '/': { png: img((p) => { for (let x = 12; x < 28; x++) px(p, x, 15, 0); }), boxes: [box] } };
-  assert.equal(visualRegressed(visualDiff(a, inside, null)).length, 0);
+  // The element paints a line, one pixel of it outside of its box.
+  const line = (v) => (p) => { for (let x = 12; x < 28; x++) px(p, x, 15, v); px(p, 28, 9, v); }, block = (v) => (p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, v); };
+  const shot = (...paint) => ({ '/': { png: img((p) => paint.forEach((f) => f(p))), without: img((p) => paint.slice(1).forEach((f) => f(p))) } });
+  const a = shot(line(150));
+  // Only what the fixed element paints changed: no regression, wherever its pixels are.
+  assert.equal(visualRegressed(visualDiff(a, shot(line(0)), null)).length, 0);
+  // Painted nowhere before (white on white), and now: its own as well.
+  assert.equal(visualRegressed(visualDiff(shot(line(255)), shot(line(0)), null)).length, 0);
   // A block far from it changed: regression.
-  const outside = { '/': { png: img((p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, 0); }), boxes: [box] } };
-  assert.equal(visualRegressed(visualDiff(a, outside, null)).length, 1);
-  // One pixel of it is enough: how much changed says nothing about whether it matters.
-  const speck = { '/': { png: img((p) => px(p, 60, 60, 250)), boxes: [box] } };
-  assert.deepEqual(visualRegressed(visualDiff(a, speck, null)).map((x) => x.outside), [1]);
+  assert.equal(visualRegressed(visualDiff(a, shot(line(150), block(0)), null)).length, 1);
+  // One pixel of it is enough, right beside it too: how much changed says nothing about whether it matters.
+  assert.deepEqual(visualRegressed(visualDiff(a, shot(line(150), (p) => px(p, 28, 15, 250)), null)).map((x) => x.outside), [1]);
   // The same block also differs between two captures of the unmodified app: noise.
-  const noise = { '/': { png: img((p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, 128); }), boxes: [] } };
-  assert.equal(visualRegressed(visualDiff(a, outside, noise)).length, 0);
+  assert.equal(visualRegressed(visualDiff(a, shot(line(150), block(0)), shot(line(150), block(128)))).length, 0);
 });
 
 await test('planned set: composed tokens and links checked before any scan', async () => {
@@ -241,8 +269,8 @@ await test('planned set: composed tokens and links checked before any scan', asy
   assert.match(blockProblemOf(split), /closes the block/);
 });
 
-await test('tests: the end-to-end specs a change reaches', async () => {
-  const { testSuites, specsFor } = await import('./gates.js');
+await test('tests: a script in its parts, with every spec', async () => {
+  const { testSuites } = await import('./gates.js');
   const r = mkdtempSync(join(tmpdir(), 'wrkr-suites-'));
   const put = (rel, text) => { mkdirSync(join(r, rel, '..'), { recursive: true }); writeFileSync(join(r, rel), text); };
   // vue3-realworld's layout: unit and e2e scripts, specs importing page objects and shared route constants.
@@ -257,16 +285,6 @@ await test('tests: the end-to-end specs a change reaches', async () => {
   assert.deepEqual(s.unit, ['npm run test:unit']);
   assert.equal(s.e2e.script, 'npm run test:e2e');
   assert.deepEqual(s.e2e.specs, ['playwright/specs/article.spec.ts', 'playwright/specs/auth.spec.ts', 'playwright/specs/home.spec.ts']);
-  const all = ['/', '/#/login', '/#/register', '/#/settings @s1a2'];
-  const pick = (files, pages) => specsFor(r, s.e2e.specs, { files, pages, allPages: all });
-  // Login.vue: the spec importing the login page object (not every spec, through the shared constants).
-  assert.deepEqual(pick(['src/pages/Login.vue'], ['/#/login']).specs, ['playwright/specs/auth.spec.ts']);
-  assert.deepEqual(pick(['src/pages/Home.vue'], ['/']).specs, ['playwright/specs/home.spec.ts']);
-  // A state's key still names its route.
-  assert.deepEqual(pick(['src/pages/Settings.vue'], ['/#/settings @s1a2']).specs, []);
-  // What every page loads, or a change on every page: all specs.
-  assert.equal(pick(['public/main.css'], ['/']).all, true);
-  assert.equal(pick(['src/components/AppFooter.vue'], all).all, true);
   // A test script the gate cannot split runs whole.
   put('package.json', JSON.stringify({ scripts: { test: 'vitest run && playwright test --project=x' } }));
   assert.equal(testSuites(r), null);

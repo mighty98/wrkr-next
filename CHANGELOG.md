@@ -40,6 +40,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - The test it saves for a broken flow asks for what differed, so it fails while the bug is there. It used to ask only for
   a page without errors. There is a Playwright version of each.
 
+**Reads more of a project**
+
+- Scripts inside HTML pages and templates are read, so a button of a plain page leads to the code it runs.
+- Calls that are right are no longer reported as "called with the wrong arguments" in many cases in Kotlin, C#, Java, PHP,
+  Ruby and Python: default values of `null`, records, extensions, blocks behind a call.
+- Django: a view that a file only passes on is found behind its address.
+- Code of your own in a folder called `build`, `out` or `target` is reviewed. What is left out is named, with the reason.
+- A file that is nested too deeply is left out and named. It used to end the whole review.
+- The first look takes at most half of the memory that is free.
+
 **Safer**
 
 - Keys, tokens, passwords and private keys in your code are taken out before anything goes to an AI, and put back only on
