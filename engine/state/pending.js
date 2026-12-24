@@ -124,7 +124,7 @@ export function installPending() {
       let done = false;
       const finish = () => { if (!done) { done = true; S.pending.messages = Math.max(0, S.pending.messages - 1); } };
       to.addEventListener('message', finish, { once: true });
-      _setTimeout(finish, SHORT_TIMER_MS);
+      S.own = true; try { _setTimeout(finish, SHORT_TIMER_MS); } finally { S.own = false; }   // (nothing the page set: moment.js)
     }
     return _post.apply(this, a);
   };

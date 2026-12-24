@@ -1,4 +1,4 @@
-// Fixes proven in an explored state: bench/fix/state-apps/signed-in has two
+// Fixes proven in an explored state: fix/test-data/states/signed-in has two
 // low-contrast texts in the account panel, which shows only signed in (a
 // stored token, and /api/me answering who). Darkening the first (the sync
 // hint) makes its link indistinguishable from it: a regression the proof must
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { runFix } from './index.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const APP = join(HERE, '..', 'bench', 'fix', 'state-apps', 'signed-in');
+const APP = join(HERE, 'test-data', 'states', 'signed-in');
 const STATES = `${APP}.states.json`;
 const contrast = (r) => r.findings.filter((f) => f.rule === 'axe/color-contrast');
 
@@ -104,7 +104,7 @@ try {
   } finally { rmSync(again, { recursive: true, force: true }); }
 } finally { rmSync(out, { recursive: true, force: true }); }
 
-// 4. The cascade (bench/fix/state-apps/cascade): the tagline takes its colour
+// 4. The cascade (fix/test-data/states/cascade): the tagline takes its colour
 // from ".home .banner p", which beats ".banner p" (vue3's tagline in slot 77).
 // Both texts' colours are tokens the rule-based fixer may not move (they would
 // cross their scale), so the fix agent gets them; a scripted model answers:
@@ -114,7 +114,7 @@ try {
 // keeps the shared token but not the dead edit, measured again as delivered.
 {
   const { MockProvider } = await import('./agent/providers.js');
-  const CASCADE = join(HERE, '..', 'bench', 'fix', 'state-apps', 'cascade');
+  const CASCADE = join(HERE, 'test-data', 'states', 'cascade');
   const css = readFileSync(join(CASCADE, 'styles.css'), 'utf8').replace(/\r\n/g, '\n').split('\n');
   const ln = (s) => css.findIndex((l) => l.includes(s)) + 1;
   const site = (a, b = a) => ({ file: 'styles.css', startLine: a, endLine: b, change: 'the colour' });

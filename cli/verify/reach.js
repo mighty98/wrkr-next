@@ -20,12 +20,14 @@
 // It ends when nothing is left to do. For an app without end there is a limit, counted in what is done and not in time, so
 // that a busy machine finds the same; only a machine so slow that five minutes go by before that is stopped by the clock.
 // When either cuts something off, that is said.
+import { createHash } from 'node:crypto';
 import { freemem } from 'node:os';
 import { CANDIDATES, usable } from '../../engine/flows/discover.js';
 import { valueFor } from '../../engine/flows/forms.js';
 import { REVEAL } from '../../engine/flows/reveal.js';
+import { DICE } from './drive.js';
 import { newProblems } from './own-address.js';
-import { actionsText, besides, both, compare, differentlyHeld, each, enter, go, inTurn, kindOf, look, requests, shapeOf, sigOf, steady, together, without } from './walk.js';
+import { actionsText, besides, both, compare, deed, differentlyHeld, each, enter, go, kindOf, level, look, requests, shapeOf, sigOf, steady, together, without } from './walk.js';
 
 const KEYS = ['keydown', 'keyup', 'keypress'];
 const SETTLES = 4; // how often a page is opened at most before its files stand still
@@ -57,7 +59,7 @@ export function sample(f, nth, at = 0) {
   return valueFor(f).value;
 }
 const DATES = { date: (d) => d, 'datetime-local': (d) => `${d}T09:30`, month: (d) => d.slice(0, 7), time: () => '09:30' };
-const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n) => new Date(DICE.now + n * 86_400_000).toISOString().slice(0, 10);
 
 /** The words an action put in: what to look for later, and how to see that it created something. */
 const wordsOf = (a) => (a.kind === 'form' ? Object.values(a.values) : a.kind === 'type' ? [a.value] : []).filter((v) => typeof v === 'string' && /[a-z]/i.test(v));
@@ -71,6 +73,11 @@ function told(f, aim) {
   return [];
 }
 
+const digest = (t) => createHash('sha1').update(t).digest('hex').slice(0, 12);
+
+/** So many ms in words. */
+const span = (ms) => { const [n, unit] = [[86_400_000, 'day'], [3_600_000, 'hour'], [60_000, 'minute'], [1000, 'second']].map(([size, u]) => [ms / size, u]).find(([x]) => x >= 1) ?? [ms, 'ms'], x = Number(n.toFixed(1)); return `${x} ${unit}${unit === 'ms' || x === 1 ? '' : 's'}`; };
+
 /** An element's place without its number among its like: every row of a list has the same. */
 const like = (path) => path.replace(/:nth-of-type\(\d+\)/g, '');
 
@@ -78,7 +85,7 @@ const like = (path) => path.replace(/:nth-of-type\(\d+\)/g, '');
 const pressed = (a) => (a.form ? a.form.submit?.path ?? a.form.fields[0]?.path ?? a.form.path : a.path);
 
 /** Everything that can be done on the page as it is: actions with `far`, `at` and `group`, those the same code serves on elements that are alike. */
-export async function offers(v, { route, acts, stored, hold }) {
+export async function offers(v, { route, acts, stored, hold, later = [] }) {
   const { aim } = v.side, heard = aim && v.take?.page ? await v.within(aim.listeners(v.page, v.take.page), 'did not say what it listens to').catch(() => []) : [];
   const c = await v.ev(CANDIDATES, usable(REVEAL.stale + 1)), out = [], home = v.side.origin;
   const created = acts.filter((a) => a.made), nth = created.length + 1, made = created.flatMap(wordsOf)[0], own = (t) => (!aim || aim.written(t) ? t : '');
@@ -123,6 +130,9 @@ export async function offers(v, { route, acts, stored, hold }) {
   // what the browser offers on every page
   if ((await v.cdp.send('Page.getNavigationHistory').catch(() => null))?.currentIndex > 0) put('back', { path: 'back', text: 'back', shown: true }, { choice: true });
   if (stored !== '[]' || v.writes) put('reload', { path: 'reload', text: 'reload', shown: true }, { choice: true });
+  // A timer the changed files have set, too far off to be waited for after each step (a session that ends after five
+  // minutes): somebody waits for it. In both versions until the first of them goes off.
+  if (later.length) { const { ms, at } = later.reduce((x, y) => (y.ms < x.ms ? y : x)); put('wait', { path: 'wait', at, text: `${span(ms)} (a timer set in ${at})`, shown: true }, { ms }); }
   const rows = new Map();
   for (const a of out) {
     a.group = [a.kind, like(a.path), a.at ?? '', a.kind === 'form' || a.kind === 'type' ? '' : own(a.text), a.choice || a.kind === 'form' ? a.same ?? a.about ?? '' : a.kind === 'type' ? (a.about === undefined ? '' : a.about === made ? 'exists' : a.about) : ''].join(' ');
@@ -163,11 +173,11 @@ class Pairs {
  *   started anew under the walk.
  */
 export async function explore(sides, routes, { work = 300, budgetMs = 300_000, relevant = () => true, log = () => {}, confirm = null } = {}) {
-  const t0 = Date.now(), left = () => (actions + (opens + loads) * START < work ? budgetMs - (Date.now() - t0 - elsewhere) : 0);
+  const t0 = Date.now(), left = () => (sides.some((s) => s.app?.gate?.stopped) ? 0 : actions + (opens + loads) * START < work ? budgetMs - (Date.now() - t0 - elsewhere) : 0);
   let vs = await each(sides, (s) => s.window());
   const states = new Map(), raw = [], notes = [], did = new Map(), pairs = new Pairs(), learned = new Set(), always = new Set();
   const roots = new Map(), ground = new Set(), given = new Set(), fixed = new Map(), known = new Set(), shown = new Set(), dull = new Map();
-  const spent = {}, lame = new Set(), restless = new Set();
+  const spent = {}, lame = new Set(), restless = new Map(), trace = [];
   const first = new Map();
   let server = false, keeps = false, dirty = false, asked = false, sends = '', loads = 0, actions = 0, opens = 0, firstRan = null, here = null, turn = 0, time = { open: 0, act: 0, offers: 0 };
   const clocked = async (k, p) => { const t = Date.now(); try { return await p; } finally { time[k] += Date.now() - t; } };
@@ -203,15 +213,17 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
     const [b, h = b] = seen, quiet = !h || together(b, h), hidden = quiet ? differentlyHeld(b, h) : [];
     // of what kind the values are that only one version holds: other values can show where these do not
     const load = text(hidden.map((k) => { const [x, y] = [b, h].map((s) => s.hold.held[k]?.parts ?? []); return [k, x.filter((p) => !y.includes(p)), y.filter((p) => !x.includes(p))]; }));
-    if (!quiet) restless.add(`${b.snap.path} (${b.waits || h.waits})`);
+    if (!quiet) restless.set(b.snap.path, [...new Set([...restless.get(b.snap.path) ?? [], b.apart ?? 'waiting'])]);
     const memory = partsOf(seen), found = await compareAll(seen, was, route, acts);
-    const list = await clocked('offers', offers(vs[0], { route, acts, stored: b.stored, hold: b.hold })), what = text([...new Set(list.map((a) => a.what))].sort());
-    const place = b.snap.path.replace(/\d+/g, '#'), where = text([place, what]), key = text([place, memory, b.set, what]);
+    const list = await clocked('offers', each(vs, (v) => v.later()).then((l) => offers(vs[0], { route, acts, stored: b.stored, hold: b.hold, later: l.flat() }))), what = text([...new Set(list.map((a) => a.what))].sort());
+    const place = b.snap.path.replace(/\d+/g, '#'), where = text([place, what]), key = text([place, memory, b.set, what, ...(quiet ? [] : ['apart'])]);
     let s = states.get(key);
     const news = !s;
     if (!s) { s = { id: states.size, key, where, load, route, acts, list, apart: hidden, held: pairs.of(memory), all: [...pairs.of([place, ...memory.filter((x) => !x.includes('stored ')), ...b.kinds, ...hidden.map((k) => `apart ${k}`)]).twos, ...pairs.of(b.set).ones], kept: pairs.of([...memory.filter((x) => x.includes('stored ')), `sent ${sends}`]).ones, used: new Set(), again: new Map(), differs: found.now, lost: 0, edges: [] }; states.set(key, s); if (process.env.WRKR_DEBUG) log(`    ${s.id}${s.apart.length ? ` holds other ${s.apart.join(', ')}` : ''}${s.differs ? ' DIFFERS' : ''} ${actionsText(acts)}`); }
     else if (acts.length < s.acts.length) { s.acts = acts; s.route = route; }
     if (!acts.length) roots.set(route, s);
+    // Two that do not stand at the same moment say nothing from here on: nobody goes on from there.
+    if (!quiet) s.lost = 2;
     if (secret(s)) carried.add(`${s.load}\n${where}`);
     // New is what has not been seen at all: a value of another kind, a setting, something else to do. The same things put
     // together in another way are worth trying, but a long row of that which leads to nothing ends.
@@ -259,6 +271,11 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   };
   let bywhat = 'opening a page';
   const steps = {};
+  /** What was done, in its order, and where both sides stood after it: the same in two runs of the same check. */
+  const traced = (route, act) => {
+    const [b, h] = here.seen, s = here.found;
+    trace.push({ route, act: act && actionsText([act]), state: digest(here.state.key), clocks: vs.map((v) => (v.at ?? NaN) - v.from), dice: vs.map((v) => Object.values(v.rolled ?? {}).reduce((n, x) => n + x, 0)), differs: s ? digest(kindOf(s)) : null, apart: b.apart ?? h?.apart ?? null });
+  };
   const report = (c, more) => { if (c) raw.push({ ...c, ...more, sent: server, at: { action: actions, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), by: bywhat } }); };
 
   // What the app's own server was sent it may keep, and then no page is again what it was: a way is only true from the
@@ -268,22 +285,27 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   const step = async (v, a, how) => { const ok = await go(v, a, how); dirty ||= v.posted; return ok; };
   const clean = async () => {
     if (!dirty || !renewable) return;
-    if (!asked) { asked = true; for (const [route, sig] of first) { opens++; await each(vs, (v) => enter(v, route)); if (sigOf((await look(vs))[0].snap) !== sig) { keeps = true; break; } } }
+    if (!asked) { asked = true; for (const [route, sig] of first) { opens++; await each(vs, (v) => enter(v, route)); await level(vs); if (sigOf((await look(vs))[0].snap) !== sig) { keeps = true; break; } } }
     if (keeps) { await each(sides, (x) => x.again()); dirty = false; }
   };
+  /** The same way from the start, on both; could it be gone? */
+  const anew = async (route, acts) => { opens++; await each(vs, (v) => enter(v, route)); await level(vs); for (const a of acts) if (!(await deed(vs, (v) => step(v, a, {}))).every(Boolean)) return false; return true; };
   /** Go to a page from outside. */
   const open = async (route, acts = []) => {
     here = null; opens++;
     try {
       await clocked('open', clean());
-      await clocked('open', each(vs, (v) => enter(v, route)));
-      for (const [i, a] of acts.entries()) { const ok = await clocked('open', inTurn(vs, (v) => step(v, a, { passing: i < acts.length - 1 }))); if (!ok.every(Boolean)) return false; }
+      const enters = () => clocked('open', each(vs, (v) => enter(v, route)).then(() => level(vs)));
+      await enters();
+      if (vs[0].apart) await enters();   // once more: what goes on for good there is known now
+      for (const [i, a] of acts.entries()) { const ok = await clocked('open', deed(vs, (v) => step(v, a, { passing: i < acts.length - 1 }))); if (!ok.every(Boolean)) return false; }
       const seen = await look(vs);
       here = await arrive(route, acts, seen, null);
       if (!acts.length) {
         const sig = sigOf(seen[0].snap);
         if (!first.has(route)) first.set(route, sig); else if (server && first.get(route) !== sig) keeps = true;
         for (const s of seen) for (const l of s.change.ran) always.add(l);
+        if (!trace.some((x) => x.route === route && !x.act)) traced(route, null);
         report(here.found, { route, acts, act: null, change: merged(seen) });
         if (here.found) await sure();
       }
@@ -340,7 +362,7 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
       const from = here; here = null;
       try {
         let ok = true;
-        for (const [i, a] of way.entries()) if (!(ok = (await clocked('open', inTurn(vs, (v) => step(v, a, { passing: i < way.length - 1 })))).every(Boolean))) break;
+        for (const [i, a] of way.entries()) if (!(ok = (await clocked('open', deed(vs, (v) => step(v, a, { passing: i < way.length - 1 })))).every(Boolean))) break;
         if (ok) { here = await arrive(from.route, [...from.acts, ...way], await look(vs), s.differs); if (here.state === s) return true; }
       } catch (e) { if (process.env.WRKR_DEBUG) log(`    ${e.message.split('\n')[0]}`); await renew(); }
     }
@@ -426,7 +448,7 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   try {
     // An app that has just been started may be built once more by what serves it, which loads its pages anew as well. That
     // is nothing the app does: each page is opened until its files are the ones they were, and only then looked at.
-    for (const route of routes) for (let n = 0, was = null; n < SETTLES && was !== (was = sides.map((s) => s.rebuilt).join()); n++) await each(vs, (v) => enter(v, route)).catch(() => {});
+    for (const route of routes) for (let n = 0, was = null; n < SETTLES && was !== (was = sides.map((s) => s.rebuilt).join()); n++) await each(vs, (v) => enter(v, route)).then(() => level(vs)).catch(() => {});
     const pages = new Map(), double = [];
     for (const route of routes) { if (!(await open(route)) && !(await open(route))) { notes.push(`${route} did not open`); continue; }
       const [b, h] = here.seen, only = h ? newProblems(h.problems, b.problems) : null;
@@ -457,13 +479,16 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
       turn++;
       const { group, id, nth, middle, route, what, same, over, ...act } = a, acts = [...from.acts, act];
       const said = { route: from.route, acts: [...wayOf(from.state), act], long: acts, act };
-      here = null;
+      here = null; let again = false;
       try {
-        const t = Date.now(), ok = await clocked('act', inTurn(vs, (v) => step(v, act)));
+        const t = Date.now(), ok = await clocked('act', deed(vs, (v) => step(v, act)));
         (spent[act.kind] ??= []).push(Date.now() - t);
         if (!ok[0]) { if (job.a.fresh) did.delete(id); continue; }   // it could not be done: then it has not been
         if (ok[1] === false) { if (!from.differs) report({ kind: 'gone', d: null, h: { thrown: [], failed: [], console: [] } }, { ...said, change: { ran: vs.flatMap((v) => v.change.ran) } }); continue; }
-        const seen = await clocked('act', look(vs)), [b] = seen;
+        let seen = await clocked('act', look(vs));
+        // Apart after it: once more, from the start. When they part again, that is said, and what is there counts for nothing.
+        if (seen[0].apart && !again) { again = true; if (process.env.WRKR_DEBUG) log(`    apart (${seen[0].apart}) after ${actionsText([act])}: once more`); if (await clocked('open', anew(from.route, acts))) seen = await look(vs); }
+        const [b] = seen;
         act.wrote = b.wrote; if (vs[0].posted) { server = true; sends = sends ? 'many' : 'one'; }
         if (act.creates) { const lines = b.snap.lines.join(' '), was = from.seen[0].snap.lines.join(' '); act.made = act.wrote || wordsOf(act).some((x) => lines.includes(x) && !was.includes(x)); }
         const moved = seen.some((s, i) => Object.entries(s.hold.held).some(([k, x]) => !k.startsWith('stored ') && from.seen[i].hold.held[k]?.exact !== x.exact));
@@ -476,6 +501,7 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
         const ends = leading.get(from.state.where) ?? leading.set(from.state.where, new Map()).get(from.state.where);
         (ends.get(id) ?? ends.set(id, new Set()).get(id)).add(here.state.where);
         news ||= here.fresh || !!here.found;
+        traced(from.route, act);
         report(here.found, { ...said, change: merged(seen) });
         if (here.found) await sure();
         // what the versions held differently has come to light: it is no longer what one is looking for
@@ -515,7 +541,8 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
     });
   }
   if (process.env.WRKR_DEBUG) log(`    ${Object.entries(spent).map(([k, l]) => `${k} ${l.length} x ${Math.round(l.reduce((x, y) => x + y, 0) / l.length)} ms`).join(', ')}`);
-  if (restless.size) notes.push(`Not compared at ${[...restless].slice(0, 3).join(', ')}${restless.size > 3 ? ` and ${restless.size - 3} more` : ''}: the two versions were waiting there for different answers.`);
+  const parted = { endless: 'the page there never came to rest (its own timers went on setting each other)', waiting: 'the two versions waited there for different answers', clock: 'the time on the two pages could not be brought to the same moment', dice: 'the two versions asked for chance differently often, so what they show there is chance' };
+  if (restless.size) for (const k of Object.keys(parted)) { const l = [...restless].filter(([, w]) => w.includes(k)).map(([p]) => p); if (l.length) notes.push(`Not compared at ${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}: ${parted[k]}.`); }
   if (broken.size) notes.push(`The page went down or stopped answering after: ${[...broken.keys()].slice(0, 5).join(', ')}${broken.size > 5 ? ` and ${broken.size - 5} more` : ''}. What comes after that was not looked at.`);
   if (left() <= 0) {
     // At its limit: what nobody has done at all, by name; and how much was only not done again elsewhere.
@@ -525,5 +552,5 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
     if (open.length) notes.push(`The walk stopped ${actions + (opens + loads) * START < work ? `after ${Math.round(budgetMs / 1000)} s, before its limit, because this machine was slow` : 'at its limit'}, after ${actions} actions. ${never.length ? `Never tried: ${never.slice(0, 8).join(', ')}${never.length > 8 ? ` and ${never.length - 8} more` : ''}. ` : 'Everything it saw was tried once. '}${again ? `${again} of the things it did were not done again in every state where that could show more.` : ''}`.trim());
   }
   log(`  walked ${routes.join(' ')}: ${states.size} states, ${actions} actions, ${opens} times from the start, ${((Date.now() - t0) / 1000).toFixed(1)} s (opening ${(time.open / 1000).toFixed(1)}, acting ${(time.act / 1000).toFixed(1)}, looking for what can be done ${(time.offers / 1000).toFixed(1)})${firstRan !== null ? `, the change ran after ${firstRan}` : always.size ? ', the change runs when the page opens' : ', the change did not run'}`);
-  return { raw, always, wavers, record: { actions, opens, loads, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), opening: time.open, acting: time.act, looking: time.offers, change_ran_after: firstRan, windows_swapped: swaps, steps, stopped: left() > 0 ? null : actions + (opens + loads) * START < work ? 'clock' : 'limit', not_compared: [...restless], went_down: [...broken.keys()] }, kept: keeps, lame: null, states: states.size, actions, notes, ms: Date.now() - t0 };
+  return { raw, always, wavers, record: { actions, opens, loads, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), opening: time.open, acting: time.act, looking: time.offers, change_ran_after: firstRan, windows_swapped: swaps, steps, stopped: left() > 0 ? null : actions + (opens + loads) * START < work ? 'clock' : 'limit', not_compared: [...restless].map(([p, w]) => `${p} (${w.join(', ')})`), trace, went_down: [...broken.keys()] }, kept: keeps, lame: null, states: states.size, actions, notes, ms: Date.now() - t0 };
 }

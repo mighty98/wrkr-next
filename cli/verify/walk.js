@@ -15,12 +15,13 @@ import { LINES, SNAP } from './drive.js';
 
 const LOAD_MS = 30_000;
 const DEED_MS = 90_000;  // the longest one action or one page opened may take, all its waits together
+const HAND_MS = 20;      // from one movement of a hand to the next, on the page's clock
 const HOVER_MS = 800;    // how long something may take to appear under the pointer
 const short = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
-export const sigOf = (snap) => createHash('sha1').update(JSON.stringify([snap.path, snap.lines, snap.controls, ...(snap.asked?.length ? [snap.asked.map((x) => x.split(/[ ?]/).slice(0, 2).join(' '))] : [])])).digest('hex').slice(0, 14);
+export const sigOf = (snap) => createHash('sha1').update(JSON.stringify([snap.path, snap.lines, snap.controls, ...(snap.asked?.length ? [snap.asked.map((x) => x.split(/[ ?]/).slice(0, 2).join(' '))] : []), ...(snap.gaveUp?.length ? [snap.gaveUp] : [])])).digest('hex').slice(0, 14);
 const VERB = { type: 'type into', form: 'submit', keys: 'press', choose: 'choose in', hover: 'point at', dblclick: 'double-click', rightclick: 'right-click' };
-const actionText = (a) => (a.kind === 'back' ? 'go back' : a.kind === 'reload' ? 'load the page again' : a.kind === 'keys' ? `press ${a.text}${a.rounds > 1 ? `, ${a.rounds} times over` : ''}` : `${VERB[a.kind] ?? 'click'} "${short(a.text || a.path, 40)}"${a.about ? ` (${short(a.about, 40)})` : ''}${a.brief ? ' and at once' : ''}`);
+const actionText = (a) => (a.kind === 'back' ? 'go back' : a.kind === 'reload' ? 'load the page again' : a.kind === 'wait' ? `wait ${a.text}` : a.kind === 'keys' ? `press ${a.text}${a.rounds > 1 ? `, ${a.rounds} times over` : ''}` : `${VERB[a.kind] ?? 'click'} "${short(a.text || a.path, 40)}"${a.about ? ` (${short(a.about, 40)})` : ''}${a.brief ? ' and at once' : ''}`);
 export const actionsText = (acts) => (acts.length ? acts.map(actionText).join(', then ') : 'open the screen');
 
 // In page: what the app keeps in the browser, and what the controls are set to. A setting is known by its name, and by
@@ -65,6 +66,9 @@ async function point(page, path, press = null) {
 /** Do one action on a page. false when its target is not there. */
 async function apply(v, a, passing) {
   const { page } = v;
+  // A hand comes to a thing before it presses it: what the app begins by then (a page loaded ahead) is over, or not, by the
+  // page's own time and not by how fast its server is.
+  const press = async (path, how) => { if (!(await point(page, path))) return false; await v.pass(HAND_MS); return point(page, path, how); };
   const there = (path) => page.evaluate((p) => { const el = document.querySelector(p), at = el && window.__wrkrTouch.spot(el); return !!at && !at.by; }, path).catch(() => false), first = (path) => page.locator(path).first();
   switch (a.kind) {
     case 'click':
@@ -77,15 +81,15 @@ async function apply(v, a, passing) {
         if (gone < HOVER_MS) await v.pass(HOVER_MS - gone);   // the same time for all, whenever it was seen
         if (!seen) return false;
       }
-      if (!(await point(page, a.path, (x, y) => page.mouse.click(x, y)))) return false;
+      if (!(await press(a.path, (x, y) => page.mouse.click(x, y)))) return false;
       break;
-    case 'dblclick': if (!(await point(page, a.path, (x, y) => page.mouse.dblclick(x, y)))) return false; break;
-    case 'rightclick': if (!(await point(page, a.path, (x, y) => page.mouse.click(x, y, { button: 'right' })))) return false; break;
+    case 'dblclick': if (!(await press(a.path, (x, y) => page.mouse.dblclick(x, y)))) return false; break;
+    case 'rightclick': if (!(await press(a.path, (x, y) => page.mouse.click(x, y, { button: 'right' })))) return false; break;
     case 'hover': if (!(await point(page, a.path))) return false; break;
     case 'type':
       if (!(await there(a.path))) return false;
       await first(a.path).fill(a.value, { timeout: 3000 }).catch(() => {});
-      await v.pass(20);
+      await v.pass(HAND_MS);
       await page.keyboard.press('Enter');
       break;
     case 'choose':
@@ -96,13 +100,14 @@ async function apply(v, a, passing) {
       if (!(await there(a.form.submit?.path ?? a.form.fields[0]?.path ?? a.form.path))) return false;
       await fillIn(page, a.form, a.values);
       for (const f of a.form.fields) if (a.dates?.[f.path]) await fillEmpty(page, f.path, a.dates[f.path]);
-      await v.pass(20);
+      await v.pass(HAND_MS);
       if (!a.form.submit) await page.keyboard.press('Enter');
-      else if (!(await point(page, a.form.submit.path, (x, y) => page.mouse.click(x, y)))) return false;
+      else if (!(await press(a.form.submit.path, (x, y) => page.mouse.click(x, y)))) return false;
       break;
-    case 'keys': for (let n = 0; n < (a.rounds ?? 1); n++) for (const k of a.keys) { await page.keyboard.press(k); await v.pass(20); } break;
+    case 'keys': for (let n = 0; n < (a.rounds ?? 1); n++) for (const k of a.keys) { await page.keyboard.press(k); await v.pass(HAND_MS); } break;
     // what every page offers, because the browser does
     case 'back': if (!(await page.goBack({ waitUntil: 'commit', timeout: LOAD_MS }).then(() => true, () => false))) return false; break;
+    case 'wait': await v.wait(a.ms); break;
     case 'reload': await page.reload({ waitUntil: 'load', timeout: LOAD_MS }); break;
     default: return false;
   }
@@ -155,7 +160,7 @@ async function alive(v, what) {
 export async function go(v, a, { passing = false } = {}) {
   // what it tried to send to servers elsewhere counts as well
   const data = () => v.side.outside?.changes(v.context) ?? 0, n0 = v.writes, k0 = data();
-  await v.ev((n) => window.__wrkrDeal?.(n), ++v.deed).catch(() => {});
+  await v.begin(actionText(a));
   const done = await v.within(alive(v, apply(v, a, passing)), `did not get through: ${actionText(a)}`, DEED_MS);
   if (v.stuck) throw new Error('the page went down');   // on a page that is gone nothing is there to be clicked
   if (!done) return false;
@@ -177,9 +182,10 @@ export async function see(v) {
   const soon = v.soon && { at: v.soon.at, ...Object.fromEntries(['lines', 'controls'].map((k) => { const last = new Set(snap[k]); return [k, [...new Set(v.soon[k].filter((l) => !last.has(l)))]]; })) };
   snap.lines.push(...v.w.said);
   if (v.side.outside) snap.asked = v.side.outside.tried(v.context);
+  snap.gaveUp = v.w.gaveUp.map((x) => `${x.is.replace(v.side.origin, '')}, and ${x.how} before its answer`);
   const wrote = v.kept !== null && (v.posted || v.sentElsewhere || keeps.stored !== v.kept);
   v.kept = keeps.stored;
-  return { ok: true, waits: v.waits, path: snap.path, snap, soon, problems: blankOwn({ thrown: [...v.w.thrown], console: [...v.w.console], failed: [...v.w.failed] }, v.side.origin), change: v.change, did: v.did, wrote, answered: v.w.said.length > 0, set: keeps.set, kinds: keeps.kinds, stored: keeps.stored, hold: keeps.hold };
+  return { ok: true, waits: v.waits, apart: v.apart, path: snap.path, snap, soon, problems: blankOwn({ thrown: [...v.w.thrown], console: [...v.w.console], failed: [...v.w.failed] }, v.side.origin), change: v.change, did: v.did, wrote, answered: v.w.said.length > 0, set: keeps.set, kinds: keeps.kinds, stored: keeps.stored, hold: keeps.hold };
 }
 
 /**
@@ -219,6 +225,31 @@ export async function inTurn(vs, fn, flip = false) {
   return out;
 }
 
+/**
+ * After a step both sides stand at the same moment and have rolled the same dice, or they are not held against each other
+ * from here on (`apart` of a window: 'clock', 'dice', 'waiting', or 'endless' when one never came to rest): then what one shows and the other does not may be the
+ * time's doing, or chance. Where a step took one of them longer, a change can do that, the other one goes on to its moment.
+ */
+export async function level(vs) {
+  for (const v of vs) v.tell();
+  if (vs.length < 2 || vs.some((v) => v.apart)) return;
+  const apart = (why) => { for (const v of vs) v.apart = why; };
+  if (vs.some((v) => v.endless)) return apart('endless');
+  let now = await each(vs, (v) => v.now());
+  for (let n = 0; n < LEVELS && new Set(now).size > 1 && !now.includes(null); n++) { const to = Math.max(...now); await each(vs, (v, i) => (now[i] < to ? v.to(to) : null)); now = await each(vs, (v) => v.now()); }
+  for (const [i, v] of vs.entries()) v.at = now[i];
+  if (vs.some((v) => v.endless)) return apart('endless');
+  if (new Set(now).size > 1) return apart('clock');
+  if (new Set(vs.map((v) => v.waits)).size > 1) return apart('waiting');
+  const draws = await each(vs, (v) => v.draws());
+  for (const [i, v] of vs.entries()) v.rolled = draws[i];
+  if (new Set(draws.map((d) => JSON.stringify(d))).size > 1) apart('dice');
+}
+const LEVELS = 5;   // so often one side goes on to the other's moment and begins something there that takes it past it
+
+/** Do something on every side, and bring them to the same moment. */
+export async function deed(vs, fn, flip = false) { const r = await inTurn(vs, fn, flip); await level(vs); return r; }
+
 /** Several at once, in order: fn over items, `wide` at a time. */
 export async function pool(items, wide, fn) {
   const out = new Array(items.length); let i = 0;
@@ -249,12 +280,15 @@ export async function both(sides, route, acts, { cause = true, fresh = false, wa
   const one = async (v, i, fn, n = 0) => { if (failed[i] !== null) return null; try { return await fn(v); } catch (e) { failed[i] ??= n; errors[i] = String(e.message ?? e).split('\n')[0]; return null; } };
   try {
     await each(vs, (v, i) => one(v, i, () => enter(v, route)));
+    const even = () => (failed.every((x) => x === null) ? level(vs) : null);
+    await even();
     let now = await watch();
     for (const [n, a] of acts.entries()) {
       // what the thing is called now: on a shorter way it can say something else
       if (a.path && a.text) called[n] = await vs[0].page.evaluate((p) => { const e = document.querySelector(p); return (e?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120); }, a.form?.submit?.path ?? a.path).catch(() => '') || a.text;
       if (n === acts.length - 1) before = now ?? await look(vs, (v, i) => one(v, i, see));
       await inTurn(vs, (v, i) => one(v, i, async () => { if (!(await go(v, a, { passing: !cause && n < acts.length - 2 }))) { failed[i] = n; if (covered.has(v.page)) errors[i] = 'something else lies on it'; } }, n), flip);
+      await even();
       now = await watch();
     }
     ends = now ?? await look(vs, (v, i) => one(v, i, see));
@@ -281,7 +315,7 @@ function lasting(lines = [], again = []) {
 /** Two visits of one version, the same steps: what can be held against the other version. trouble: all that went wrong in either, or only what did in both. */
 export function steady(x, y, trouble) {
   if (!x || !y) return null;
-  const snap = { ...x.snap, path: x.snap.path === y.snap.path ? x.snap.path : null, lines: lasting(x.snap.lines, y.snap.lines), controls: lasting(x.snap.controls, y.snap.controls), ...(x.snap.asked ? { asked: lasting(x.snap.asked, y.snap.asked) } : {}) };
+  const snap = { ...x.snap, path: x.snap.path === y.snap.path ? x.snap.path : null, lines: lasting(x.snap.lines, y.snap.lines), controls: lasting(x.snap.controls, y.snap.controls), ...(x.snap.asked ? { asked: lasting(x.snap.asked, y.snap.asked) } : {}), gaveUp: lasting(x.snap.gaveUp, y.snap.gaveUp) };
   const merge = trouble === 'either' ? (a, b) => [...a, ...minus(b, a)] : (a, b) => minus(a, minus(a, b));
   return { ...x, waits: x.waits === y.waits ? x.waits : `${x.waits}, then ${y.waits}`, snap, problems: Object.fromEntries(Object.keys(x.problems).map((k) => [k, merge(x.problems[k], y.problems[k])])) };
 }
@@ -300,9 +334,9 @@ function minus(a, b) { const mb = count(b); const out = []; for (const x of a) {
 export function diffSnaps(base, head) {
   const [onlyBase, onlyHead] = apart(base.lines, head.lines), [ctrlBase, ctrlHead] = apart(base.controls, head.controls);
   const path = base.path && head.path && base.path !== head.path ? { base: base.path, head: head.path } : null;
-  const [askedBase, askedHead] = apart(base.asked ?? [], head.asked ?? []);
-  if (!onlyBase.length && !onlyHead.length && !ctrlBase.length && !ctrlHead.length && !path && !askedBase.length && !askedHead.length) return null;
-  return { onlyBase: onlyBase.slice(0, 12), onlyHead: onlyHead.slice(0, 12), controlsBase: ctrlBase.slice(0, 10), controlsHead: ctrlHead.slice(0, 10), path, ...(askedBase.length || askedHead.length ? { asked: { base: askedBase.slice(0, 4), head: askedHead.slice(0, 4) } } : {}) };
+  const [askedBase, askedHead] = apart(base.asked ?? [], head.asked ?? []), gaveUp = minus(head.gaveUp ?? [], base.gaveUp ?? []);
+  if (!onlyBase.length && !onlyHead.length && !ctrlBase.length && !ctrlHead.length && !path && !askedBase.length && !askedHead.length && !gaveUp.length) return null;
+  return { onlyBase: onlyBase.slice(0, 12), onlyHead: onlyHead.slice(0, 12), controlsBase: ctrlBase.slice(0, 10), controlsHead: ctrlHead.slice(0, 10), path, ...(askedBase.length || askedHead.length ? { asked: { base: askedBase.slice(0, 4), head: askedHead.slice(0, 4) } } : {}), ...(gaveUp.length ? { gaveUp } : {}) };
 }
 
 export { blankOwn, sameAddress, newProblems } from './own-address.js';
@@ -318,7 +352,7 @@ const hasNew = (p) => !!(p.thrown.length || p.failed.length || p.console.length)
 export function without(c, wavers) {
   if (!c?.d?.asked || !requests(c.d.asked).every((x) => wavers.has(x))) return c;
   const { asked, ...d } = c.d;
-  return d.onlyBase.length || d.onlyHead.length || d.controlsBase.length || d.controlsHead.length || d.path ? { ...c, d } : hasNew(c.h) ? { kind: 'errors', d: null, h: c.h } : null;
+  return d.onlyBase.length || d.onlyHead.length || d.controlsBase.length || d.controlsHead.length || d.path || d.gaveUp ? { ...c, d } : hasNew(c.h) ? { kind: 'errors', d: null, h: c.h } : null;
 }
 
 /**
@@ -334,7 +368,7 @@ export function besides(c, second, ever = null) {
   const h = Object.fromEntries(Object.entries(c.h ?? {}).map(([k, l]) => [k, less(l, second?.h?.[k])])), s = second?.d;
   const d = c.d && { ...c.d, onlyBase: less(c.d.onlyBase, s?.onlyBase), onlyHead: less(c.d.onlyHead, s?.onlyHead), controlsBase: less(c.d.controlsBase, s?.controlsBase), controlsHead: less(c.d.controlsHead, s?.controlsHead) };
   if (d && ever) for (const [k, i, of] of [['onlyBase', 1, 'lines'], ['onlyHead', 0, 'lines'], ['controlsBase', 1, 'controls'], ['controlsHead', 0, 'controls']]) { const shown = (n) => ever[n].map((x) => new Set(x?.snap[of] ?? [])), its = shown(1 - i), others = shown(i); d[k] = d[k].filter((l) => its.every((x) => x.has(l)) && !others.some((x) => x.has(l))); }
-  return d && (d.onlyBase.length || d.onlyHead.length || d.controlsBase.length || d.controlsHead.length || d.path || d.asked) ? { ...c, d, h } : hasNew(h) ? { kind: 'errors', d: null, h } : null;
+  return d && (d.onlyBase.length || d.onlyHead.length || d.controlsBase.length || d.controlsHead.length || d.path || d.asked || d.gaveUp) ? { ...c, d, h } : hasNew(h) ? { kind: 'errors', d: null, h } : null;
 }
 
 /** What a state has to show to be as the old version was, in what differed: each line and control with how often, and the address; null when only a request differed. */
@@ -354,6 +388,7 @@ export const describeDiff = (d) => [
   d.onlyBase.length ? `the base showed: ${d.onlyBase.map((l) => `"${short(l, 70)}"`).join(', ')}` : null,
   d.onlyHead.length ? `the head shows: ${d.onlyHead.map((l) => `"${short(l, 70)}"`).join(', ')}` : null,
   d.asked ? `it tries to send ${d.asked.head.map((x) => short(x, 200)).join(', ') || 'nothing'} (base: ${d.asked.base.map((x) => short(x, 200)).join(', ') || 'nothing'})` : null,
+  d.gaveUp ? `it sent ${d.gaveUp.map((x) => short(x, 200)).join('; ')} (the base gave none up)` : null,
   d.controlsBase.length || d.controlsHead.length ? `controls: base ${d.controlsBase.join(' | ') || 'none different'}; head ${d.controlsHead.join(' | ') || 'none different'}` : null,
 ].filter(Boolean).join('; ');
 
@@ -375,14 +410,10 @@ export function requests(asked) {
   return [...out, ...head.map((h) => `now sent ${h.at}`)].sort();
 }
 /** A kind of difference: the same words and controls, whatever the numbers in them. */
-export const kindOf = ({ kind, d, h, act }) => JSON.stringify([kind, norm(d?.onlyBase), norm(d?.onlyHead), requests(d?.asked), d?.controlsBase.length ?? 0, d?.controlsHead.length ?? 0, kind === 'gone' ? act?.path : '', kind === 'errors' ? norm([...h.thrown, ...h.failed, ...h.console]) : '']);
+export const kindOf = ({ kind, d, h, act }) => JSON.stringify([kind, norm(d?.onlyBase), norm(d?.onlyHead), requests(d?.asked), d?.gaveUp ?? [], d?.controlsBase.length ?? 0, d?.controlsHead.length ?? 0, kind === 'gone' ? act?.path : '', kind === 'errors' ? norm([...h.thrown, ...h.failed, ...h.console]) : '']);
 
-/**
- * Can the two be held against each other? They stand at the same moment of the same clock, so a page that goes on moving is
- * as good as any. Only one that waits for an answer is on its way to something else; when both wait for the same, they are
- * equally far.
- */
-export const together = (b, h) => (b.waits ?? '') === (h.waits ?? '');
+/** Can the two be held against each other? Only at the same moment, with the same dice, and when they wait for the same (level). */
+export const together = (b, h) => !b.apart && !h.apart && (b.waits ?? '') === (h.waits ?? '');
 /** What is different between two sides that did the same: { kind: 'state' | 'errors', d, h } or null, also when they cannot be compared. */
 export function compare(b, h) {
   if (!together(b, h)) return null;
@@ -409,7 +440,7 @@ export async function settle({ sides, raw, always = new Set(), wavers = new Set(
   for (const r of raw) { const k = kindOf(r); (groups.get(k) ?? groups.set(k, []).get(k)).push(r); }
   const shortest = (a, b) => a.acts.length - b.acts.length, early = (members) => members.find((m) => m.sure)?.sure ?? null;
   const through = (r) => (r.change?.ran ?? []).filter((l) => !always.has(l)).sort().join();
-  const shows = ({ d, kind }) => (kind === 'state' ? [...[d.onlyBase, d.onlyHead, d.controlsBase, d.controlsHead].flatMap(norm), ...requests(d.asked)] : [kind]);
+  const shows = ({ d, kind }) => (kind === 'state' ? [...[d.onlyBase, d.onlyHead, d.controlsBase, d.controlsHead].flatMap(norm), ...requests(d.asked), ...(d.gaveUp ?? [])] : [kind]);
   // (On data both change, what a version made itself is its own; everything else the other one has been at as well.)
   const own = (r) => (sides[0].turns && !r.acts.some((a) => a.made) ? 1 : 0);
   for (const members of groups.values()) { members.sort((a, b) => own(a) - own(b) || shortest(a, b)); const k = through(members[0]); (byWay.get(k) ?? byWay.set(k, []).get(k)).push(members); }
@@ -468,7 +499,7 @@ export async function settle({ sides, raw, always = new Set(), wavers = new Set(
       if (c.kind === 'gone') Object.assign(e, { base: 'worked', head: `could not do "${short(c.step?.text || c.step?.path, 50)}" (step ${(c.at ?? 0) + 1}): ${c.error ?? 'the control is not there'}` });
       else if (c.kind === 'errors') Object.assign(e, { base: 'showed no errors', head: `threw or failed: ${[...c.h.thrown, ...c.h.failed, ...c.h.console].slice(0, 3).join('; ')}` });
       else if (c.dead) Object.assign(e, { dead: true, base: `showed ${short(c.d.onlyBase.join(' / ') || 'a change', 160)}`, head: `nothing happens when you ${actionText(acts.at(-1))}: ${describeDiff(c.d)}` });
-      else Object.assign(e, { base: c.d.asked && !c.d.onlyBase.length ? `tried to send ${short(c.d.asked.base.join(', ') || 'nothing', 200)}` : `showed ${short(c.d.onlyBase.join(' / ') || 'the same words', 160)}`, head: describeDiff(c.d) });
+      else Object.assign(e, { base: c.d.gaveUp && !c.d.onlyBase.length ? 'gave no request up' : c.d.asked && !c.d.onlyBase.length ? `tried to send ${short(c.d.asked.base.join(', ') || 'nothing', 200)}` : `showed ${short(c.d.onlyBase.join(' / ') || 'the same words', 160)}`, head: describeDiff(c.d) });
       return e;
     }
     return null;
@@ -496,7 +527,7 @@ export async function settle({ sides, raw, always = new Set(), wavers = new Set(
  */
 export const shapeOf = ({ kind, dead = false, diff: d = null, head = '' }) => {
   const sides = (b, h) => (b?.length ? (h?.length ? 'other' : 'missing') : h?.length ? 'new' : '');
-  return JSON.stringify([kind, dead, sides(d?.onlyBase, d?.onlyHead), sides(d?.controlsBase, d?.controlsHead), !!d?.path, requests(d?.asked), kind === 'errors' ? head.replace(/\d+/g, '#') : '']);
+  return JSON.stringify([kind, dead, sides(d?.onlyBase, d?.onlyHead), sides(d?.controlsBase, d?.controlsHead), !!d?.path, requests(d?.asked), d?.gaveUp ?? [], kind === 'errors' ? head.replace(/\d+/g, '#') : '']);
 };
 /**
  * One cause is told once: of the differences (settle) that lead to the same changed line and are of the same kind, the one
@@ -537,6 +568,7 @@ export function actionSteps(route, acts, { answered = false, must = null } = {})
       for (const f of a.form.fields) { const v = a.values[f.path]; if (typeof v === 'boolean') steps.push({ do: v ? 'check' : 'click', css: f.path, label: f.label || f.name || f.path }); else if (v !== undefined) steps.push({ do: f.type === 'select' ? 'select' : 'fill', css: f.path, label: f.label || f.placeholder || f.name || f.path, value: String(v) }); }
       steps.push(a.form.submit ? { do: 'click', css: a.form.submit.path, text: a.form.submit.text } : { do: 'press', key: 'Enter' });
     } else if (a.kind === 'back' || a.kind === 'reload') steps.push({ do: a.kind });
+    else if (a.kind === 'wait') steps.push({ do: 'wait', ms: a.ms });
     else if (a.kind === 'keys') for (let n = 0; n < (a.rounds ?? 1); n++) for (const key of a.keys) steps.push({ do: 'press', key });
     else if (a.kind === 'choose') steps.push({ do: 'select', css: a.path, label: a.text || a.path, value: a.value });
     else steps.push({ do: ['hover', 'dblclick', 'rightclick'].includes(a.kind) ? a.kind : 'click', css: a.path, text: a.text || undefined });

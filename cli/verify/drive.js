@@ -3,9 +3,11 @@
 import { STEPS } from '../../engine/reading/steps.js';
 import { EYES_SCRIPT } from '../../engine/flows/observe.js';
 import { PENDING_SCRIPT } from '../../engine/state/pending.js';
-import { Stage, pauseTime } from '../../engine/state/stage.js';
+import { MOMENT_SCRIPT } from '../../engine/state/moment.js';
+import { DRAWN, Stage, pause, pauseTime } from '../../engine/state/stage.js';
 import { EARS_SCRIPT } from './aim.js';
 import { HOLD_SCRIPT } from './held.js';
+import { reads } from './outside.js';
 import { OWN_SCRIPT, blankText } from './own-address.js';
 import { SAME_DICE } from './ran.js';
 import { TOUCH_SCRIPT } from './touch.js';
@@ -13,24 +15,26 @@ import { TOUCH_SCRIPT } from './touch.js';
 export const VIEWPORT = { width: 1280, height: 900 };
 const LOAD_MS = 30_000;
 const REBUILDS = 3;          // a file that changed more often than this is made anew for every request
+const WORKER_MS = 3000;   // a worker asked and silent for so long is taken not to answer at all
+const CALLED_BY = 8;       // so many calls back is asked who began a request, across timers and promises
 const SAME_MOMENT = 1000;   // so many looks at the clock are one moment; a loop that waits for time makes more
 
-// One moment and one seed for everything this run opens.
-const DICE = { now: Date.now(), seed: 20 };
+// One moment and one seed for everything this run opens: the hour that has begun, so that two runs in it see the same time.
+export const DICE = { now: Math.floor(Date.now() / 3_600_000) * 3_600_000, seed: 20 };
 
-// In page: movement made in CSS is on the browser's own clock, and where a thing is while it moves depends on when one
-// looks. What moves to an end is there at once, with the events an app waits for; what moves for ever stands at its
-// start. Was there any? (The app is told with the next frame.)
-const STILL = () => {
-  const moving = document.getAnimations().filter((a) => a.playState === 'running' || a.pending);
-  if (!moving.length) return false;
-  for (const a of moving) try { if (Number.isFinite(Number(a.effect?.getComputedTiming().endTime))) a.finish(); else { a.pause(); a.currentTime = 0; } } catch { a.cancel(); }
-  return true;
-};
+// Limits: how long an answer is waited for, on our clock; how far a step's own timers are followed, on the page's (what one
+// second shows is looked at before the rest): both versions are looked at where they stand then, at the same moment. And
+// how many timers go off at most in one go: a page that gets there stands anywhere, and is not compared from there on.
+const ANSWER_MS = 30_000, SOON_MS = 1000, AFTER_MS = 20_000, TIMERS = 2000;
+
+// What has to have arrived before a page stands still, in the browser's words (CDP); and which of it the app's code asked for.
+const DATA = new Set(['XHR', 'Fetch']), ASKED = new Set([...DATA, 'Document', 'Script', 'Stylesheet', 'Image', 'Font']);
+// In page: says of a request, before it is made, that it goes on when the page is left.
+const OUTLIVES = () => { const say = window.__wrkrOutlives, ask = window.fetch; if (say) window.fetch = function (what, how) { if (how?.keepalive ?? what?.keepalive) say(new URL(what?.url ?? what, document.baseURI).href.split('#')[0]); return ask.apply(this, arguments); }; };
 
 /** A window of one side, used for one visit after another. */
 class Visit extends Stage {
-  constructor(side) { super(); this.drawn = true; this.awaited = () => [...this.open.values()].filter((k) => !this.endless.has(k)); this.side = side; this.deed = 0; this.w = null; this.endless = new Set(); this.open = new Map(); }
+  constructor(side) { super(); this.side = side; this.deed = 0; this.w = null; this.open = new Map(); this.waits = ''; this.apart = null; this.gave = new Set(); this.loops = new Set(); this.endless = false; this.asked = new Map(); this.leaving = false; }
 
   async make(browser) {
     const { side } = this, { origin, outside, ours, aim } = side;
@@ -38,12 +42,14 @@ class Visit extends Stage {
     const c = await browser.newContext({ viewport: VIEWPORT, reducedMotion: 'reduce', ...(outside ? { serviceWorkers: 'block' } : {}) });
     await pauseTime(c, { at: DICE.now, patience: SAME_MOMENT });
     await c.addInitScript(SAME_DICE, DICE.seed);
-    await c.addInitScript({ content: `${PENDING_SCRIPT}\n${EYES_SCRIPT}\n${EARS_SCRIPT}\n${TOUCH_SCRIPT}\n${OWN_SCRIPT(origin)}` });
+    await c.addInitScript({ content: `${MOMENT_SCRIPT(TIMERS)}\n${PENDING_SCRIPT}\n${EYES_SCRIPT}\n${EARS_SCRIPT}\n${TOUCH_SCRIPT}\n${OWN_SCRIPT(origin)}\n(${OUTLIVES})();` });
     if (aim) await c.addInitScript({ content: HOLD_SCRIPT(aim) });
     if (ours) await c.grantPermissions(['clipboard-read', 'clipboard-write'], { origin }).catch(() => {});
     if (outside) await outside.guard(c, origin, { own: ours });
     const page = await c.newPage();
-    await this.attach(c, page, { at: DICE.now + 1000 });
+    this.from = DICE.now + 1000;   // the moment every page opens at
+    await this.attach(c, page, { at: this.from });
+    if (outside) { this.cdp.on('Network.requestWillBeSent', (e) => outside.begun(c, origin, e)); await this.cdp.send('Debugger.setAsyncCallStackDepth', { maxDepth: CALLED_BY }); }
     // Files the app is served change while it is looked at when what serves them builds again; one that is another each
     // time it is asked for does so by design.
     this.cdp.on('Debugger.scriptParsed', (e) => {
@@ -61,16 +67,54 @@ class Visit extends Stage {
       if (data) this.open.set(rq, `${rq.method()} ${rq.url().split('?')[0]}`);
       if (!/^(GET|HEAD|OPTIONS)$/i.test(rq.method()) && rq.url().startsWith(`${origin}/`)) this.writes++;   // the app's own server, not somebody's statistics
     });
-    for (const e of ['requestfinished', 'requestfailed']) page.on(e, (rq) => { this.endless.delete(this.open.get(rq)); this.open.delete(rq); });
+    for (const e of ['requestfinished', 'requestfailed']) page.on(e, (rq) => { this.open.delete(rq); });
     this.w = watch(page, origin, { ours });
+    await this.hear();
     this.take = side.ran?.on(this) ?? null;
     return this;
   }
+  reading() { return this.unread.size > 0; }
+  /**
+   * What the page itself asks for and where it goes, told in the same line of messages as its answer to `drawn`: once that
+   * is here, so is every request made before. (Playwright tells of a request when the browser has let it out, some time
+   * later; on a busy computer the page's clock went on in between.) What frames and workers ask for is told by Playwright alone.
+   *
+   * A request that is given up, the page left or itself called off before its answer, may never have arrived. That is noted
+   * (`gaveUp`) as what it is, not as a failure. (The page's time stands while an answer is awaited, so it does not hang on
+   * how fast the server is.) Not when it can only read, by its method or by what a GraphQL document says: what one sees
+   * instead is compared; and not when the page asks the same address once more: the later one stands for it.
+   */
+  async hear() {
+    const { cdp, w, side: { origin } } = this, { frameTree: { frame: { id: main } } } = await cdp.send('Page.getFrameTree'), kept = new Set();
+    const given = (x, how) => { if (x.may && !x.given) { x.given = true; w.gaveUp.push({ ...x, how }); } };
+    const left = () => { for (const x of this.asked.values()) given(x, 'the page was left'); };
+    cdp.on('Network.requestWillBeSent', (e) => {
+      if (e.frameId !== main || !ASKED.has(e.type) || /^data:/.test(e.request.url)) return;
+      const { method, url, postData } = e.request, data = DATA.has(e.type);
+      if (e.type === 'Document') this.leaving = false;
+      const is = `${method} ${url.split('?')[0]}`;
+      if (data) w.gaveUp = w.gaveUp.filter((x) => x.is !== is || x.of !== e.loaderId);
+      this.asked.set(e.requestId, { of: e.loaderId, data, is, may: data && url.startsWith(`${origin}/`) && !kept.delete(url) && !reads(method, postData) });
+      if (this.leaving) left();
+    });
+    cdp.on('Network.loadingFinished', (e) => { this.asked.delete(e.requestId); });
+    cdp.on('Network.loadingFailed', (e) => { const x = this.asked.get(e.requestId); this.asked.delete(e.requestId); if (x && e.canceled && !e.blockedReason && ![...this.asked.values()].some((y) => y.is === x.is && y.of === x.of)) given(x, 'it was called off'); });
+    // (One that is to outlive its page is not given up with it.)
+    cdp.on('Runtime.bindingCalled', (e) => { if (e.name === '__wrkrOutlives') kept.add(e.payload); });
+    cdp.on('Page.frameRequestedNavigation', (e) => { if (e.frameId === main && e.disposition === 'currentTab' && /^https?:/.test(e.url)) { this.leaving = true; left(); } });
+    // (What a page asked for that is no longer there is nobody's.)
+    cdp.on('Page.frameNavigated', ({ frame }) => { if (frame.id !== main) return; this.leaving = false; kept.clear(); for (const [id, x] of this.asked) if (x.of !== frame.loaderId) this.asked.delete(id); });
+    for (const k of ['navigatedWithinDocument', 'frameStoppedLoading']) cdp.on(`Page.${k}`, (e) => { if (e.frameId === main) this.leaving = false; });
+    await cdp.send('Runtime.addBinding', { name: '__wrkrOutlives' }); await cdp.send('Network.enable'); await cdp.send('Page.enable');
+  }
+  /** Until the page has drawn, and what it asked for before is known here. */
+  drawn() { return this.within(this.cdp.send('Runtime.evaluate', { expression: `(${DRAWN})()`, awaitPromise: true }), 'stopped answering', ANSWER_MS).catch((e) => { if (this.stuck) throw e; }); }
   waitsFor(q) { return ['document', 'stylesheet', 'image', 'font'].includes(q.resourceType()); }
 
   /** Open a page of the app as somebody does who was never here: { status }. */
   async goto(path) {
     const { page, side } = this;
+    await side.app?.gate?.ask({ who: this, next: `when ${path} was opened` });
     if (page.url() !== 'about:blank') {
       await page.evaluate(() => { try { sessionStorage.clear(); } catch { /* none */ } }).catch(() => {});
       await this.leave();
@@ -84,8 +128,8 @@ class Visit extends Stage {
       if (kept?.length) await this.context.addInitScript(([kept, n]) => { try { if (Number(sessionStorage.wrkrSignedIn ?? 0) >= n) return; sessionStorage.wrkrSignedIn = n; for (const { name, value } of kept) localStorage.setItem(name, value); } catch { /* no storage here */ } }, [kept, this.times]);
     }
     side.outside?.begin(this.context);
-    this.open.clear(); this.inflight.clear(); this.deed = 0;
-    for (const k of ['thrown', 'console', 'failed', 'said']) this.w[k].length = 0;
+    this.open.clear(); this.inflight.clear(); this.asked.clear(); this.leaving = false; this.deed = 0; this.waits = ''; this.apart = null; this.endless = false;
+    for (const k of ['thrown', 'console', 'failed', 'said', 'gaveUp']) this.w[k].length = 0;
     this.writes = 0;
     await this.cdp.askAgain?.();
     const r = await page.goto(side.at(path), { waitUntil: 'load', timeout: LOAD_MS });
@@ -94,35 +138,96 @@ class Visit extends Stage {
     return { status: r?.status() ?? null };
   }
 
+  /** A step begins, if the app may be asked for more (gate.js): its dice, and its timers (engine/state/moment.js). */
+  async begin(what) { await this.side.app?.gate?.ask({ who: this, next: `by this step: ${what}` }); const n = ++this.deed; await Promise.all(this.page.frames().map((f) => f.evaluate((n) => { window.__wrkrDeal?.(n); window.__wrkrMoment?.begin(n + 1); }, n).catch(() => {}))); }
+
+  /** What the page waits for that is not its own time: requests, files, a worker, the browser itself. A request nobody has answered once is not waited for again, in either version. */
+  waiting(p) {
+    const gone = this.silent.bind(this);
+    return [...new Set([...this.open.values(), ...[...this.asked.values()].map((x) => x.is), ...[...this.inflight].map((q) => `${q.method()} ${q.url().split('?')[0]}`)].map((k) => blankText(k, this.side.origin)))].filter((k) => !gone(k)).concat(this.leaving ? ['the next page'] : [], this.reading() ? ['a script to be read'] : [], !p ? ['the page itself'] : p.workers > 0 ? ['a worker'] : p.work > 0 ? ['the browser itself'] : []);
+  }
+
   /**
-   * Until the page is done. Then the time goes on to the next mark (stage.js), and what waits for time gets it: a message
-   * fades, a save is made. Not when `brief`: whoever acts at once finds what is there only for a moment. soon: what was
-   * shown at rest before that, words and controls, and at what moment. fleeting: was there more to act on then?
-   * waits: what it still waits for, '' when for nothing: then what it shows is halfway to something,
-   * and is held against nothing. What was once not answered in all the time there is, is not waited for so long again.
+   * Until nothing is under way that this step began, up to `limit` ms of the page's time after it. While the browser is at
+   * work the page's clock stands still; then it goes on from timer to timer (moment.js). false when an answer did not
+   * come in the time there is: `waits` says which, and the page is halfway to something.
+   */
+  async rest(limit) {
+    const until = Date.now() + ANSWER_MS, known = limit > SOON_MS ? [...this.side.loops] : [];
+    // (own: it waits for an answer that is none of the network's: its own time brings it. seen: how often it had asked by then.)
+    const drawn = new Set(), own = (p) => p.requests > [...this.asked.values()].filter((x) => x.data).length; let seen = null, worker = null;   // worker: since when only a worker is waited for
+    for (;;) {
+      const p = await this.ev((come) => ({ ...window.__wrkrState?.pending, begun: window.__wrkrState?.begun, reads: come.map((u) => [u, window.__wrkrMoment?.reads(u) ?? null]) }), [...this.unread.keys()]).catch(() => null);
+      // A script that has come is waited for until the browser has read it, however slow it is. One the page only fetched
+      // ahead is not; nor is one the page still knows nothing of once it has drawn (it is a worker's, or a frame's).
+      for (const [u, reads] of p?.reads ?? []) if (reads === false || (reads === null && drawn.has(u))) this.unread.delete(u); else if (reads === null) { drawn.add(u); await this.drawn(); }
+      const l = this.page.isClosed() ? [] : this.waiting(p && 'timers' in p ? p : null);
+      if (l.length === 1 && l[0] === 'a worker') { worker ??= Date.now(); if (Date.now() - worker > WORKER_MS) await this.ev(() => window.__wrkrState.silence()).catch(() => {}); } else worker = null;
+      if (l.length || Date.now() > until) {
+        if (Date.now() > until) { for (const k of l) this.gave.add(k); this.waits = [...new Set(l.length ? l : ['the page itself'])].sort().join(', '); return false; }
+        await pause(4); continue;
+      }
+      if (this.page.isClosed()) return false;
+      // (Asked for, and no request is seen of it: after the next drawing it is, or the page answers itself.)
+      if (own(p) && seen !== p.begun) { seen = p.begun; await this.drawn(); continue; }
+      const how = await Promise.all(this.page.frames().map((f) => this.within(f.evaluate(([ms, known, begun]) => window.__wrkrMoment?.run(ms, known, begun), [limit, known, f === this.page.mainFrame() ? p.begun : undefined]), 'stopped answering (its clock)', ANSWER_MS).catch((e) => { if (this.stuck) throw e; return 'asked'; })));
+      if (how.includes('endless')) this.endless = true; else if (how.includes('asked')) continue;
+      // With a frame the browser tells the page that an address changed, that something has another size or came into view, and runs a module it has just read.
+      await this.drawn();
+      const q = await this.ev(([ms, known]) => ({ ...window.__wrkrState?.pending, begun: window.__wrkrState?.begun, open: window.__wrkrMoment?.open(ms, known) }), [limit, known]).catch(() => null);
+      if (!q || this.waiting(q).length || q.messages || (q.open && !this.endless) || (own(q) && seen !== q.begun)) continue;
+      this.waits = this.still();
+      if (limit > SOON_MS) for (const l of await Promise.all(this.page.frames().map((f) => f.evaluate(() => window.__wrkrMoment?.loops() ?? []).catch(() => [])))) for (const at of l) this.loops.add(at);
+      return true;
+    }
+  }
+  silent(k) { return this.side.never.has(k) || this.gave.has(k); }
+  /** What was never answered and is still open: the same in both versions, or they do not wait for the same. */
+  still() { return [...new Set([...this.open.values()].map((k) => blankText(k, this.side.origin)))].filter((k) => this.silent(k)).sort().join(', '); }
+
+  /**
+   * Until the page is done. Not when `brief`: whoever acts at once finds what is there only for a moment. soon: what was
+   * shown a second after the step, words and controls, when something was still to come then (a message fades, a save is
+   * made), and at what moment. fleeting: was there more to act on then?
    */
   async settle({ brief = false, passing = false } = {}) {
-    const known = () => [...this.open.values()].filter((k) => this.endless.has(k)).length;
-    const drain = async () => {
-      const ok = await this.drain({ held: known, settling: () => this.ev(STILL).catch(() => false) });
-      // (One that goes on by its own clock waits for nobody: that is no reason not to look at it.)
-      if (!ok && this.waits) for (const k of this.open.values()) this.endless.add(k);
-      this.waits = blankText([...new Set([...this.waits.split(', '), ...[...this.open.values()].filter((k) => this.endless.has(k))])].filter(Boolean).sort().join(', '), this.side.origin);
-    };
     const usable = () => this.ev(() => [...document.querySelectorAll('a[href], button, input, select, textarea, summary')].filter((e) => window.__flows?.isVisible(e)).map((e) => window.__flows.pathOf(e))).catch(() => []);
     this.soon = null; this.fleeting = false;
-    await drain();
-    if (brief) return;
-    if (!(await this.ev(() => window.__wrkrState?.pending.later).catch(() => 0))) { await this.mark(); return; }
-    if (passing) { await this.mark(); await drain(); return; }   // nobody looks here: a step of a way that is gone once more
+    if (!(await this.rest(SOON_MS)) || brief || !(await this.ev(([ms, known]) => window.__wrkrMoment?.open(ms, known), [AFTER_MS, [...this.side.loops]]).catch(() => false))) return;
+    if (passing) { await this.rest(AFTER_MS); return; }   // nobody looks here: a step of a way that is gone once more
     this.soon = await this.ev(SNAP, LINES).catch(() => null);
-    if (this.soon) this.soon.at = await this.ev(() => Date.now()).catch(() => null);
+    if (this.soon) this.soon.at = await this.now();
     const before = await usable();
-    await this.mark();
-    await drain();
+    await this.rest(AFTER_MS);
     const after = new Set(await usable());
     this.fleeting = before.some((p) => !after.has(p));
   }
+  /** What this window has found never to answer or never to rest is known to both sides from now on. Said between two steps, or one of them would know it in the middle of one. */
+  tell() { for (const [mine, all] of [[this.gave, this.side.never], [this.loops, this.side.loops]]) { for (const x of mine) all.add(x); mine.clear(); } }
+  /** The moment the page stands at; and on to one another page stands at. */
+  now() { return this.ev(() => window.__wrkrMoment?.now() ?? null).catch(() => null); }
+  async to(time) { await this.#on(time); await this.rest(AFTER_MS); }
+  /** Somebody waits until a timer goes off that was too far away to be waited for, and sees what comes of it. */
+  async wait(ms) { await this.ev(() => window.__wrkrMoment?.adopt()); await this.pass(ms); await this.ev(() => window.__wrkrMoment?.arrived()); }
+  /** The timers this step has set in a changed file and nobody waited for: [{ ms, at: 'path:line' }]. */
+  async later() {
+    if (!this.side.ran || !this.take?.page) return [];
+    const out = []; for (const { ms, stack } of await this.ev(() => window.__wrkrMoment?.waiting() ?? []).catch(() => [])) { const at = await this.side.ran.calledFrom(this, stack); if (at) out.push({ ms, at }); }
+    return out;
+  }
+  /** So much time goes by on the page while something is done there. */
+  async pass(ms) { const at = await this.now(); if (at !== null) await this.#on(at + ms); }
+  async #on(time) {
+    const until = Date.now() + ANSWER_MS;
+    // (Asked for something on the way there, it gets its answer in that moment, as it would have by itself.)
+    for (let at = await this.now(); at !== null && at < time && !this.endless; at = await this.now()) {
+      const how = await this.within(Promise.all(this.page.frames().map((f) => f.evaluate((t) => window.__wrkrMoment?.to(t), time).catch(() => 'asked'))), 'stopped answering (its clock)', ANSWER_MS);
+      if (how.includes('endless') || Date.now() > until) this.endless = true;
+      if (!(await this.rest(0))) return;
+    }
+  }
+  /** How often the page has rolled the dice, by the file that did. */
+  draws() { return this.ev(() => window.__wrkrDraws?.() ?? {}).catch(() => ({})); }
   lines() { return this.ev(() => (document.body?.innerText ?? '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean)).catch(() => []); }
 }
 
@@ -138,6 +243,7 @@ export function side(browser, { name, url, storageState = null, ours = false, ra
     name, url, origin, ours, ran, aim, storageState, outside, app, signIn, turns,
     /** The app as it was before anybody used it. */
     async again() { await app.again(); if (signIn) this.storageState = await signIn().catch(() => this.storageState); },
+    never: outside?.never ?? new Set(), loops: outside?.loops ?? new Set(),   // what nobody answered once, and what goes on for good: known to both sides
     served: new Map(), rebuilt: 0,   // the scripts it was given, and how often one of them had become another
     at: (path) => new URL(path, url).href,
     /** A window nobody uses, or with `fresh` one that nobody ever used. Give it back with `back`. */
@@ -157,7 +263,7 @@ export const told = (text) => text.split(/\n\s+at |\n\S*@https?:/)[0].trim().sli
  * What a dialog said is kept in `said`: a person reads it.
  */
 export function watch(page, origin, { ours = false } = {}) {
-  const w = { thrown: [], console: [], failed: [], said: [] };
+  const w = { thrown: [], console: [], failed: [], said: [], gaveUp: [] };
   page.on('pageerror', (e) => w.thrown.push(told(String(e.message ?? e))));
   page.on('console', (m) => { if (m.type() === 'error' && !/ERR_BLOCKED_BY_CLIENT/.test(m.text())) w.console.push(told(m.text())); });
   page.on('response', (r) => {
@@ -165,7 +271,8 @@ export function watch(page, origin, { ours = false } = {}) {
       if (r.status() >= 400 && new URL(r.url()).origin === origin && !/favicon/.test(r.url())) w.failed.push(`${r.request().method()} ${new URL(r.url()).pathname} → ${r.status()}`);
     } catch { /* not a URL */ }
   });
-  page.on('requestfailed', (r) => { try { if (new URL(r.url()).origin === origin) w.failed.push(`${r.method()} ${new URL(r.url()).pathname} → ${r.failure()?.errorText ?? 'failed'}`); } catch { /* not a URL */ } });
+  // (One that was given up did not fail: Visit.hear.)
+  page.on('requestfailed', (r) => { try { if (new URL(r.url()).origin === origin && r.failure()?.errorText !== 'net::ERR_ABORTED') w.failed.push(`${r.method()} ${new URL(r.url()).pathname} → ${r.failure()?.errorText ?? 'failed'}`); } catch { /* not a URL */ } });
   page.on('dialog', (d) => {
     if (d.type() !== 'beforeunload') w.said.push(`${d.type()}: ${told(d.message())}`);
     (ours || w.yes ? d.accept(d.type() === 'prompt' ? d.defaultValue() || 'Sample item 9' : undefined) : d.dismiss()).catch(() => {});
@@ -229,7 +336,7 @@ export async function load(s, path) {
     return { path, status, at: new URL(v.page.url()).pathname, outline, ...(v.take ? { change: await v.take() } : {}), problems: problemsOf(v.w) };
   } catch (e) {
     return { path, status: null, error: String(e.message ?? e).split('\n')[0], problems: problemsOf(v.w) };
-  } finally { await s.back(v); }
+  } finally { v.tell(); await s.back(v); }
 }
 const problemsOf = ({ thrown, console: said, failed }) => ({ thrown: [...thrown], console: [...said], failed: [...failed] });
 
@@ -260,7 +367,7 @@ export async function signIn(browser, { url, path, user, password }) {
 
 // ---- flows written as steps (the AI plan, and every repro test) ----
 //   { do: 'goto', path } | { do: 'click', text | label | css } | { do: 'fill', label, value }
-//   { do: 'select', label, value } | { do: 'press', key } | { do: 'check', label } | { do: 'back' } | { do: 'reload' }
+//   { do: 'select', label, value } | { do: 'press', key } | { do: 'check', label } | { do: 'back' } | { do: 'reload' } | { do: 'wait', ms }
 //   { do: 'expect_as_before', lines: [[text, times]], controls, path }: what a walk saw differ, as the old version had it (walk.js)
 //   { do: 'expect', text } | { do: 'expect_no', text } | { do: 'expect_url', path } | { do: 'expect_no_errors' }
 export const STEP_KINDS = [...Object.keys(STEPS), 'expect', 'expect_no', 'expect_url', 'expect_no_errors'];
@@ -287,6 +394,7 @@ export async function runSteps(s, steps, { start = '/' } = {}) {
       const loc = () => target(page, st), t = { timeout: WAIT_MS };
       try {
         if (!opened && !['goto', 'say_yes'].includes(st.do)) { await v.goto(start); opened = true; }
+        if (opened && !st.do.startsWith('expect') && st.do !== 'say_yes') await v.begin([st.do, st.name ?? st.text ?? st.path ?? st.key].filter(Boolean).join(' '));
         switch (st.do) {
           case 'say_yes': w.yes = true; break;
           case 'goto': if (opened) { await page.goto(s.at(st.path ?? '/'), { waitUntil: 'load', timeout: LOAD_MS }); await v.settle(); } else await v.goto(st.path ?? '/'); opened = true; break;
@@ -299,6 +407,7 @@ export async function runSteps(s, steps, { start = '/' } = {}) {
           case 'check': await field(page, st).check(t); break;
           case 'press': await page.keyboard.press(st.key ?? 'Enter'); break;
           case 'back': await page.goBack({ waitUntil: 'commit', timeout: LOAD_MS }).catch(() => {}); break;
+          case 'wait': await v.wait(st.ms); break;
           case 'reload': await page.reload({ waitUntil: 'load', timeout: LOAD_MS }); break;
           case 'expect': await see(st, true); break;
           case 'expect_no': await see(st, false); break;
