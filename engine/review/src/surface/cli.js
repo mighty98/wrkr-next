@@ -3,6 +3,7 @@
 //   (no command)         review the current branch (+ uncommitted changes) against its base
 //   context --json       the context pack only, for an agent that brings its own model
 //   ask --request FILE   explain | fix | ask | describe, answered with the change's review context
+//   dismissed            findings of any check and what the team dismissed before (stdin): which of the reasons hold
 import { applyAiPolicy, requireAllowed } from '../model/ai-policy.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -99,6 +100,8 @@ Usage:
   wrkr-review.js [options]                 review the current branch against its base
   wrkr-review.js context [options]         print the review context pack (bring your own model)
   wrkr-review.js ask --request <file.json> explain | fix | ask | describe, with the change's context
+  wrkr-review.js dismissed                 { findings, cases } on stdin: whether the reason somebody gave
+                                           for an earlier finding holds for one of these
 
 Options:
   --base <ref>        base to diff against (default: origin/HEAD, main, master)
@@ -153,6 +156,12 @@ export async function main(argv = process.argv.slice(2)) {
       const r = await ask({ ...a, request: JSON.parse(fs.readFileSync(a.request, 'utf8')) });
       process.stdout.write(JSON.stringify(r, null, a.json ? 2 : 0) + '\n');
       return r.error ? 2 : 0;
+    }
+    if (cmd === 'dismissed') {
+      // { findings, cases, same } on stdin; answered with { held: [{ id, case, holds, because, line }], failed, cost }.
+      const { heldFrom } = await import('../core/held.js');
+      process.stdout.write(JSON.stringify(await heldFrom({ ...a, ...JSON.parse(fs.readFileSync(0, 'utf8')) })) + '\n');
+      return 0;
     }
     process.stderr.write(`unknown command ${cmd}\n${HELP}\n`);
     return 2;

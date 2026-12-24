@@ -15,7 +15,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'no
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { readConfig, gitRoot } from './start.js';
-import { ADVICE, QUESTIONS, accessLine, adviceLines, aiFailedLine, droppedLine, prefixed, questionLines, uncheckedLines, unusedLine } from './runs.js';
+import { ADVICE, QUESTIONS, accessLine, adviceLines, aiFailedLine, droppedLine, prefixed, questionLines, settledOf, settledParts, uncheckedLines, unusedLine } from './runs.js';
 
 export const AREAS = ['accessibility', 'agent-readiness', 'review', 'security', 'verify'];
 
@@ -23,7 +23,7 @@ export const AREAS = ['accessibility', 'agent-readiness', 'review', 'security', 
 
 export function defaultDeps({ root = process.cwd(), env = process.env, where = 'mcp', aiFlag = null } = {}) {
   let aiCache = null;
-  return {
+  const deps = {
     root, env,
     // Who runs the AI: resolved once per process (cli/ai).
     resolveAi: async ({ flag } = {}) => {
@@ -33,12 +33,16 @@ export function defaultDeps({ root = process.cwd(), env = process.env, where = '
       if (!flag) aiCache = r;
       return r;
     },
-    // Every result is kept as a run (.wrkr/runs, wrkr.report/v1).
-    record: async (check, raw, ai = { source: 'none' }, { pr, noAi } = {}) => {
-      const { makeRun, saveRun } = await import('./runs.js');
+    // Every result is kept as a run (.wrkr/runs, wrkr.report/v1). ai: who ran it; left out by a check that needs none.
+    record: async (check, raw, ai = null, { pr, noAi, note, status } = {}) => {
+      const { findingsOf, makeRun, saveRun } = await import('./runs.js');
       const { loadConfig, failOn } = await import('#config');
-      const eff = loadConfig(root).effective;
-      return saveRun(root, makeRun({ root, check, raw, ai, where: env.CI ? 'ci' : where, failOn: failOn(eff, check), standard: eff.accessibility?.standard, pr, noAi }), raw);
+      const { heldBefore } = await import('./held.js');
+      const { exactly } = await import('./learnings.js');
+      const eff = loadConfig(root).effective, standard = eff.accessibility?.standard;
+      const findings = await exactly(raw?.target?.path ?? root, findingsOf(check, raw, standard), raw?.target?.head);
+      const held = await heldBefore({ root, findings, target: raw?.target, who: async () => aiForCode(ai ?? await deps.resolveAi(), env), ask: (args, input, using) => runBinary(deps, 'review', args, { cwd: root, input, env: using, raw: true }) });
+      return saveRun(root, makeRun({ root, check, raw, ai: ai ?? held.ai, where: env.CI ? 'ci' : where, failOn: failOn(eff, check), standard, pr, noAi, note, status, findings, held }), raw);
     },
     browser: async () => (await import('../engine/browser.js')).resolveBrowser(),
     scan: async (opts) => (await import('./scan.js')).scan(opts),
@@ -50,6 +54,7 @@ export function defaultDeps({ root = process.cwd(), env = process.env, where = '
     findPackageBin: (area) => packageBin(area),
     log: (s) => process.stderr.write(`${s}\n`),
   };
+  return deps;
 }
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -109,6 +114,16 @@ export function packageBin(area) {
   } catch { return null; }
 }
 
+/**
+ * What the team said about earlier findings, for whoever called a tool: what is settled is no finding for them, and it is
+ * named. `run` is the run that was kept (null: none is). Returns { open: is this finding still one, data, text }.
+ */
+function settledIn(run, area) {
+  const off = new Set((run?.findings ?? []).filter((f) => f.dismissed).flatMap((f) => [f.id, f.tool_id])), data = run ? settledOf([run]) : {};
+  return { open: (id) => !off.has(id) && !off.has(prefixed(area, id)), data, text: settledText(data) };
+}
+const settledText = (data) => settledParts(data).flatMap(([title, lines]) => [`${title}:`, ...lines.map((l) => `- ${l}`)]);
+
 function binaryFor(deps, area) {
   const p = deps.findPackageBin(area);
   if (!p) return null;
@@ -145,6 +160,8 @@ function summarizeCode(area, data) {
   if (data.findings.length) L.push('Use explain_finding or fix_finding with an id.');
   const gaps = area === 'security' ? uncheckedLines(data.details?.unchecked) : [];
   if (gaps.length) L.push('Dependencies not checked for known vulnerabilities:', ...gaps.map((g) => `- ${g}`));
+  const apart = area === 'review' ? uncheckedLines(data.details?.unchecked) : [];
+  if (apart.length) L.push('Not looked at:', ...apart.map((g) => `- ${g}`));
   const unused = area === 'security' ? unusedLine(data.details?.unreachable) : '';
   if (unused) L.push(unused);
   if (area === 'security') {
@@ -318,18 +335,19 @@ export function makeTools(deps) {
             if (before) report.there_before = before;
           }
           saveLatest(deps.root, 'accessibility', { target: app ?? url, reportDir: outDir, report });
-          await deps.record?.('accessibility', { report });
+          const settled = settledIn(await deps.record?.('accessibility', { report }), 'accessibility'), open = report.findings.filter((f) => settled.open(f.fingerprint));
           const s = report.summary;
           const ok = report.pages.filter((p) => p.status === 'ok').length;
           if (before) deps.log?.(`  ${before} there before this change, not listed (all of them: ${join(outDir, 'report.html')})`);
           const L = [`Accessibility of ${app ?? url}: ${s.fail} failures, ${s.review} to review, on ${ok}/${report.pages.length} pages checked.`];
           if (s.delta?.previousRuns) L.push(`Since the last check: ${s.delta.new} new, ${s.delta.regressed} regressed, ${s.delta.fixed} fixed.`);
           for (const p of report.pages.filter((x) => x.status !== 'ok')) L.push(`Not checked: ${p.key}: ${p.error ?? p.status}`);
-          for (const f of report.findings.slice(0, 15)) L.push(`- [${f.kind}, ${f.level}] ${f.explanation?.title ?? f.rule} (WCAG ${f.sc.join(', ') || 'best practice'}): ${f.locator}  id: ${f.fingerprint.slice(0, 12)}`);
-          if (report.findings.length > 15) L.push(`... and ${report.findings.length - 15} more (resource wrkr://report/accessibility).`);
+          for (const f of open.slice(0, 15)) L.push(`- [${f.kind}, ${f.level}] ${f.explanation?.title ?? f.rule} (WCAG ${f.sc.join(', ') || 'best practice'}): ${f.locator}  id: ${f.fingerprint.slice(0, 12)}`);
+          if (open.length > 15) L.push(`... and ${open.length - 15} more (resource wrkr://report/accessibility).`);
+          L.push(...settled.text);
           if (ok === 0) L.push('No page could be checked, so this run proves nothing.');
           L.push(`Full report: ${join(outDir, 'report.html')}`);
-          return result(L.join('\n'), { summary: s, pages: report.pages.map((p) => ({ key: p.key, status: p.status, fail: p.fail, review: p.review, ...(p.error && { error: p.error }) })), findings: report.findings.slice(0, 50).map((f) => ({ id: f.fingerprint, rule: f.rule, kind: f.kind, level: f.level, sc: f.sc, locator: f.locator, states: f.states, delta: f.delta })) });
+          return result(L.join('\n'), { summary: s, pages: report.pages.map((p) => ({ key: p.key, status: p.status, fail: p.fail, review: p.review, ...(p.error && { error: p.error }) })), findings: open.slice(0, 50).map((f) => ({ id: f.fingerprint, rule: f.rule, kind: f.kind, level: f.level, sc: f.sc, locator: f.locator, states: f.states, delta: f.delta })), ...settled.data });
         } finally {
           served?.close();
         }
@@ -351,12 +369,14 @@ export function makeTools(deps) {
         if (bad) return bad;
         const r = await deps.agentReadiness({ urls: [url, ...pages], log: deps.log });
         saveLatest(deps.root, 'agent-readiness', { target: url, result: r });
-        await deps.record?.('agent_readiness', { result: r });
+        const settled = settledIn(await deps.record?.('agent_readiness', { result: r }), 'agent-readiness');
         const L = [`Agent readiness of ${r.app}: ${r.score}/100, grade ${r.grade}${r.uncapped !== r.score ? ` (capped from ${r.uncapped})` : ''}.`];
         for (const c of r.caps ?? []) L.push(`Capped at ${c.max}: ${c.why}`);
-        for (const c of r.site.filter((x) => x.status === 'fail' || x.status === 'partial')) L.push(`- ${c.status}: ${c.title}  id: agent:${c.id}`);
-        if (r.next?.length) { L.push('Fixes worth the most:'); for (const n of r.next.slice(0, 5)) L.push(`- +${n.gain} points: ${n.fix}  (id: agent:${n.check})`); }
-        return result(L.join('\n'), { score: r.score, grade: r.grade, caps: r.caps, parts: r.parts, site: r.site.map((c) => ({ id: `agent:${c.id}`, status: c.status, title: c.title, points: c.points })), operability: r.operability, next: r.next });
+        for (const c of r.site.filter((x) => (x.status === 'fail' || x.status === 'partial') && settled.open(x.id))) L.push(`- ${c.status}: ${c.title}  id: agent:${c.id}`);
+        const next = (r.next ?? []).filter((n) => settled.open(n.check));
+        if (next.length) { L.push('Fixes worth the most:'); for (const n of next.slice(0, 5)) L.push(`- +${n.gain} points: ${n.fix}  (id: agent:${n.check})`); }
+        L.push(...settled.text);
+        return result(L.join('\n'), { score: r.score, grade: r.grade, caps: r.caps, parts: r.parts, site: r.site.map((c) => ({ id: `agent:${c.id}`, status: c.status, title: c.title, points: c.points })), operability: r.operability, next, ...settled.data });
       },
     },
     {
@@ -437,16 +457,17 @@ export function makeTools(deps) {
         if (r.skipped) return result(`Nothing to verify: ${r.skipped}.`, r);
         if (!provider && ai.source !== 'none') r.notes.push(`The AI source ${ai.source} is not used by test & verify on this computer; it ran without AI (set up a coding agent or a key, see \`wrkr ai\`).`);
         saveLatest(deps.root, 'verify', { target: dir, result: r });
-        await deps.record?.('verify', r, ai);
-        const problems = (r.read_only ? `checked READ ONLY (${r.read_only}); ` : '') + (r.findings.length ? `${r.findings.length} problem${r.findings.length === 1 ? '' : 's'}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'nothing broke on the screens, but your change was not seen running in the browser' : 'nothing broke');
+        const settled = settledIn(await deps.record?.('verify', r, ai), 'verify'), open = r.findings.filter((f) => settled.open(f.id));
+        const problems = (r.read_only ? `checked READ ONLY (${r.read_only}); ` : '') + (open.length ? `${open.length} problem${open.length === 1 ? '' : 's'}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'nothing broke on the screens, but your change was not seen running in the browser' : r.findings.length ? 'nothing new broke' : 'nothing broke');
         const L = r.mode === 'world'
           ? [`Test & verify in a world: ${r.flows.length} request${r.flows.length === 1 ? '' : 's'} to ${r.world.entry}, base (${r.target.base}) and the change: ${problems}.`, ...(await import('./verify/world.js')).worldLines(r.world)]
           : r.mode === 'code' ? [`Test & verify on the code (no app run): ${r.changed.length} changed file${r.changed.length === 1 ? '' : 's'}, base (${r.target.base}) and the change: ${problems}.`]
           : [`Test & verify: ${r.flows.length} flow${r.flows.length === 1 ? '' : 's'} on ${r.screens.join(' ')}${r.compared ? `, base (${r.target.base}) and the change` : ' (the change only)'}: ${problems}.`];
-        for (const f of r.findings) L.push(`- ${f.severity}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}\n  ${f.message}\n  id: verify:${f.id}`);
+        for (const f of open) L.push(`- ${f.severity}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}\n  ${f.message}\n  id: verify:${f.id}`);
+        L.push(...settled.text);
         for (const n of r.notes) L.push(`Note: ${n}`);
         L.push(`AI: ${provider ? ai.label : 'none (the engine\'s flows only; differences need a person to judge)'}.`);
-        return result(L.join('\n'), r);
+        return result(L.join('\n'), { ...r, findings: open, ...settled.data });
       },
     },
     {
@@ -534,7 +555,7 @@ export function makeTools(deps) {
     {
       name: 'check_change',
       title: 'Check a change (review + security)',
-      description: 'The one call for an agent loop: review and security on the current changes (working tree vs base, or a pull request). Returns {findings:[{id, check, file, line, severity, how_checked, fix}]}; fix them and call again until it is clean. With no AI set up, the review part comes back as a hand-off pack (handoff) for you to reason over with your own model.',
+      description: 'The one call for an agent loop: review and security on the current changes (working tree vs base, or a pull request). Returns {findings:[{id, check, file, line, severity, how_checked, fix}]}; fix them and call again until it is clean. What the team already answered is in held_back with the reason: leave it alone. With no AI set up, the review part comes back as a hand-off pack (handoff) for you to reason over with your own model.',
       schema: {
         path: z.string().optional().describe('repository folder (default: the current project)'),
         base: z.string().optional().describe('base ref to compare with (default: the default branch)'),
@@ -546,22 +567,26 @@ export function makeTools(deps) {
         // (The change, for security too: with no base it would scan the whole folder.)
         const sc = await codeTool(deps, 'security', { path, base: base ?? (pr ? undefined : (await import('./verify/git.js')).baseRef(resolve(deps.root, path ?? '.')) ?? undefined), pr });
         const parse = (r) => { try { return r.content[1] ? JSON.parse(r.content[1].text) : null; } catch { return null; } };
-        const out = { findings: [], checks: {} };
+        const out = { findings: [], checks: {} }, unsure = [];
         for (const [check, r] of [['review', rv], ['security', sc]]) {
           const data = parse(r);
           if (r.isError) { out.checks[check] = { status: 'could not run', why: r.content[0].text }; continue; }
           if (data?.handoff) { out.checks[check] = { status: 'handed to you' }; out.handoff = data; continue; }
           const fs = (data?.findings ?? []).map((f) => ({ id: f.id, check, file: f.file ?? null, line: f.line ?? null, severity: f.severity ?? 'info', title: f.title ?? f.rule ?? 'finding', how_checked: f.how_checked ?? f.confidence ?? (f.verified ? 'verified' : 'suspected'), fix: f.fix?.patch ?? f.fix?.description ?? null }));
           out.findings.push(...fs);
+          for (const k of ['held_back', 'shown_again']) if (data?.[k]) out[k] = [...out[k] ?? [], ...data[k]];
+          if (data?.not_settled && !unsure.includes(data.not_settled)) unsure.push(data.not_settled);
           const gaps = uncheckedLines(data?.details?.unchecked);
-          out.checks[check] = { status: fs.length ? 'problems' : 'clean', count: fs.length, ...(gaps.length ? { not_checked: gaps } : {}) };
+          out.checks[check] = { status: fs.length ? 'problems' : 'clean', count: fs.length, ...(data?.held_back ? { held_back: data.held_back.length } : {}), ...(gaps.length ? { not_checked: gaps } : {}) };
         }
         const order = ['critical', 'high', 'medium', 'low', 'info'];
         out.findings.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
         out.clean = !out.findings.length && !out.handoff && Object.values(out.checks).every((c) => c.status === 'clean');
-        const L = [out.clean ? 'Clean: review and security found nothing in this change.' : `${out.findings.length} problem(s) in this change.`];
+        if (unsure.length) out.not_settled = unsure.join('; ');
+        const L = [out.clean ? (out.held_back ? `Nothing left to fix in this change: ${out.held_back.length} finding(s), and your team already answered all of them (below).` : 'Clean: review and security found nothing in this change.') : `${out.findings.length} problem(s) in this change.`];
         for (const [c, s] of Object.entries(out.checks)) L.push(`${c}: ${s.status}${s.why ? ` (${s.why.split('\n')[0]})` : ''}`);
         for (const f of out.findings.slice(0, 20)) L.push(`- [${f.severity}] ${f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}`);
+        L.push(...settledText(out));
         for (const g of out.checks.security?.not_checked ?? []) L.push(`Dependencies not checked for known vulnerabilities: ${g}`);
         if (out.handoff) L.push('The review is handed to you: see "handoff" (instructions, prompt, output_schema).');
         return result(L.join('\n'), out);
@@ -590,8 +615,8 @@ export function makeTools(deps) {
       async run({ id, reason }) {
         const { dismiss } = await import('./runs.js');
         const { learning } = dismiss(deps.root, id, reason);
-        const learned = learning ? ` Learned: findings like "${learning.pattern.title || learning.pattern.rule}" in ${learning.pattern.path} are skipped from now on (.wrkr/learnings.json; commit it to share with your team and CI).` : '';
-        return result(`Dismissed ${id} in this repository: ${reason}.${learned}`, learning ? { learning } : undefined);
+        if (!learning) return problem(`No finding ${id} in the latest run of each check. Run a check first.`);
+        return result(`Dismissed ${id} in this repository: ${reason}. Learned: while its code is unchanged it stays dismissed, and another finding is held back when an AI has read that your reason holds for it too (.wrkr/learnings.json; commit it to share with your team and CI).`, { learning });
       },
     },
     fixTool,
@@ -754,7 +779,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
-    try { const { quickFindings, baseRef } = await import('./trust.js'); r.data.findings.push(...quickFindings(dir, base ?? baseRef(dir))); } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
+    try { const { quickFindings, baseRef } = await import('./trust.js'); const quick = quickFindings(dir, base ?? baseRef(dir)); r.data.findings.push(...quick.findings); const had = new Set((r.data.details?.unchecked ?? []).map((u) => u.file)), more = quick.unchecked.filter((u) => !had.has(u.file)); if (more.length) r.data.details = { ...r.data.details, unchecked: [...r.data.details?.unchecked ?? [], ...more] }; } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
   }
   // The project's own linters (ESLint, Ruff, Hadolint, Gitleaks) on the changed lines, folded in
   // without repeating what the review said (cli/linters.js).
@@ -769,9 +794,13 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
     } catch (e) { deps.log?.(`linters: ${e.message}`); }
   }
   saveLatest(deps.root, area, { target: pr ?? dir, result: r.data });
-  await deps.record?.(area, r.data, ai, { pr, noAi });
+  // What the team said is no problem is no finding for whoever called either; it is named.
+  const settled = settledIn(await deps.record?.(area, r.data, ai, { pr, noAi }), area);
+  r.data.findings = r.data.findings.filter((f) => settled.open(f.id));
+  Object.assign(r.data, settled.data);
+  const heldText = settled.text.map((l) => `\n${l}`).join('');
   const rulesLine = rulesCfg ? `\nTeam rules used: ${rulesCfg.sources.map((x) => `${x.file}${x.scope !== 'all files' ? ` (${x.scope})` : ''}${x.base ? ' [base version]' : ''}`).join(', ')}.` : '';
-  return result(`${summarizeCode(area, r.data)}${area === 'review' ? `\nAI: ${ai.label}.${noAi ? ' The AI review did not run: only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.' : ''}${aiFailed ? ` ${aiFailedLine(aiFailed)}` : ''}${rulesLine}${lintLine}` : ''}`, r.data);
+  return result(`${summarizeCode(area, r.data)}${heldText}${area === 'review' ? `\nAI: ${ai.label}.${noAi ? ' The AI review did not run: only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.' : ''}${aiFailed ? ` ${aiFailedLine(aiFailed)}` : ''}${rulesLine}${lintLine}` : ''}`, r.data);
 }
 
 // MCP resources: the latest report of each area.

@@ -39,7 +39,8 @@ or download a browser once. `wrkr doctor` shows what is set up.
 | **Fix** | `wrkr fix <id>` | Your AI writes the patch. It counts as proven only when a test fails before and passes after, the build stays green, and the finding is gone. Nothing is changed until you say yes. |
 
 `wrkr explain <id>` says why something is a problem and how it was checked. `wrkr dismiss <id>
-"<reason>"` records a false alarm, so findings like it are skipped from then on.
+"<reason>"` records a false alarm: it does not come back. For any other finding your AI reads whether that
+reason holds for it too. What is held back that way is named, with the reason.
 
 ## What each check needs
 
@@ -87,7 +88,7 @@ any server of ours.
 |---|---|
 | `.wrkr.yml` | Yes. The settings. |
 | `.wrkr/.gitignore` | Yes. It keeps the rest of `.wrkr/` out of git. |
-| `.wrkr/learnings.json` | Yes. What `wrkr dismiss` taught, so your team and your CI skip the same false alarms. |
+| `.wrkr/learnings.json` | Yes. What `wrkr dismiss` taught, with the reason and the lines it was about, so your team and your CI do not see the same false alarms. |
 | everything else in `.wrkr/` | No, git ignores it: results, reports, screenshots, saved flows, what the tool remembers between runs. |
 
 Some commands write more, because you ask for it: `wrkr init --agents` (AGENTS.md), `wrkr mcp install`

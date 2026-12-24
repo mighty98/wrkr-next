@@ -35,8 +35,6 @@ review:
     - All SQL goes through db/query.ts
   effort: medium            # how hard it thinks about each part
   concurrency: 12           # readers at the same time
-  learnings_mode: retrieve  # dismissed-finding learnings per file (retrieve) or all of them for every part (all)
-  learnings_filter: true    # drop findings similar to ones the team dismissed
 ```
 
 ## As a library

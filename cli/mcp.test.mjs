@@ -153,6 +153,29 @@ test('review_change and scan_security shell out to the binaries', async () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('review_change: what an earlier reason holds for is no finding for the caller; it is named with that reason', async () => {
+  const root = tmp(), asked = [];
+  try {
+    mkdirSync(join(root, '.wrkr'));
+    writeFileSync(join(root, '.wrkr', 'learnings.json'), JSON.stringify({ version: 2, learnings: [{ id: 'abcd1234', check: 'review', title: 'Total is off', file: 'a.js', reason: 'an empty cart is refused before', fingerprint: 'review:other' }] }));
+    const answer = { ...codeReport('wrkr-review/1'), findings: [{ id: 'review:a1', file: 'shop.js', line: 2, severity: 'high', title: 'Total is off', message: 'It breaks.' }, { id: 'review:b2', file: 'shop.js', line: 9, severity: 'high', title: 'The cart is lost', message: 'It breaks.' }] };
+    const deps = Object.assign(defaultDeps({ root, env: {} }), { log: () => {}, lint: async () => ({ ran: [], skipped: [], findings: [] }), resolveAi: async () => ({ source: 'agent', agent: 'claude', label: 'Claude Code', env: { WRKR_AGENT: 'claude' } }),
+      exec: async (bin, args, o) => { if (!args.includes('dismissed')) return { code: 0, stdout: JSON.stringify(/security/.test(`${bin} ${args}`) ? { ...codeReport('wrkr.security/v1'), findings: [] } : answer), stderr: '' }; asked.push([JSON.parse(o.input).findings.map((f) => f.id), o.env]); return { code: 0, stdout: JSON.stringify({ held: [{ id: 'review:a1', case: 'abcd1234', holds: true, because: 'Line 1 refuses it.', line: 'shop.js:1' }], failed: null, cost: { total_usd: 0 } }), stderr: '' }; } });
+    const { client, close } = await connect(deps), r = await call(client, 'review_change', { base: 'main' }), data = JSON.parse(r.content[1].text);
+    assert.deepEqual(asked, [[['review:a1', 'review:b2'], { WRKR_AGENT: 'claude' }]]);
+    assert.deepEqual([data.findings.map((f) => f.id), data.held_back.map((f) => [f.id, f.learning, f.because])], [['review:b2'], [['review:a1', 'abcd1234', 'Line 1 refuses it.']]]);
+    assert.match(r.content[0].text, /1 findings[^]*Held back[^]*Total is off \(shop\.js:2\): "an empty cart is refused before" holds here too\. Line 1 refuses it\. \(shop\.js:1\)/);
+    const c = await call(client, 'check_change', { base: 'main' }), all = JSON.parse(c.content[1].text);
+    assert.deepEqual([all.clean, all.held_back.map((f) => f.id)], [false, ['review:a1']]);
+    answer.findings.pop();
+    const settled = await call(client, 'check_change', { base: 'main' });
+    assert.equal(JSON.parse(settled.content[1].text).clean, true);
+    assert.match(settled.content[0].text, /^Nothing left to fix in this change: 1 finding\(s\), and your team already answered all of them[^]*Total is off \(shop\.js:2\): "an empty cart is refused before"/);
+    assert.doesNotMatch(settled.content[0].text, /found nothing/);
+    await close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('review_change: agent runs the AI on a coding agent; with no AI at all the caller gets the context pack', async () => {
   const root = tmp();
   try {

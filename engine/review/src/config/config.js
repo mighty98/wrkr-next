@@ -9,29 +9,13 @@ export const DEFAULTS = {
   maxFindings: 0,       // 0 = no cap
   ignore: [],           // globs never reviewed
   show: 'brief',        // brief: only what breaks, and how many less important things there are | all: those too
-  learningsMode: 'retrieve', // dismissed-finding learnings: 'retrieve' per file (default) or 'all' for every part
-  learningsFilter: true, // drop findings similar to ones the team dismissed
   effort: 'medium',     // how hard each reader thinks
   concurrency: 12,      // readers at the same time
   failOn: 'none',       // CI gate: none | critical | high | medium | low
   rules: [],            // extra instructions for the reviewer, e.g. "All SQL goes through db/query.ts"
 };
 
-/** The repository's learnings (.wrkr/learnings.json): findings its team dismissed, as { check, pattern: { title, path }, reason }. */
-export function loadLearnings(root) {
-  try {
-    const data = JSON.parse(fs.readFileSync(path.join(root, '.wrkr', 'learnings.json'), 'utf8'));
-    return (Array.isArray(data) ? data : data?.learnings || []).filter((x) => x && typeof x === 'object');
-  } catch { return []; }
-}
-
 export function loadConfig(root, explicit) {
-  const cfg = readConfig(root, explicit);
-  const learned = [...(Array.isArray(cfg.learnings) ? cfg.learnings : []), ...(root ? loadLearnings(root) : [])];
-  return { ...cfg, learnings: learned };
-}
-
-function readConfig(root, explicit) {
   const cands = explicit ? [explicit] : ['.wrkr.yml', '.wrkr.yaml', '.wrkr.json', '.github/wrkr.yml'].map((f) => path.join(root, f));
   for (const p of cands) {
     if (!fs.existsSync(p)) continue;

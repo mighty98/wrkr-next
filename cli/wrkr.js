@@ -115,22 +115,21 @@ function ask(q) {
 
 async function legacy(argv) {
   const m = await import('./accessibility.js');
-  let shown = null;
+  const kept = [];
   m.hooks.onReport = async (check, report, outDir, o = {}) => {
     runsMod = await import('./runs.js');
-    const { makeRun, saveRun } = runsMod;
-    const { saveLatest } = await import('./mcp-tools.js');
-    const { failOn } = await import('#config');
+    const { defaultDeps, saveLatest } = await import('./mcp-tools.js');
     const root = process.cwd();
-    const eff = loadConfig(root).effective;
     // (Kept like every other check's result, so explain, fix and dismiss find it.)
     if (check === 'accessibility') saveLatest(root, 'accessibility', { target: report.target ?? null, reportDir: outDir, report });
     else saveLatest(root, 'agent-readiness', { target: report.app ?? null, result: report });
-    const run = saveRun(root, makeRun({ root, check, raw: check === 'accessibility' ? { report } : { result: report }, failOn: failOn(eff, check), standard: eff.accessibility?.standard }));
-    if (!o.json && !o.quiet) shown = run.findings;
+    const run = await defaultDeps({ root, where: 'laptop' }).record(check, check === 'accessibility' ? { report } : { result: report });
+    if (!o.json && !o.quiet) kept.push(run);
   };
   await m.main(argv);
-  if (shown?.length) listFindings(shown, { more: 'the report has them all' });
+  if (!kept.length) return;
+  listFindings(kept.flatMap((r) => r.findings), { more: 'the report has them all' });
+  settled(kept);
 }
 
 /** Does somebody sit in front of this and read along? Not a program, a server, a hook, a run in the background. */
@@ -306,9 +305,7 @@ async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
         if (r.ok) { passed++; continue; }
         findings.push({ id: `flow-${f.replace(/\.json$/, '')}`, file: relative(process.cwd(), file).replace(/\\/g, '/'), severity: 'high', title: `Still broken: ${r.name}`, message: `It ${r.outcome}.${r.expected ? ` Before the change that broke it, it ${r.expected}.` : ''}${r.note ? ` ${r.note}` : ''}`, how_checked: 'run in a browser', repro: relative(process.cwd(), file).replace(/\\/g, '/') });
       }
-      const { makeRun, saveRun } = await import('./runs.js');
-      const { failOn } = await import('#config');
-      return saveRun(process.cwd(), makeRun({ root: process.cwd(), check, raw: { findings, target: { url } }, failOn: failOn(eff, check), note: `${files.length} saved flow test${files.length === 1 ? '' : 's'} rerun: ${passed} pass${findings.length ? `, ${findings.length} still broken` : ''}`, status: findings.length ? undefined : 'pass' }));
+      return deps.record(check, { findings, target: { url } }, null, { note: `${files.length} saved flow test${files.length === 1 ? '' : 's'} rerun: ${passed} pass${findings.length ? `, ${findings.length} still broken` : ''}`, status: findings.length ? undefined : 'pass' });
     }
     // cli/verify: the app run for base and head. It runs the code in this folder, so a pull request is checked out first.
     if (opts.pr && !process.env.CI) return skippedRun(check, `verify runs the code in this folder: check out pull request ${opts.pr} first (gh pr checkout ${opts.pr})`);
@@ -400,7 +397,6 @@ function printRuns(rs, opts, ai) {
   if (opts.json) { out(JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1)); return; }
   if (opts.sarif) { out(JSON.stringify(toSarif(rs), null, 1)); return; }
   const all = rs.flatMap((r) => r.findings.filter((f) => !f.dismissed && !f.merged_into).map((f) => ({ ...f, blocking: r.summary.blocking > 0 })));
-  const learned = rs.reduce((n, r) => n + (r.summary.learned ?? 0), 0);
   const order = ['critical', 'high', 'medium', 'low', 'info'];
   all.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
   const total = all.length;
@@ -408,7 +404,7 @@ function printRuns(rs, opts, ai) {
   const notRun = rs.filter((r) => r.summary.status === 'skipped' || r.summary.status === 'error');
   const ran = rs.filter((r) => !notRun.includes(r));
   const why = (r) => { const t = (r.summary.note ?? r.summary.headline ?? '').replace(/\s+/g, ' '); const m = /without a JSON report: (.*)$/.exec(t); return (m ? m[1] : t).slice(0, 170); };
-  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : 'Nothing found.';
+  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : rs.some((r) => r.summary.learned) ? `N${runsMod.settledOnly(rs.reduce((n, r) => n + (r.summary.learned ?? 0), 0)).slice(1)}.` : 'Nothing found.';
   out(head);
   const noAiReview = rs.some((r) => r.check === 'review' && r.ai?.source === 'none' && !notRun.includes(r));
   if (noAiReview) out('Not run: AI review (no AI): only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.');
@@ -417,8 +413,7 @@ function printRuns(rs, opts, ai) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);
@@ -437,7 +432,7 @@ function printRuns(rs, opts, ai) {
   if (less.length) { out('Less important (nothing breaks, but somebody will pay for it):'); for (const f of less) out(`  - ${f.title} (${f.file}:${f.line})`); }
   const small = rs.reduce((s, r) => s + (r.summary.less_important ?? 0), 0);
   if (small) out(runsMod.notListedLine(small));
-  if (learned) out(`${learned} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (wrkr learnings).`);
+  settled(rs);
   const usd = rs.reduce((s, r) => s + (r.cost?.usd ?? 0), 0);
   if (ai) out(`AI: ${ai.label}.${usd ? ` This run cost about $${usd.toFixed(2)}, paid by ${ai.source === 'agent' ? 'your plan' : 'your key'}.` : ''}`);
   if (ai?.source === 'none' && rs.some((r) => r.check === 'review')) out('To run the AI review: `wrkr ai signin claude` (or codex, gemini, opencode, copilot), or set ANTHROPIC_API_KEY.');
@@ -450,6 +445,8 @@ function whole(rs) {
   if (rs.some((r) => r.details?.others_not_checked)) return;   // it says why above
   out(`${complete(look ? 'the whole project has been looked at' : 'the check is through', first.reduce((n, r) => n + r.details.first_look.shown, 0))}${look ? ' From now on this takes seconds.' : ''}`);
 }
+/** What the team said about earlier findings, and what that did to these (cli/runs.js). */
+function settled(rs) { for (const [title, lines] of runsMod.settledParts(runsMod.settledOf(rs))) { out(`${title}:`); for (const l of lines) out(`  - ${l}`); } }
 const NEXT = 'Next: wrkr fix 1  (or wrkr explain 1, wrkr dismiss 1 "reason")';
 
 /** The findings, numbered, worst first; the numbers are what fix, explain and dismiss take. */
@@ -470,7 +467,7 @@ function toSarif(rs) {
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json', version: '2.1.0',
     runs: [{ tool: { driver: { name: 'the wrkr', version: VERSION, informationUri: 'https://thewrkr.com' } },
-      results: rs.flatMap((r) => r.findings.filter((f) => !f.merged_into).map((f) => ({ ruleId: `${f.check}/${f.title}`.slice(0, 120), level: lvl[f.severity] ?? 'note', message: { text: `${f.title}${f.message ? `: ${f.message}` : ''}` }, partialFingerprints: { wrkr: f.id }, ...(f.file ? { locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, ...(f.line ? { region: { startLine: f.line } } : {}) } }] } : {}) }))) }],
+      results: rs.flatMap((r) => r.findings.filter((f) => !f.merged_into).map((f) => ({ ruleId: `${f.check}/${f.title}`.slice(0, 120), level: lvl[f.severity] ?? 'note', message: { text: `${f.title}${f.message ? `: ${f.message}` : ''}` }, partialFingerprints: { wrkr: f.id }, ...(f.file ? { locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, ...(f.line ? { region: { startLine: f.line } } : {}) } }] } : {}), ...(f.dismissed ? { suppressions: [{ kind: 'external', justification: [f.learned?.reason, f.learned?.because].filter(Boolean).join(' ') }] } : {}) }))) }],
   };
 }
 
@@ -846,7 +843,7 @@ export async function run(argv = process.argv.slice(2)) {
     const { pinConfigToBase } = await import('./ci-base.js');
     try {
       const pinned = pinConfigToBase();
-      if (pinned?.changed) err(`This pull request changes .wrkr.yml; the copy on ${pinned.branch} applies until it is merged.`);
+      if (pinned?.changed) err(`This pull request changes .wrkr.yml or .wrkr/learnings.json; the copy on ${pinned.branch} applies until it is merged.`);
     } catch (e) { fail(e.message, 2); }
   }
   // Accessibility and agent readiness keep all their options: hosted by cli/accessibility.js.
@@ -903,11 +900,11 @@ export async function run(argv = process.argv.slice(2)) {
       return opts.repro ? reproCommand(opts) : checkCommand(['verify'], opts);
     case 'fix': case 'explain': case 'dismiss': return findingCommand(cmd, rest, opts);
     case 'learnings': {
-      const { readLearnings, deleteLearning, learningsText } = await import('./learnings.js');
+      const { aboutText, readLearnings, deleteLearning, learningsText } = await import('./learnings.js');
       if (['delete', 'remove', 'forget'].includes(rest[0])) {
         const gone = deleteLearning(process.cwd(), rest[1]);
         if (!gone) fail(`there is no learning ${rest[1] ?? ''} (wrkr learnings lists them)`);
-        out(`Deleted: findings like "${gone.pattern.title || gone.pattern.rule}" are raised again. Commit .wrkr/learnings.json to share it.`);
+        out(`Deleted: ${aboutText(gone)} is raised again. Commit .wrkr/learnings.json to share it.`);
         return;
       }
       const all = readLearnings(process.cwd());

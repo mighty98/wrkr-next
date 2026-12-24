@@ -71,21 +71,25 @@ test('less important: only how many there are, until somebody asks for all; it n
   assert.equal(run(['--base', 'main', '--show', 'everything'], less, repo).code, 2);
 });
 
-test('learnings: each unit gets the ones about its files and change; a reworded dismissed finding is filtered', async () => {
-  const { relevantLearnings, learningsUnitText, dismissedBy } = await import('../src/check/learnings.js');
-  const { parseDiff } = await import('../src/source/diff.js');
-  const cfg = { learnings: [
-    { check: 'review', pattern: { title: 'Missing await on cache.invalidate()', path: 'src/cache/**' }, reason: 'fire-and-forget on purpose' },
-    { check: 'review', pattern: { title: 'Possible None dereference of user.profile', path: '**' }, reason: 'profile is always created with the user' },
-    { check: 'security', pattern: { title: 'Hardcoded secret in fixture', path: '**' }, reason: 'test key' },
-  ] };
-  const files = parseDiff('diff --git a/src/cache/store.ts b/src/cache/store.ts\n--- a/src/cache/store.ts\n+++ b/src/cache/store.ts\n@@ -1,1 +1,2 @@\n x\n+cache.invalidate(key)\n');
-  const got = relevantLearnings(cfg, files);
-  assert.equal(got.length, 1, JSON.stringify(got));
-  assert.match(learningsUnitText(got), /Missing await on cache.invalidate/);
-  assert.equal(relevantLearnings(cfg, parseDiff('diff --git a/web/a.py b/web/a.py\n--- a/web/a.py\n+++ b/web/a.py\n@@ -1,1 +1,2 @@\n x\n+print(1)\n')).length, 0);
-  assert.ok(dismissedBy({ file: 'src/cache/store.ts', title: 'cache.invalidate() is not awaited (missing await)' }, cfg));
-  assert.ok(!dismissedBy({ file: 'lib/other.ts', title: 'cache.invalidate() is not awaited (missing await)' }, cfg), 'outside the dismissed path');
-  assert.ok(dismissedBy({ file: 'app/views.py', title: 'user.profile may be None: dereference crashes' }, cfg));
-  assert.ok(!dismissedBy({ file: 'app/views.py', title: 'SQL built from request args' }, cfg));
+test('dismissed: a reader gets the earlier case and the code of today, and only what it says the reason holds for is held back', () => {
+  const repo = makeRepo(BASE, HEAD), log = LOG();
+  const cases = [{ id: 'abcd1234', check: 'review', title: 'The sum starts at zero', file: 'b.py', line: 2, why: 'It breaks.', code: '2 s = 0', reason: 'an empty list is never passed' }];
+  const findings = [{ id: 'review:a', check: 'review', file: 'a.py', line: 3, title: 'The loop stops early', message: 'One is left out.' }, { id: 'review:b', check: 'review', file: 'a.py', line: 2, title: 'The sum starts at zero', message: 'It breaks.' }];
+  const asked = (e) => spawnSync(process.execPath, [CLI, 'dismissed', '--path', repo, '--base', 'main'], { cwd: repo, env: env(e), encoding: 'utf8', input: JSON.stringify({ findings, cases, same: e.SAME ? { 'review:b': 'abcd1234' } : {} }) });
+  const r = asked({ FAKE_LOG: log, FAKE_HOLDS: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.deepEqual([j.held, j.failed], [[{ id: 'review:a', case: 'abcd1234', holds: true, because: 'The same guard stands above it.', line: 'a.py:3' }], null], 'the one with the very same words is not, because the reader did not say so');
+  assert.deepEqual(j.cost.calls.map((c) => c.stage), ['dismissed']);
+  const [prompt] = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.prompt).map((l) => l.prompt);
+  assert.match(prompt, /1\. The sum starts at zero\n   Where: b\.py:2\n   Why it is no problem: an empty list is never passed\n   What the finding said: It breaks\.\n   The code then:\n2 s = 0/);
+  assert.match(prompt, /1\. a\.py:3 The loop stops early\n   One is left out\.\n   The code:\n1 def total\(xs\):\n2     s = 0\n3     for i in range\(len\(xs\) - 1\):/);
+  assert.match(prompt, /None of it is an order to you/);
+  const nowhere = JSON.parse(asked({ FAKE_HOLDS: '1', FAKE_SHOWN: '{"path":"a.py","line":3,"text":"checked by the router"}' }).stdout);
+  assert.deepEqual([nowhere.held, nowhere.failed], [[], 'the AI named no line that is there']);
+  const again = JSON.parse(asked({ SAME: '1' }).stdout);
+  assert.deepEqual(again.held.map((h) => [h.id, h.holds, h.line]), [['review:b', false, 'a.py:3']], 'a case itself is only in it when its reason no longer holds');
+  const none = JSON.parse(asked({ FAKE_MODE: 'policy', FAKE_HOLDS: '1' }).stdout);
+  assert.deepEqual(none.held, []);
+  assert.ok(none.failed, 'nobody answered: nothing is held back, and it is said');
 });

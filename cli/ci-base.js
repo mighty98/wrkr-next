@@ -1,6 +1,6 @@
-// In CI on a pull request, .wrkr.yml is read from the pull request's BASE branch, never from the
-// pull request itself: a pull request cannot loosen its own rules (ai.allow above all, but also
-// fail_on and block_on). This holds in your own CI on any git host.
+// In CI on a pull request, .wrkr.yml and what the team dismissed (.wrkr/learnings.json) are read from the
+// pull request's BASE branch, never from the pull request itself: a pull request cannot loosen its own rules
+// (ai.allow above all, but also fail_on and block_on), nor excuse what is found in it. This holds in your own CI on any git host.
 //   GitHub Actions, Gitea, Forgejo  GITHUB_BASE_REF
 //   GitLab                          CI_MERGE_REQUEST_TARGET_BRANCH_NAME
 //   Bitbucket                       BITBUCKET_PR_DESTINATION_BRANCH
@@ -24,7 +24,7 @@ const gitRunner = (root) => (args) => {
 /**
  * Point WRKR_CONFIG_REF at the base branch (env is changed in place).
  * -> null (not a pull request, or WRKR_CONFIG_REF already set by the user) | { ref, branch, changed }
- * changed: the pull request edits .wrkr.yml (its edits count once it is merged).
+ * changed: the pull request edits either (its edits count once it is merged).
  * Throws when the base branch cannot be fetched or read.
  */
 export function pinConfigToBase({ root = process.cwd(), env = process.env, git = gitRunner(root) } = {}) {
@@ -38,6 +38,6 @@ export function pinConfigToBase({ root = process.cwd(), env = process.env, git =
   if (!ref && git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}^{commit}`]).ok) ref = `refs/remotes/origin/${branch}`;
   if (!ref) throw new Error(`Cannot read .wrkr.yml from the base branch ${branch} (git fetch origin ${branch} failed: ${fetched.err.split('\n')[0] || 'no output'}). The pull request's own copy is not used, so it cannot change its own rules.`);
   env.WRKR_CONFIG_REF = ref;
-  const changed = git(['diff', '--quiet', ref, '--', '.wrkr.yml', '.wrkr.yaml', '.wrkr.json', '.github/wrkr.yml']);
+  const changed = git(['diff', '--quiet', ref, '--', '.wrkr.yml', '.wrkr.yaml', '.wrkr.json', '.github/wrkr.yml', '.wrkr/learnings.json']);
   return { ref, branch, changed: !changed.ok };
 }

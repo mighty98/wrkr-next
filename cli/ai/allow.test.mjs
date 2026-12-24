@@ -136,7 +136,7 @@ test('wrkr doctor shows the policy and where it comes from; wrkr check --ai key 
   const env = { GITHUB_BASE_REF: 'main', ANTHROPIC_API_KEY: 'sk-test-not-real' };
   const d = await run(['doctor'], { cwd: pr, env });
   assert.match(d.stdout, /AI allowed: your coding agent, or no AI \(from \.wrkr\.yml on main\)/);
-  assert.match(d.stderr, /This pull request changes \.wrkr\.yml; the copy on main applies until it is merged\./);
+  assert.match(d.stderr, /This pull request changes \.wrkr\.yml or \.wrkr\/learnings\.json; the copy on main applies until it is merged\./);
   const c = await run(['check', '--checks', 'review', '--ai', 'key'], { cwd: pr, env });
   assert.equal(c.code, 2, c.stderr);
   assert.match(c.stderr, /\.wrkr\.yml on main \(ai\.allow\) does not allow your own API key\. Allowed: your coding agent, or no AI\./);

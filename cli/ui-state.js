@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { basename, join, relative } from 'node:path';
 import { loadConfig, setConfig, CHECKS } from '#config';
 import { listJobs, readJob } from './jobs.js';
-import { latestFindings, listRuns, uncheckedLines, aiFailedLine } from './runs.js';
+import { latestFindings, listRuns, uncheckedLines, aiFailedLine, settledOf, settledParts } from './runs.js';
 import { readLearnings } from './learnings.js';
 import { resolveScope } from './scope.js';
 import { baseRef } from './verify/git.js';
@@ -73,7 +73,7 @@ export function state(root) {
       start: process.env.WRKR_VERIFY_START ?? '',
       checks: CHECKS.filter((k) => eff[k]?.enabled !== false),
     },
-    last: Object.values(last).map((r) => ({ id: r.id, check: nameOf(r.check), at: r.created_at, status: r.summary.status, says: r.summary.headline, unproven: !!r.summary.unproven, findings: r.summary.findings, blocking: r.summary.blocking, ai: r.ai?.source === 'none' ? null : r.ai?.label ?? null, overview: r.walkthrough?.overview ?? null, gaps: [...uncheckedLines(r.details?.unchecked), ...(r.details?.ai_failed ? [aiFailedLine(r.details.ai_failed)] : []), ...(r.details?.screens_not_checked ? [`Screens: ${r.details.screens_not_checked}`] : [])] })),
+    last: Object.values(last).map((r) => ({ id: r.id, check: nameOf(r.check), at: r.created_at, status: r.summary.status, says: r.summary.headline, unproven: !!r.summary.unproven, findings: r.summary.findings, blocking: r.summary.blocking, ai: r.ai?.source === 'none' ? null : r.ai?.label ?? null, overview: r.walkthrough?.overview ?? null, gaps: [...uncheckedLines(r.details?.unchecked), ...(r.details?.ai_failed ? [aiFailedLine(r.details.ai_failed)] : []), ...settledParts({ not_settled: settledOf([r]).not_settled }).map(([title, [why]]) => `${title}: ${why}`), ...(r.details?.screens_not_checked ? [`Screens: ${r.details.screens_not_checked}`] : [])] })),
     // (Nobody has to do anything about these: what the security check would harden, and how many less important things
     // the review noticed, which it only lists when asked to: cli/runs.js.)
     small: last.security?.less ?? [], not_listed: last.review?.summary?.less_important ?? 0,
