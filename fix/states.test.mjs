@@ -1,4 +1,4 @@
-// Fixes proven in an explored state: bench/fix/state-apps/signed-in has two
+// Fixes proven in an explored state: fix/test-data/states/signed-in has two
 // low-contrast texts in the account panel, which shows only signed in (a
 // stored token, and /api/me answering who). Darkening the first (the sync
 // hint) makes its link indistinguishable from it: a regression the proof must
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { runFix } from './index.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const APP = join(HERE, '..', 'bench', 'fix', 'state-apps', 'signed-in');
+const APP = join(HERE, 'test-data', 'states', 'signed-in');
 const STATES = `${APP}.states.json`;
 const contrast = (r) => r.findings.filter((f) => f.rule === 'axe/color-contrast');
 
@@ -66,6 +66,9 @@ try {
   assert.doesNotMatch(patch, /^-\s+color: #aaa;/m);
   // Isolation measured only the page that regressed, the suspects first.
   const iso = r.summary.measurements.filter((x) => /suspect|rest/.test(x.label));
+  // (What regressed was measured once more, unchanged and with the edits, on its page.)
+  const twice = r.summary.measurements.filter((x) => /again/.test(x.label));
+  assert.ok(twice.length >= 2, 'nothing is held against a fix after one look');
   assert.ok(iso.length >= 1 && iso.length <= 3, JSON.stringify(r.summary.measurements.map((x) => x.label)));
   for (const x of iso) assert.equal(x.pages, 2, `${x.label} measured the regressed page only (one state counted twice)`);
   // The proof's scope: as loaded, the targeted state and the base states; not
@@ -73,7 +76,7 @@ try {
   const variant = before.pages.find((p) => /error 500$/.test(p.state.label));
   assert.ok(variant, 'the error variant was checked before');
   assert.deepEqual([...r.proofPages].sort(), keys.filter((k) => k !== variant.key).sort());
-  for (const label of r.summary.measurements.filter((x) => x.label !== 'before' && !iso.includes(x)).map((x) => x.label)) {
+  for (const label of r.summary.measurements.filter((x) => x.label !== 'before' && !iso.includes(x) && !twice.includes(x)).map((x) => x.label)) {
     const after = JSON.parse(readFileSync(join(out, 'reports', label, 'report.json'), 'utf8'));
     assert.deepEqual(after.pages.map((p) => p.key).sort(), [...r.proofPages].sort(), `${label} checked the scope only`);
   }
@@ -104,7 +107,7 @@ try {
   } finally { rmSync(again, { recursive: true, force: true }); }
 } finally { rmSync(out, { recursive: true, force: true }); }
 
-// 4. The cascade (bench/fix/state-apps/cascade): the tagline takes its colour
+// 4. The cascade (fix/test-data/states/cascade): the tagline takes its colour
 // from ".home .banner p", which beats ".banner p" (vue3's tagline in slot 77).
 // Both texts' colours are tokens the rule-based fixer may not move (they would
 // cross their scale), so the fix agent gets them; a scripted model answers:
@@ -114,7 +117,7 @@ try {
 // keeps the shared token but not the dead edit, measured again as delivered.
 {
   const { MockProvider } = await import('./agent/providers.js');
-  const CASCADE = join(HERE, '..', 'bench', 'fix', 'state-apps', 'cascade');
+  const CASCADE = join(HERE, 'test-data', 'states', 'cascade');
   const css = readFileSync(join(CASCADE, 'styles.css'), 'utf8').replace(/\r\n/g, '\n').split('\n');
   const ln = (s) => css.findIndex((l) => l.includes(s)) + 1;
   const site = (a, b = a) => ({ file: 'styles.css', startLine: a, endLine: b, change: 'the colour' });

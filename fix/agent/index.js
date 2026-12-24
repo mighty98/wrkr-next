@@ -19,9 +19,10 @@ import { conventions } from './conventions.js';
 import { groupTasks, probeTasks, contextPack } from './context.js';
 import { systemPrompt, triageUser, changeUser, TRIAGE_SCHEMA, CHANGE_SCHEMA, MODELS } from './prompts.js';
 import { readFileSync } from 'node:fs';
-import { validateChange, colourProblemOf, blockProblemOf, plannedProblem, dropRepeatedTokens } from './validate.js';
+import { newColour, validateChange, colourProblemOf, blockProblemOf, plannedProblem, dropRepeatedTokens } from './validate.js';
 import { listSources } from '../source.js';
 import { measured } from '../fixers.js';
+import { parseColor } from '../color.js';
 import { tokensOf, imageTokens } from './providers.js';
 import { costOf, usd } from './pricing.js';
 import { CapReached } from './ledger.js';
@@ -52,7 +53,7 @@ export class Agent {
 
     for (const t of tasks) {
       const hit = measured(t.rule) && this.memory?.match(t, ctx, (edits) => !edits.some(blockProblemOf) && (t.family !== 'contrast' || !edits.some(colourProblemOf)));
-      if (hit) Object.assign(t, { source: 'memory', template: hit.template.id, edits: hit.edits, explanation: `fix memory template ${hit.template.id} (proven ${hit.template.proven}x, from ${hit.template.origin?.model ?? 'a model'} on ${hit.template.created})`, status: 'planned' });
+      if (hit) Object.assign(t, { source: 'memory', template: hit.template.id, edits: hit.edits, explanation: `fix memory template ${hit.template.id} (proven ${hit.template.proven}x, from ${hit.template.origin?.model ?? 'a model'} on ${hit.template.created})`, status: 'planned' }) && this.look(t);
     }
     for (const t of tasks) {
       const v = !t.source && this.memory?.verdict(verdictKey(t, this.system));
@@ -157,7 +158,17 @@ export class Agent {
     // What the check cannot measure is handed over to be read, however sure the model is.
     const review = !measured(t.rule);
     Object.assign(t, { edits: v.edits, explanation: a.explanation, altConfidence: a.altConfidence, review, status: review ? 'review' : 'planned' });
+    this.look(t);
     return true;
+  }
+
+  // Contrast measures how readable a colour is, not which colour it is: another one than before is handed over to be seen.
+  look(t) {
+    if (t.family !== 'contrast') return;
+    const c = newColour(t.edits, t.findings[0].evidence?.styles?.color, this.knownTokens());
+    t.promise = c.now && parseColor(c.now);
+    t.other = c.same ? null : c;
+    if (t.other) Object.assign(t, { review: true, status: 'review' });
   }
 
   // Custom properties defined anywhere in the sources (name -> value), for plannedProblem.
@@ -213,9 +224,9 @@ export class Agent {
         const change = edits.map((e) => e.text.trim() || '(removed)').join(' ; ').slice(0, 300);
         out.set(f.fingerprint, {
           // A review fix is measured like any other but delivered as a suggestion (fix/index.js).
-          ...d, mode: 'auto', review: !!t.review, source: t.source, task: t.id, edits: [...edits, ...tokens.uses], at: { rel: t.rel, line: t.line, col: t.m.col },
+          ...d, mode: 'auto', review: !!t.review, ...(t.promise && { promise: t.promise }), source: t.source, task: t.id, edits: [...edits, ...tokens.uses], at: { rel: t.rel, line: t.line, col: t.m.col },
           change, basis: t.explanation,
-          advice: t.review ? `Written by ${t.model}${t.altConfidence === 'low' ? ', which was not sure,' : ''} from the code around it${t.pack?.images?.length ? ' and a picture of it' : ''}. The finding is gone with it; whether it says what is true here, nobody checked.` : d.advice,
+          advice: t.other ? `The text can be read with it, and it is another colour than before: ${t.other.was} became ${t.other.now ?? 'one the edit does not say plainly'}. Look whether it still is what it should be.` : t.review ? `Written by ${t.model}${t.altConfidence === 'low' ? ', which was not sure,' : ''} from the code around it${t.pack?.images?.length ? ' and a picture of it' : ''}. The finding is gone with it; whether it says what is true here, nobody checked.` : d.advice,
           detAdvice: d.advice,
         });
       }

@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The button shows only the ellipsis icon, which says what is drawn, not what the control does. It opens the chat options menu (profile settings, new chat, clone). Name it after that action with aria-label on the element itself. No visible text changes.",
+ "sites": [
+  {
+   "file": "src/lib/ChatOptionMenu.svelte",
+   "startLine": 163,
+   "endLine": 163,
+   "change": "add aria-label=\"Chat options\" to the trigger button"
+  }
+ ],
+ "risk": "low"
+}

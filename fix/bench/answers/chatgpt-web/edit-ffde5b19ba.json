@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/lib/ChatOptionMenu.svelte",
+   "startLine": 163,
+   "endLine": 163,
+   "replacement": "    <button class=\"button is-ghost default-text\" aria-haspopup=\"true\" aria-label=\"Chat options\""
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The trigger button had only the ellipsis icon as its content, so it had no accessible name; aria-label=\"Chat options\" names the action it opens, and no visible text changes."
+}
