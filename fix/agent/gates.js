@@ -101,7 +101,8 @@ const BROWSER_MISSING = /browserType\.launch: Executable doesn't exist|Please ru
 // handed spec files: { unit: ['npm run test:unit'], e2e: { script, specs } }.
 // vue3-realworld: "pnpm test:unit && pnpm test:e2e && tsx scripts/merge-coverage.ts",
 // test:e2e "pnpm build && cross-env CI=true playwright test". Steps that run
-// no tests (coverage merging) are left out. null: run the test script whole.
+// no tests (coverage merging) are left out; `left`: scripts of it no test runner was recognised in, which are not run and named.
+// null: run the test script whole.
 export function testSuites(repo) {
   const f = join(repo, 'package.json');
   if (!existsSync(f)) return null;
@@ -116,7 +117,7 @@ export function testSuites(repo) {
   const cypress = /cypress run/.test(scripts[e2e]);
   const dir = cypress ? 'cypress' : (/testDir:\s*['"]\.?\/?([^'"]+)['"]/.exec(['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].map((c) => existsSync(join(repo, c)) ? readFileSync(join(repo, c), 'utf8') : '').join('\n'))?.[1] ?? 'tests');
   const specs = filesUnder(join(repo, dir)).filter((p) => /\.(?:spec|test|cy)\.[cm]?[jt]sx?$/.test(p)).map((p) => `${dir}/${p}`.replace(/\\/g, '/'));
-  return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs } } : null;
+  return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs }, left: runs.filter((n) => n !== e2e && !unit.includes(n)).map((n) => `npm run ${n}`) } : null;
 }
 
 function filesUnder(dir, rel = '') {
@@ -124,38 +125,7 @@ function filesUnder(dir, rel = '') {
   return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((d) => (d.name === 'node_modules' || d.name.startsWith('.') ? [] : d.isDirectory() ? filesUnder(dir, join(rel, d.name)) : [join(rel, d.name)]));
 }
 
-// The end-to-end specs a change can reach: all of them when it changes what
-// every page loads (a stylesheet, the HTML shell) or is on every page
-// measured; otherwise the specs that name a changed file (Login.vue: "login")
-// or a route its findings are on (/#/settings: "settings"), in the spec or in
-// a file only some specs import (a page object). Over-selecting is safe;
-// a spec left out is a test not run, so the run says which ran.
-export function specsFor(repo, specs, { files, pages, allPages }) {
-  const routeWords = (p) => p.split(' @')[0].split(/[/#?=&.]+/).filter((w) => /^[a-z][\w-]{2,}$/i.test(w));
-  const everyPage = allPages.length > 1 && allPages.every((p) => pages.includes(p));
-  if (everyPage || files.some((f) => /\.(?:css|scss|sass|less|html)$/i.test(f))) return { specs, all: true };
-  const words = [...new Set([...files.map((f) => f.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').toLowerCase()), ...pages.flatMap((p) => routeWords(p).map((w) => w.toLowerCase()))])].filter((w) => w.length >= 3 && !/^(index|app|main|src|page|pages)$/.test(w));
-  const read = (rel) => { try { return readFileSync(join(repo, rel), 'utf8'); } catch { return ''; } };
-  const importsOf = (rel, text) => [...text.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  const texts = new Map(specs.map((s) => [s, read(s)]));
-  // (An import every spec shares, the routes' constants, names everything: not used.)
-  const used = new Map();
-  for (const [s, t] of texts) for (const i of new Set(importsOf(s, t))) used.set(i, (used.get(i) ?? 0) + 1);
-  const resolveImport = (spec, i) => {
-    const base = i.startsWith('.') ? join(spec, '..', i) : join(spec.split('/')[0], i);
-    for (const ext of ['', '.ts', '.js', '.tsx', '.mjs']) { const t = read(`${base}${ext}`); if (t) return t; }
-    return '';
-  };
-  const hit = (text) => words.some((w) => new RegExp(`(?:^|[^a-z0-9])${w.replace(/[-]/g, '[-_]?')}(?:[^a-z0-9]|$)`, 'i').test(text));
-  const picked = specs.filter((s) => {
-    const t = texts.get(s);
-    if (hit(s) || hit(t)) return true;
-    return importsOf(s, t).some((i) => used.get(i) < specs.length && hit(i + '\n' + resolveImport(s, i)));
-  });
-  return { specs: picked, all: picked.length === specs.length, words };
-}
-
-// The unit runs and the chosen specs, run apart (so a failing unit run does
+// The unit runs and the specs, run apart (so a failing unit run does
 // not hide the specs), as one result. A playwright e2e runs on the browser
 // engine/browser.js resolves for the app's own playwright (once per run:
 // suites.e2eBrowser), through a wrapper config: the exact build it wants
@@ -165,7 +135,7 @@ export function specsFor(repo, specs, { files, pages, allPages }) {
 export function runSuites(dir, suites, specs, { log = null, ...opts } = {}) {
   const as = (i) => (log ? { ...opts, log: log.replace(/(\.log)?$/, `-${i}.log`) } : opts);
   const runs = suites.unit.map((c, i) => runTests(dir, c, as(`unit${i + 1}`)));
-  let e2e = suites.e2eOff ?? (specs.length ? null : 'no spec reaches the change');
+  let e2e = suites.e2eOff ?? null, took = 0;
   if (!e2e && suites.e2eBrowser === undefined) {
     suites.e2eBrowser = PW_CONFIGS.some((c) => existsSync(join(dir, c))) ? resolveBrowser({ projectDir: dir }) : null;
     if (suites.e2eBrowser && !suites.e2eBrowser.ok) e2e = suites.e2eOff = suites.e2eBrowser.label;
@@ -177,6 +147,7 @@ export function runSuites(dir, suites, specs, { log = null, ...opts } = {}) {
     if (r.browserMissing) e2e = suites.e2eOff = `not run (no browser: the runner could not launch ${b ? b.browser : 'its browser'}${r.missing ? `, ${r.missing}` : ''})`;
     else {
       runs.push(r);
+      took = r.seconds;
       e2e = `${specs.length} of ${suites.e2e.specs.length} specs${b ? ` on ${b.label}` : ''}${r.skipped?.length ? `; not run (no browser: only chromium resolved): project${r.skipped.length > 1 ? 's' : ''} ${r.skipped.join(', ')}` : ''}`;
     }
   }
@@ -184,7 +155,7 @@ export function runSuites(dir, suites, specs, { log = null, ...opts } = {}) {
   const ok = runs.every((r) => r.ok);
   // (passed only when everything ran: a part of the specs passes fewer tests, and that is no regression)
   const whole = !e2e.startsWith('n') && specs.length === suites.e2e.specs.length && runs.every((r) => r.passed != null);
-  return { ok, code: ok ? 0 : 1, passed: whole ? runs.reduce((n, r) => n + r.passed, 0) : null, unreadable: runs.filter((r) => !r.ok && !r.failing).map((r) => r.tail.split('\n')[0]), seconds: runs.reduce((a, r) => a + r.seconds, 0), tail: runs.filter((r) => !r.ok).map((r) => r.tail).join('\n') || runs.at(-1)?.tail || '', failing, specs: /^\d+ of \d+ specs/.test(e2e) ? specs.length : 0, e2e };
+  return { ok, code: ok ? 0 : 1, passed: whole ? runs.reduce((n, r) => n + r.passed, 0) : null, unreadable: runs.filter((r) => !r.ok && !r.failing).map((r) => r.tail.split('\n')[0]), seconds: runs.reduce((a, r) => a + r.seconds, 0), tail: runs.filter((r) => !r.ok).map((r) => r.tail).join('\n') || runs.at(-1)?.tail || '', failing, specs: /^\d+ of \d+ specs/.test(e2e) ? specs.length : 0, e2e, e2eSeconds: took };
 }
 
 const PW_CONFIGS = ['playwright.config.ts', 'playwright.config.mjs', 'playwright.config.js'];
@@ -216,8 +187,12 @@ export default { ...base, use: put(base.use), ...(projects && { projects: projec
   return r;
 }
 
-// Screenshot each page (full page, capped) and the boxes of the given
-// elements on it (by their rendered opening tag). A page key of an explored
+// A page is compared down to so many pixels; one that is longer is named.
+const SHOWN = 4000;
+
+// Screenshot each page (full page, down to SHOWN), and once more without the given elements (by their rendered opening
+// tag): kept in their place, and not painted. What differs between the two is what they paint, wherever that is: letters
+// that reach over the edge of their box, shadows, outlines. A page key of an explored
 // state is opened in its world (`states`, fix/prove.js openKey).
 export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states = null } = {}) {
   const browser = await chromium.launch(launchOptions());
@@ -226,11 +201,13 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
     for (const key of pages) {
       const { page, close } = await openKey(browser, serverUrl, key, { viewport, states, contextOptions: { reducedMotion: 'reduce' } });
       try {
-        await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' }).catch(() => {});
-        const boxes = await page.evaluate((excerpts) => {
+        await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' + ['', ' *'].flatMap((x) => ['', '::before', '::after', '::marker'].map((p) => `[data-wrkr-unpainted]${x}${p}`)).join() + '{visibility:hidden!important}' }).catch(() => {});
+        const whole = await page.evaluate(() => document.documentElement.scrollHeight), height = Math.min(SHOWN, whole);
+        const picture = async () => PNG.sync.read(await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: viewport.width, height } }));
+        const png = await picture(), own = await page.evaluate((excerpts) => {
           const clean = (html) => html.replace(/\s(data-wrkr[\w-]*)(="[^"]*")?/g, '').replace(/\s+/g, ' ').trim();
           const strip = (open) => open.replace(/\s(aria-[\w-]+|alt|role|for|id|style|class|lang|title|tabindex|autocomplete)="[^"]*"/g, '');
-          const out = [];
+          let n = 0;
           for (const ex of excerpts) {
             const want = strip(ex.slice(0, ex.indexOf('>') + 1));
             const tag = /^<([\w-]+)/.exec(want)?.[1];
@@ -238,26 +215,24 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
             for (const el of document.getElementsByTagName(tag)) {
               const h = clean(el.outerHTML);
               if (strip(h.slice(0, h.indexOf('>') + 1)) !== want) continue;
-              const r = el.getBoundingClientRect();
-              out.push({ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height });
+              el.setAttribute('data-wrkr-unpainted', ''); n++;
             }
           }
-          return out;
+          return n;
         }, excerptsByPage[key] ?? []);
-        const height = Math.min(4000, await page.evaluate(() => document.documentElement.scrollHeight));
-        const buf = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: viewport.width, height } });
-        out[key] = { png: PNG.sync.read(buf), boxes };
+        out[key] = { png, without: own ? await picture() : null, ...(whole > height && { cut: true }) };
       } finally { await close(); }
     }
   } finally { await browser.close(); }
   return out;
 }
 
-// Changed pixels outside the (padded) element boxes of either side. `n` is
+// Changed pixels that the fixed elements do not paint, on either side. `n` is
 // a second capture of the unmodified app: pixels that differ between the two
 // (a clock, a carousel, random data) change by themselves and are not counted;
-// a page whose height differs between them is unstable and not judged.
-export function visualDiff(a, b, n, { pad = 6 } = {}) {
+// a page whose height differs between them is unstable and not judged. twice: { a, b }, both captured once more: a pixel
+// counts when it is the same in both captures of its side. `at` are the first of them, with what every capture has there.
+export function visualDiff(a, b, n, twice = null) {
   const res = {};
   const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return P.data[i] !== Q.data[j] || P.data[i + 1] !== Q.data[j + 1] || P.data[i + 2] !== Q.data[j + 2]; };
   for (const key of Object.keys(a)) {
@@ -265,20 +240,24 @@ export function visualDiff(a, b, n, { pad = 6 } = {}) {
     const A = a[key].png, B = b[key].png, N = n?.[key]?.png;
     if (N && N.height !== A.height) { res[key] = { unstable: true }; continue; }
     const w = Math.min(A.width, B.width), h = Math.min(A.height, B.height);
-    const boxes = [...a[key].boxes, ...b[key].boxes].map((r) => ({ x0: r.x - pad, y0: r.y - pad, x1: r.x + r.w + pad, y1: r.y + r.h + pad }));
+    const theirs = (s, x, y) => !!s.without && differs(s.png, s.without, x, y);
+    const A2 = twice?.a[key]?.png, B2 = twice?.b[key]?.png, steady = (P, Q, x, y) => !Q || (Q.width === P.width && Q.height === P.height && !differs(P, Q, x, y));
+    const hex = (P, x, y) => (P ? `#${[0, 1, 2].map((k) => P.data[(y * P.width + x) * 4 + k].toString(16).padStart(2, '0')).join('')}` : null), at = [];
     let changed = 0, outside = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       if (!differs(A, B, x, y) || (N && differs(A, N, x, y))) continue;
       changed++;
-      if (!boxes.some((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)) outside++;
+      if (theirs(a[key], x, y) || theirs(b[key], x, y) || !steady(A, A2, x, y) || !steady(B, B2, x, y)) continue;
+      outside++;
+      if (at.length < 5) at.push({ x, y, was: hex(A, x, y), is: hex(B, x, y), without: [hex(a[key].without, x, y), hex(b[key].without, x, y)] });
     }
     const heightChanged = A.height !== B.height;
-    res[key] = { pixels: w * h, changed, outside, heightChanged };
+    res[key] = { pixels: w * h, changed, outside, heightChanged, ...(at.length && { at }) };
   }
   return res;
 }
 
-// Anything that looks different outside the fixed elements, however small, or a page of another
+// Anything that looks different and is not painted by the fixed elements, however small, or a page of another
 // height: the fix is not delivered as proven, and what changed is said. Whether it is worse is not
 // for a share of pixels to decide.
 export const visualRegressed = (d) => Object.entries(d).filter(([, v]) => v.error || v.outside > 0 || v.heightChanged).map(([k, v]) => ({ page: k, ...v }));

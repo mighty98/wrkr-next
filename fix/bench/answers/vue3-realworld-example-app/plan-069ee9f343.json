@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "aria-required is not an allowed attribute on a fieldset, which has the group role. Remove the aria-required=\"true\" line from the fieldset. The inputs keep their native required attribute, so nothing on screen changes.",
+ "sites": [
+  {
+   "file": "src/pages/Login.vue",
+   "startLine": 27,
+   "endLine": 30,
+   "change": "remove the aria-required=\"true\" line from the fieldset"
+  }
+ ],
+ "risk": "low"
+}

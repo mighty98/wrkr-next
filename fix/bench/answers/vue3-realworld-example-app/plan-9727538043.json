@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The field is the user's own email for signing in, so it takes the HTML autocomplete token 'email'. Add autocomplete=\"email\" to the input. The live probe not finding the element on a fresh load does not change the fix; the source and screenshot match the finding.",
+ "sites": [
+  {
+   "file": "src/pages/Login.vue",
+   "startLine": 31,
+   "endLine": 38,
+   "change": "add autocomplete=\"email\" to the email input"
+  }
+ ],
+ "risk": "low"
+}
