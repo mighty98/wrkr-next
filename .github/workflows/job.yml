@@ -1,0 +1,52 @@
+# One command on one version of this repository, for work too heavy for a laptop: a long test, a comparison on a large
+# open source project (cloned while it runs). Started by hand. No secret, no AI, and its token can only read.
+name: Job
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or full commit'
+        required: true
+      cmd:
+        description: 'Shell command, from the root of the repository; what it writes to out/ is kept'
+        required: true
+      browser:
+        description: 'Install Chromium'
+        type: boolean
+        default: false
+
+run-name: Job on ${{ inputs.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - if: inputs.browser
+        run: npx playwright install --with-deps chromium
+      - run: git config --global user.name trial && git config --global user.email trial@example.invalid && git config --global init.defaultBranch main
+      - name: Run
+        env:
+          CMD: ${{ inputs.cmd }}
+        run: |
+          mkdir -p out
+          set -o pipefail
+          bash -c "$CMD" 2>&1 | tee out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: out/
