@@ -12,7 +12,8 @@ import tar from 'tar-stream';
 import { COMPILED_ROOT_LIMITS, compiledRootCarriers, compiledRoots, elfRole, planCompiledSubstitutions, subjectOfLength, substituteRoot, trustAnchorParts } from '@thewrkr/worlds-worker/container/compiled-trust';
 const WIN_SKIP = process.platform === 'win32' ? 'needs POSIX symlinks, file modes or process groups (Linux or macOS); skipped on Windows' : false;
 
-const root = name => rootCertificates.find(pem => new X509Certificate(pem).subject.split('\n').includes(`CN=${name}`));
+// The roots are those this Node.js carries, and a Node.js release can drop one.
+const root = name => { const pem = rootCertificates.find(pem => new X509Certificate(pem).subject.split('\n').includes(`CN=${name}`)); assert.ok(pem, `Node.js ${process.version} carries no root "${name}": this test needs another one of the same shape`); return pem; };
 /** A 64-bit little-endian ELF header of `type` with one program header: PT_INTERP when `interpreter`, else PT_LOAD. */
 function elf(type, interpreter) {
   const header = Buffer.alloc(120);
@@ -127,15 +128,15 @@ test('every ELF executable and shared object of the image that carries a root is
 });
 
 test('a carrier without the root the world CA is shaped like displaces another of the same shape, else it is unreached', { skip: WIN_SKIP }, () => {
-  const carriers = [['/a', 'DigiCert Global Root G2', 'ISRG Root X1'], ['/b', 'DigiCert Global Root G2'], ['/c', 'DigiCert Global Root CA'], ['/d', 'Amazon Root CA 3']]
+  const carriers = [['/a', 'T-TeleSec GlobalRoot Class 3', 'ISRG Root X1'], ['/b', 'T-TeleSec GlobalRoot Class 3'], ['/c', 'T-TeleSec GlobalRoot Class 2'], ['/d', 'Amazon Root CA 3']]
     .map(([path, ...names]) => ({ path, roots: compiledRoots(program(...names)) }));
   const plan = planCompiledSubstitutions(carriers);
   // The root the most carriers carry gives the world CA its shape.
-  assert.equal(plan.shape.name, 'DigiCert Global Root G2');
-  assert.deepEqual(plan.planned.map(item => [item.path, item.displaced.name]), [['/a', 'DigiCert Global Root G2'], ['/b', 'DigiCert Global Root G2'], ['/c', 'DigiCert Global Root CA']]);
+  assert.equal(plan.shape.name, 'T-TeleSec GlobalRoot Class 3');
+  assert.deepEqual(plan.planned.map(item => [item.path, item.displaced.name]), [['/a', 'T-TeleSec GlobalRoot Class 3'], ['/b', 'T-TeleSec GlobalRoot Class 3'], ['/c', 'T-TeleSec GlobalRoot Class 2']]);
   // An EC root is never shaped like an RSA world CA.
   assert.deepEqual(plan.unreached.map(item => item.path), ['/d']);
-  assert.match(plan.unreached[0].reason, /no public root shaped like C=US, O=DigiCert Inc, OU=www\.digicert\.com, CN=DigiCert Global Root G2/);
+  assert.match(plan.unreached[0].reason, /no public root shaped like .*CN=T-TeleSec GlobalRoot Class 3/);
 });
 
 test('a carrier beyond the limits, or an ELF file too large to read, is unreached, never silently skipped', async () => {

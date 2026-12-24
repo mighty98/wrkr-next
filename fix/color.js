@@ -63,6 +63,15 @@ export function hslToRgb(h, s, l) {
 
 export const toHex = ({ r, g, b }) => `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 
+// A translucent colour as it is seen on an opaque one.
+export const seenOn = (c, bg) => (c.a == null || c.a >= 1 ? c : { ...Object.fromEntries(['r', 'g', 'b'].map((k) => [k, Math.round(c[k] * c.a + bg[k] * (1 - c.a))])), a: 1 });
+
+// Is one the other, only lighter or darker? (What moving the lightness of `a` to that of `b` gives, as eight bits can say it.)
+export function sameTint(a, b) {
+  const { h, s } = rgbToHsl(a), c = hslToRgb(h, s, rgbToHsl(b).l);
+  return ['r', 'g', 'b'].every((k) => Math.abs(c[k] - b[k]) <= 1);
+}
+
 // The colour closest to `fg` in lightness, same hue and saturation, whose
 // contrast with `bg` is at least `target` (a small margin is added so
 // rounding and anti-aliasing don't land it back under). null if neither

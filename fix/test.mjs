@@ -1,17 +1,19 @@
-// Self-test of finding -> source mapping and fix generation (no browser, no
-// build): one small repository per template syntax, findings shaped like
-// the scanner's (the rendered markup includes what frameworks add, e.g.
-// Vue's data-v-*, Angular's _ngcontent-*).
+// Self-test of fix generation (no browser, no build): one small repository
+// per template syntax, findings shaped like the scanner's (the rendered
+// markup includes what frameworks add, e.g. Vue's data-v-*, Angular's
+// _ngcontent-*). Where a finding is written the running page says
+// (fix/places.test.mjs); here it is given: `at`, the start of its tag in the
+// source, and `sets`, the selector of the rule that gives it its colour.
 //   node fix/test.mjs
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { readTag, listSources, OUTPUT_MARK } from './source.js';
-import { plan, applyEdits } from './plan.js';
+import { plan, applyEdits, makeContext } from './plan.js';
 import { parseColor, ratio, nearestPassing, rgbToHsl, formatLike } from './color.js';
 import { readRules, cssInJs } from './css.js';
-import { evaluate } from './prove.js';
+import { evaluate, unsteadyIn } from './prove.js';
 import { snapshotEdits, snapshotOnly, touchedAttributes } from './agent/gates.js';
 import './index.js'; // the pipeline at least loads
 
@@ -27,8 +29,16 @@ const finding = (rule, excerpt, over = {}) => ({
   evidence: { page: '/', excerpt, styles: {} }, ...over,
 });
 const run = (files, findings, probes = {}) => {
-  const dir = repo(files);
-  const { fixes } = plan({ findings }, dir, { probes });
+  const dir = repo(files), places = new Map();
+  const { sheets } = makeContext(dir), rules = sheets.flatMap((sheet) => sheet.rules.map((rule) => ({ sheet, rule })));
+  const place = (needle) => { for (const [path, text] of Object.entries(files)) { const start = text.indexOf(needle); if (start >= 0) { const before = text.slice(0, start).split('\n'); return { path, start, line: before.length, col: before.at(-1).length + 1 }; } } throw new Error(`not in the test's source: ${needle}`); };
+  const declared = (prop) => (x) => { const decl = x.rule.decls.find((d) => d.prop === prop); return decl ? [{ ...x, decl }] : []; };
+  for (const f of findings) places.set(f.fingerprint, {
+    places: [f.at ?? []].flat().map(place), outer: (f.around ?? []).map(place), why: 'a library drew it',
+    ...(f.sets && { colour: { ...rules.filter((x) => x.rule.selector === f.sets).flatMap(declared('color'))[0], tokens: Object.fromEntries(rules.flatMap((x) => x.rule.decls.filter((d) => d.prop.startsWith('--')).map((d) => [d.prop, { ...x, decl: d }]))) } }),
+    ...(f.inline && { colour: { inline: { own: [place(f.inline)] }, tokens: {} } }),
+  });
+  const { fixes } = plan({ findings }, dir, { probes, places });
   const edits = fixes.flatMap((f) => (f.mode === 'auto' ? f.edits : []));
   applyEdits(edits, dir, { join });
   const read = (rel) => readFileSync(join(dir, rel), 'utf8');
@@ -66,8 +76,8 @@ const run = (files, findings, probes = {}) => {
     'src/AppLink.vue': '<template>\n  <a\n    :href="href"\n    :aria-label="props.name"\n  ><slot /></a>\n</template>\n',
     'src/Fav.jsx': 'export const Fav = ({ n }) => <button className="fav" aria-label="Favorite article"><i className="ion-heart" /> {n}</button>;\n',
   }, [
-    finding('axe/label-content-name-mismatch', '<a href="#/login" aria-label="login">Sign in</a>'),
-    finding('axe/label-content-name-mismatch', '<button class="fav" aria-label="Favorite article"><i class="ion-heart"></i> 12</button>'),
+    finding('axe/label-content-name-mismatch', '<a href="#/login" aria-label="login">Sign in</a>', { at: '<a\n' }),
+    finding('axe/label-content-name-mismatch', '<button class="fav" aria-label="Favorite article"><i class="ion-heart"></i> 12</button>', { at: '<button' }),
   ]);
   assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['mismatch', 'suggest'], ['mismatch', 'suggest']]);
   assert.match(r.read('src/AppLink.vue'), /:aria-label="props.name"/, 'the visible text has three letters in a row: no reason to drop the label');
@@ -87,10 +97,10 @@ const run = (files, findings, probes = {}) => {
     'src/Bar.jsx': 'export const Bar = () => <div role="toolbar"><button className="b1" tabIndex={0}>Bold</button><button className="b2" tabIndex={-1}>Italic</button></div>;\n',
     'index.html': '<div class="card" tabindex="2"><p>Free shipping</p></div>\n',
   }, [
-    finding('ibm/widget_tabbable_exists', '<button tabindex="-1" class="sc-124al1g-0 jCsgpZ">Add to cart</button>'),
-    finding('axe/tabindex', '<div tabindex="1" class="sc-124al1g-2 dwOYCh"><div>Free shipping</div></div>'),
-    finding('ibm/widget_tabbable_exists', '<button class="b2" tabindex="-1">'),
-    finding('axe/tabindex', '<div class="card" tabindex="2">'),
+    finding('ibm/widget_tabbable_exists', '<button tabindex="-1" class="sc-124al1g-0 jCsgpZ">Add to cart</button>', { at: '<S.BuyButton' }),
+    finding('axe/tabindex', '<div tabindex="1" class="sc-124al1g-2 dwOYCh"><div>Free shipping</div></div>', { at: '<S.Container onKeyUp' }),
+    finding('ibm/widget_tabbable_exists', '<button class="b2" tabindex="-1">', { at: '<button className="b2"' }),
+    finding('axe/tabindex', '<div class="card" tabindex="2">', { at: '<div class="card"' }),
   ]);
   assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['reach', 'suggest'], ['order', 'auto'], ['reach', 'suggest'], ['order', 'auto']]);
   assert.equal(r.read('src/Product.tsx'), 'export const P = () => (\n  <S.Container onKeyUp={add} tabIndex={0}>\n    <S.BuyButton onClick={add} tabIndex={-1}>Add to cart</S.BuyButton>\n  </S.Container>\n);\n');
@@ -105,7 +115,7 @@ const run = (files, findings, probes = {}) => {
     'src/components/AppLink.vue': '<template>\n  <RouterLink\n    :aria-label="props.name"\n    :to="props"\n  >\n    <slot />\n  </RouterLink>\n</template>\n',
     'src/components/Preview.vue': '<template>\n  <AppLink name="profile" class="author">{{ a.author }}</AppLink>\n  <AppLink name="article" class="preview-link"><h1>{{ a.title }}</h1></AppLink>\n</template>\n',
   }, [
-    finding('axe/label-content-name-mismatch', '<a href="#/article/intro" class="preview-link" aria-label="article"><h1>Introduction to Machine Learning</h1></a>'),
+    finding('axe/label-content-name-mismatch', '<a href="#/article/intro" class="preview-link" aria-label="article"><h1>Introduction to Machine Learning</h1></a>', { at: '<RouterLink', around: ['<AppLink name="article"'] }),
   ]);
   assert.deepEqual(r.fixes.map((f) => [f.family, f.mode, f.at?.rel]), [['mismatch', 'suggest', 'src/components/AppLink.vue']]);
   assert.match(r.fixes[0].advice, /:aria-label="props.name"/, 'the label written inside the component is the one shown');
@@ -119,10 +129,10 @@ const run = (files, findings, probes = {}) => {
     'src/Card.jsx': 'export const Card = () => <div className="card" onClick={open} tabIndex={2}>Card</div>;\n',
     'src/Row.vue': '<template>\n  <div class="row" @click="open" :tabindex="5">Row</div>\n  <div class="cell" @click="open" :tabindex="order">Cell</div>\n</template>\n',
   }, [
-    finding('axe/tabindex', '<div class="menu" onclick="open()" tabindex="3">'),
-    finding('wrkr/positive-tabindex', '<div class="card" tabindex="2">'),
-    finding('axe/tabindex', '<div class="row" tabindex="5">'),
-    finding('axe/tabindex', '<div class="cell" tabindex="4">'),
+    finding('axe/tabindex', '<div class="menu" onclick="open()" tabindex="3">', { at: '<div class="menu"' }),
+    finding('wrkr/positive-tabindex', '<div class="card" tabindex="2">', { at: '<div className="card"' }),
+    finding('axe/tabindex', '<div class="row" tabindex="5">', { at: '<div class="row"' }),
+    finding('axe/tabindex', '<div class="cell" tabindex="4">', { at: '<div class="cell"' }),
   ]);
   assert.deepEqual(r.fixes.map((f) => [f.family, f.mode]), [['order', 'auto'], ['order', 'auto'], ['order', 'auto'], ['order', 'suggest']]);
   assert.equal(r.read('index.html'), '<div class="menu" onclick="open()" tabindex="0">Menu</div>\n');
@@ -151,9 +161,9 @@ const run = (files, findings, probes = {}) => {
   const t = run({
     'src/App.jsx': `export default function App() {\n  return (<div>\n    <button className="close" onClick={close}><XMarkIcon className="h-4" /></button>\n    <img src="/spacer.png" width="1" />\n    <label>Email address</label>\n    <input type="email" name="email" />\n  </div>);\n}\n`,
   }, [
-    finding('axe/button-name', '<button class="close"><svg class="h-4"></svg></button>'),
-    finding('axe/image-alt', '<img src="/spacer.png" width="1">'),
-    finding('axe/label', '<input type="email" name="email">'),
+    finding('axe/button-name', '<button class="close"><svg class="h-4"></svg></button>', { at: '<button' }),
+    finding('axe/image-alt', '<img src="/spacer.png" width="1">', { at: '<img' }),
+    finding('axe/label', '<input type="email" name="email">', { at: '<input' }),
   ]);
   assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'suggest']);
   assert.doesNotMatch(t.read('src/App.jsx'), /aria-label|alt=|htmlFor/);
@@ -168,9 +178,9 @@ const run = (files, findings, probes = {}) => {
   const t = run({
     'src/Cart.vue': `<template>\n  <div>\n    <button class="rm" @click="remove(i)"><span class="material-icons" aria-hidden="true">delete</span></button>\n    <p class="fine">Prices include VAT.</p>\n    <label>Country</label>\n    <select v-model="country"><option value="">Choose…</option></select>\n  </div>\n</template>\n<style scoped>\n.fine { color: #aaa; }\n</style>\n`,
   }, [
-    finding('axe/button-name', '<button data-v-7a1b2c3d="" class="rm"><span data-v-7a1b2c3d="" class="material-icons" aria-hidden="true">delete</span></button>'),
-    finding('axe/color-contrast', '<p data-v-7a1b2c3d="" class="fine">Prices include VAT.</p>', { evidence: { page: '/', excerpt: '<p data-v-7a1b2c3d="" class="fine">Prices include VAT.</p>', styles: { color: 'rgb(170, 170, 170)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } }),
-    finding('axe/select-name', '<select data-v-7a1b2c3d=""><option data-v-7a1b2c3d="" value="">Choose…</option></select>'),
+    finding('axe/button-name', '<button data-v-7a1b2c3d="" class="rm"><span data-v-7a1b2c3d="" class="material-icons" aria-hidden="true">delete</span></button>', { at: '<button' }),
+    finding('axe/color-contrast', '<p data-v-7a1b2c3d="" class="fine">Prices include VAT.</p>', { at: '<p', sets: '.fine', evidence: { page: '/', excerpt: '<p data-v-7a1b2c3d="" class="fine">Prices include VAT.</p>', styles: { color: 'rgb(170, 170, 170)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } }),
+    finding('axe/select-name', '<select data-v-7a1b2c3d=""><option data-v-7a1b2c3d="" value="">Choose…</option></select>', { at: '<select' }),
   ], {});
   // Contrast needs the measured background: given as a probe.
   assert.equal(t.fixes[0].mode, 'suggest');
@@ -181,7 +191,7 @@ const run = (files, findings, probes = {}) => {
   t.done();
   const fp = `fp${n - 1}`;
   const t2 = run({ 'src/Cart.vue': '<template><p class="fine">Prices include VAT.</p></template>\n<style scoped>\n.fine { color: #aaa; }\n</style>\n' },
-    [finding('axe/color-contrast', '<p data-v-1="" class="fine">Prices include VAT.</p>', { fingerprint: 'c1', evidence: { page: '/', excerpt: '<p data-v-1="" class="fine">Prices include VAT.</p>', styles: { color: 'rgb(170, 170, 170)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } })],
+    [finding('axe/color-contrast', '<p data-v-1="" class="fine">Prices include VAT.</p>', { fingerprint: 'c1', at: '<p', sets: '.fine', evidence: { page: '/', excerpt: '<p data-v-1="" class="fine">Prices include VAT.</p>', styles: { color: 'rgb(170, 170, 170)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } })],
     { c1: { bg: { r: 255, g: 255, b: 255, a: 1 } } });
   assert.equal(t2.fixes[0].mode, 'auto');
   const out = /\.fine \{ color: (#[0-9a-f]+); \}/.exec(t2.read('src/Cart.vue'))[1];
@@ -189,16 +199,28 @@ const run = (files, findings, probes = {}) => {
   assert.equal(out.length, 7, 'short hex is rewritten as full hex');
   t2.done();
   void fp;
+  // A translucent colour becomes the opaque one it looks like, as far darker as it has to be.
+  const tr = run({ 'src/N.vue': '<template><a class="nav">Home</a></template>\n<style>\n.nav { color: rgba(0, 0, 0, 0.3); }\n</style>\n' },
+    [finding('axe/color-contrast', '<a class="nav">Home</a>', { fingerprint: 'n1', at: '<a', sets: '.nav', evidence: { page: '/', excerpt: '<a class="nav">Home</a>', styles: { color: 'rgba(0, 0, 0, 0.3)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } })],
+    { n1: { bg: { r: 255, g: 255, b: 255, a: 1 } } });
+  assert.match(tr.read('src/N.vue'), /\.nav \{ color: rgb\(117, 117, 117\); \}/, tr.fixes[0].advice);
+  tr.done();
   // A token edit that keeps its scale's order is applied; one that moves past
   // a sibling (base darker than hover) is a suggestion (vue3-realworld's --brand).
   const tok = (css) => run({ 'src/A.vue': '<template><a class="cta">Read more</a></template>\n', 'src/vars.css': css, 'src/a.css': '.cta { color: var(--brand); }\n' },
-    [finding('axe/color-contrast', '<a data-v-1="" class="cta">Read more</a>', { fingerprint: 'k1', evidence: { page: '/', excerpt: '<a data-v-1="" class="cta">Read more</a>', styles: { color: 'rgb(51, 170, 68)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } })],
+    [finding('axe/color-contrast', '<a data-v-1="" class="cta">Read more</a>', { fingerprint: 'k1', at: '<a', sets: '.cta', evidence: { page: '/', excerpt: '<a data-v-1="" class="cta">Read more</a>', styles: { color: 'rgb(51, 170, 68)', 'font-size': '16px', 'font-weight': '400', opacity: '1' } } })],
     { k1: { bg: { r: 255, g: 255, b: 255, a: 1 } } });
-  const t3 = tok(':root { --brand: #33aa44; --brand-hover: #2b8e3a; --brand-active: #237630; }\n');
+  const t3 = tok(':root { --brand: #33aa44; --brand-hover: #2b8e3a; --brand-light: #44bb55; }\n');
   assert.equal(t3.fixes[0].mode, 'suggest');
   assert.match(t3.fixes[0].advice, /--brand-hover/);
   assert.match(t3.read('src/vars.css'), /--brand: #33aa44/, 'not applied');
   t3.done();
+  // ... unless the project has a step of the same colour that can be read: then this rule takes it.
+  const t5 = tok(':root { --brand: #33aa44; --brand-hover: #2b8e3a; --brand-active: #237630; --text: #373a3c; }\n');
+  assert.equal(t5.fixes[0].mode, 'auto', t5.fixes[0].advice);
+  assert.match(t5.read('src/a.css'), /\.cta \{ color: var\(--brand-active\); \}/);
+  assert.match(t5.read('src/vars.css'), /--brand: #33aa44/);
+  t5.done();
   const t4 = tok(':root { --brand: #33aa44; --brand-hover: #1e6b2a; }\n');
   assert.equal(t4.fixes[0].mode, 'auto', t4.fixes[0].advice);
   t4.done();
@@ -207,9 +229,9 @@ const run = (files, findings, probes = {}) => {
 // ---- generic icon components: the icon is in a prop (chatgpt-web's <Fa icon={faEllipsis}/>) ----
 {
   const t = run({ 'src/Bar.svelte': '<button class="x"><span class="icon"><Fa icon={faXmark}/></span></button>\n<button class="m"><Fa icon={faEllipsis}/></button>\n<button class="d"><Fa icon={item.icon}/></button>\n' }, [
-    finding('axe/button-name', '<button class="x"><span class="icon"><svg></svg></span></button>'),
-    finding('axe/button-name', '<button class="m"><svg></svg></button>'),
-    finding('axe/button-name', '<button class="d"><svg></svg></button>'),
+    finding('axe/button-name', '<button class="x"><span class="icon"><svg></svg></span></button>', { at: '<button class="x"' }),
+    finding('axe/button-name', '<button class="m"><svg></svg></button>', { at: '<button class="m"' }),
+    finding('axe/button-name', '<button class="d"><svg></svg></button>', { at: '<button class="d"' }),
   ]);
   assert.equal(t.fixes[0].mode, 'suggest');
   assert.match(t.fixes[0].advice, /icon `faXmark` of `<Fa>`, which says what is drawn/);
@@ -220,14 +242,14 @@ const run = (files, findings, probes = {}) => {
   t.done();
 }
 
-// ---- Svelte: sprite icon; ambiguous identical markup in two components ----
+// ---- Svelte: sprite icon; markup that reads alike and is written in two components ----
 {
   const t = run({
     'src/Header.svelte': '<header><button class="menu" onclick={toggle}><svg aria-hidden="true"><use href="#icon-menu"></use></svg></button>\n<button class="icon"><i class="bi bi-gear"></i></button></header>\n',
     'src/Footer.svelte': '<footer><button class="icon"><i class="bi bi-gear"></i></button></footer>\n',
   }, [
-    finding('axe/button-name', '<button class="menu svelte-1x2y3z"><svg aria-hidden="true"><use href="#icon-menu"></use></svg></button>'),
-    finding('axe/button-name', '<button class="icon svelte-1x2y3z"><i class="bi bi-gear"></i></button>'),
+    finding('axe/button-name', '<button class="menu svelte-1x2y3z"><svg aria-hidden="true"><use href="#icon-menu"></use></svg></button>', { at: '<button class="menu"' }),
+    finding('axe/button-name', '<button class="icon svelte-1x2y3z"><i class="bi bi-gear"></i></button>', { at: ['<button class="icon"', '<footer><button'] }),
   ]);
   assert.equal(t.fixes[0].mode, 'suggest');
   assert.match(t.fixes[0].advice, /onclick=\{toggle\}/);
@@ -245,11 +267,11 @@ const run = (files, findings, probes = {}) => {
     'src/app/toolbar/toolbar.component.css': '.help-link { font-size: 10px; }\n.help-link:focus { outline: none; }\n',
     'src/index.html': '<!doctype html>\n<html>\n<head><title>Ops console</title></head>\n<body><app-root></app-root></body>\n</html>\n',
   }, [
-    finding('axe/button-name', '<button _ngcontent-ng-c123="" mat-icon-button="" class="close mdc-icon-button"><mat-icon _ngcontent-ng-c123="" role="img" class="mat-icon" aria-hidden="true">close</mat-icon></button>'),
-    finding('axe/label', '<input _ngcontent-ng-c123="" formcontrolname="query" type="text" class="ng-untouched ng-pristine ng-valid">'),
-    finding('wrkr/target-too-small', '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>', { evidence: { page: '/', excerpt: '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>', styles: { display: 'inline' } } }),
-    finding('wrkr/focus-not-visible', '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>'),
-    finding('axe/html-has-lang', '<html><head><title>Ops console</title></head><body>…</body></html>'),
+    finding('axe/button-name', '<button _ngcontent-ng-c123="" mat-icon-button="" class="close mdc-icon-button"><mat-icon _ngcontent-ng-c123="" role="img" class="mat-icon" aria-hidden="true">close</mat-icon></button>', { at: '<button' }),
+    finding('axe/label', '<input _ngcontent-ng-c123="" formcontrolname="query" type="text" class="ng-untouched ng-pristine ng-valid">', { at: '<input' }),
+    finding('wrkr/target-too-small', '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>', { at: '<a', evidence: { page: '/', excerpt: '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>', styles: { display: 'inline' } } }),
+    finding('wrkr/focus-not-visible', '<a _ngcontent-ng-c123="" routerlink="/help" class="help-link" href="/help">Help</a>', { at: '<a' }),
+    finding('axe/html-has-lang', '<html><head><title>Ops console</title></head><body>…</body></html>', { at: '<html' }),
   ], {});
   assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'auto', 'auto', 'suggest'], JSON.stringify(t.fixes.map((f) => [f.mode, f.advice, f.mapping?.reason, f.mapping?.candidates])));
   const html = t.read('src/app/toolbar/toolbar.component.html');
@@ -267,26 +289,26 @@ const run = (files, findings, probes = {}) => {
   const t = run({
     'index.html': `<!doctype html>\n<html>\n<body>\n<div id="main">\n<p>${text}</p>\n<font color="41545D">Les Garçons</font>\n</div>\n</body>\n</html>\n`,
   }, [
-    finding('axe/html-has-lang', `<html><head></head><body><div id="main"><p>${text.slice(0, 40)}…</p></div></body></html>`, { fingerprint: 'lang1' }),
-    finding('axe/color-contrast', '<font color="41545D">Les Garçons</font>', { fingerprint: 'c2', evidence: { page: '/', excerpt: '<font color="41545D">Les Garçons</font>', styles: { color: 'rgb(65, 84, 93)', 'font-size': '15px', 'font-weight': '700', opacity: '1' } } }),
+    finding('axe/html-has-lang', `<html><head></head><body><div id="main"><p>${text.slice(0, 40)}…</p></div></body></html>`, { fingerprint: 'lang1', at: '<html' }),
+    finding('axe/color-contrast', '<font color="41545D">Les Garçons</font>', { fingerprint: 'c2', at: '<font', inline: '<font', evidence: { page: '/', excerpt: '<font color="41545D">Les Garçons</font>', styles: { color: 'rgb(65, 84, 93)', 'font-size': '15px', 'font-weight': '700', opacity: '1' } } }),
     finding('axe/landmark-one-main', '<html><head></head><body>…</body></html>'),
   ], { lang1: { text }, c2: { bg: { r: 0, g: 0, b: 0, a: 1 } } });
   assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'auto', 'suggest']);
   const src = t.read('index.html');
   assert.doesNotMatch(src, /lang=|role=/);
   assert.match(t.fixes[0].advice, /letter statistics \(franc\) over 1\d\d characters|letter statistics \(franc\) over 2\d\d characters/);
-  assert.match(t.fixes[2].advice, /only because of what it is called/);
+  assert.match(t.fixes[2].advice, /nobody judged/);
   const legacy = /<font color="([0-9A-F]{6})">/.exec(src)[1];
   assert.ok(ratio(parseColor(legacy), parseColor('#000')) >= 4.5, 'legacy colour attribute fixed, still written without #');
   t.done();
   // One SPA shell serves / (long text) and /login (short): one decision for both (angular-realworld).
   const spa = run({ 'src/index.html': '<!doctype html>\n<html>\n<body><app-root></app-root></body>\n</html>\n' }, [
-    finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l1' }),
-    finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l2', occurrences: [{ page: '/login', url: 'http://x/login', state: 'initial', details: [] }] }),
+    finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l1', at: '<html' }),
+    finding('axe/html-has-lang', '<html><head></head><body><app-root>…</app-root></body></html>', { fingerprint: 'l2', at: '<html', occurrences: [{ page: '/login', url: 'http://x/login', state: 'initial', details: [] }] }),
   ], { l1: { text }, l2: { text: 'Sign in Need an account? Email Password Sign in' } });
   assert.deepEqual(spa.fixes.map((f) => [f.mode, f.change]), [['suggest', '<html lang="en">'], ['suggest', '<html lang="en">']]);
   // A form error, not a guess: the same tag written the way browsers read it.
-  const norm = run({ 'index.html': '<!doctype html>\n<html lang="en_us">\n<body></body>\n</html>\n' }, [finding('axe/html-lang-valid', '<html lang="en_us"><head></head><body></body></html>')]);
+  const norm = run({ 'index.html': '<!doctype html>\n<html lang="en_us">\n<body></body>\n</html>\n' }, [finding('axe/html-lang-valid', '<html lang="en_us"><head></head><body></body></html>', { at: '<html' })]);
   assert.match(norm.read('index.html'), /<html lang="en-US">/);
   norm.done();
   spa.done();
@@ -299,11 +321,11 @@ const run = (files, findings, probes = {}) => {
   const files = ['production-line.png', 'border-crossing.jpg', 'street-corner.jpg'];
   const html = `<body>\n${files.map((f) => `<img src="img/${f}">`).join('\n')}\n<input type="checkbox" class="keep"> <label>Remember me</label>\n<input type="email" class="mail">\n</body>\n`;
   const t = run({ 'src/Row.jsx': counter, 'page.html': html }, [
-    finding('axe/button-name', '<button class="less"><i class="bi bi-dash-lg"></i><svg></svg></button>'),
-    finding('axe/button-name', '<button class="more"><svg></svg></button>'),
-    finding('axe/button-name', '<button class="times"><svg></svg></button>'),
-    ...files.map((f) => finding('axe/image-alt', `<img src="img/${f}">`)),
-    finding('axe/label', '<input type="email" class="mail">'),
+    finding('axe/button-name', '<button class="less"><i class="bi bi-dash-lg"></i><svg></svg></button>', { at: '<button className="less"' }),
+    finding('axe/button-name', '<button class="more"><svg></svg></button>', { at: '<button className="more"' }),
+    finding('axe/button-name', '<button class="times"><svg></svg></button>', { at: '<button className="times"' }),
+    ...files.map((f) => finding('axe/image-alt', `<img src="img/${f}">`, { at: `<img src="img/${f}"` })),
+    finding('axe/label', '<input type="email" class="mail">', { at: '<input type="email"' }),
   ]);
   assert.deepEqual(t.fixes.map((f) => f.mode), Array(7).fill('suggest'));
   assert.equal(t.read('src/Row.jsx'), counter);
@@ -322,9 +344,9 @@ const run = (files, findings, probes = {}) => {
 // ---- informative content is never invented ----
 {
   const t = run({ 'index.html': '<html lang="en"><body><img src="team-photo.jpg"><a href="/cart" class="c"><svg></svg></a><input type="text" name="q2"></body></html>' }, [
-    finding('axe/image-alt', '<img src="team-photo.jpg">'),
-    finding('axe/link-name', '<a href="/cart" class="c"><svg></svg></a>'),
-    finding('axe/label', '<input type="text" name="q2">'),
+    finding('axe/image-alt', '<img src="team-photo.jpg">', { at: '<img' }),
+    finding('axe/link-name', '<a href="/cart" class="c"><svg></svg></a>', { at: '<a' }),
+    finding('axe/label', '<input type="text" name="q2">', { at: '<input' }),
   ]);
   assert.deepEqual(t.fixes.map((f) => f.mode), ['suggest', 'suggest', 'suggest']);
   assert.doesNotMatch(t.read('index.html'), /alt=|aria-label=/);
@@ -348,8 +370,8 @@ const run = (files, findings, probes = {}) => {
 // ---- edits shared by one component are one edit; colliding edits are not both applied ----
 {
   const t = run({ 'src/Chip.jsx': 'export const Chip = ({ t }) => <button className="chip">{t}</button>;\n', 'src/chip.css': '.chip { font-size: 10px; }\n' }, [
-    finding('wrkr/target-too-small', '<button class="chip">a</button>'),
-    finding('wrkr/target-too-small', '<button class="chip">b</button>'),
+    finding('wrkr/target-too-small', '<button class="chip">a</button>', { at: '<button' }),
+    finding('wrkr/target-too-small', '<button class="chip">b</button>', { at: '<button' }),
   ]);
   assert.deepEqual(t.fixes.map((f) => f.mode), ['auto', 'auto']);
   assert.equal(t.fixes[0].edits[0], t.fixes[1].edits[0], 'one edit, linked to both findings');
@@ -384,6 +406,16 @@ const run = (files, findings, probes = {}) => {
   assert.equal(e.regressions.length, 1, 'the same review on another element');
   e = evaluate(was, { pages: [pg('/')], findings: [look('<button class="buy">Add to cart</button>', 'fail')] }, [r0]);
   assert.equal(e.regressions.length, 1, 'a failure on it');
+  // Seen in one measurement of the unchanged page and not in the next: neither a regression nor something a fix made go away.
+  const flicker = finding('ibm/style_focus_visible', '<select id="s"></select>', { kind: 'review' });
+  const without = { pages: [pg('/')], findings: [] }, shown = { pages: [pg('/')], findings: [flicker] };
+  const bad = evaluate(without, shown, []).regressions;
+  assert.equal(bad.length, 1);
+  const unsteady = unsteadyIn(without, shown, bad);
+  assert.equal(evaluate(without, shown, [], { unsteady }).regressions.length, 0);
+  assert.equal(evaluate(shown, without, [flicker]).gone.size, 1);
+  assert.equal(evaluate(shown, without, [flicker], { unsteady }).gone.size, 0, 'not proven by a check that sees it only sometimes');
+  assert.equal(unsteadyIn(shown, shown, bad).size, 0);
   // A new finding above the project's conformance target (AAA for AA) is reported, never a regression.
   const aaa = { ...finding('axe/color-contrast-enhanced', '<p class="note">x</p>'), level: 'AAA' };
   e = evaluate(before, { pages: [pg('/')], findings: [b, aaa] }, [a]);
@@ -408,7 +440,7 @@ const run = (files, findings, probes = {}) => {
   assert.ok(rules.some((r) => r.selector === '&:hover' && src.slice(r.decls[0].vStart, r.decls[0].vEnd) === '#777'));
   assert.equal(src.slice(own[1].decls[0].vStart, own[1].decls[0].vEnd), '', 'an interpolated colour is not a written one');
   const t = run({ 'src/Price.tsx': 'export const P = ({ v }) => <Price><b>{v}</b></Price>;\n', 'src/style.ts': src },
-    [finding('axe/color-contrast', '<b>$1.21</b>', { fingerprint: 's1', evidence: { page: '/', excerpt: '<b>$1.21</b>', styles: { color: 'rgb(156, 155, 155)', 'font-size': '16px', 'font-weight': '700', opacity: '1' } } })],
+    [finding('axe/color-contrast', '<b>$1.21</b>', { fingerprint: 's1', at: '<b>', sets: '&', evidence: { page: '/', excerpt: '<b>$1.21</b>', styles: { color: 'rgb(156, 155, 155)', 'font-size': '16px', 'font-weight': '700', opacity: '1' } } })],
     { s1: { bg: { r: 255, g: 255, b: 255, a: 1 } } });
   assert.equal(t.fixes[0].mode, 'auto', t.fixes[0].advice);
   assert.match(t.read('src/style.ts'), /color: #[0-9a-f]{6};\n  background: \$\{/);
