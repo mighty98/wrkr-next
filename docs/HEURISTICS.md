@@ -242,3 +242,36 @@ Exceeding a budget is recorded (checkErrors) and never turned into a finding.
 
 4.5:1 / 3:1 contrast, 24 px targets, 320 CSS px reflow, 200% text, text-spacing values (1.5 / 0.12em /
 0.16em / 2em), 3 s audio, 5 s moving content: all from WCAG 2.2.
+
+## Fix (`fix/`)
+
+What the fixer decides by a number, a list or a name today. "Applied" means that it can decide whether an edit is
+delivered as proven; everything else only shapes a suggestion or is a limit. Facts are at the end.
+
+**Applied**
+
+| What | Where | What can go wrong | What replaces it |
+|---|---|---|---|
+| Which checks measure the thing itself (colour, size, focus outline, tab order, underline of links in text) | fixers.js `MEASURED` | A list made by hand, by reading the checks. A check on it that measures less than it seems calls a wrong edit proven | Each check says itself what it measures |
+| "The same colour, lighter or darker": hue and saturation kept as HSL has them, give or take the rounding to eight bits | color.js `sameTint` | A definition, not a taste, and a strict one: a designer may see two of the project's greens as one colour and this does not. Then the edit is handed over | The second reader sees before and after |
+| Of several of the project's colours that are the same colour and can be read, the nearest in brightness | fixers.js `fixContrast` | It is measured, but another step may be the one meant for text | The second reader; the edit names the others |
+| A new focus outline is 2 pixels wide, 2 pixels away, in the colour of the text | fixers.js `fixFocus` | Visible, and perhaps not the project's look | The project's own focus style, seen on its other controls |
+| Which rule removes the outline or sizes a target: the selector is compared with the element's tag, id and classes | css.js `selectorTargets` | The wrong rule; then the finding stays, and the edit is not delivered | The browser says it, as it does for colours |
+| An element in a second scan is the same one when its tag reads the same without the attributes a fix sets, and the first 80 characters in it | prove.js `identity` | Two elements that read alike are one | Its mark |
+| Whether the project has a translation function: names of seven libraries and how their calls look, three calls | agent/conventions.js | An edit of a model is turned down, or text goes past the translation | The graph: what the texts on the page go through |
+| Which end-to-end specs run for a change: names of its files and pages in them | agent/gates.js `specsFor` | A spec that would have failed does not run | The graph says which spec reaches the file |
+| What a model may change: accessibility attributes, for colours and sizes also style and class | agent/validate.js | A right edit is turned down | Stays: it keeps a model from changing more than was asked |
+
+**Limits** (said in the log or in FIXES.md unless noted)
+
+- 2 explored states a fix is proven in and asked for its place in; 6 pages to find which fix made something worse; 15
+  measurements for that; 4 rounds; 4,000 pixels of a page are compared.
+- Not said yet: style and page files over 512 KB or with a line over 1,000 characters in the first 50 are taken for made
+  by a tool and not read; folders called `dist`, `build`, `out`, `vendor` and the like are not read (source.js). What git
+  tracks should decide, and what is left out has to be named.
+
+**Only suggestions:** the last label within 600 characters before a field; the field's name for `autocomplete`; the page's
+language from letter statistics over at least 200 characters; the names of icons, shown as what is drawn.
+
+**Facts:** 4.5:1 and 3:1, large text from 24 px or 18.66 px bold, 24 by 24 px (WCAG 2.2); which tags of Vue, Svelte and
+Angular are not drawn; how test runners print a failure.

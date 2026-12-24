@@ -1,0 +1,98 @@
+// Where each finding is written: the project once more with marks in it (engine/components/marks.js), its pages opened, and
+// every finding's element asked for the marks it carries and for the line that gives it its colour. The scan's own
+// measurement is of a copy without them; an element counts as the same one when it stands in the same place of the page and
+// reads the same there.
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { launchOptions } from '../engine/browser.js';
+import { declared, mark, marksOn } from '../engine/components/marks.js';
+import { copyRepo } from './copy.js';
+import { buildCopy, openKey, serve, serveDir } from './prove.js';
+
+/** The declarations of a colour, and those of a colour under a name (`--brand: #345`), as `mark` takes them. */
+const coloursOf = (sheets) => sheets.flatMap((sh) => sh.rules.flatMap((rule) => rule.decls
+  .filter((d) => d.prop === 'color' || d.prop.startsWith('--')).map((d) => ({ rel: sh.rel, prop: d.prop === 'color' ? 'color' : `is${d.prop}`, end: d.end, important: /!important/.test(d.value), sheet: sh, rule, decl: d }))));
+
+/**
+ * { of: Map fingerprint -> { places: [place], outer: [place], colour, why }, unread, failed }. places: the element itself in the source, one unless pages that
+ * read alike are written twice; when a library draws it, where the library's part is used. outer: the parts around it. colour: { decl, sheet, rule,
+ * token }, the declaration it has its colour from; { inline } when it stands in a style of the element or around it.
+ * `room`: of each finding so many pages in explored states are asked, and every page as it loads.
+ */
+export async function placesOf(report, root, dir, { sheets, build, serveSubdir, states = null, room = 2, log = () => {} }) {
+  const of = new Map();
+  let marks, server, styles;
+  try {
+    const { files } = copyRepo(root, dir);
+    styles = coloursOf(sheets).filter((d) => existsSync(join(dir, d.rel)));
+    marks = await mark(dir, files, styles);
+    if (marks.unread.length) log(`  not read for marks: ${marks.unread.slice(0, 5).map((x) => `${x.path} (${x.why})`).join(', ')}${marks.unread.length > 5 ? ` and ${marks.unread.length - 5} more` : ''}`);
+    buildCopy(dir, { build, serveSubdir, log });
+    server = await serve(serveDir(dir, serveSubdir));
+  } catch (e) { return { of, unread: marks?.unread ?? [], failed: `the copy with marks could not be opened: ${e.message.split('\n')[0]}` }; }
+  const uses = Object.fromEntries(styles.flatMap((d, n) => { const l = [...d.decl.value.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]); return l.length ? [[n, l]] : []; }));
+  const wanted = new Map(); // page -> [{ f, path }]
+  for (const f of report.findings) {
+    let left = room;
+    for (const o of f.occurrences) { if (o.page.includes(' @') && left-- <= 0) continue; const l = wanted.get(o.page) ?? []; l.push({ f, path: o.path }); wanted.set(o.page, l); }
+  }
+  const browser = await chromium.launch(launchOptions());
+  try {
+    for (const [key, list] of wanted) {
+      let opened;
+      try {
+        opened = await openKey(browser, server.url, key, { viewport: report.run.viewport, states });
+        const seen = await opened.page.evaluate(`(${ASK})(${JSON.stringify([list.map(({ f, path }) => ({ path, excerpt: f.evidence.excerpt, tag: f.tag, colour: /contrast/.test(f.rule) })), uses])}, ${marksOn}, ${declared})`);
+        for (const [i, x] of seen.entries()) note(of, list[i].f, x, marks, styles);
+      } catch (e) { for (const { f } of list) note(of, f, { why: `${key.split(' @')[0]} with marks did not open: ${e.message.split('\n')[0]}` }, marks, styles); } finally { await opened?.close(); }
+    }
+  } finally { await browser.close(); server.close(); }
+  return { of, unread: marks.unread };
+}
+
+/** In page: of each finding { els: [marks of each element it can be], why, colour }. */
+const ASK = ([list, uses], on, from) => {
+  const clean = (html) => html.replace(/\s(data-wrkr[\w-]*)(="[^"]*")?/g, '').replace(/\s+/g, ' ').trim(), open = (html) => html.slice(0, html.indexOf('>') + 1);
+  const words = (html) => html.slice(html.indexOf('>') + 1).replace(/<[^>]*>/g, ' ').replace(/…[\s\S]*/, '').replace(/\s+/g, ' ').trim();
+  return list.map(({ path, excerpt, tag, colour }) => {
+    // at the same place of the page, and the same to read: its tag as it was, or its words (names of classes made from the text of a style are other ones with marks)
+    let el = document.documentElement;
+    for (const i of path ?? []) el = el?.children[i];
+    const want = open(excerpt), said = words(excerpt), alike = (e) => e.localName === tag && open(clean(e.outerHTML)) === want;
+    const same = path && el?.localName === tag && (tag === 'html' || alike(el) || (said && clean(el.textContent ?? '').startsWith(said)) || (!said && !el.textContent.trim()));
+    const els = same ? [el] : [...document.getElementsByTagName(tag)].filter(alike);
+    if (!els.length) return { why: 'it was not on the page when that was opened again' };
+    const out = { els: els.map(on) };
+    if (colour) {
+      const el = els[0], decl = from(el, 'color'), names = {}, todo = [...uses[decl] ?? []];
+      while (todo.length) { const n = todo.pop(); if (n in names) continue; names[n] = from(el, `is${n}`); todo.push(...uses[names[n]] ?? []); }
+      out.colour = { value: getComputedStyle(el).color, decl, names };
+      // a colour written on the element itself, or on one around it, unless a stylesheet gives a nearer one its own
+      for (let e = el; e; e = e.parentElement) {
+        if (e.style?.color || e.getAttribute('color')) { out.colour.inline = { marks: on(e), tag: e.localName, own: e === el }; break; }
+        if (e.parentElement && from(e, 'color') !== from(e.parentElement, 'color')) break;
+      }
+    }
+    return out;
+  });
+};
+
+function note(of, f, x, marks, styles) {
+  const had = of.get(f.fingerprint) ?? { places: [], outer: [], why: null };
+  of.set(f.fingerprint, had);
+  if (x.why) { had.why ??= x.why; return; }
+  const key = (p) => `${p.path}:${p.start}`, add = (l, p) => { if (!l.some((q) => key(q) === key(p))) l.push(p); };
+  for (const m of x.els) {
+    const { own, through } = marks.of(m, f.tag);
+    if (!own.length && !through.length) had.why ??= 'nothing in the source carries it: a library drew it, or a script put it there';
+    for (const p of own.length ? own : through.slice(0, 1)) add(had.places, p);
+    for (const p of own.length ? through : through.slice(1)) add(had.outer, p);
+    had.drawn ||= !own.length;
+  }
+  if (x.colour && had.colour === undefined) {
+    const { value, decl, inline, names } = x.colour, d = decl === null ? null : styles[decl];
+    had.colour = { value, ...(d && { sheet: d.sheet, rule: d.rule, decl: d.decl }), ...(inline && { inline: { ...marks.of(inline.marks, inline.tag), itself: inline.own } }),
+      tokens: Object.fromEntries(Object.entries(names).filter(([, n]) => n !== null).map(([k, n]) => [k, styles[n]])) };
+  }
+}

@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/pages/Login.vue",
+   "startLine": 27,
+   "endLine": 30,
+   "replacement": "            <fieldset\n              class=\"form-group\"\n            >"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "aria-required is not an allowed attribute on a fieldset (group role), so the line is removed; the inputs keep their native required attribute, so nothing on screen changes."
+}

@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "index.html",
+   "startLine": 14,
+   "endLine": 14,
+   "replacement": "  <main id=\"app\"></main>"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The #app element holds the whole app, so making it a <main> element gives the page its one main landmark while keeping the same id for the Svelte mount."
+}

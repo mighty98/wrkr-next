@@ -9,7 +9,7 @@
 //                   is handed over with what it rests on and never applied
 //   mode 'none'     no fixer for this rule
 import { franc } from 'franc-min';
-import { parseColor, colorsIn, sameColor, ratio, nearestPassing, formatLike, toHex, luminance } from './color.js';
+import { parseColor, colorsIn, sameColor, sameTint, seenOn, ratio, nearestPassing, formatLike, toHex, luminance } from './color.js';
 import { selectorTargets } from './css.js';
 import { lineOf, readTag } from './source.js';
 
@@ -177,17 +177,8 @@ export function isLarge(styles) {
   return px >= 24 || (px >= 18.66 && w >= 700);
 }
 
-// Tokens of the same scale: same first name segment (--brand-*, --text-*),
-// one colour each.
-function siblingTokens(name, tokens) {
-  const family = name.replace(/^--/, '').split('-')[0];
-  const out = [];
-  for (const [n, list] of tokens) {
-    if (n === name || n.replace(/^--/, '').split('-')[0] !== family || list.length !== 1) continue;
-    out.push({ name: n, original: list[0].original, L: luminance(list[0].color) });
-  }
-  return out;
-}
+// The other steps of a colour's scale: the project's named colours that are this one lighter or darker, whatever they are called.
+const stepsOf = (name, color, tokens) => [...tokens].filter(([n, l]) => n !== name && l.length === 1 && sameTint(color, l[0].color)).map(([n, [t]]) => ({ name: n, original: t.original, L: luminance(t.color) }));
 
 function fixContrast(f, m, ctx) {
   if (f.kind !== 'fail') return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: 'Measured on pixels as needing review; adjust the colours if the text is not readable.' });
@@ -195,67 +186,57 @@ function fixContrast(f, m, ctx) {
   const fg = parseColor(st.color);
   const probe = ctx.probe(f);
   const bg = probe?.bg;
-  if (!fg || fg.a < 1 || parseFloat(st.opacity ?? '1') < 1) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: 'The text colour is translucent; pick an opaque colour with at least 4.5:1 against its background.' });
+  if (!fg || parseFloat(st.opacity ?? '1') < 1) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: 'The text is made translucent by `opacity`; give it an opaque colour with at least 4.5:1 against its background instead.' });
   if (!bg) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `The background could not be measured as one colour (${probe?.why ?? 'element not found again'}); pick a text colour with at least ${isLarge(st) ? 3 : 4.5}:1 against it.` });
   const target = isLarge(st) ? 3 : 4.5;
-  // Where is the colour written? On the element itself first, then the style rules.
-  const origins = [];
-  if (m.status === 'mapped') {
-    const ca = attrOf(m.tag, 'color');
-    if (ca && !ca.bound && sameColor(parseColor(ca.value), fg)) origins.push({ file: m.file, rel: m.rel, start: ca.vStart, end: ca.vEnd, original: ca.value, how: `the \`color\` attribute at ${m.rel}:${m.line}` });
-    const sa = attrOf(m.tag, 'style');
-    if (!origins.length && sa && !sa.bound) {
-      const d = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(sa.value);
-      const c = d && colorsIn(d[1]).find((x) => sameColor(x.color, fg));
-      if (c) { const at = sa.vStart + d.index + d[0].indexOf(d[1]) + c.start; origins.push({ file: m.file, rel: m.rel, start: at, end: at + c.text.length, original: c.text, how: `the inline style at ${m.rel}:${m.line}` }); }
-    }
+  // Where is the colour written? The browser said which one counts here (places.js): a style of the element or of one around
+  // it, or a declaration, and of the names in that the one that holds.
+  const col = ctx.colour(f);
+  const written = (x) => {
+    const ca = attrOf(x.tag, 'color');
+    if (ca && !ca.bound && sameColor(parseColor(ca.value), fg)) return { file: x.file, rel: x.rel, start: ca.vStart, end: ca.vEnd, original: ca.value, how: `the \`color\` attribute at ${x.rel}:${x.line}` };
+    const sa = attrOf(x.tag, 'style'), d = sa && !sa.bound && /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(sa.value), c = d && colorsIn(d[1]).find((y) => sameColor(y.color, fg));
+    if (!c) return null;
+    const at = sa.vStart + d.index + d[0].indexOf(d[1]) + c.start;
+    return { file: x.file, rel: x.rel, start: at, end: at + c.text.length, original: c.text, how: `the inline style at ${x.rel}:${x.line}` };
+  };
+  const declared = ({ sheet: sh, rule: r, decl: d }, seen = new Set()) => {
+    const c = colorsIn(d.value).find((x) => sameColor(x.color, fg)), token = d.prop.startsWith('--') ? d.prop : null;
+    if (c) return { file: sh.file, rel: sh.rel, start: d.vStart + c.start, end: d.vStart + c.end, original: c.text, color: c.color, token, how: token ? `the token \`${token}\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` : `\`${r.selector} { color }\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` };
+    for (const [, name] of d.value.matchAll(/var\(\s*(--[\w-]+)/g)) if (col.tokens[name] && !seen.has(name)) { const o = declared(col.tokens[name], seen.add(name)); if (o) return o; }
+    return null;
+  };
+  const o = col?.inline?.own.length ? written(ctx.index.at(col.inline.own[0])) : col?.decl ? declared(col) : null;
+  // (A translucent colour: from what it looks like on this background, written as an opaque one.)
+  const shown = seenOn(fg, bg), best = nearestPassing(shown, bg, target);
+  if (!o || !best) {
+    const why = !col ? `its page was not opened with marks in the source` : col.inline || col.decl ? `it is put together where it is written${col.decl ? ` (\`${col.rule.selector} { color: ${col.decl.value || '...'} }\` in ${col.sheet.rel})` : ''}` : 'no line of this project sets it: a library\'s style, or the browser\'s own';
+    return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `${best ? `Use ${toHex(best.color)} (same hue, ${best.ratio.toFixed(2)}:1 on ${toHex(bg)})` : `No colour of this hue reaches ${target}:1 on ${toHex(bg)}`}${o ? '' : `; where the colour ${toHex(fg)} is written is not known: ${why}`}.` });
   }
-  if (!origins.length) {
-    const el = ctx.element(f, m);
-    const tokens = ctx.tokens();
-    const direct = [], all = [];
-    for (const sh of ctx.sheets) {
-      for (const r of sh.rules) {
-        for (const d of r.decls) {
-          if (d.prop !== 'color') continue;
-          const v = /var\(\s*(--[\w-]+)/.exec(d.value);
-          let o = null;
-          if (v) { const t = tokens.get(v[1]); if (t?.length === 1 && sameColor(t[0].color, fg)) o = t[0]; } else {
-            const c = colorsIn(d.value).find((x) => sameColor(x.color, fg));
-            if (c) o = { file: sh.file, rel: sh.rel, start: d.vStart + c.start, end: d.vStart + c.end, original: c.text, how: `\`${r.selector} { color }\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` };
-          }
-          if (!o) continue;
-          all.push(o);
-          if (selectorTargets(r.selector, el)) direct.push(o);
-        }
-      }
-    }
-    const uniq = (xs) => [...new Map(xs.map((x) => [`${x.file}:${x.start}`, x])).values()];
-    const pick = uniq(direct).length ? uniq(direct) : uniq(all);
-    if (pick.length === 1) origins.push(pick[0]);
-    else if (pick.length > 1) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `The colour ${toHex(fg)} is written in ${pick.length} places that could style this element (${pick.map((p) => p.how).join('; ')}); change the one that applies to a colour with at least ${target}:1.` });
-  }
-  const best = nearestPassing(fg, bg, target);
-  if (!origins.length || !best) {
-    return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `${best ? `Use ${toHex(best.color)} (same hue, ${best.ratio.toFixed(2)}:1 on ${toHex(bg)})` : `No colour of this hue reaches ${target}:1 on ${toHex(bg)}`}; the source of the colour ${toHex(fg)} was not found${m.status === 'mapped' ? '' : ` (${mappingNote(m)})`}.` });
-  }
-  const o = origins[0];
   // A design token is one step of a scale (--brand, --brand-hover,
   // --brand-active; --text, --text-muted, --text-light). Moving it past or
   // onto a sibling changes the design system beyond this element, in states
   // the proof does not measure (hover now lighter than the base): a person
   // decides that.
   if (o.token) {
-    const scale = siblingTokens(o.token, ctx.tokens());
-    const L = luminance(best.color), L0 = luminance(o.color);
+    const scale = stepsOf(o.token, seenOn(o.color, bg), ctx.tokens());
+    const L = luminance(best.color), L0 = luminance(seenOn(o.color, bg));
     const crossed = scale.filter((s) => Math.sign(L - s.L) !== Math.sign(L0 - s.L));
     if (crossed.length) {
+      // The project may have a darker or lighter step of this very colour that can be read here: that one, for this rule only.
+      const d = col.decl, v = /^var\(\s*(--[\w-]+)\s*\)/.exec(d.value), steps = [...ctx.tokens()].filter(([, l]) => l.length === 1).map(([name, [t]]) => ({ name, color: t.color, original: t.original, r: ratio(t.color, bg) }))
+        .filter((t) => t.r >= target && sameTint(shown, t.color)).sort((a, b) => Math.abs(luminance(a.color) - luminance(shown)) - Math.abs(luminance(b.color) - luminance(shown)));
+      if (v && d.prop === 'color' && steps.length) {
+        const at = d.vStart + v[0].indexOf(v[1]), like = steps.filter((t) => t !== steps[0] && sameColor(t.color, steps[0].color)).map((t) => `\`${t.name}\``);
+        return result(f, 'contrast', 'auto', { at: where(m), edits: [{ file: col.sheet.file, rel: col.sheet.rel, start: at, end: at + v[1].length, text: steps[0].name }],
+          basis: `\`${col.rule.selector} { color }\` in ${col.sheet.rel}:${lineOf(col.sheet.text, d.start).line} takes the darker or lighter step the project has of the same colour (${steps[0].original}); ${ratio(shown, bg).toFixed(2)}:1 → ${steps[0].r.toFixed(2)}:1 on ${toHex(bg)}${like.length ? `. The same value is also called ${like.join(', ')}` : ''}`, change: `color: var(${v[1]}) → var(${steps[0].name})` });
+      }
       return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, suggestedChange: `${o.original} → ${formatLike(o.original, best.color)}`, advice: `The colour comes from the token \`${o.token}\`; the nearest passing value ${toHex(best.color)} (${best.ratio.toFixed(2)}:1 on ${toHex(bg)}) would move it past or onto ${crossed.map((s) => `\`${s.name}\` (${s.original})`).join(', ')}, changing the order of its scale. Adjust the scale, or give this text its own colour.` });
     }
   }
   return result(f, 'contrast', 'auto', {
-    at: where(m), edits: [{ file: o.file, rel: o.rel, start: o.start, end: o.end, text: formatLike(o.original, best.color), contrast: { fg, bg, target, original: o.original } }],
-    basis: `${o.how}; ${ratio(fg, bg).toFixed(2)}:1 → ${best.ratio.toFixed(2)}:1 on ${toHex(bg)} (hue and saturation kept, lightness moved ${(best.delta * 100).toFixed(1)}%)`,
+    at: where(m), edits: [{ file: o.file, rel: o.rel, start: o.start, end: o.end, text: formatLike(o.original, best.color), contrast: { fg: shown, bg, target, original: o.original } }],
+    basis: `${o.how}; ${ratio(shown, bg).toFixed(2)}:1 → ${best.ratio.toFixed(2)}:1 on ${toHex(bg)} (hue and saturation kept, lightness moved ${(best.delta * 100).toFixed(1)}%)`,
     change: `${o.original} → ${formatLike(o.original, best.color)}`,
   });
 }
@@ -329,19 +310,9 @@ function fixFocus(f, m, ctx) {
 // franc's ISO 639-3 -> BCP 47 primary tags for the languages it is reliable on.
 const ISO3 = { eng: 'en', fra: 'fr', deu: 'de', spa: 'es', ita: 'it', por: 'pt', nld: 'nl', swe: 'sv', dan: 'da', nob: 'nb', pol: 'pl', ces: 'cs', tur: 'tr', rus: 'ru', ukr: 'uk', jpn: 'ja', cmn: 'zh', kor: 'ko', arb: 'ar', hin: 'hi', fin: 'fi', hun: 'hu', ron: 'ro', ell: 'el', heb: 'he', ind: 'id', vie: 'vi', tha: 'th' };
 
-// The served <html> of a lang finding: the mapped one, else those whose
-// written `lang` agrees with the rendered one.
-function servedHtml(f, m, all) {
-  const renderedLang = /^<html\b[^>]*\slang="([^"]*)"/.exec(f.evidence?.excerpt ?? '')?.[1] ?? null;
-  return m.status === 'mapped' ? all.filter((h) => h.file === m.file && h.tag.start === m.tag.start)
-    : all.filter((h) => { const a = attrOf(h.tag, 'lang'); return a?.bound || (a?.value ?? null) === renderedLang; });
-}
-
 function fixLang(f, m, ctx) {
-  const all = ctx.htmlTags();
-  const html = servedHtml(f, m, all);
-  if (html.length !== 1) return result(f, 'lang', 'suggest', { advice: `Add \`lang\` to \`<html>\`. ${html.length ? `${html.length} <html> tags in the source (${html.map((h) => h.rel).join(', ')}); set it in the one that is served.` : 'No <html> tag in the source (the page shell may be generated by the framework config).'}` });
-  const h = html[0];
+  if (m.status !== 'mapped') return result(f, 'lang', 'suggest', { mapping: m, advice: `Add \`lang\` to \`<html>\`. Source not located: ${mappingNote(m)}.` });
+  const h = m;
   const cur = attrOf(h.tag, 'lang');
   if (f.rule === 'axe/html-lang-valid' && cur && !cur.bound) {
     const fixed = cur.value.replace(/_/g, '-').replace(/^([a-z]{2,3})(-[a-z]{2})?$/i, (_, a, b) => `${a.toLowerCase()}${b ? b.toUpperCase() : ''}`);
@@ -350,7 +321,7 @@ function fixLang(f, m, ctx) {
   // One <html> (an SPA's index.html) serves every page it was found on: its
   // language is read from all their text, so one edit gets one decision
   // (not "en" from the home page and "too little text" from /login).
-  const same = (ctx.findings ?? [f]).filter((g) => /html-has-lang|html-lang-valid/.test(g.rule) && servedHtml(g, ctx.locate(g), all).some((x) => x.file === h.file && x.tag.start === h.tag.start));
+  const same = (ctx.findings ?? [f]).filter((g) => /html-has-lang|html-lang-valid/.test(g.rule)).filter((g) => { const x = ctx.locate(g); return x.file === h.file && x.tag?.start === h.tag.start; });
   const text = [...new Set((same.length ? same : [f]).map((g) => ctx.probe(g)?.text ?? ''))].join(' ').trim();
   const guess = text.length >= 200 ? franc(text, { minLength: 50 }) : 'und';
   const tag = ISO3[guess];
@@ -361,12 +332,7 @@ function fixLang(f, m, ctx) {
 
 function fixStructure(f, m, ctx) {
   if (f.rule === 'axe/landmark-one-main') {
-    const c = ctx.mainCandidates();
-    if (c.length === 1) {
-      const e = setAttr(c[0], 'role', 'main');
-      if (e) return result(f, 'structure', 'suggest', { at: { rel: c[0].rel, line: c[0].line }, edits: [e], advice: `Mark the page's main content as \`<main>\` or \`role="main"\`. The container at ${c[0].rel}:${c[0].line} is a candidate only because of what it is called (${c[0].why}); nobody looked at what it holds.`, change: 'role="main"' });
-    }
-    return result(f, 'structure', 'suggest', { advice: c.length ? `Several containers could be the main content (${c.map((x) => `${x.rel}:${x.line}`).join(', ')}); wrap the right one in \`<main>\`.` : 'Wrap the page\'s main content in `<main>`; no container in the source says which it is.' });
+    return result(f, 'structure', 'suggest', { advice: 'Wrap the page\'s main content in `<main>`. Which part that is, nobody judged here.' });
   }
   const advice = {
     'axe/heading-order': 'Use the heading level that follows the outline (h2 under h1, h3 under h2…). Changing the level changes the outline, so a person must confirm it; style with CSS rather than picking levels by size.',
@@ -433,9 +399,8 @@ function fixMismatch(f, m) {
   const visible = visibleText(f.evidence?.excerpt);
   const quote = visible.length > 60 ? `${visible.slice(0, 57)}...` : visible;
   if (m.status !== 'mapped') return result(f, 'mismatch', 'suggest', { mapping: m, advice: `Start the accessible name with the visible text ("${quote}"), or drop the \`aria-label\` so the visible text is the name. Source not located: ${mappingNote(m)}.` });
-  // Used through a component (<AppLink name="login">): the aria-label is on its root element.
-  const own = attrOf(m.tag, 'aria-label');
-  const site = own ? m : m.component && attrOf(m.component.tag, 'aria-label') ? { ...m.component, status: 'mapped' } : m;
+  // Written on the element itself, or given to the part of the page it is drawn by.
+  const site = [m, ...m.around].find((x) => attrOf(x.tag, 'aria-label')) ?? m;
   const a = attrOf(site.tag, 'aria-label');
   if (!a || !visible) return result(f, 'mismatch', 'suggest', { at: where(m), mapping: m, advice: `Start the accessible name with the visible text${visible ? ` ("${quote}")` : ''}; speech-input users say what they see.` });
   const raw = site.text.slice(a.start, a.end);
