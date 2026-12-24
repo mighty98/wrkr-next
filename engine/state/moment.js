@@ -1,0 +1,78 @@
+// What a page does by itself after a step, and when that is over.
+//
+// The page's clock is ours (stage.js), so somebody has to say how far it goes on. The page does: it moves from one of its
+// own timers to the next until nothing that this step began is open. A step begins timers, those begin others: a family.
+// What earlier steps left behind (a clock on the page, a poll) runs along when its time has come, and is not waited for.
+// So where the clock stands after a step depends on what the page did and on nothing else: not on how fast the computer
+// is, nor on how long an answer took, for while the page waits for the browser its clock stands still (verify's drive.js).
+//
+// Some never come to an end: a clock, an animation that goes on for good. Which these are is seen, not guessed: a timer set
+// again and again from the same place in the code, and still set when the limit is reached. From then on a step does not
+// wait for that place to come to rest.
+//
+// Movement made in CSS runs on the browser's own clock. It is brought to its end as soon as it is met, with the events an
+// app waits for; what moves for ever stands at its start.
+
+/** In page, after pending.js: window.__wrkrMoment. */
+const MOMENT = (MOST) => {
+  const c = globalThis.__pwClock?.controller, S = window.__wrkrState;
+  if (!c || window.__wrkrMoment) return;
+  const call = c._callFirstTimer, real = c._embedder, channel = new MessageChannel(), turns = [], of = new Map(), add = c.addTimer;
+  // Between two timers everything else gets its turn. By a message: the browser makes a timer of 0 ms wait 4 when many
+  // follow each other, and an animation written in script has hundreds.
+  channel.port1.onmessage = () => turns.shift()?.();
+  const turn = () => new Promise((ok) => { turns.push(ok); channel.port2.postMessage(0); });
+  const drawn = () => new Promise((ok) => { const b = globalThis.__pwClock.builtins; b.requestAnimationFrame(() => b.requestAnimationFrame(() => b.setTimeout(ok, 0))); });
+  // (where in the code a timer was set, in the same words in both versions, each at an address of its own)
+  const place = (id) => (c._timers.get(id)?.error?.stack ?? '').split('\n').slice(1).join('\n').replaceAll(location.origin, '');
+  let step = 1, family = 1, from = null, fired = new Map();
+  c._embedder = { ...real, dateNow: () => real.dateNow(), performanceNow: () => real.performanceNow(), setTimeout: (f, ms) => (ms ? real.setTimeout(f, ms) : (turn().then(f), () => {})) };
+  c.addTimer = function (o) {
+    const mine = family, f = o.func; let at = '';
+    const id = add.call(c, typeof f === 'function' ? { ...o, func: (...a) => { family = mine; if (mine === step) fired.set(at, (fired.get(at) ?? 0) + 1); turn().then(() => { family = step; }); return f(...a); } } : o);
+    at = place(id); of.set(id, { mine, at });
+    return id;
+  };
+  const still = () => {
+    const moving = document.getAnimations().filter((a) => a.playState === 'running' || a.pending);
+    for (const a of moving) try { if (Number.isFinite(Number(a.effect?.getComputedTiming().endTime))) a.finish(); else { a.pause(); a.currentTime = 0; } } catch { a.cancel(); }
+    return moving.length > 0;
+  };
+  /** Scripts' messages to themselves, and movement: until neither is under way. What starts again each time it ends goes on for ever: MOST times. */
+  const rest = async () => { let n = 0; do { for (; n < MOST && S.pending.messages; n++) await turn(); } while (n++ < MOST && still() && (await drawn(), true)); return n < MOST; };
+  const open = (until, known = []) => [...c._timers.values()].filter((t) => { const x = of.get(t.id); return x?.mine === step && t.callAt <= until && !known.includes(x.at); });
+  const fire = async (until) => { const r = await call.call(c, until); if (r.error) (window.reportError ?? console.error)(r.error); return r.timerFound; };
+  window.__wrkrMoment = {
+    /** A step begins. */
+    begin(n) { step = family = n; from = c._now.ticks; fired = new Map(); for (const id of of.keys()) if (!c._timers.has(id)) of.delete(id); },
+    /**
+     * On from timer to timer, until this step has none open that is due within `limit` ms of its beginning, or one of them
+     * has asked the browser for something: the answer comes in the moment it was asked for. Gives 'rest', 'asked', or
+     * 'endless' when it goes on for more timers than anybody waits for. known: places that never come to rest.
+     */
+    async run(limit, known) {
+      const begun = S.begun, until = (from ??= c._now.ticks) + limit;
+      if (!(await rest())) return 'endless';
+      for (let n = 0; S.begun === begun; n++) {
+        const l = open(until, known);
+        if (!l.length) return 'rest';
+        if (n >= MOST) return 'endless';
+        await fire(Math.min(...l.map((t) => t.callAt)));
+        if (!(await rest())) return 'endless';
+      }
+      return 'asked';
+    },
+    /** Is something of this step's still open within so many ms? */
+    open: (limit, known) => open((from ??= c._now.ticks) + limit, known).length > 0,
+    /** The places that have set a timer again and again in this step and still do. */
+    loops: () => [...new Set(open(Infinity).map((t) => of.get(t.id).at))].filter((at) => at && fired.get(at) > 1),
+    now: () => c._now.time,
+    /** On to a moment another page of the same walk is at already. */
+    async to(time) {
+      const until = c._now.ticks + time - c._now.time, begun = S.begun;
+      for (let n = 0; n < MOST && c._firstTimer(until); n++) { await fire(until); await rest(); if (S.begun !== begun) return; }
+      c._advanceNow(until);
+    },
+  };
+};
+export const MOMENT_SCRIPT = (most) => `(${MOMENT})(${most});`;

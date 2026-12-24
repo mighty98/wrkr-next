@@ -221,7 +221,7 @@ const isLocal = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.t
 let own = null;
 function ownUrl(files, log, base = null) {
   return own ??= (async () => {
-    const { ownApp, startApp, startVersions, showsPage } = await import('./verify/apps.js'), { gitRoot } = await import('./start.js');
+    const { ownApp, startApp, startVersions, showsPage } = await import('./verify/apps.js'), { Gate } = await import('./verify/gate.js'), { gitRoot } = await import('./start.js');
     const app = ownApp(process.cwd(), files ?? []);
     if (!app) return { why: null };
     if (app.barred) return { why: `${app.barred}. Give --url, where a copy without real data runs` };
@@ -230,7 +230,7 @@ function ownUrl(files, log, base = null) {
       process.on('exit', stop);
       // for a change, the version before it too: what was there already is not the change's
       const v = base ? await startVersions({ root: gitRoot(process.cwd()), mergeBase: base, start: app.start, dir: app.dir, log, keep: (f) => undo.push(f) })
-        : await startApp({ cmd: app.start, cwd: app.dir, log }).then((x) => { undo.push(x.stop); return { head: x.url, base: null }; });
+        : await Gate.open().then((gate) => { undo.push(() => gate.close()); return startApp({ cmd: app.start, cwd: app.dir, log, env: gate.env('head', process.env), begun: (child) => gate.copy('head').pids.add(child.pid) }); }).then((x) => { undo.push(x.stop); return { head: x.url, base: null }; });
       return await showsPage(v.head) ? { url: v.head, baseUrl: v.base, versions: v.base ? v : null, stop } : (stop(), { why: `${app.said} was tried, and it serves no page at /` });
     } catch (e) { return { why: `${app.said} was tried, and ${e.message.split('\n')[0].slice(0, 200)}` }; }
   })();
@@ -417,8 +417,7 @@ function printRuns(rs, opts, ai) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);

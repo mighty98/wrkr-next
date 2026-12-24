@@ -182,6 +182,16 @@ What is not seen: on Windows and macOS, a file outside the project that both ver
 (on Linux the system tells). A server both use is found by its open connections, when the walk begins and when it ends:
 one that is opened and closed again in between is missed.
 
+A copy the wrkr starts gets out only where nothing can be changed (`cli/verify/gate.js`): to what it opened itself, to any
+place by a request over HTTP that reads (GET, HEAD, OPTIONS), and to the ports on this machine the settings allow.
+Everything else is closed for it as a port nobody listens on is, and what it reached for is named. An address of a
+database or a queue in its settings leads nowhere, in whatever language it is read. In Node and Python every connection is
+asked about before it is made. In any other language a connection that does not come from the settings is only seen once
+it is open: the system is asked after the start, before each page that is opened and before each action, and at the first
+such connection both copies are stopped, that is said, and nothing their screens showed is held against the change. What
+the app did in that one step has happened; the result names the step. A program without the guard that a guarded app starts later is looked for
+at the end only.
+
 A server both versions share that this project has allowed to be changed (`verify: { may_write: [...] }`, addresses on
 this machine only): what one version does the other finds there. A difference counts when one version shows it in all of
 its runs and the other in none. So what a version saved itself is compared, and a number both of them raise (likes on
@@ -195,10 +205,19 @@ Limits, said in the notes when they cut something off:
 - 2 times the same action may bring a page down; then it is not done again.
 
 Limits that are not said, because nothing is held against a page for them, or they only bound one look: a page that does
-not answer for 10 s is given up, one action may take 90 s with all its waits. What is waited for longer than
-10 s is not waited for again; two versions that wait for different answers are not compared (that is said), two that wait
-for the same, or that go on moving by their own clock, are. After an action the page's clock goes on to the next mark, 20 s apart, and stands still
-while a server or the browser is at work; what nobody has been at work on for a quarter of a second waits for the clock.
+not answer for 10 s is given up, one action may take 90 s with all its waits. An answer that does not come within 30 s is
+not waited for again, in either version.
+
+The time on a page is moved by the page's own timers (`engine/state/moment.js`): after an action from one timer to the
+next, until nothing the action began is open, 20 s of the page's time and 2,000 timers at most. It stands still while a
+server or the browser is at work. What the page shows a second after the action is looked at as well when more is still to
+come. After each action both versions have to stand at the same moment and to have asked for chance equally often, each
+file for itself; if not, the action is done once more from the start, and if they part again, that is said and nothing
+that is shown from there on is held against the change.
+
+What an app reads from other servers, a file or data, is fetched once and given to both versions, the lack of an answer
+after 20 s too. News that arrive by themselves (an event stream, a socket to another computer) are closed for both, and
+that is said. What a script from elsewhere sends on its own to a server the app reads nothing from is not compared.
 200 runs of one changed place are looked at an action, 400 parts of one value, two wrappers of a library around a
 function; a worker silent for 3 s is not waited for again; 2,000 timers fire in one go.
 

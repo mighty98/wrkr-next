@@ -97,3 +97,35 @@ test('outside: a socket of the app works on every visit, in order; into one that
     }
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 });
+
+test('outside: a file, data and the lack of an answer are the same for both; what a script from elsewhere reports on its own is not compared; news that arrive by themselves are closed', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 120_000 }, async (t) => {
+  const ip = Object.values(networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
+  if (!ip) return t.skip('no network address to stand for another machine');
+  const { chromium } = await import('playwright'), { launchOptions } = await import('../../engine/browser.js'), { side } = await import('./drive.js'), { Outside } = await import('./outside.js'), { each, enter, look } = await import('./walk.js');
+  let n = 0; const got = [];
+  const far = createServer((q, r) => {
+    got.push(`${q.method} ${q.url}`); r.setHeader('access-control-allow-origin', '*');
+    if (q.url === '/lib.js') return r.setHeader('content-type', 'text/javascript').end(`window.version = ${++n}; setTimeout(() => fetch('http://${ip}:${far.address().port}/collect', { method: 'POST', body: String(${n}) }).catch(() => {}), 50); window.report = (x) => fetch('http://${ip}:${far.address().port}/app', { method: 'POST', body: x }).catch(() => {});`);
+    if (q.url === '/odd') { n++; return n % 2 ? r.destroy() : r.end('came'); }
+    r.setHeader('content-type', 'text/event-stream'); r.write(`data: ${++n}\n\n`);
+  });
+  await new Promise((ok) => far.listen(0, '0.0.0.0', ok));
+  const at = `http://${ip}:${far.address().port}`;
+  const page = (word) => `<!doctype html><p id="v"></p><p id="o"></p><p id="e">no news</p><p id="w"></p><script src="${at}/lib.js"></script><script>const put = (id, x) => { document.getElementById(id).textContent = x; };
+put('v', 'version ' + version); report('${word}'); const none = () => 'no answer';
+fetch('${at}/odd').then((r) => r.text(), none).then((x) => put('o', x));
+new EventSource('${at}/news').onmessage = (e) => put('e', 'news ' + e.data); const w = new WebSocket('ws://${ip}:${far.address().port}/talk'); w.onclose = () => put('w', 'closed ' + w.url);
+</script>`;
+  const servers = ['old', 'new'].map((word) => createServer((q, r) => r.setHeader('content-type', 'text/html').end(page(word))).listen(0, '127.0.0.1'));
+  await each(servers, (s) => new Promise((ok) => (s.listening ? ok() : s.once('listening', ok))));
+  const browser = await chromium.launch(launchOptions({ headless: true }));
+  try {
+    const outside = new Outside(), vs = await each(servers, (s, i) => side(browser, { name: String(i), url: `http://127.0.0.1:${s.address().port}/`, ours: true, outside }).window());
+    await each(vs, (v) => enter(v, '/'));
+    const [b, h] = (await look(vs)).map((x) => x.snap);
+    assert.deepEqual(h.lines, b.lines); assert.match(b.lines.join(' '), /version 1 .*no news closed ws:/);
+    assert.deepEqual([b.asked, h.asked], [[`POST ${ip}:${far.address().port}/app old`], [`POST ${ip}:${far.address().port}/app new`]], 'what the app itself sends through that script is');
+    assert.deepEqual(got.filter((x) => !x.startsWith('GET /odd')), ['GET /lib.js']); assert.equal(got.filter((x) => x === 'GET /odd').length, 1);
+    assert.match(outside.note(), /on their own was not compared.*news by itself/);
+  } finally { await browser.close(); far.closeAllConnections(); far.close(); for (const s of servers) { s.closeAllConnections(); s.close(); } }
+});

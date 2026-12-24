@@ -1,7 +1,8 @@
 // Other people's servers. The wrkr presses every button of an app it started itself, twice, on two versions. When that
 // app talks to a server elsewhere (a hosted API, a payment provider, perhaps production), nothing that would change
 // data there may leave this machine. What each version tried to send is kept and compared instead. What it reads
-// there is fetched once and given to both versions, so that data that moves meanwhile is not taken for a difference.
+// there, data or a file, is fetched once and given to both versions, the lack of an answer too, so that nothing that
+// moves meanwhile is taken for a difference. What cannot be given twice, news that arrive by themselves, is closed for both.
 
 import { blankText } from './own-address.js';
 
@@ -46,14 +47,19 @@ export const allowing = (addresses) => `If both versions may change data there, 
 
 const KEEP_MS = 20_000;
 
+/** The ports of these addresses that are on this machine. */
+export const portsOf = (list) => new Set(list.flatMap((a) => { try { const u = new URL(a); return near(u.hostname) && u.port ? [Number(u.port)] : []; } catch { return []; } }));
+
 export class Outside {
   /**
    * mayWrite: servers on this machine that may be changed though both versions use them ('http://localhost:3999'), as the
    * one they belong to has allowed.
    */
   constructor({ mayWrite = [] } = {}) {
-    this.may = new Set(mayWrite.flatMap((a) => { try { const u = new URL(a); return near(u.hostname) && u.port ? [Number(u.port)] : []; } catch { return []; } }));
+    this.may = portsOf(mayWrite);
     this.sent = new WeakMap(); this.answers = new Map(); this.held = new Map(); this.beside = new Set(); this.asked = new Set(); this.runs = new Map(); this.ready = null; this.why = null;
+    this.theirs = new WeakMap(); this.others = new Set(); this.live = new Set(); this.silent = new Set();
+    this.never = new Set(); this.loops = new Set();   // requests nobody answered in the time there is, and what goes on for good on a page (drive.js)
   }
   /** May the place that `shared` (data.js) names be written to? */
   allows(place) { const port = /^localhost:(\d+)$/.exec(place)?.[1]; return !!port && this.may.has(Number(port)); }
@@ -67,7 +73,7 @@ export class Outside {
     const mine = [], port = (url) => Number(url.port || (/^(https|wss):$/.test(url.protocol) ? 443 : 80));
     const theirs = (url) => !(near(url.hostname) && this.may.has(port(url))) && !(own && (url.origin === app || (near(url.hostname) && this.runs.get(app)?.has(port(url)))));
     if (!own) this.asked.add('app');
-    this.sent.set(context, mine);
+    this.sent.set(context, mine); this.theirs.set(context, new Set());
     await context.route((url) => /^https?:$/.test(url.protocol) && theirs(url), async (route) => {
       const rq = route.request(), method = rq.method(), body = rq.postData(), to = new URL(rq.url()), home = to.origin === app;
       try {
@@ -76,13 +82,17 @@ export class Outside {
         if (!reads(method, body)) {
           if (!home && near(to.hostname)) this.beside.add(`${to.protocol}//localhost:${port(to)}`);
           const host = home ? 'app' : to.host, text = said(method, rq.url(), body, host, (t) => blankText(t, app));   // two versions have two addresses, and name them
-          mine.push(text);
+          mine.push({ text, key: `${method} ${rq.url()}` });
           this.held.set(host, [...(this.held.get(host) ?? []), text.split(/[ ?]/).slice(0, 2).join(' ')]);
           return await route.abort('blockedbyclient');
         }
-        if (home || near(to.hostname) || !/^(xhr|fetch)$/.test(rq.resourceType())) return await route.continue();
-        this.asked.add(new URL(rq.url()).host);
+        if (home) return await route.continue();
+        if (rq.resourceType() === 'eventsource') { this.live.add(to.host); return await route.abort('connectionrefused'); }
+        if (/^(xhr|fetch)$/.test(rq.resourceType())) this.asked.add(to.host);
         const a = await this.answer(route, rq, method, body);
+        if (!a) { this.silent.add(to.host); return await route.abort('connectionfailed'); }
+        // (A file that lies elsewhere now is asked for there: what it names beside it, it names from that place.)
+        if (a.at !== rq.url() && !/^(xhr|fetch)$/.test(rq.resourceType())) return await route.fulfill({ status: 302, headers: { location: a.at, 'access-control-allow-origin': '*' } });
         const headers = { ...a.headers }, from = rq.headers().origin;
         // a server that names the page it answers names the other version's
         if (from && headers['access-control-allow-origin'] === a.from) headers['access-control-allow-origin'] = from;
@@ -94,10 +104,21 @@ export class Outside {
     // another order does what it does in no browser.
     await context.exposeBinding('__wrkrHeldBack', ({ page }, url) => {
       const u = new URL(url), host = u.host === new URL(app).host ? 'app' : u.host, say = `SEND ${host}${u.pathname}`;
-      if (page) { mine.push(say); this.held.set(host, [...(this.held.get(host) ?? []), say]); }
+      if (page) { mine.push({ text: say, key: '' }); this.held.set(host, [...(this.held.get(host) ?? []), say]); }
     });
+    await context.exposeBinding('__wrkrLive', (_, url) => { this.live.add(new URL(url).host); });
     await context.addInitScript(([app, own, near, may]) => {
-      const isNear = new RegExp(near, 'i'), send = WebSocket.prototype.send, home = new URL(app).host;
+      const isNear = new RegExp(near, 'i'), Real = window.WebSocket;
+      window.WebSocket = new Proxy(Real, { construct(t, [url, ...more], self) {
+        const u = new URL(url, location.href);
+        if (isNear.test(u.hostname)) return Reflect.construct(t, [url, ...more], self);
+        window.__wrkrLive(u.href);
+        const w = Reflect.construct(t, [`${u.protocol}//${u.hostname}.closed-by-the-wrkr.invalid/`, ...more], self), p = window.__wrkrState?.pending;
+        Object.defineProperty(w, 'url', { value: u.href });
+        if (p) { p.work++; w.addEventListener('close', () => { p.work--; }, { once: true }); }
+        return w;
+      } });
+      const send = WebSocket.prototype.send, home = new URL(app).host;
       WebSocket.prototype.send = function (...data) {
         const u = new URL(this.url);
         if (u.host === home || isNear.test(u.hostname) ? own || may.includes(Number(u.port)) : false) return send.apply(this, data);
@@ -107,18 +128,16 @@ export class Outside {
     }, [app, own, NEAR.source, [...this.may]]);
   }
 
-  /** The answer to a question asked before is the one given then; a server in trouble is asked again. */
+  /** The answer to a question asked before is the one given then, also when it was none: null. */
   answer(route, rq, method, body) {
-    const h = rq.headers(), key = JSON.stringify([method, rq.url(), h.authorization ?? '', h.cookie ?? '', h.accept ?? '', body ?? '']);
+    const h = rq.headers(), key = JSON.stringify([method, rq.url(), h.authorization ?? '', h.cookie ?? '', h.accept ?? '', h.range ?? '', body ?? '']);
     if (!this.answers.has(key)) {
       const got = route.fetch({ timeout: KEEP_MS }).then(async (r) => {
         const headers = r.headers();
         for (const k of ['content-encoding', 'content-length', 'transfer-encoding']) delete headers[k];   // the body is unpacked already
-        if (r.status() >= 500 || r.status() === 429) this.answers.delete(key);
-        return { status: r.status(), headers, body: await r.body(), from: h.origin };
+        return { status: r.status(), headers, body: await r.body(), from: h.origin, at: r.url() };
       });
-      got.catch(() => this.answers.delete(key));
-      this.answers.set(key, got);
+      this.answers.set(key, got.catch(() => null));
     }
     return this.answers.get(key);
   }
@@ -126,8 +145,20 @@ export class Outside {
   /** A context is used again: what it tried to send before is not this visit's. */
   begin(context) { const mine = this.sent.get(context); if (mine) mine.length = 0; }
 
-  /** What a context tried to send and was not let through. */
-  tried(context) { return [...(this.sent.get(context) ?? [])]; }
+  /** Who began a request, by the browser's word: the stack of it (CDP), with what it was called from earlier. Noted when no code of the app's is in it. */
+  begun(context, app, { request, initiator }) {
+    const files = []; for (let s = initiator?.stack; s; s = s.parent) files.push(...s.callFrames.map((f) => f.url).filter((u) => /^https?:/.test(u)));
+    if (files.length && files.every((u) => new URL(u).origin !== app)) this.theirs.get(context)?.add(`${request.method} ${request.url}`);
+  }
+
+  /**
+   * What a context tried to send and was not let through. Without what a script from elsewhere reports on its own to a
+   * server the page never asks for data (statistics): the app has no part in it, and nobody here can say what it means.
+   */
+  tried(context) {
+    const theirs = this.theirs.get(context);
+    return (this.sent.get(context) ?? []).filter((x) => { const host = x.text.split(' ')[1].split('/')[0], own = !theirs?.has(x.key) || this.asked.has(host); if (!own) this.others.add(host); return own; }).map((x) => x.text);
+  }
 
   /** How many of them went to a server the app also reads from: its own data, not a report to somebody's statistics. */
   changes(context) { return this.tried(context).filter((x) => this.asked.has(x.split(' ')[1].split('/')[0])).length; }
@@ -144,6 +175,13 @@ export class Outside {
 
   /** What the user should know, or null. */
   note() {
+    const list = (s) => [...s].slice(0, 4).join(', '), said = [this.#held(),
+      this.others.size ? `What scripts from elsewhere sent to ${list(this.others)} on their own was not compared.` : null,
+      this.live.size ? `${list(this.live)} sends news by itself, which would differ from one moment to the next: it was closed for both versions.` : null,
+      this.silent.size ? `${list(this.silent)} did not answer: both versions went without it.` : null].filter(Boolean);
+    return said.length ? said.join(' ') : null;
+  }
+  #held() {
     if (!this.held.size) return null;
     const n = [...this.held.values()].flat().length, some = [...new Set([...this.held.values()].flat())].slice(0, 4);
     const far = [...this.held.keys()].filter((h) => h !== 'app');

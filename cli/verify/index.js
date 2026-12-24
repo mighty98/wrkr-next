@@ -25,7 +25,7 @@ import { side, load, signIn, runSteps } from './drive.js';
 import { plan as aiPlan, judge as aiJudge, spentBy } from './ai.js';
 import { writeRepro } from './repro.js';
 import { newProblems } from './own-address.js';
-import { Outside, allowing } from './outside.js';
+import { Outside, portsOf, allowing } from './outside.js';
 import { Ran, changedLines, fate } from './ran.js';
 import { Aim } from './aim.js';
 import { explore } from './reach.js';
@@ -96,7 +96,7 @@ export async function verifyLocal(opts) {
     if (!at) return list;
     // as they were before anybody used them; a request may save or delete, so only to copies started here
     await Promise.all([at.base, at.head].map((s) => s?.app && s.again()));
-    if (at.ours) list = await proveRequests({ base: at.base?.origin ?? null, head: at.head.origin, suspicions: list, log });
+    if (at.ours) list = await proveRequests({ base: at.base?.origin ?? null, head: at.head.origin, suspicions: list, may: (x) => versions?.gate?.ask(x), log });
     return provePages({ base: at.base, head: at.head, suspicions: list, log });
   };
   const reading = change.files.length && opts.read ? opts.read(proveAll).catch((e) => { notes.push(`The change was not read by the AI (${short(e.message, 200)}).`); return null; }) : null;
@@ -110,6 +110,8 @@ export async function verifyLocal(opts) {
   const done = async (r) => {
     apps(null);
     const told = await shown();
+    // (The tests of the reading may have been what the app turned to its database for.)
+    if (!r.screens_not_checked) try { await versions?.gate?.ask({ sure: true }); } catch (e) { if (!e.stopped) throw e; r.notes = [...r.notes, `The tests of what the reading suspects were not finished: ${e.message}`]; log(`verify: ${e.message}`); }
     if (told.length) log(`verify: ${told.length} suspicion${told.length === 1 ? '' : 's'} of the reading shown to be broken`);
     return told.length ? { ...r, compared: true, skipped: undefined, findings: [...told, ...r.findings] } : r;
   };
@@ -160,8 +162,11 @@ export async function verifyLocal(opts) {
   let old = null, now = null; // the folders of the two versions, when they were made here
   let versions = null;
   const copied = (v) => { versions = v; if (v.data?.left.length) notes.push(`Too big to be copied, so neither version had it: ${v.data.left.slice(0, 3).map((x) => `${x.path} (${Math.round(x.size / 1e6)} MB)`).join(', ')}.`); };
+  // Servers here that both versions may change although they share them: only the settings of the project say that.
+  let mayWrite = opts.mayWrite;
+  if (!mayWrite) try { mayWrite = (await import('#config')).loadConfig(root, { ref: process.env.WRKR_CONFIG_REF || null }).effective.verify.may_write; } catch { mayWrite = []; }
   const startBoth = async (o) => {
-    const v = await startVersions({ root, mergeBase: change.mergeBase, install: opts.install, checkout, log, keep: (stop) => cleanups.push(stop), ...o });
+    const v = await startVersions({ root, mergeBase: change.mergeBase, install: opts.install, checkout, allow: portsOf(mayWrite), log, keep: (stop) => cleanups.push(stop), ...o });
     old = v.old; now = v.now; copied(v); if (v.apps.head) running.head = v.apps.head; if (v.apps.base) running.base = v.apps.base;
     return { head: v.head, base: v.base };
   };
@@ -187,7 +192,7 @@ export async function verifyLocal(opts) {
         if (app.others.length) notes.push(`Started ${said}. Not started: ${app.others.join(', ')} (to check one of them, say how: --start).`);
       } catch (e) {
         await stopAll(); own = null; for (const k of Object.keys(running)) delete running[k];
-        unseen = `${said} was tried, and ${short(e.message, 200).replace(/\.$/, '')}. Say how to run the app with --start`;
+        unseen = e.stopped ? e.message : `${said} was tried, and ${short(e.message, 200).replace(/\.$/, '')}. Say how to run the app with --start`;
       }
     }
   }
@@ -206,6 +211,8 @@ export async function verifyLocal(opts) {
       changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) },
     });
   }
+  // An app that got through to what it should not (gate.js) was stopped: nothing its screens showed is held against the change.
+  const stopped = (why) => { unseen = why; log(`verify: ${why}`); return { target: { base: change.base, merge_base: change.mergeBase }, mode: 'code', compared: surfaceRan, screens: [], flows: [], findings: surfaceFindings, ...(surfaceFindings.length ? {} : { not_compared: `the screens were not checked: ${why}` }), screens_not_checked: why, notes: [...notes, `Screens not checked: ${why}.`], seconds: Math.round((Date.now() - t0) / 1000), changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) } }; };
   const flows = [];
   const differences = [];
   // (A difference belongs to the flow just recorded.)
@@ -229,7 +236,7 @@ export async function verifyLocal(opts) {
     let signInBroke = null;
     if (login) {
       for (const [name, url] of [['base', baseUrl], ['head', headUrl]].filter(([, u]) => u)) {
-        try { ways[name] = () => signIn(browser, { url, ...login }); states[name] = await ways[name](); log(`  signed in on ${name}`); }
+        try { ways[name] = async () => { await versions?.gate?.ask({ who: `sign in ${name}`, next: 'when somebody was signed in' }); return signIn(browser, { url, ...login }); }; states[name] = await ways[name](); log(`  signed in on ${name}`); }
         catch (e) {
           // Signed in on the base and not on the head: the change broke signing in.
           if (name === 'head' && states.base) { signInBroke = e.message; log('  could not sign in on head (it worked on base)'); } else throw new Error(`could not sign in on ${name} at ${login.path}: ${e.message}`);
@@ -237,9 +244,6 @@ export async function verifyLocal(opts) {
       }
     }
     const lines = changedLines(root, change.mergeBase, change.files), watch = { head: new Ran(lines, 'head'), base: new Ran(lines, 'base') };
-    // Servers here that both versions may change although they share them: only the settings of the project say that.
-    let mayWrite = opts.mayWrite;
-    if (!mayWrite) try { mayWrite = (await import('#config')).loadConfig(root, { ref: process.env.WRKR_CONFIG_REF || null }).effective.verify.may_write; } catch { mayWrite = []; }
     const outside = new Outside({ mayWrite }), turns = outside.may.size > 0;
     const lineText = (p, set) => { try { return readFileSync(join(root, p), 'utf8').split('\n').filter((_, i) => set.has(i + 1)).join('\n'); } catch { return ''; } };
     // the ways back from the change, in the old version, where there is one: that is what the page is walked by
@@ -282,7 +286,10 @@ export async function verifyLocal(opts) {
       else { const hit = known.find((k) => matches(t.route, k.split('?')[0])); if (hit) concrete.push({ path: hit, from: t.from, reason: `${t.from} changed (${t.route})` }); }
     }
     // (Asked now that both have served a page, and so talk to whatever they keep their data in.)
-    const common = async () => (running.head?.child?.pid && running.base?.child?.pid ? shared(running.head.child.pid, running.base.child.pid).then((l) => l.filter((x) => !outside.allows(x))) : []);
+    // What they reached for and did not get (gate.js) counts too; a report to somebody's web address does not.
+    const reached = () => (versions?.gate?.tried ?? []).filter((x) => !/^[A-Z]+$/.test(x.by) || x.to.startsWith('localhost:')).map((x) => x.to);
+    const common = async () => (running.head?.child?.pid && running.base?.child?.pid ? shared(running.head.child.pid, running.base.child.pid).then((l) => [...new Set([...l, ...reached()])].filter((x) => !outside.allows(x))) : []);
+    const closed = (list) => { const shut = (versions?.gate?.tried ?? []).filter((x) => !/^[A-Z]+$/.test(x.by) && list.includes(x.to)); return shut.length ? ` The way to ${[...new Set(shut.map((x) => `${x.to}${x.by === 'connection' ? '' : ` (${x.by})`}`))].join(', ')} was closed for both, since a connection does not say whether it only reads: what needs it did not work in either.` : ''; };
     const both = B ? common().catch(() => []) : null;
     // A guessed address counts when the app serves it. Then: which pages use the changed code? The guess first, then
     // the start page, then what they link to, until one is found.
@@ -319,7 +326,7 @@ export async function verifyLocal(opts) {
       const as = (s, ran) => side(browser, { name: s.name, url: s.url, storageState: s.storageState, ours: false, ran, outside, aim, app: s.app, signIn: s.signIn, turns });
       H = as(H, watch.head); B = as(B, watch.base);
       log(`  both versions use ${list.join(', ')}: nothing that changes data is sent`);
-      notes.push(`Both versions of the app use ${places.join(', ')}, which is one place for both: what one writes, the other reads. So nothing that changes data was sent to them, and what the two tried to send was compared. To check what happens after that too, give each version its own (another address in the environment).${list.some((x) => /^localhost:/.test(x)) ? ` ${allowing(list.filter((x) => /^localhost:/.test(x)).map((x) => `tcp://${x}`))}` : ''}`);
+      notes.push(`Both versions of the app use ${places.join(', ')}, which is one place for both: what one writes, the other reads. So nothing that changes data was sent to them, and what the two tried to send was compared.${closed(places)} To check what happens after that too, give each version its own (another address in the environment).${list.some((x) => /^localhost:/.test(x)) ? ` ${allowing(list.filter((x) => /^localhost:/.test(x)).map((x) => `tcp://${x}`))}` : ''}`);
     };
     if (B) { const list = [...await both, ...(versions?.data?.outside ?? []).map((n) => `the folder in ${n}`)]; if (list.length) onlyRead(list); }
 
@@ -372,7 +379,7 @@ export async function verifyLocal(opts) {
       // Without an AI that has the last word a difference is shown as soon as it is certain, and stays.
       const confirm = provider ? null : async (r, known) => {
         const [d] = await settle({ sides, raw: [r], ...known, where, log: () => {} });
-        if (!d) return null;
+        if (!d || versions?.gate?.stopped) return null;
         d.early = true;
         const at = d.cause?.[0];
         // Somebody at the terminal sees it now; it stands in the whole result as well (engine/first.js).
@@ -467,6 +474,7 @@ export async function verifyLocal(opts) {
     const exercised = fate(watch.base, watch.head);
     if (exercised.state === 'not run') notes.unshift(`Your change was never run by this check: the app loaded ${exercised.files.slice(0, 3).join(', ')}, but nothing it tried reached the changed lines. This does not say the change works.`);
     else if (exercised.state === 'unseen') notes.unshift(`Your change was not seen running in the browser (${change.files.slice(0, 3).map((f) => f.path).join(', ')}): it runs on the server, or on a page this check did not reach.`);
+    await versions?.gate?.ask({ sure: true });
     const held = outside.note();
     if (held) { notes.push(held); log(`verify: ${held}`); }
     const readOnly = outside.readOnly(places);
@@ -477,6 +485,9 @@ export async function verifyLocal(opts) {
       mode: 'screens', ...(shown.size ? { first_look: { shown: shown.size } } : {}), ...(readOnly.length ? { read_only: readOnlyLine(readOnly) } : {}), ...(lame || down ? { not_compared: lame ? 'the old version did not come up properly, so the two were not compared' : 'the app did not come up here' } : {}), compared: !!B && !lame && !down, exercised, screens: chosen, walks, flows, findings: [...surfaceFindings, ...findings], notes, seconds: secs,
       changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) },
     });
+  } catch (e) {
+    if (!e.stopped && !versions?.gate?.stopped) throw e;
+    return await done(stopped(versions?.gate?.stopped ? versions.gate.why() : e.message));
   } finally {
     apps(null);
     await reading;

@@ -155,7 +155,7 @@ async function alive(v, what) {
 export async function go(v, a, { passing = false } = {}) {
   // what it tried to send to servers elsewhere counts as well
   const data = () => v.side.outside?.changes(v.context) ?? 0, n0 = v.writes, k0 = data();
-  await v.ev((n) => window.__wrkrDeal?.(n), ++v.deed).catch(() => {});
+  await v.begin(actionText(a));
   const done = await v.within(alive(v, apply(v, a, passing)), `did not get through: ${actionText(a)}`, DEED_MS);
   if (v.stuck) throw new Error('the page went down');   // on a page that is gone nothing is there to be clicked
   if (!done) return false;
@@ -179,7 +179,7 @@ export async function see(v) {
   if (v.side.outside) snap.asked = v.side.outside.tried(v.context);
   const wrote = v.kept !== null && (v.posted || v.sentElsewhere || keeps.stored !== v.kept);
   v.kept = keeps.stored;
-  return { ok: true, waits: v.waits, path: snap.path, snap, soon, problems: blankOwn({ thrown: [...v.w.thrown], console: [...v.w.console], failed: [...v.w.failed] }, v.side.origin), change: v.change, did: v.did, wrote, answered: v.w.said.length > 0, set: keeps.set, kinds: keeps.kinds, stored: keeps.stored, hold: keeps.hold };
+  return { ok: true, waits: v.waits, apart: v.apart, path: snap.path, snap, soon, problems: blankOwn({ thrown: [...v.w.thrown], console: [...v.w.console], failed: [...v.w.failed] }, v.side.origin), change: v.change, did: v.did, wrote, answered: v.w.said.length > 0, set: keeps.set, kinds: keeps.kinds, stored: keeps.stored, hold: keeps.hold };
 }
 
 /**
@@ -219,6 +219,29 @@ export async function inTurn(vs, fn, flip = false) {
   return out;
 }
 
+/**
+ * After a step both sides stand at the same moment and have rolled the same dice, or they are not held against each other
+ * from here on (`apart` of a window: 'clock', 'dice' or 'waiting'): then what one shows and the other does not may be the
+ * time's doing, or chance. Where a step took one of them longer, a change can do that, the other one goes on to its moment.
+ */
+export async function level(vs) {
+  for (const v of vs) v.tell();
+  if (vs.length < 2 || vs.some((v) => v.apart)) return;
+  const apart = (why) => { for (const v of vs) v.apart = why; };
+  let now = await each(vs, (v) => v.now());
+  for (let n = 0; n < LEVELS && new Set(now).size > 1 && !now.includes(null); n++) { const to = Math.max(...now); await each(vs, (v, i) => (now[i] < to ? v.to(to) : null)); now = await each(vs, (v) => v.now()); }
+  for (const [i, v] of vs.entries()) v.at = now[i];
+  if (new Set(now).size > 1) return apart('clock');
+  if (new Set(vs.map((v) => v.waits)).size > 1) return apart('waiting');
+  const draws = await each(vs, (v) => v.draws());
+  for (const [i, v] of vs.entries()) v.rolled = draws[i];
+  if (new Set(draws.map((d) => JSON.stringify(d))).size > 1) apart('dice');
+}
+const LEVELS = 5;   // so often one side goes on to the other's moment and begins something there that takes it past it
+
+/** Do something on every side, and bring them to the same moment. */
+export async function deed(vs, fn, flip = false) { const r = await inTurn(vs, fn, flip); await level(vs); return r; }
+
 /** Several at once, in order: fn over items, `wide` at a time. */
 export async function pool(items, wide, fn) {
   const out = new Array(items.length); let i = 0;
@@ -249,12 +272,15 @@ export async function both(sides, route, acts, { cause = true, fresh = false, wa
   const one = async (v, i, fn, n = 0) => { if (failed[i] !== null) return null; try { return await fn(v); } catch (e) { failed[i] ??= n; errors[i] = String(e.message ?? e).split('\n')[0]; return null; } };
   try {
     await each(vs, (v, i) => one(v, i, () => enter(v, route)));
+    const even = () => (failed.every((x) => x === null) ? level(vs) : null);
+    await even();
     let now = await watch();
     for (const [n, a] of acts.entries()) {
       // what the thing is called now: on a shorter way it can say something else
       if (a.path && a.text) called[n] = await vs[0].page.evaluate((p) => { const e = document.querySelector(p); return (e?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120); }, a.form?.submit?.path ?? a.path).catch(() => '') || a.text;
       if (n === acts.length - 1) before = now ?? await look(vs, (v, i) => one(v, i, see));
       await inTurn(vs, (v, i) => one(v, i, async () => { if (!(await go(v, a, { passing: !cause && n < acts.length - 2 }))) { failed[i] = n; if (covered.has(v.page)) errors[i] = 'something else lies on it'; } }, n), flip);
+      await even();
       now = await watch();
     }
     ends = now ?? await look(vs, (v, i) => one(v, i, see));
@@ -377,12 +403,8 @@ export function requests(asked) {
 /** A kind of difference: the same words and controls, whatever the numbers in them. */
 export const kindOf = ({ kind, d, h, act }) => JSON.stringify([kind, norm(d?.onlyBase), norm(d?.onlyHead), requests(d?.asked), d?.controlsBase.length ?? 0, d?.controlsHead.length ?? 0, kind === 'gone' ? act?.path : '', kind === 'errors' ? norm([...h.thrown, ...h.failed, ...h.console]) : '']);
 
-/**
- * Can the two be held against each other? They stand at the same moment of the same clock, so a page that goes on moving is
- * as good as any. Only one that waits for an answer is on its way to something else; when both wait for the same, they are
- * equally far.
- */
-export const together = (b, h) => (b.waits ?? '') === (h.waits ?? '');
+/** Can the two be held against each other? Only at the same moment, with the same dice, and when they wait for the same (level). */
+export const together = (b, h) => !b.apart && !h.apart && (b.waits ?? '') === (h.waits ?? '');
 /** What is different between two sides that did the same: { kind: 'state' | 'errors', d, h } or null, also when they cannot be compared. */
 export function compare(b, h) {
   if (!together(b, h)) return null;

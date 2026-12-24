@@ -154,25 +154,27 @@ export function fate(...sides) {
 }
 
 /**
- * One roll of the dice for both sides: the same random numbers and ids, so what differs is the change. (The time: stage.js.)
- * Whoever rolls has dice of his own: what is done by hand, by a timer, by a frame of an animation (pending.js says which),
- * and each script from elsewhere, for nobody knows which of them comes first. New ones with every action: `__wrkrDeal`.
+ * One roll of the dice for both sides: the same random numbers and ids, so what differs is the change. (The time: moment.js.)
+ * Each file of the app that rolls has dice of its own, and so has each script from elsewhere: a change that rolls once more
+ * in one file moves nothing in the others. New ones with every action: `__wrkrDeal`. How often each file has rolled since
+ * the page opened: `__wrkrDraws`; where two versions rolled differently often, what they show is chance.
  */
 export const SAME_DICE = (seed) => {
-  let dice = new Map(), round = 0, whose = '', same = 0;
-  window.__wrkrDeal = (n) => { dice = new Map(); round = n; same = 0; };
-  // (Who asks is read off the stack; not each time for one who asks thousands of times.)
+  let dice = new Map(), round = 0; const draws = new Map();
+  window.__wrkrDeal = (n) => { dice = new Map(); round = n; };
+  window.__wrkrDraws = () => Object.fromEntries([...draws].sort());
+  // Who asks is the nearest file on the stack that is not ours.
   const asks = () => {
-    if (same > 64 && same % 64) { same++; return whose; }
-    const was = Error.stackTraceLimit; Error.stackTraceLimit = 6;
-    const line = (new Error().stack ?? '').split('\n').slice(1).find((l) => /https?:/.test(l) && !/wrkr-probe/.test(l)), host = /https?:\/\/([^/:)]+(:\d+)?)/.exec(line ?? '')?.[1];
-    Error.stackTraceLimit = was;
-    const who = !host || host === location.host ? '' : host;
-    same = who === whose ? same + 1 : 0;
-    return whose = who;
+    const E = Error, was = E.stackTraceLimit, say = E.prepareStackTrace;
+    E.stackTraceLimit = 6; E.prepareStackTrace = (_, frames) => frames;
+    const frames = new E().stack; E.stackTraceLimit = was; E.prepareStackTrace = say;
+    const at = Array.isArray(frames) && frames.map((f) => f.getScriptNameOrSourceURL?.() ?? '').find((u) => /^https?:/.test(u) && !/wrkr-probe/.test(u));
+    if (!at) return '';
+    const u = new URL(at); return `${u.host === location.host ? '' : u.host}${u.pathname}`;
   };
   const next = () => {
-    const who = `${window.__wrkrState?.by ?? ''} ${asks()}`;
+    const who = asks();
+    draws.set(who, (draws.get(who) ?? 0) + 1);
     let a = dice.get(who);
     if (a === undefined) { a = (seed + Math.imul(round, 0x9e3779b1)) | 0; for (let i = 0; i < who.length; i++) a = Math.imul(a ^ who.charCodeAt(i), 0x01000193); }
     a = (a + 0x6d2b79f5) | 0; dice.set(who, a); let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
