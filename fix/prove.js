@@ -213,11 +213,10 @@ const cleanPages = (r) => new Set(r.pages.filter((p) => p.status === 'ok' && !p.
 function buckets(r, standard, skip = null) {
   const b = new Map();
   for (const f of r.findings) {
-    if (skip?.(f)) continue;
     // (A finding above the project's conformance target is reported, never a regression: the
     // AAA contrast a darker AA colour still misses must not reject the fix for an AA project.)
     if (standard && !inStandard(f.level, standard)) continue;
-    for (const o of f.occurrences) { const k = `${f.rule}\u0000${o.page}`; b.set(k, (b.get(k) ?? 0) + 1); }
+    for (const o of f.occurrences) { if (skip?.(f, o.page)) continue; const k = `${f.rule}\u0000${o.page}`; b.set(k, (b.get(k) ?? 0) + 1); }
   }
   return b;
 }
@@ -231,20 +230,32 @@ const identity = (f) => {
   return `${f.rule}\u0000${SET_BY_FIXES.reduce((s, a) => s.replace(new RegExp(`\\s${a}="[^"]*"`, 'g'), ''), open)}\u0000${ex.slice(open.length, open.length + 80)}`;
 };
 
+const on = (f, page) => `${identity(f)}\u0000${page}`;
+
+// What two measurements of the same source do not both see on a page they both checked cleanly: it comes and goes by
+// itself (a check that depends on time, a page that shows something else each time). As `evaluate` takes it.
+export function unsteadyIn(a, b, regressions) {
+  const seen = (r) => new Set(r.findings.flatMap((f) => f.occurrences.map((o) => on(f, o.page)))), clean = cleanPages(a), cleanB = cleanPages(b), A = seen(a), B = seen(b), out = new Set();
+  const asked = new Set(regressions.map((r) => `${r.rule}\u0000${r.page}`));
+  for (const k of [...A, ...B]) { const p = k.split('\u0000'); if (A.has(k) !== B.has(k) && asked.has(`${p[0]}\u0000${p.at(-1)}`) && clean.has(p.at(-1)) && cleanB.has(p.at(-1))) out.add(k); }
+  return out;
+}
+
 // Compare a measurement with fixes applied against the baseline.
 // A finding is gone when no finding of its rule on its pages is about the
 // same element any more, and one of its pages was re-checked cleanly. (Not
 // by fingerprint alone: a fix may change what the fingerprint is made of,
 // e.g. the accessible name in the locator.)
-export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) {
+// `unsteady` (see unsteadyIn): what comes and goes by itself is neither a regression nor gone.
+export function evaluate(before, after, fixes, { standard = 'wcag22-aa', unsteady = new Set() } = {}) {
   const clean = cleanPages(before);
   const cleanAfter = cleanPages(after);
   const still = new Set();
-  for (const f of after.findings) for (const o of f.occurrences) still.add(`${identity(f)}\u0000${o.page}`);
+  for (const f of after.findings) for (const o of f.occurrences) still.add(on(f, o.page));
   const isGone = (fp) => {
     const f = before.findings.find((x) => x.fingerprint === fp);
     const pages = f.occurrences.map((o) => o.page);
-    return pages.some((p) => cleanAfter.has(p)) && !pages.some((p) => still.has(`${identity(f)}\u0000${p}`));
+    return pages.some((p) => cleanAfter.has(p)) && !pages.some((p) => still.has(on(f, p)) || unsteady.has(on(f, p)));
   };
   const gone = new Set(fixes.filter((fx) => isGone(fx.fingerprint)).map((fx) => fx.fingerprint));
   const claims = new Map();
@@ -256,7 +267,7 @@ export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) 
   // a control the fix made reachable now meets the focus checks' questions, and was worse before.
   const element = (f) => identity(f).slice(f.rule.length + 1);
   const fixed = new Set(before.findings.filter((f) => gone.has(f.fingerprint)).map(element));
-  const b0 = buckets(before, standard), b1 = buckets(after, standard, (f) => f.kind === 'review' && fixed.has(element(f)));
+  const b0 = buckets(before, standard, (f, page) => unsteady.has(on(f, page))), b1 = buckets(after, standard, (f, page) => unsteady.has(on(f, page)) || (f.kind === 'review' && fixed.has(element(f))));
   const regressions = [];
   for (const [k, n1] of b1) {
     const [rule, page] = k.split('\u0000');
@@ -270,4 +281,27 @@ export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) 
   const asked = after.asked ? new Set(after.asked) : null;
   const lost = [...clean].filter((p) => (!asked || asked.has(p)) && !cleanAfter.has(p));
   return { gone, regressions, lost };
+}
+
+/**
+ * The colour a contrast fix promised against the one its text has now, on the build served at serverUrl: an edit can be right and
+ * something else decide here. wanted: [{ f, colour }]; returns Map fingerprint -> why not, for those where it is not so.
+ */
+export async function colourKept(wanted, { serverUrl, viewport, states = null, pages }) {
+  const out = new Map(), browser = await chromium.launch(launchOptions());
+  try {
+    const by = Map.groupBy(wanted, ({ f }) => f.occurrences.find((o) => pages.includes(o.page))?.page);
+    for (const [key, list] of by) {
+      if (!key) { for (const { f } of list) out.set(f.fingerprint, 'no page it is on was measured after'); continue; }
+      const { page, close } = await openKey(browser, serverUrl, key, { viewport, states });
+      try {
+        const now = await page.evaluate((list) => list.map(({ path, tag }) => { let el = document.documentElement; for (const i of path ?? []) el = el?.children[i]; const m = path && el?.localName === tag && /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)/.exec(getComputedStyle(el).color); return m ? { r: +m[1], g: +m[2], b: +m[3] } : null; }), list.map(({ f }) => ({ tag: f.tag, path: f.occurrences.find((o) => o.page === key).path })));
+        for (const [i, { f, colour }] of list.entries()) {
+          if (!now[i]) out.set(f.fingerprint, 'its text could not be looked at again, so its new colour is not known');
+          else if (['r', 'g', 'b'].some((k) => Math.abs(now[i][k] - colour[k]) > 1)) out.set(f.fingerprint, `the edit gives it ${colour.r}, ${colour.g}, ${colour.b} and its text has ${now[i].r}, ${now[i].g}, ${now[i].b}: either something else decides its colour here, or another element stands in its place now`);
+        }
+      } finally { await close(); }
+    }
+  } finally { await browser.close(); }
+  return out;
 }

@@ -93,12 +93,14 @@ export class Shapes {
   }
 
   /** What is put into a list after it was written: `all.append(order)`. */
-  added(e, frame) {
+  added(e, frame) { return this.putIn(e, frame).flatMap((x) => this.behind(x.e, x.frame)); }
+  /** The same as it stands there: [{ e, frame }]. */
+  putIn(e, frame) {
     const { mod } = frame.env, names = this.heldBy(e, mod), out = [];
     if (names.size) for (const site of this.r.sitesOf(mod.path)) for (const c of site.x.refs || []) {
       if (!c.call || !c.args?.length || !PUTS[mod.lang]?.[c.n] || c.o?.k !== 'name' || !names.has(c.o.n)) continue;
       const at = this.trace.frame(site.env());
-      if (this.trace.ends(c.o, at).some((y) => y.k === 'written' && y.e === e)) for (const a of c.args) out.push(...this.behind(a, at));
+      if (this.trace.ends(c.o, at).some((y) => y.k === 'written' && y.e === e)) for (const a of c.args) out.push({ e: a, frame: at });
     }
     return out;
   }

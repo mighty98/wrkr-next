@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The 'Sign up' control is a green pill (background #33aa44, the brand colour) with white text, about 2.6:1. No shown rule sets that white: the shown a rule sets var(--brand) and the rule that sets the nav-signup colour is not among the lines shown, so the rule-based placement cannot be confirmed. The fixer's suggested #2c2c2c would turn a brand button's text dark, a look change that only the authors can decide, and the other option is a darker green background, a brand-colour decision. Ask the authors which, and which rule sets the white.",
+ "sites": [],
+ "risk": "medium"
+}
