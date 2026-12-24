@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { costOf } from './pricing.js';
 import { Ledger, CapReached } from './ledger.js';
-import { validateChange, colourProblemOf, dropRepeatedTokens } from './validate.js';
+import { validateChange, newColour, dropRepeatedTokens } from './validate.js';
 import { FixMemory, anonymise } from './memory.js';
 import { FallbackProvider, MockProvider, ProviderError, closed } from './providers.js';
 import { readTag, lineOf } from '../source.js';
@@ -68,7 +68,7 @@ await test('validate: visible text, attributes, parse', async () => {
   assert.ok(s.ok, s.why);
 });
 
-await test('validate: contrast fixes use the app\'s tokens', async () => {
+await test('validate: a colour written plainly, by name, and a name given a new value', async () => {
   const css = `:root {\n  --text: #333;\n  --text-light: #bbb;\n}\n.date {\n  color: var(--text-light);\n}\n`;
   writeFileSync(join(repo, 'src/a.css'), css);
   const cw = [{ rel: 'src/a.css', file: join(repo, 'src/a.css'), from: 1, to: 7 }];
@@ -76,19 +76,17 @@ await test('validate: contrast fixes use the app\'s tokens', async () => {
   const ok = await validateChange([{ file: 'src/a.css', startLine: 6, endLine: 6, replacement: '  color: var(--text);' }], all, cw, { family: 'contrast', conv });
   assert.ok(ok.ok, ok.why);
   const lit = await validateChange([{ file: 'src/a.css', startLine: 6, endLine: 6, replacement: '  color: #757575;' }], all, cw, { family: 'contrast', conv });
-  assert.match(lit.why, /colour literal/);
+  assert.deepEqual([lit.ok, newColour(lit.edits, '#bbb')], [true, { was: '#bbb', now: '#757575', plain: true, renewed: [] }], 'not refused: said, and decided by a person');
   const tok = await validateChange([{ file: 'src/a.css', startLine: 3, endLine: 3, replacement: '  --text-light: #757575;' }], all, cw, { family: 'contrast', conv });
-  assert.match(tok.why, /existing token --text-light/);
+  assert.deepEqual([tok.ok, newColour(tok.edits, '#bbb').renewed], [true, ['--text-light']]);
   const add = await validateChange([{ file: 'src/a.css', startLine: 3, endLine: 6, replacement: '  --text-light: #bbb;\n  --text-light-strong: #757575;\n}\n.date {\n  color: var(--text-light-strong);' }], all, cw, { family: 'contrast', conv });
   assert.ok(add.ok, add.why);
+  assert.deepEqual(newColour(add.edits, '#bbb'), { was: '#bbb', now: '#757575', plain: false, renewed: [] });
   const inline = await validateChange([{ file: 'src/A.jsx', startLine: 5, endLine: 5, replacement: '      <span style={{ color: \'#757575\' }}>Filter</span>' }], [{ file: 'src/A.jsx', startLine: 5, endLine: 5 }], win, { family: 'contrast', conv });
-  assert.match(inline.why, /inline style/);
-  // A fix memory template learned before this rule is held to it too.
-  const d = css.indexOf('var(--text-light)', css.indexOf('.date'));
-  assert.match(colourProblemOf({ file: join(repo, 'src/a.css'), start: d, end: d + 'var(--text-light)'.length, text: '#757575' }), /colour literal/);
-  assert.equal(colourProblemOf({ file: join(repo, 'src/a.css'), start: d, end: d + 'var(--text-light)'.length, text: 'var(--text)' }), null);
-  const p = jsx.indexOf('<span>') + 5;
-  assert.match(colourProblemOf({ file: join(repo, 'src/A.jsx'), start: p, end: p, text: ' style="color: #757575"' }), /inline style/);
+  assert.ok(inline.ok, inline.why);
+  // An edit given as offsets (a fix memory template) is read by its whole lines.
+  const d = css.indexOf('var(--text-light)', css.indexOf('.date')), at = { file: join(repo, 'src/a.css'), start: d, end: d + 'var(--text-light)'.length };
+  assert.deepEqual([newColour([{ ...at, text: '#757575' }], '#bbb').plain, newColour([{ ...at, text: 'var(--text)' }], '#bbb', new Map([['--text', '#333']])).now], [true, '#333']);
   // vue3 run 3: a rule dropped into :root by closing and reopening it.
   const split = await validateChange([{ file: 'src/a.css', startLine: 2, endLine: 2, replacement: '  --text: #333;\n  --text-strong: #757575;\n}\n.date { color: var(--text-strong); }\n:root {' }], all, cw, { family: 'contrast', conv });
   assert.match(split.why, /closes the block/);
@@ -123,6 +121,171 @@ await test('validate: i18n repos route new text through their function', async (
   assert.match(lit.why, /through t/);
   const ok = await validateChange([{ file: 'src/A.jsx', startLine: 4, endLine: 4, replacement: line4.replace('onClick', "aria-label={t('recipe.save')} onClick") }], site, win, { family: 'name', conv: ci });
   assert.ok(ok.ok, ok.why);
+});
+
+await test('validate: an attribute on a line of its own is an attribute', async () => {
+  const text = '<template>\n  <input\n    placeholder="Name"\n    @keyup="go"\n  >\n  <p>Hi</p>\n</template>\n', file = join(repo, 'src/F.vue');
+  writeFileSync(file, text);
+  const w = [{ rel: 'src/F.vue', file, from: 1, to: 7 }], at = (n) => [{ file: 'src/F.vue', startLine: n, endLine: n, change: 'x' }], edit = (n, replacement) => validateChange([{ file: 'src/F.vue', startLine: n, endLine: n, replacement }], at(n), w, { family: 'label', conv });
+  const ok = await edit(3, '    placeholder="Name"\n    aria-label="Name"');
+  assert.ok(ok.ok, ok.why);
+  assert.match((await edit(4, '    @keyup="stop"')).why, /it changes `@keyup="go"`/);
+  assert.match((await edit(6, '  <p>Hello</p>')).why, /visible text/);
+});
+
+await test('fields: a second reader says what a field asks for, and what was written is compared', async () => {
+  const { fieldRequests, written } = await import('./fields.js');
+  const edit = (oldLines, newLines) => [{ oldLines, newLines }];
+  assert.deepEqual(written(edit('<input\n  type="text">', '<input\n  type="text"\n  autocomplete="email"\n  aria-label="Email">')), { autocomplete: 'email', 'aria-label': 'Email' });
+  assert.deepEqual(written(edit('<input type="text" />', '<input type="text" autoComplete="username" />')), { autocomplete: 'username' });
+  assert.equal(written(edit('<input type="text">', '<input type="email" autocomplete="email">')), null, 'something else changed too');
+  assert.equal(written(edit('<input>', '<input :aria-label="t(1)">')), null, 'only the running app knows it');
+  const seen = { title: 'Sign up', address: '/register', headings: ['Sign up'], form: 'Sign up', it: 0, fields: [{ kind: 'text', placeholder: 'Your Name' }, { kind: 'email', placeholder: 'Email' }] };
+  const [token, name] = fieldRequests({ autocomplete: 'username', 'aria-label': 'Your name' }, seen, 'x');
+  assert.doesNotMatch(token.request.user, /username/, 'it is not told what was written');
+  assert.deepEqual([token.right({ answer: 'name', why: 'a display name' }).ok, token.right({ answer: 'Username' }).ok], [false, true]);
+  const at = /^([A-Z])\. .*Your Name/m.exec(name.request.user)[1];
+  assert.deepEqual([name.right({ answer: at }).ok, name.right({ answer: at === 'A' ? 'B' : 'A' }).ok, name.right({ answer: 'none' }).ok], [true, false, false]);
+  assert.match(fieldRequests({ 'aria-label': 'Search' }, { ...seen, fields: seen.fields.slice(0, 1) }, 'x'), /only field/);
+  const [lang] = fieldRequests({ lang: 'en' }, { title: 'Hi', address: '/', text: 'Some words' }, 'x');
+  assert.deepEqual([lang.right({ answer: 'en-GB' }).ok, lang.right({ answer: 'de' }).ok, lang.right(null).ok], [true, false, false]);
+});
+
+await test('mismatch: the other name goes only when a reader finds what the control does from its text', async () => {
+  const { Agent } = await import('./index.js');
+  const effectText = ['opened the page /login'], all = [effectText, ['added one to a number'], ['opened a menu']];
+  // The answer is found by what the thing is, as a reader would: the letters are drawn by lot.
+  const run = async (excerpt, picks, effect = effectText) => {
+    const asked = [], a = new Agent({ ledger: { reserve() {}, record() {} }, provider: { callMany: async (reqs) => reqs.map((q) => { asked.push(q.user); return { data: { picks: [{ name: 1, does: picks && new RegExp(`^([A-Z])\\. ${picks}`, 'm').exec(q.user)[1] || 'none' }] } }; }) } });
+    const drop = { rel: 'a.html', start: 1, end: 2, text: '' }, t = { id: 'x', findings: [{ evidence: { excerpt } }], det: [{ drop }] };
+    a.ctx = { pressed: () => effect && { page: '/', effect } };
+    await a.shown([t], new Map([['/', { route: '/', title: 'Shop', all }]]));
+    return { t, asked, drop };
+  };
+  const yes = await run('<a href="#/login" aria-label="login page">Sign in</a>', 'opened the page');
+  assert.deepEqual([yes.t.status, yes.t.edits], ['planned', [yes.drop]]);
+  assert.match(yes.asked[0], /"Sign in"/);
+  assert.doesNotMatch(yes.asked[0], /login page/, 'the reader is not told the other name');
+  const count = await run('<button aria-label="Favorite article"><i></i> 2</button>', null);
+  assert.deepEqual([count.t.status, count.t.edits], ['needs-human', undefined]);
+  assert.match(count.t.why, /only the text "2" could not say what it does/);
+  assert.match((await run('<a aria-label="login">Sign in</a>', 'opened a menu')).t.why, /expected something else: opened a menu/);
+  // Nothing seen, or nothing shown: nobody is asked, and it stays as it is.
+  for (const r of [await run('<a aria-label="login">Sign in</a>', 'x', null), await run('<a aria-label="login"><i></i></a>', 'x')]) assert.deepEqual([r.t.status, r.asked.length], ['needs-human', 0]);
+});
+
+await test('names: every place a name goes to counts, and what was not the same or not seen at one is handed over', async () => {
+  const { Agent } = await import('./index.js');
+  const page = { route: '/', title: 'Shop', names: [], unseen: 1, all: [['opens a menu'], ['adds one'], ['goes to /; shows "Home"']] }, pages = new Map([['/', page], ['/b', { ...page, route: '/b', unseen: 0 }]]);
+  const text = '<button class="x"><i></i></button>', m = { rel: 'a.html', file: 'a.html', text, tag: readTag(text, 0), ...lineOf(text, 0) };
+  const at = (page, ...effect) => ({ page, effect }), run = async (l, does = 'opens a menu') => {
+    const asked = [], provider = { callMany: async (reqs) => reqs.map((q) => { asked.push(q.user); return { model: 'm', provider: 'p', data: /Give every control/.test(q.user) ? { names: [...q.user.matchAll(/^Control (\d+)/gm)].map((x) => ({ control: Number(x[1]), name: 'Open menu' })) } : { picks: [...q.user.matchAll(/^(\d+)\. "/gm)].map((x) => ({ name: Number(x[1]), does: new RegExp(`^([A-Z])\\. ${does}`, 'm').exec(q.user)?.[1] ?? 'none' })) } }; }) };
+    const a = new Agent({ provider, ledger: new Ledger({}) }), t = { id: 'n', rule: 'axe/button-name', family: 'name', rel: 'a.html', line: 1, m, findings: [{ fingerprint: 'f', tag: 'button' }], pack: { images: [], windows: [{ from: 1, to: 1 }] } };
+    a.ctx = { pressed: () => ({ ...l[0], places: l }) };
+    await a.names([t], pages);
+    return { t, asked };
+  };
+  const same = await run([at('/', 'opens a menu'), at('/b', 'opens a menu')]);
+  assert.deepEqual([same.t.status, same.asked.length], ['planned', 3], 'asked for once, and tested on both pages');
+  assert.match(same.t.explanation, /the same at each of its 2 places.*among 3 things the controls of this page do, on each of the 2 pages/);
+  assert.match(same.t.judged, /among 3 things; what 1 other control there do was not seen/);
+  // It opens the menu here and removes something there: "Open menu" would be right in one place only.
+  const other = await run([at('/', 'opens a menu'), at('/b', 'takes away "Milk"')]);
+  assert.deepEqual([other.t.status, other.t.review, other.t.judged, other.asked.length, other.t.edits.length], ['review', true, null, 1, 1], 'nobody is asked whether it is right');
+  assert.match(other.asked[0], /also draws it on \/b; there it takes away "Milk"/);
+  assert.match(other.t.explanation, /at 1 of them that is not so, or not known: \/b: takes away "Milk"/);
+  const unseen = await run([at('/', 'opens a menu'), { page: '/c', effect: null, why: 'something lies on it' }]);
+  assert.deepEqual([unseen.t.status, /\/c: something lies on it/.test(unseen.t.explanation)], ['review', true]);
+  const idle = await run([at('/', 'opens a menu'), at('/c')]);
+  assert.deepEqual([idle.t.status, /\/c: nothing was seen to happen/.test(idle.t.explanation)], ['review', true]);
+  // Two pages word the same way out differently: it leads to the same place.
+  const { kindOf } = await import('../press.js');
+  assert.equal(kindOf(['goes to /', 'shows "Home"']), kindOf(['goes to /']));
+  // A name taken for something else goes back once.
+  const wrong = await run([at('/', 'opens a menu')], 'adds one');
+  assert.deepEqual([wrong.t.status, wrong.asked.length], ['review', 4]);
+  assert.match(wrong.t.explanation, /expected something else: adds one/);
+});
+
+await test('fields and pictures: asked for every place, and one that was not seen is handed over', async () => {
+  const { Agent } = await import('./index.js'), { pictureRequests } = await import('./pictures.js'), { answer } = await import('./fields.js');
+  const form = (label) => ({ title: 'x', address: '/', headings: [], form: null, it: 0, fields: [{ kind: 'text', label }, { kind: 'text', label: 'Town' }] });
+  const run = async (places) => {
+    const asked = [], a = new Agent({ provider: { callMany: async (reqs) => reqs.map((q) => { asked.push(q.user); return { model: 'm', provider: 'p', data: { answer: /"Email"/.test(q.user) ? 'email' : 'name', why: 'w' } }; }) }, ledger: new Ledger({}) });
+    const t = { id: 'f', rule: 'wrkr/autocomplete-missing', family: 'autocomplete', source: 'agent', status: 'review', review: true, findings: [], edits: [{ oldLines: '<input>', newLines: '<input autocomplete="email">' }], live: { places } };
+    await a.fields([t]);
+    return { t, asked };
+  };
+  const both = await run([{ page: '/', seen: form('Email') }, { page: '/b', seen: form('Email') }]);
+  assert.deepEqual([both.t.status, both.asked.length], ['planned', 1], 'the same question is asked once');
+  assert.match(both.t.judged, /at each of its 2 places/);
+  const other = await run([{ page: '/', seen: form('Email') }, { page: '/b', seen: form('Name') }]);
+  assert.deepEqual([other.t.status, other.asked.length], ['review', 2]);
+  assert.match(other.t.second, /said name/);
+  assert.match((await run([{ page: '/', seen: form('Email') }, { page: '/b', seen: null }])).t.second, /could not be found again on the page \(\/b\)/);
+  const pic = { title: 'x', address: '/', nth: 1, of: 2, looks: 1, places: 3, unseen: 0, sheet: {}, which: 1, pictures: 2 };
+  assert.match(pictureRequests({ alt: '' }, { ...pic, looks: 2 }, answer), /2 different pictures/);
+  assert.match(pictureRequests({ alt: 'x' }, { ...pic, unseen: 1 }, answer), /at 1 of its 3 places/);
+});
+
+await test('one task our own code falls over is told as that, and the others keep what they have', async () => {
+  const { Agent } = await import('./index.js');
+  const tag = (needle) => ({ rel: 'src/A.jsx', file: join(repo, 'src/A.jsx'), text: jsx, tag: readTag(jsx, jsx.indexOf(needle)), ...lineOf(jsx, jsx.indexOf(needle)) });
+  const make = (id, more) => ({ id, rule: 'wrkr/target-too-small', family: 'target', rel: 'src/A.jsx', line: 4, m: tag('<button'), source: 'agent', instances: 1, pages: ['/'], findings: [{ fingerprint: id, measure: { needs: 24 } }], pack: { text: 't', windows: win, images: [] }, ...more });
+  const edit = { data: { outcome: 'fixed', altConfidence: 'high', explanation: 'e', edits: [{ file: 'src/A.jsx', startLine: 4, endLine: 4, replacement: line4.replace('icon-btn"', 'icon-btn" style={{ minWidth: 24 }}') }] }, model: 'm', provider: 'p' };
+  const a = new Agent({ provider: { callMany: async (reqs) => reqs.map(() => edit) }, ledger: new Ledger({}) });
+  a.conv = conv; a.system = 's';
+  // A name that was written from what its control does has no plan: when its proof fails there is no other to try.
+  const name = make('n', { status: 'failed', edits: [{}] }), size = make('s', { status: 'failed', edits: [{}], plan: { sites: site } });
+  a.tasks = [name, size];
+  const again = await a.retry(new Map([['n', 'a test failed'], ['s', 'too small still']]), null);
+  assert.deepEqual([again.map((t) => t.id), name.status, size.status], [['s'], 'failed', 'planned']);
+  // One whose lines cannot be read any more, before its question is written and after the answer has come.
+  const good = make('g', { plan: { sites: site } }), before = make('b', { plan: null, pack: null }), after = Object.defineProperty(make('a', { plan: { sites: site } }), 'lastEdit', { set() { throw new Error('no such line'); } });
+  await a.change([before, after, good]);
+  assert.deepEqual([before, after, good].map((t) => t.status), ['failed', 'failed', 'planned']);
+  assert.match(after.why, /^the fixer itself failed here: no such line/);
+  assert.match(before.why, /^the fixer itself failed here: /);
+  // The same while the set is put together.
+  const bad = make('x', { status: 'planned', edits: null });
+  a.tasks = [bad, good];
+  const merged = a.merge(['x', 'g'].map((fingerprint) => ({ fingerprint, mode: 'suggest', advice: 'a' })));
+  assert.deepEqual(merged.map((f) => [f.mode, f.agent?.status ?? null]), [['suggest', 'failed'], ['auto', null]]);
+  assert.match(merged[0].agent.why, /^the fixer itself failed here/);
+  // And when it falls before any task was looked at: the repairs that need no model are kept.
+  const given = [{ fingerprint: 'q', mode: 'auto', edits: [] }];
+  const none = new Agent({ provider: null, ledger: new Ledger({}) });
+  assert.deepEqual(await none.propose({ report: null, ctx: null, fixes: given }), given);
+  assert.match(none.summary(() => null).failed, /^the fixer itself failed here/);
+});
+
+await test('press: what is seen is told as it looks, and an emptied page as that', async () => {
+  const { effectOf, mostOf } = await import('../press.js'), { PNG } = await import('pngjs');
+  const p = new PNG({ width: 4, height: 1 });
+  p.data.set([0, 0, 0, 255, 242, 242, 242, 255, 242, 242, 242, 255, 9, 9, 9, 255]);
+  assert.equal(mostOf(PNG.sync.write(p)), '#f2f2f2');
+  const side = (lines, more = {}) => ({ snap: { path: '/', lines, controls: [], asked: [] }, problems: {}, set: [], away: [], opened: [], sent: [], asked: [], more: { dialogs: [], colour: '#ffffff', empty: false, leads: null, focus: null, ...more } }), effect = (a, b) => effectOf({ before: a, after: b }, { before: a, after: b });
+  assert.deepEqual(effect(side(['3', 'Send']), side([], { empty: true, colour: null })), ['takes away everything: the page is empty']);
+  assert.deepEqual(effect(side(['3']), side(['3'], { colour: '#f2f2f2' })), ['changes the colour that most of the screen has from #ffffff to #f2f2f2']);
+  assert.deepEqual([effect(side(['3']), side(['3'])), effect(side(['3'], { leads: '/' }), side(['3']))], [[], ['goes to /']]);
+});
+
+await test('contrast: which colour belongs to a text, a second reader says who was not told which one was written', async () => {
+  const { newColour } = await import('./validate.js'), { belongsRequest, choices } = await import('./colours.js');
+  const known = new Map([['--muted', '#767676'], ['--soft', 'var(--muted)']]), now = (line) => newColour([{ newLines: line }], 'rgb(187, 187, 187)', known).now;
+  assert.deepEqual([now('  color: var(--soft);'), now('  color: #288636;'), now('  text-decoration: underline;')], ['#767676', '#288636', null]);
+  const rgb = (n) => ({ r: n, g: n, b: n, a: 1 }), f = { evidence: { excerpt: '<p class="date">24 December</p>', styles: { color: 'rgb(170, 170, 170)', 'font-size': '16px', 'font-weight': '400' } } };
+  const at = { probe: () => ({ bg: rgb(255) }), colours: () => [{ name: '--pale', color: rgb(170) }, { name: '--ink', color: rgb(51) }, { name: '--ink-too', color: rgb(51) }, { name: '--meta', color: rgb(110) }], where: (n) => ({ '--ink': ['body { color }'], '--meta': ['.by { color }'] })[n] ?? [] };
+  // Every colour that can be read, those that look the same as one, and one of its own.
+  assert.deepEqual(choices(f, at, rgb(51)).map((o) => [o.color.r, o.names.map((n) => n.name).join()]), [[51, '--ink,--ink-too'], [110, '--meta'], [118, '']]);
+  assert.deepEqual(choices(f, at, rgb(115)).map((o) => o.color.r), [51, 110, 115], 'the one that was written, when the project has no name for it');
+  const q = belongsRequest({ task: { id: 'x', findings: [f] }, options: choices(f, at, rgb(51)), now: rgb(51), picture: null }), of = (hex) => new RegExp(`^([A-Z])\\. ${hex}`, 'm').exec(q.request.user)[1];
+  assert.match(q.request.user, /`--meta`, used for \.by \{ color \}/);
+  assert.doesNotMatch(q.request.user, /written/, 'it is not told that one was');
+  assert.equal(q.right({ belongs: of('#333333') }).ok, true);
+  const no = q.right({ belongs: of('#6e6e6e'), why: 'a date steps back' });
+  assert.deepEqual([no.ok, no.chose], [false, '#6e6e6e (`--meta`)']);
+  assert.deepEqual([q.right({ belongs: 'none' }).ok, q.right(null).ok], [false, false]);
 });
 
 await test('memory: attr template matches the same element elsewhere, literal matches exact lines', () => {
@@ -169,7 +332,7 @@ await test('words a model wrote are handed over to be read; a measured fix is de
   const agent = new Agent({ provider: null, ledger: new Ledger({}), memory: mem });
   agent.conv = conv; agent.system = 's';
   const name = { id: 'n', rule: 'axe/button-name', family: 'name', rel: 'src/A.jsx', line: 4, m: at('<button'), source: 'agent', plan: { sites: site }, pack: { windows: win, images: [{}] }, findings: [{ fingerprint: 'f1' }] };
-  const size = { id: 's', rule: 'wrkr/target-too-small', family: 'target', rel: 'src/A.jsx', line: 3, m: at('<div'), source: 'agent', plan: { sites: [{ file: 'src/a.css', startLine: 2, endLine: 2 }] }, pack: { windows: [{ rel: 'src/a.css', file: css, from: 1, to: 3 }], images: [] }, findings: [{ fingerprint: 'f2' }] };
+  const size = { id: 's', rule: 'wrkr/target-too-small', family: 'target', rel: 'src/A.jsx', line: 3, m: at('<div'), source: 'agent', plan: { sites: [{ file: 'src/a.css', startLine: 2, endLine: 2 }] }, pack: { windows: [{ rel: 'src/a.css', file: css, from: 1, to: 3 }], images: [] }, findings: [{ fingerprint: 'f2', measure: { what: 'size in px', is: '4 x 4', needs: 24 } }] };
   const answer = (file, line, replacement) => ({ data: { outcome: 'fixed', altConfidence: 'high', explanation: 'e', edits: [{ file, startLine: line, endLine: line, replacement }] }, model: 'm', provider: 'p' });
   assert.ok(await agent.accept(name, answer('src/A.jsx', 4, line4.replace('onClick', 'aria-label="Save recipe" onClick')), 'm'));
   assert.ok(await agent.accept(size, answer('src/a.css', 2, '  min-width: 24px;'), 'm'), size.why);
@@ -204,20 +367,20 @@ await test('visual diff: changes outside the fixed element count, noise does not
   const { visualDiff, visualRegressed } = await import('./gates.js');
   const img = (paint) => { const p = new PNG({ width: 100, height: 100 }); p.data.fill(255); paint?.(p); return p; };
   const px = (p, x, y, v) => { const i = (y * 100 + x) * 4; p.data[i] = p.data[i + 1] = p.data[i + 2] = v; };
-  const box = { x: 10, y: 10, w: 20, h: 20 };
-  const a = { '/': { png: img(), boxes: [box] } };
-  // Only the fixed element changed: no regression.
-  const inside = { '/': { png: img((p) => { for (let x = 12; x < 28; x++) px(p, x, 15, 0); }), boxes: [box] } };
-  assert.equal(visualRegressed(visualDiff(a, inside, null)).length, 0);
+  // The element paints a line, one pixel of it outside of its box.
+  const line = (v) => (p) => { for (let x = 12; x < 28; x++) px(p, x, 15, v); px(p, 28, 9, v); }, block = (v) => (p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, v); };
+  const shot = (...paint) => ({ '/': { png: img((p) => paint.forEach((f) => f(p))), without: img((p) => paint.slice(1).forEach((f) => f(p))) } });
+  const a = shot(line(150));
+  // Only what the fixed element paints changed: no regression, wherever its pixels are.
+  assert.equal(visualRegressed(visualDiff(a, shot(line(0)), null)).length, 0);
+  // Painted nowhere before (white on white), and now: its own as well.
+  assert.equal(visualRegressed(visualDiff(shot(line(255)), shot(line(0)), null)).length, 0);
   // A block far from it changed: regression.
-  const outside = { '/': { png: img((p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, 0); }), boxes: [box] } };
-  assert.equal(visualRegressed(visualDiff(a, outside, null)).length, 1);
-  // One pixel of it is enough: how much changed says nothing about whether it matters.
-  const speck = { '/': { png: img((p) => px(p, 60, 60, 250)), boxes: [box] } };
-  assert.deepEqual(visualRegressed(visualDiff(a, speck, null)).map((x) => x.outside), [1]);
+  assert.equal(visualRegressed(visualDiff(a, shot(line(150), block(0)), null)).length, 1);
+  // One pixel of it is enough, right beside it too: how much changed says nothing about whether it matters.
+  assert.deepEqual(visualRegressed(visualDiff(a, shot(line(150), (p) => px(p, 28, 15, 250)), null)).map((x) => x.outside), [1]);
   // The same block also differs between two captures of the unmodified app: noise.
-  const noise = { '/': { png: img((p) => { for (let y = 60; y < 80; y++) for (let x = 60; x < 80; x++) px(p, x, y, 128); }), boxes: [] } };
-  assert.equal(visualRegressed(visualDiff(a, outside, noise)).length, 0);
+  assert.equal(visualRegressed(visualDiff(a, shot(line(150), block(0)), shot(line(150), block(128)))).length, 0);
 });
 
 await test('planned set: composed tokens and links checked before any scan', async () => {
@@ -241,8 +404,8 @@ await test('planned set: composed tokens and links checked before any scan', asy
   assert.match(blockProblemOf(split), /closes the block/);
 });
 
-await test('tests: the end-to-end specs a change reaches', async () => {
-  const { testSuites, specsFor } = await import('./gates.js');
+await test('tests: a script in its parts, with every spec', async () => {
+  const { testSuites } = await import('./gates.js');
   const r = mkdtempSync(join(tmpdir(), 'wrkr-suites-'));
   const put = (rel, text) => { mkdirSync(join(r, rel, '..'), { recursive: true }); writeFileSync(join(r, rel), text); };
   // vue3-realworld's layout: unit and e2e scripts, specs importing page objects and shared route constants.
@@ -257,19 +420,46 @@ await test('tests: the end-to-end specs a change reaches', async () => {
   assert.deepEqual(s.unit, ['npm run test:unit']);
   assert.equal(s.e2e.script, 'npm run test:e2e');
   assert.deepEqual(s.e2e.specs, ['playwright/specs/article.spec.ts', 'playwright/specs/auth.spec.ts', 'playwright/specs/home.spec.ts']);
-  const all = ['/', '/#/login', '/#/register', '/#/settings @s1a2'];
-  const pick = (files, pages) => specsFor(r, s.e2e.specs, { files, pages, allPages: all });
-  // Login.vue: the spec importing the login page object (not every spec, through the shared constants).
-  assert.deepEqual(pick(['src/pages/Login.vue'], ['/#/login']).specs, ['playwright/specs/auth.spec.ts']);
-  assert.deepEqual(pick(['src/pages/Home.vue'], ['/']).specs, ['playwright/specs/home.spec.ts']);
-  // A state's key still names its route.
-  assert.deepEqual(pick(['src/pages/Settings.vue'], ['/#/settings @s1a2']).specs, []);
-  // What every page loads, or a change on every page: all specs.
-  assert.equal(pick(['public/main.css'], ['/']).all, true);
-  assert.equal(pick(['src/components/AppFooter.vue'], all).all, true);
   // A test script the gate cannot split runs whole.
   put('package.json', JSON.stringify({ scripts: { test: 'vitest run && playwright test --project=x' } }));
   assert.equal(testSuites(r), null);
+});
+
+await test('tests: what was not tested is never called tested, a gate or passed', async () => {
+  const { runSuites, runTests, leaveOut, partsWorse, testsSaid, testsText } = await import('./gates.js');
+  const r = mkdtempSync(join(tmpdir(), 'wrkr-parts-')), node = JSON.stringify(process.execPath);
+  const script = (name, text) => { writeFileSync(join(r, `${name}.mjs`), text); return `${node} ${name}.mjs`; };
+  const good = script('good', 'console.log("# pass 3\\n# fail 0")'), echo = script('echo', 'console.log("all fine")'), empty = script('empty', 'console.log("# pass 0\\n# fail 0")');
+  const mute = script('mute', 'console.log("# pass 2\\n# fail 1"); process.exit(1)'), red = script('red', 'console.log("not ok 1 - a page\\n# pass 2\\n# fail 1"); process.exit(1)'), dead = script('dead', 'console.log("FAIL  a.spec.ts\\n Test Files  1 failed (1)\\n      Tests  no tests"); process.exit(1)');
+  const states = Object.fromEntries(Object.entries({ good, echo, empty, mute, red, dead }).map(([k, cmd]) => [k, runTests(r, cmd).state]));
+  assert.deepEqual(states, { good: 'passed', echo: 'no test', empty: 'no test', mute: 'unreadable', red: 'failed', dead: 'failed' });
+
+  // An end-to-end command that is not there, beside unit tests that are.
+  const e2e = 'no-such-tool-of-ours', suites = { unit: [good], e2e: { script: e2e, specs: ['a.spec.ts', 'b.spec.ts'] }, left: [] };
+  const first = runSuites(r, suites, suites.e2e.specs), held = leaveOut(suites, first);
+  assert.match(first.parts[1].state, process.platform === 'win32' ? /^no test$/ : /^not started$/);
+  assert.deepEqual(held.map((p) => p.cmd), [good], 'the readable tests stay');
+  const then = runSuites(r, suites, suites.e2e.specs);
+  assert.deepEqual(then.parts.map((p) => p.cmd), [good], 'and the other is not started again');
+  const text = (parts, runs) => testsText({ before: parts, held: parts.filter((p) => p.code === 0 || p.state === 'failed').map((p) => p.cmd), runs: runs.map((x) => ({ parts: x })) }).join('\n');
+  const said = text(first.parts, [then.parts]);
+  assert.match(said, /good\.mjs`: on the unchanged project: 3 passed\. A gate/);
+  assert.match(said, /no-such-tool-of-ours` \(end-to-end, 2 spec files\): on the unchanged project: (did not start|ended with exit code \d+, and no test)[^\n]*says nothing about these fixes/);
+  assert.doesNotMatch(said, /The end-to-end tests ran/);
+
+  const short = (parts, runs) => testsSaid({ before: parts, held: parts.map((p) => p.cmd), runs: runs.map((x) => ({ parts: x })) });
+  assert.deepEqual([testsSaid(null), short(first.parts, [then.parts]), short([then.parts[0]], [then.parts]), short([then.parts[0]], [])].map((x) => x.replace(/`"[^`]*good\.mjs`/, 'the good ones')), ['no tests in this project', 'the 3 tests of the project that passed before still pass (not run or not readable: `no-such-tool-of-ours`)', 'the 3 tests of the project that passed before still pass', 'no test of the project stands behind it (not run or not readable: the good ones)']);
+  const { stood } = await import('../suite.js');
+  assert.equal(stood([{ passed: 1, failed: 2, other: 3 }], ['`npm run e2e`']), 'the one test of the project that passed before still passes (2 failed without the fix as well; 3 the project skips; not run or not readable: `npm run e2e`)');
+  // Green and nothing read, and files that fail before one test in them runs: neither is a gate.
+  for (const cmd of [echo, empty, dead]) { const p = runTests(r, cmd); assert.doesNotMatch(text([p], [[p]]), /A gate/, cmd); }
+  // Tests that were read before and are not any more: worse, also when the command ends with 0.
+  const was = runTests(r, good);
+  assert.equal(partsWorse([was], { parts: [was] }).length, 0);
+  for (const cmd of [echo, empty, mute]) assert.match(partsWorse([was], { parts: [{ ...runTests(r, cmd), cmd: was.cmd }] })[0], /tests were read before, and now/, cmd);
+  assert.match(partsWorse([was], { parts: [{ ...runTests(r, red), cmd: was.cmd }] })[0], /a page/);
+  // Some of the specs: fewer tests pass, and that is no loss.
+  assert.deepEqual(partsWorse([{ ...was, specs: 2, of: 2, passed: 9 }], { parts: [{ ...was, specs: 1, of: 2 }] }), []);
 });
 
 await test('tests: the e2e wrapper config launches the resolved browser', async () => {

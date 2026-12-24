@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fixOne, applyFix, groupDependencies, findingsOf, newerVersion, stillThere, LABEL, applyEdits } from './code.js';
+import { fixOne, applyFix, groupDependencies, findingsOf, newerVersion, stillThere, LABEL, applyEdits, fixText } from './code.js';
 import { FIXTURES, writeFixture } from './code-fixtures.js';
 import { makeTools } from '../cli/mcp-tools.js';
 
@@ -43,7 +43,8 @@ test('off-by-one: the test fails before and passes after, build green: proven; t
   const model = scripted({ kind: 'patch', explanation: 'The loop stopped one short.', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST });
   const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model });
   assert.equal(r.label, LABEL.proven, r.why);
-  assert.deepEqual(r.steps.map((s) => `${s.name}: ${s.result}`), ['repro before: failed, as it should', 'repro after: passed', 'build: green', 'tests: unchanged or better']);
+  assert.deepEqual(r.steps.map((s) => `${s.name}: ${s.result}`), ['repro before: failed, as it should', 'syntax: fine', 'repro after: passed', 'build: green', 'tests: unchanged or better']);
+  assert.equal(r.backing, "a test the AI wrote failed before it and passes after it; build green; the one test of the project that passed before still passes");
   assert.match(r.diff, /^--- a\/src\/stats\.js$/m);
   assert.match(r.diff, /^-.*i < values\.length - 1; i\+\+/m);
   assert.match(r.diff, /^\+\+\+ b\/test\/wrkr-fix-lastn\.test\.mjs$/m);
@@ -87,7 +88,7 @@ test('a test that passes on the buggy code goes back to the model once; the seco
 test('a patch that breaks the build is not proven, with why; no test at all is not proven either', async () => {
   const dir = tmp();
   const fx = writeFixture('off-by-one', dir);
-  const broken = { kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', find: OFF_BY_ONE_FIX.find, replace: 'i < values.length; i++) {{' }], test: LASTN_TEST };
+  const broken = { kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', find: OFF_BY_ONE_FIX.find, replace: 'i < values.length; i++) { let a; let a; } for (; false;' }], test: LASTN_TEST };
   const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: scripted(broken, broken) });
   assert.equal(r.label, LABEL.unproven);
   assert.match(r.why, /the test still fails|the build fails/);
@@ -103,7 +104,18 @@ test('SQL injection: fires before, gone on the re-scan after, build green: prove
   const model = scripted({ kind: 'patch', explanation: 'Bind the name as a parameter.', edits: [{ file: 'src/users.js', find: `db.query("SELECT id, name FROM users WHERE name = '" + req.query.name + "'")`, replace: "db.query('SELECT id, name FROM users WHERE name = ?', [req.query.name])" }], test: null });
   const r = await fixOne({ root: dir, area: 'security', finding: fx.finding, model, scan: fakeScan });
   assert.equal(r.label, LABEL.proven, r.why);
-  assert.deepEqual(r.steps.map((s) => `${s.name}: ${s.result}`), ['scan before: reported, as expected', 're-scan: gone', 'build: green']);
+  assert.deepEqual(r.steps.map((s) => `${s.name}: ${s.result}`), ['scan before: reported, as expected', 'syntax: fine', 're-scan: gone', 'build: green', 'tests: none in this project']);
+  assert.match(fixText(r), /^PROVEN: .*\nWhat stands behind it: a new scan no longer finds it; build green; no tests in this project\./);
+});
+
+test('an edit that is no program any more is not proven, though the scan finds nothing in it', async () => {
+  const dir = tmp(), fx = writeFixture('sql-injection', dir), pkg = JSON.parse(read(dir, 'package.json'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...pkg, scripts: {} })); // (nothing builds it)
+  const line = read(dir, 'src/users.js').split('\n').find((l) => l.includes('req.query.name'));
+  const model = scripted({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/users.js', find: line.trim(), replace: 'db.query("SELECT 1", [;' }] });
+  const r = await fixOne({ root: dir, area: 'security', finding: fx.finding, attempts: 1, model, scan: fakeScan });
+  assert.equal(r.label, LABEL.unproven);
+  assert.match(r.why, /src\/users\.js has a syntax error after the edits/);
 });
 
 test('SQL injection: an edit that leaves the concatenation still fires: not proven after the retry', async () => {
@@ -180,7 +192,7 @@ test('MCP tool `fix`: same path; a report file; apply=true applies proven fixes 
   const fix = makeTools(deps).find((t) => t.name === 'fix');
   const r = await fix.run({ report: 'review.json', agent: 'claude', apply: true });
   assert.ok(!r.isError, r.content[0].text);
-  assert.match(r.content[0].text, /1 proven, 0 without a proven fix, 0 suggestion/);
+  assert.match(r.content[0].text, /1 proven \(for 1 of them the project's own tests came out no worse than before\), 0 without a proven fix, 0 suggestion/);
   assert.match(r.content[0].text, /Applied to/);
   const data = JSON.parse(r.content[1].text);
   assert.equal(data.fixes[0].label, 'proven');
@@ -232,7 +244,43 @@ test('suite output: node:test TAP and spec, pytest, jest', async () => {
   const jest = readRun('Tests:       2 failed, 10 passed, 12 total\n');
   assert.deepEqual([jest.passed, jest.failed], [10, 2]);
   assert.equal(suiteWorse(py, readRun('8 passed in 0.1s\n')), null, 'better is fine');
-  assert.match(suiteWorse(py, readRun('FAILED tests/test_x.py::test_c\n2 failed, 6 passed\n')), /test_c/);
+  assert.match(suiteWorse(py, readRun('FAILED tests/test_x.py::test_c\n2 failed, 6 passed in 0.1s\n')), /test_c/);
+  // A number beside the word "passed" is no test: a linter's summary, snapshots, test files, tests that were left out.
+  const read = (out) => { const r = readRun(out); return [r.passed, r.failed, r.other]; };
+  assert.deepEqual(read('12 passed checks\n12 passed\n'), [null, null, null]);
+  assert.deepEqual(read('Tests:       3 skipped, 3 total\nSnapshots:   2 passed, 2 total\n'), [0, 0, 3]);
+  assert.deepEqual(read(' Test Files  1 passed (1)\n      Tests  3 todo (3)\n'), [0, 0, 3]);
+  assert.deepEqual(read('  1 failed\n    [chromium] › a.spec.ts:3:1 › x\n  4 passed (12.3s)\n'), [4, 1, 0]);
+  assert.deepEqual(read('Tests:       5 passed, 5 total\n# pass 3\n# fail 0\n'), [8, 0, 0], 'two runners in one command');
+});
+
+test('a proving test that does not run, before or after, proves nothing', async () => {
+  // It fails on the code as it is, and leaves itself out once the code is another: the runner ends with 0 and ran nothing.
+  const dir = tmp(), fx = writeFixture('off-by-one', dir), edits = [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }];
+  const shy = { file: 'test/shy.test.mjs', content: "import test from 'node:test';\nimport { readFileSync } from 'node:fs';\nconst was = readFileSync(new URL('../src/stats.js', import.meta.url), 'utf8').includes('values.length - 1');\ntest('lastN', { skip: !was }, () => { throw new Error('no'); });\n" };
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, attempts: 1, model: scripted({ kind: 'patch', explanation: 'x', edits, test: shy }) });
+  assert.equal(r.label, LABEL.unproven, JSON.stringify(r.steps));
+  assert.match(r.why, /after the edits no test ran/);
+  // It cannot be loaded before the edits, for they add what it asks for: node calls that one failed test, with the file's name. Nothing was tested.
+  const asks = { file: 'test/new.test.mjs', content: "import test from 'node:test';\nimport { extra } from '../src/stats.js';\ntest('extra is there', () => { extra(); });\n" };
+  const e = await fixOne({ root: dir, area: 'review', finding: fx.finding, attempts: 1, model: scripted({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', find: edits[0].find, replace: `${edits[0].find}` }, { file: 'src/stats.js', find: 'export function lastN', replace: 'export function extra() {}\nexport function lastN' }], test: asks }) });
+  assert.equal(e.label, LABEL.unproven, JSON.stringify(e.steps));
+  assert.match(e.why, /did not run on the code as it is: test\/new\.test\.mjs ended before a test in it ran/);
+  // No test in it at all: that it does not end well shows no problem of the code.
+  const none = { file: 'test_none.py', content: 'def check():\n    assert False\n' };
+  const n = await fixOne({ root: dir, area: 'review', finding: fx.finding, attempts: 1, model: scripted({ kind: 'patch', explanation: 'x', edits, test: none }) });
+  assert.equal(n.label, LABEL.unproven);
+  assert.match(n.why, /the test did not run on the code as it is|the test passed on the code as it is/); // (the second where pytest is not installed: the file is run as a script then)
+});
+
+test('a suite that names no test is not called unchanged or better', async () => {
+  const dir = tmp(), fx = writeFixture('off-by-one', dir), pkg = JSON.parse(read(dir, 'package.json'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...pkg, scripts: { ...pkg.scripts, test: 'node -e "console.log(1)"' } }));
+  const model = () => scripted({ kind: 'patch', explanation: 'x', edits: [{ file: 'src/stats.js', ...OFF_BY_ONE_FIX }], test: LASTN_TEST });
+  const r = await fixOne({ root: dir, area: 'review', finding: fx.finding, model: model() });
+  assert.equal(r.label, LABEL.proven, 'the test written with it shows it');
+  const t = r.steps.find((x) => x.name === 'tests');
+  assert.equal(t.result, 'not known'); assert.match(t.detail, /no test could be read/);
 });
 
 // ---- the patch a finding came with

@@ -150,7 +150,7 @@ function describeInPage([MARK, PROPS, EXCERPT, SHAPE_NODES, targets]) {
       index.set(el, e);
       els.push(describe(el, e, f.__path ?? pathOfAt(f.at) ?? null));
     }
-    out.push({ rule: f.rule, kind: f.kind, sc: f.sc ?? [], detail: f.detail ?? null, e });
+    out.push({ rule: f.rule, kind: f.kind, sc: f.sc ?? [], detail: f.detail ?? null, ...(f.measure ? { measure: f.measure } : {}), e });
   }
   // Document order, for numbering instances that share a locator: by the DOM
   // path recorded when the finding was made (valid for detached elements too).

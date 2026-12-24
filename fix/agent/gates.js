@@ -10,19 +10,17 @@ import { chromium } from 'playwright';
 import { launchOptions, resolveBrowser } from '../../engine/browser.js';
 import { PNG } from 'pngjs';
 import { openKey } from '../prove.js';
-import { readRun, run } from '../suite.js';
+import { outcome, run, stood, suiteWorse, testsRead, told } from '../suite.js';
 
 // `log`: a file for the whole output (a run whose failing tests cannot be read is read there).
 export function runTests(dir, cmd, { timeout = 10 * 60_000, log = null } = {}) {
   const r = run(cmd, null, { cwd: dir, timeoutMs: timeout, env: { CI: 'true' } });
   const out = r.out.trim();
   if (log) { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, `$ ${cmd}\n${r.killed ? `killed by ${r.killed}` : `exit ${r.code}`}\n${r.out}`); }
-  const { passed, failing } = readRun(out);
   return {
-    ok: r.code === 0, code: r.code, seconds: Math.round(r.ms / 1000), passed,
+    cmd, ...outcome(r), seconds: Math.round(r.ms / 1000),
     tail: (r.killed ? `killed by ${r.killed}\n` : '') + out.split('\n').filter(Boolean).slice(r.code === 0 ? -5 : -12).join('\n'),
-    // (null: it failed and no failing test could be read, so there is nothing to compare by name)
-    failing: r.code === 0 ? [] : r.killed || !failing.size ? null : [...failing].sort(), ...readMore(out),
+    ...readMore(out),
     ...(r.code !== 0 && BROWSER_MISSING.test(out) && { browserMissing: true, missing: /Executable doesn't exist at ([^\r\n]+)/.exec(out)?.[1]?.trim() }),
   };
 }
@@ -40,7 +38,7 @@ const readMore = (out) => {
 
 // Every failing test failed on a snapshot only (no other assertion): the fix changed what a
 // snapshot recorded, e.g. styled-components class names, which hash the CSS.
-export const snapshotOnly = (run) => !run.ok && run.snapshotsFailed > 0 && run.testsFailed > 0 && run.snapshotsFailed >= run.testsFailed;
+export const snapshotOnly = (run) => run.snapshotsFailed > 0 && run.testsFailed > 0 && run.snapshotsFailed >= run.testsFailed;
 
 // The test command that rewrites snapshots, when the test script is a runner with `-u`
 // (jest, react-scripts/craco test, vitest); null otherwise.
@@ -101,7 +99,8 @@ const BROWSER_MISSING = /browserType\.launch: Executable doesn't exist|Please ru
 // handed spec files: { unit: ['npm run test:unit'], e2e: { script, specs } }.
 // vue3-realworld: "pnpm test:unit && pnpm test:e2e && tsx scripts/merge-coverage.ts",
 // test:e2e "pnpm build && cross-env CI=true playwright test". Steps that run
-// no tests (coverage merging) are left out. null: run the test script whole.
+// no tests (coverage merging) are left out; `left`: scripts of it no test runner was recognised in, which are not run and named.
+// null: run the test script whole.
 export function testSuites(repo) {
   const f = join(repo, 'package.json');
   if (!existsSync(f)) return null;
@@ -116,7 +115,7 @@ export function testSuites(repo) {
   const cypress = /cypress run/.test(scripts[e2e]);
   const dir = cypress ? 'cypress' : (/testDir:\s*['"]\.?\/?([^'"]+)['"]/.exec(['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].map((c) => existsSync(join(repo, c)) ? readFileSync(join(repo, c), 'utf8') : '').join('\n'))?.[1] ?? 'tests');
   const specs = filesUnder(join(repo, dir)).filter((p) => /\.(?:spec|test|cy)\.[cm]?[jt]sx?$/.test(p)).map((p) => `${dir}/${p}`.replace(/\\/g, '/'));
-  return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs } } : null;
+  return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs }, left: runs.filter((n) => n !== e2e && !unit.includes(n)).map((n) => `npm run ${n}`) } : null;
 }
 
 function filesUnder(dir, rel = '') {
@@ -124,67 +123,61 @@ function filesUnder(dir, rel = '') {
   return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((d) => (d.name === 'node_modules' || d.name.startsWith('.') ? [] : d.isDirectory() ? filesUnder(dir, join(rel, d.name)) : [join(rel, d.name)]));
 }
 
-// The end-to-end specs a change can reach: all of them when it changes what
-// every page loads (a stylesheet, the HTML shell) or is on every page
-// measured; otherwise the specs that name a changed file (Login.vue: "login")
-// or a route its findings are on (/#/settings: "settings"), in the spec or in
-// a file only some specs import (a page object). Over-selecting is safe;
-// a spec left out is a test not run, so the run says which ran.
-export function specsFor(repo, specs, { files, pages, allPages }) {
-  const routeWords = (p) => p.split(' @')[0].split(/[/#?=&.]+/).filter((w) => /^[a-z][\w-]{2,}$/i.test(w));
-  const everyPage = allPages.length > 1 && allPages.every((p) => pages.includes(p));
-  if (everyPage || files.some((f) => /\.(?:css|scss|sass|less|html)$/i.test(f))) return { specs, all: true };
-  const words = [...new Set([...files.map((f) => f.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').toLowerCase()), ...pages.flatMap((p) => routeWords(p).map((w) => w.toLowerCase()))])].filter((w) => w.length >= 3 && !/^(index|app|main|src|page|pages)$/.test(w));
-  const read = (rel) => { try { return readFileSync(join(repo, rel), 'utf8'); } catch { return ''; } };
-  const importsOf = (rel, text) => [...text.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  const texts = new Map(specs.map((s) => [s, read(s)]));
-  // (An import every spec shares, the routes' constants, names everything: not used.)
-  const used = new Map();
-  for (const [s, t] of texts) for (const i of new Set(importsOf(s, t))) used.set(i, (used.get(i) ?? 0) + 1);
-  const resolveImport = (spec, i) => {
-    const base = i.startsWith('.') ? join(spec, '..', i) : join(spec.split('/')[0], i);
-    for (const ext of ['', '.ts', '.js', '.tsx', '.mjs']) { const t = read(`${base}${ext}`); if (t) return t; }
-    return '';
-  };
-  const hit = (text) => words.some((w) => new RegExp(`(?:^|[^a-z0-9])${w.replace(/[-]/g, '[-_]?')}(?:[^a-z0-9]|$)`, 'i').test(text));
-  const picked = specs.filter((s) => {
-    const t = texts.get(s);
-    if (hit(s) || hit(t)) return true;
-    return importsOf(s, t).some((i) => used.get(i) < specs.length && hit(i + '\n' + resolveImport(s, i)));
-  });
-  return { specs: picked, all: picked.length === specs.length, words };
+// The project's tests as the parts they have (testSuites; one part when the script runs whole), run apart, so a failing unit run
+// does not hide the specs: { parts: [{ cmd, state, passed, failing, said, seconds, ... }], seconds }, each part with its own
+// answer (suite.js outcome). The end-to-end part also has `specs` (handed to it) and `of` (there are). A playwright one runs on
+// the browser engine/browser.js resolves for the app's own playwright (once per run: suites.e2eBrowser), through a wrapper
+// config: the exact build it wants when installed, else a recorded fallback or install. When none can be had, it is "not run".
+// Parts in `suites.off` (leaveOut) are not started again.
+export function runSuites(dir, suites, specs, { log = null, ...opts } = {}) {
+  const as = (i) => (log ? { ...opts, log: log.replace(/(\.log)?$/, `-${i}.log`) } : opts), on = (cmd) => !suites.off?.has(cmd), all = suites.e2e.specs.length;
+  const parts = suites.unit.map((cmd, i) => [cmd, i]).filter(([cmd]) => on(cmd)).map(([cmd, i]) => runTests(dir, cmd, as(`unit${i + 1}`)));
+  if (on(suites.e2e.script)) {
+    if (suites.e2eBrowser === undefined) suites.e2eBrowser = PW_CONFIGS.some((c) => existsSync(join(dir, c))) ? resolveBrowser({ projectDir: dir }) : null;
+    const b = suites.e2eBrowser, not = (said) => ({ state: 'not run', code: null, passed: null, failed: null, failing: [], said, seconds: 0, tail: said });
+    const args = (extra) => (specs.length === all && !extra.length ? suites.e2e.script : `${suites.e2e.script} -- ${[...extra, ...specs].join(' ')}`);
+    const r = b && !b.ok ? not(`no browser: ${b.reason}`) : b ? withBrowserConfig(dir, b.launch, (config) => runTests(dir, args(['--config', config]), as('e2e'))) : runTests(dir, args([]), as('e2e'));
+    parts.push({ ...r, ...(r.browserMissing && not(`no browser: the runner could not launch ${b ? b.browser : 'its browser'}${r.missing ? `, ${r.missing}` : ''}`)), cmd: suites.e2e.script, specs: specs.length, of: all });
+  }
+  return { parts, seconds: parts.reduce((a, r) => a + r.seconds, 0) };
 }
 
-// The unit runs and the chosen specs, run apart (so a failing unit run does
-// not hide the specs), as one result. A playwright e2e runs on the browser
-// engine/browser.js resolves for the app's own playwright (once per run:
-// suites.e2eBrowser), through a wrapper config: the exact build it wants
-// when installed, else a recorded fallback or install. When none can be had,
-// or the runner still cannot launch one, the specs are not run from then on
-// (suites.e2eOff): `e2e` says "not run (no browser: ...)", never passed.
-export function runSuites(dir, suites, specs, { log = null, ...opts } = {}) {
-  const as = (i) => (log ? { ...opts, log: log.replace(/(\.log)?$/, `-${i}.log`) } : opts);
-  const runs = suites.unit.map((c, i) => runTests(dir, c, as(`unit${i + 1}`)));
-  let e2e = suites.e2eOff ?? (specs.length ? null : 'no spec reaches the change');
-  if (!e2e && suites.e2eBrowser === undefined) {
-    suites.e2eBrowser = PW_CONFIGS.some((c) => existsSync(join(dir, c))) ? resolveBrowser({ projectDir: dir }) : null;
-    if (suites.e2eBrowser && !suites.e2eBrowser.ok) e2e = suites.e2eOff = suites.e2eBrowser.label;
+/**
+ * The parts that can say something about a fix: tests were read in them, or they at least end without an error, which a fix can
+ * break. The others said nothing on the unchanged copy and are left out from then on (`suites.off`), so that they do not take the
+ * readable ones with them.
+ */
+export function leaveOut(suites, result) {
+  const says = (p) => testsRead(p) || p.code === 0;
+  if (suites) suites.off = new Set(result.parts.filter((p) => !says(p)).map((p) => p.cmd));
+  return result.parts.filter(says);
+}
+
+/** What is worse in a run than on the unchanged copy, one line for each part. */
+export const partsWorse = (before, after) => after.parts.flatMap((p) => { const w = suiteWorse(before.find((b) => b.cmd === p.cmd), p, { part: p.specs < p.of }); return w ? [w] : []; });
+
+/** The same in one sentence, for beside the word "proven". */
+export function testsSaid(t) {
+  if (!t) return 'no tests in this project';
+  const held = t.before.filter((p) => { const after = t.runs.flatMap((r) => r.parts).filter((x) => x.cmd === p.cmd); return p.passed && t.held.includes(p.cmd) && after.length && after.every(testsRead); });
+  return stood(held, [...t.before.filter((p) => !held.includes(p)).map((p) => p.cmd), ...t.left ?? []].map((c) => `\`${c}\``));
+}
+
+/** What a person reads about the project's tests: a gate is only what had passed tests before and could be read in every run after. */
+export function testsText(t) {
+  const L = ['Tests of the project:'], times = (n) => (n === 1 ? 'once' : `${n} times`);
+  for (const p of t.before) {
+    const after = t.runs.flatMap((r) => r.parts).filter((x) => x.cmd === p.cmd), read = after.filter(testsRead).length;
+    const then = !t.held.includes(p.cmd) ? 'So it says nothing about these fixes. Run it yourself before merging.'
+      : !after.length ? 'No fix got as far as being run with it.'
+        : !testsRead(p) ? `It was run ${times(after.length)} with fixes; that it still ends without an error is all that is known.`
+          : !p.passed ? 'So there was nothing a fix could break in it: it guards nothing.'
+            : `A gate: it was run ${times(after.length)} with fixes, and what made a test fail that passed there is not delivered.${read < after.length ? ` In ${after.length - read} of the runs no test could be read; nothing from those is called tested.` : ''}`;
+    L.push(`- \`${p.cmd}\`${p.of ? ` (end-to-end, ${p.of} spec files)` : ''}: on the unchanged project: ${told(p)}. ${then}${p.skipped ? ` Not run, no browser for them: ${p.skipped.join(', ')}.` : ''}`);
   }
-  if (!e2e) {
-    const args = (extra) => (specs.length === suites.e2e.specs.length && !extra.length ? suites.e2e.script : `${suites.e2e.script} -- ${[...extra, ...specs].join(' ')}`);
-    const b = suites.e2eBrowser;
-    const r = b ? withBrowserConfig(dir, b.launch, (config) => runTests(dir, args(['--config', config]), as('e2e'))) : runTests(dir, args([]), as('e2e'));
-    if (r.browserMissing) e2e = suites.e2eOff = `not run (no browser: the runner could not launch ${b ? b.browser : 'its browser'}${r.missing ? `, ${r.missing}` : ''})`;
-    else {
-      runs.push(r);
-      e2e = `${specs.length} of ${suites.e2e.specs.length} specs${b ? ` on ${b.label}` : ''}${r.skipped?.length ? `; not run (no browser: only chromium resolved): project${r.skipped.length > 1 ? 's' : ''} ${r.skipped.join(', ')}` : ''}`;
-    }
-  }
-  const failing = runs.some((r) => !r.ok && !r.failing) ? null : runs.flatMap((r) => r.failing ?? []);
-  const ok = runs.every((r) => r.ok);
-  // (passed only when everything ran: a part of the specs passes fewer tests, and that is no regression)
-  const whole = !e2e.startsWith('n') && specs.length === suites.e2e.specs.length && runs.every((r) => r.passed != null);
-  return { ok, code: ok ? 0 : 1, passed: whole ? runs.reduce((n, r) => n + r.passed, 0) : null, unreadable: runs.filter((r) => !r.ok && !r.failing).map((r) => r.tail.split('\n')[0]), seconds: runs.reduce((a, r) => a + r.seconds, 0), tail: runs.filter((r) => !r.ok).map((r) => r.tail).join('\n') || runs.at(-1)?.tail || '', failing, specs: /^\d+ of \d+ specs/.test(e2e) ? specs.length : 0, e2e };
+  const e2e = [...t.before, ...t.runs.flatMap((r) => r.parts)].filter((x) => x.of && testsRead(x));
+  if (e2e.length) L.push('', `The end-to-end tests ran ${times(e2e.length)}, ${Math.round(e2e.reduce((n, x) => n + x.seconds, 0) / 6) / 10} minutes together${t.e2eBrowser ? `, on ${t.e2eBrowser.label}${t.e2eBrowser.how === 'reused' ? '' : ' (not the build their playwright was made for: results can differ)'}, through a wrapper around the project's own config` : ''}.`);
+  return L;
 }
 
 const PW_CONFIGS = ['playwright.config.ts', 'playwright.config.mjs', 'playwright.config.js'];
@@ -216,8 +209,12 @@ export default { ...base, use: put(base.use), ...(projects && { projects: projec
   return r;
 }
 
-// Screenshot each page (full page, capped) and the boxes of the given
-// elements on it (by their rendered opening tag). A page key of an explored
+// A page is compared down to so many pixels; one that is longer is named.
+const SHOWN = 4000;
+
+// Screenshot each page (full page, down to SHOWN), and once more without the given elements (by their rendered opening
+// tag): kept in their place, and not painted. What differs between the two is what they paint, wherever that is: letters
+// that reach over the edge of their box, shadows, outlines. A page key of an explored
 // state is opened in its world (`states`, fix/prove.js openKey).
 export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states = null } = {}) {
   const browser = await chromium.launch(launchOptions());
@@ -226,11 +223,13 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
     for (const key of pages) {
       const { page, close } = await openKey(browser, serverUrl, key, { viewport, states, contextOptions: { reducedMotion: 'reduce' } });
       try {
-        await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' }).catch(() => {});
-        const boxes = await page.evaluate((excerpts) => {
+        await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' + ['', ' *'].flatMap((x) => ['', '::before', '::after', '::marker'].map((p) => `[data-wrkr-unpainted]${x}${p}`)).join() + '{visibility:hidden!important}' }).catch(() => {});
+        const whole = await page.evaluate(() => document.documentElement.scrollHeight), height = Math.min(SHOWN, whole);
+        const picture = async () => PNG.sync.read(await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: viewport.width, height } }));
+        const png = await picture(), own = await page.evaluate((excerpts) => {
           const clean = (html) => html.replace(/\s(data-wrkr[\w-]*)(="[^"]*")?/g, '').replace(/\s+/g, ' ').trim();
           const strip = (open) => open.replace(/\s(aria-[\w-]+|alt|role|for|id|style|class|lang|title|tabindex|autocomplete)="[^"]*"/g, '');
-          const out = [];
+          let n = 0;
           for (const ex of excerpts) {
             const want = strip(ex.slice(0, ex.indexOf('>') + 1));
             const tag = /^<([\w-]+)/.exec(want)?.[1];
@@ -238,26 +237,24 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
             for (const el of document.getElementsByTagName(tag)) {
               const h = clean(el.outerHTML);
               if (strip(h.slice(0, h.indexOf('>') + 1)) !== want) continue;
-              const r = el.getBoundingClientRect();
-              out.push({ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height });
+              el.setAttribute('data-wrkr-unpainted', ''); n++;
             }
           }
-          return out;
+          return n;
         }, excerptsByPage[key] ?? []);
-        const height = Math.min(4000, await page.evaluate(() => document.documentElement.scrollHeight));
-        const buf = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: viewport.width, height } });
-        out[key] = { png: PNG.sync.read(buf), boxes };
+        out[key] = { png, without: own ? await picture() : null, ...(whole > height && { cut: true }) };
       } finally { await close(); }
     }
   } finally { await browser.close(); }
   return out;
 }
 
-// Changed pixels outside the (padded) element boxes of either side. `n` is
+// Changed pixels that the fixed elements do not paint, on either side. `n` is
 // a second capture of the unmodified app: pixels that differ between the two
 // (a clock, a carousel, random data) change by themselves and are not counted;
-// a page whose height differs between them is unstable and not judged.
-export function visualDiff(a, b, n, { pad = 6 } = {}) {
+// a page whose height differs between them is unstable and not judged. twice: { a, b }, both captured once more: a pixel
+// counts when it is the same in both captures of its side. `at` are the first of them, with what every capture has there.
+export function visualDiff(a, b, n, twice = null) {
   const res = {};
   const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return P.data[i] !== Q.data[j] || P.data[i + 1] !== Q.data[j + 1] || P.data[i + 2] !== Q.data[j + 2]; };
   for (const key of Object.keys(a)) {
@@ -265,20 +262,24 @@ export function visualDiff(a, b, n, { pad = 6 } = {}) {
     const A = a[key].png, B = b[key].png, N = n?.[key]?.png;
     if (N && N.height !== A.height) { res[key] = { unstable: true }; continue; }
     const w = Math.min(A.width, B.width), h = Math.min(A.height, B.height);
-    const boxes = [...a[key].boxes, ...b[key].boxes].map((r) => ({ x0: r.x - pad, y0: r.y - pad, x1: r.x + r.w + pad, y1: r.y + r.h + pad }));
+    const theirs = (s, x, y) => !!s.without && differs(s.png, s.without, x, y);
+    const A2 = twice?.a[key]?.png, B2 = twice?.b[key]?.png, steady = (P, Q, x, y) => !Q || (Q.width === P.width && Q.height === P.height && !differs(P, Q, x, y));
+    const hex = (P, x, y) => (P ? `#${[0, 1, 2].map((k) => P.data[(y * P.width + x) * 4 + k].toString(16).padStart(2, '0')).join('')}` : null), at = [];
     let changed = 0, outside = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       if (!differs(A, B, x, y) || (N && differs(A, N, x, y))) continue;
       changed++;
-      if (!boxes.some((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)) outside++;
+      if (theirs(a[key], x, y) || theirs(b[key], x, y) || !steady(A, A2, x, y) || !steady(B, B2, x, y)) continue;
+      outside++;
+      if (at.length < 5) at.push({ x, y, was: hex(A, x, y), is: hex(B, x, y), without: [hex(a[key].without, x, y), hex(b[key].without, x, y)] });
     }
     const heightChanged = A.height !== B.height;
-    res[key] = { pixels: w * h, changed, outside, heightChanged };
+    res[key] = { pixels: w * h, changed, outside, heightChanged, ...(at.length && { at }) };
   }
   return res;
 }
 
-// Anything that looks different outside the fixed elements, however small, or a page of another
+// Anything that looks different and is not painted by the fixed elements, however small, or a page of another
 // height: the fix is not delivered as proven, and what changed is said. Whether it is worse is not
 // for a share of pixels to decide.
 export const visualRegressed = (d) => Object.entries(d).filter(([, v]) => v.error || v.outside > 0 || v.heightChanged).map(([k, v]) => ({ page: k, ...v }));

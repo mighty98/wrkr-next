@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "Footer attribution is var(--text-light) #bbb (about 1.9:1), set by the rule footer .attribution at styles.css line 1103, which is shown in the file, so the note that no line sets it is wrong. Add one new token --text-light-strong #757575 (4.61:1, same neutral hue) in the theme block and point that rule at it. The footer has one .attribution span. The RealWorld link (#222) is about 3.45:1 from the new grey, outside the 3:1 band, so no underline is needed.",
+ "sites": [
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 45,
+   "endLine": 45,
+   "change": "keep --text-light; add new token --text-light-strong: #757575"
+  },
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 1103,
+   "endLine": 1103,
+   "change": "color var(--text-light) to var(--text-light-strong)"
+  }
+ ],
+ "risk": "low"
+}

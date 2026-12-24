@@ -11,6 +11,7 @@ export class AcpProvider {
     // (What the agent is told it is doing: fixing, by default; `wrkr verify` tests a change.)
     this.intro = intro ?? 'You are the fix agent of thewrkr, fixing accessibility problems in a web app. Everything you need is below; do not edit files or run commands yourself.';
     this.calls = 0;
+    this.pictures = false; // (what a picture has to decide stays open)
   }
 
   async agent() {
