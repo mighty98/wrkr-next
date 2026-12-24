@@ -125,6 +125,27 @@ await test('validate: i18n repos route new text through their function', async (
   assert.ok(ok.ok, ok.why);
 });
 
+await test('validate: an attribute on a line of its own is an attribute', async () => {
+  const text = '<template>\n  <input\n    placeholder="Name"\n    @keyup="go"\n  >\n  <p>Hi</p>\n</template>\n', file = join(repo, 'src/F.vue');
+  writeFileSync(file, text);
+  const w = [{ rel: 'src/F.vue', file, from: 1, to: 7 }], at = (n) => [{ file: 'src/F.vue', startLine: n, endLine: n, change: 'x' }], edit = (n, replacement) => validateChange([{ file: 'src/F.vue', startLine: n, endLine: n, replacement }], at(n), w, { family: 'label', conv });
+  const ok = await edit(3, '    placeholder="Name"\n    aria-label="Name"');
+  assert.ok(ok.ok, ok.why);
+  assert.match((await edit(4, '    @keyup="stop"')).why, /it changes `@keyup="go"`/);
+  assert.match((await edit(6, '  <p>Hello</p>')).why, /visible text/);
+});
+
+await test('contrast: the same colour darker is a repair, another colour is somebody\'s decision', async () => {
+  const { newColour } = await import('./validate.js');
+  const same = (lines, was) => newColour(lines.map((newLines) => ({ newLines })), was, known).same;
+  const known = new Map([['--brand-active', '#237630'], ['--muted', 'var(--grey)'], ['--grey', '#757575']]);
+  assert.equal(same(['  color: var(--muted);'], 'rgb(187, 187, 187)'), true);
+  assert.equal(same(['  --soft: #767676;', '  color: var(--soft);'], 'rgb(153, 153, 153)'), true);
+  assert.deepEqual(newColour([{ newLines: '  color: var(--brand-active);' }], 'rgb(187, 187, 187)', known), { was: 'rgb(187, 187, 187)', now: '#237630', same: false }, 'grey text would turn green');
+  assert.equal(same(['  color: #288636;'], 'rgb(51, 170, 68)'), true, 'a green, darker');
+  assert.equal(same(['  text-decoration: underline;'], 'rgb(51, 170, 68)'), false, 'nothing said about a colour');
+});
+
 await test('memory: attr template matches the same element elsewhere, literal matches exact lines', () => {
   const tagAt = (text, needle) => readTag(text, text.indexOf(needle));
   const m = { rel: 'src/A.jsx', file: join(repo, 'src/A.jsx'), text: jsx, tag: tagAt(jsx, '<button'), ...lineOf(jsx, jsx.indexOf('<button')) };

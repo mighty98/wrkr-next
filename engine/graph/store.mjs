@@ -25,6 +25,8 @@ export class Store {
   again() { if (this.dir) try { this.at = deserialize(readFileSync(join(this.dir, LIST))); } catch { /* none yet, or unreadable */ } }
 
   has(key) { return this.at.has(key); }
+  /** How many bytes are kept under a key; 0 when there is nothing. */
+  sizeOf(key) { return this.at.get(key)?.[2] || 0; }
   /** Of these keys those that are not here; the others are kept while this process runs. */
   hold(keys) {
     if (!HELD.has(this.dir)) HELD.set(this.dir, new Set());

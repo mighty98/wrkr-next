@@ -101,7 +101,8 @@ const BROWSER_MISSING = /browserType\.launch: Executable doesn't exist|Please ru
 // handed spec files: { unit: ['npm run test:unit'], e2e: { script, specs } }.
 // vue3-realworld: "pnpm test:unit && pnpm test:e2e && tsx scripts/merge-coverage.ts",
 // test:e2e "pnpm build && cross-env CI=true playwright test". Steps that run
-// no tests (coverage merging) are left out. null: run the test script whole.
+// no tests (coverage merging) are left out; `left`: scripts of it no test runner was recognised in, which are not run and named.
+// null: run the test script whole.
 export function testSuites(repo) {
   const f = join(repo, 'package.json');
   if (!existsSync(f)) return null;
@@ -116,7 +117,7 @@ export function testSuites(repo) {
   const cypress = /cypress run/.test(scripts[e2e]);
   const dir = cypress ? 'cypress' : (/testDir:\s*['"]\.?\/?([^'"]+)['"]/.exec(['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].map((c) => existsSync(join(repo, c)) ? readFileSync(join(repo, c), 'utf8') : '').join('\n'))?.[1] ?? 'tests');
   const specs = filesUnder(join(repo, dir)).filter((p) => /\.(?:spec|test|cy)\.[cm]?[jt]sx?$/.test(p)).map((p) => `${dir}/${p}`.replace(/\\/g, '/'));
-  return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs } } : null;
+  return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs }, left: runs.filter((n) => n !== e2e && !unit.includes(n)).map((n) => `npm run ${n}`) } : null;
 }
 
 function filesUnder(dir, rel = '') {
@@ -216,7 +217,10 @@ export default { ...base, use: put(base.use), ...(projects && { projects: projec
   return r;
 }
 
-// Screenshot each page (full page, capped) and the boxes of the given
+// A page is compared down to so many pixels; one that is longer is named.
+const SHOWN = 4000;
+
+// Screenshot each page (full page, down to SHOWN) and the boxes of the given
 // elements on it (by their rendered opening tag). A page key of an explored
 // state is opened in its world (`states`, fix/prove.js openKey).
 export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states = null } = {}) {
@@ -244,20 +248,20 @@ export async function shoot(serverUrl, pages, viewport, excerptsByPage, { states
           }
           return out;
         }, excerptsByPage[key] ?? []);
-        const height = Math.min(4000, await page.evaluate(() => document.documentElement.scrollHeight));
+        const whole = await page.evaluate(() => document.documentElement.scrollHeight), height = Math.min(SHOWN, whole);
         const buf = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: viewport.width, height } });
-        out[key] = { png: PNG.sync.read(buf), boxes };
+        out[key] = { png: PNG.sync.read(buf), boxes, ...(whole > height && { cut: true }) };
       } finally { await close(); }
     }
   } finally { await browser.close(); }
   return out;
 }
 
-// Changed pixels outside the (padded) element boxes of either side. `n` is
+// Changed pixels outside the element boxes of either side (whole pixels: what a box only touches is its own). `n` is
 // a second capture of the unmodified app: pixels that differ between the two
 // (a clock, a carousel, random data) change by themselves and are not counted;
 // a page whose height differs between them is unstable and not judged.
-export function visualDiff(a, b, n, { pad = 6 } = {}) {
+export function visualDiff(a, b, n) {
   const res = {};
   const differs = (P, Q, x, y) => { const i = (y * P.width + x) * 4, j = (y * Q.width + x) * 4; return P.data[i] !== Q.data[j] || P.data[i + 1] !== Q.data[j + 1] || P.data[i + 2] !== Q.data[j + 2]; };
   for (const key of Object.keys(a)) {
@@ -265,7 +269,7 @@ export function visualDiff(a, b, n, { pad = 6 } = {}) {
     const A = a[key].png, B = b[key].png, N = n?.[key]?.png;
     if (N && N.height !== A.height) { res[key] = { unstable: true }; continue; }
     const w = Math.min(A.width, B.width), h = Math.min(A.height, B.height);
-    const boxes = [...a[key].boxes, ...b[key].boxes].map((r) => ({ x0: r.x - pad, y0: r.y - pad, x1: r.x + r.w + pad, y1: r.y + r.h + pad }));
+    const boxes = [...a[key].boxes, ...b[key].boxes].map((r) => ({ x0: Math.floor(r.x), y0: Math.floor(r.y), x1: Math.ceil(r.x + r.w), y1: Math.ceil(r.y + r.h) }));
     let changed = 0, outside = 0;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       if (!differs(A, B, x, y) || (N && differs(A, N, x, y))) continue;

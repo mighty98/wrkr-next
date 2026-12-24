@@ -51,8 +51,9 @@ export function copyRepo(root, dest = fs.mkdtempSync(path.join(os.tmpdir(), 'wrk
   for (const f of [...files, ...settings]) {
     const to = path.join(dest, f);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    // (a tracked link to a folder, or a submodule: its files are not this repository's)
+    // (A submodule, or a tracked link to a folder: its files are not this repository's to change, and the build may need them.)
     if (fs.statSync(path.join(root, f)).isFile()) fs.copyFileSync(path.join(root, f), to);
+    else fs.cpSync(fs.realpathSync(path.join(root, f)), to, { recursive: true, filter: (from) => !NEVER.has(path.basename(from)) });
   }
   linkModules(root, dest);
   return { dir: dest, files };

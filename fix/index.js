@@ -1,10 +1,11 @@
 // wrkr fix: detect -> fix -> prove -> hand back.
 //   1. measure the repository as it is (copy, build, serve, scan)
-//   2. plan fixes from the findings (fix/plan.js, fix/fixers.js)
-//   3. apply every automatic fix to a fresh copy, measure again, compare
+//   2. ask the pages where each finding is written (fix/places.js)
+//   3. plan fixes from the findings (fix/plan.js, fix/fixers.js)
+//   4. apply every automatic fix to a fresh copy, measure again, compare
 //      (fix/prove.js); if anything regressed, measure each patch unit alone
-//   4. measure the delivered set exactly as delivered
-//   5. write fixes.patch (proven only), suggestions.patch (never applied),
+//   5. measure the delivered set exactly as delivered
+//   6. write fixes.patch (proven only), suggestions.patch (never applied),
 //      fixes.json and FIXES.md (the pull-request body)
 import '../engine/env.js'; // .env, then .env.local
 import { mkdirSync, cpSync, existsSync, writeFileSync, rmSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
@@ -13,17 +14,19 @@ import { explored } from '../cli/states.js';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { launchOptions, engineBrowser } from '../engine/browser.js';
-import { applyEdits, overlaps, plan } from './plan.js';
+import { applyEdits, makeContext, overlaps, plan } from './plan.js';
 import { OUTPUT_MARK } from './source.js';
-import { copyRepo, removeCopy, sourceHash } from './copy.js';
+import { copyRepo, filesOf, removeCopy, sourceHash } from './copy.js';
 import { buildCommand, projectChecks, run, suiteCommand, suiteWorse } from './suite.js';
-import { buildCopy, measure, probeFindings, evaluate, serve, serveDir, openKey } from './prove.js';
+import { buildCopy, measure, probeFindings, evaluate, unsteadyIn, colourKept, serve, serveDir, openKey } from './prove.js';
+import { placesOf } from './places.js';
 import { Agent } from './agent/index.js';
 import { MODELS } from './agent/prompts.js';
 import { Ledger } from './agent/ledger.js';
 import { FixMemory } from './agent/memory.js';
 import { providerFrom } from './agent/providers.js';
 import { PNG } from 'pngjs';
+import { parseColor } from './color.js';
 import { usd } from './agent/pricing.js';
 import { testSuites, specsFor, runSuites, runTests, snapshotOnly, snapshotCommand, snapshotEdits, touchedAttributes, shoot, visualDiff, visualRegressed } from './agent/gates.js';
 
@@ -31,6 +34,8 @@ import { testSuites, specsFor, runSuites, runTests, snapshotOnly, snapshotComman
 const TARGET_STATES = 2;
 // Pages a regressed set is isolated on (a sample of those that regressed).
 const ISOLATE_PAGES = 6;
+// How often the set to deliver is measured again after something in it had to go.
+const ROUNDS = 4;
 class PastDeadline extends Error {}
 // The copies of a run and what was measured on them (each copy's link to node_modules goes first: copy.js).
 const clearWork = (work) => { if (existsSync(work)) for (const n of readdirSync(work)) removeCopy(join(work, n)); rmSync(work, { recursive: true, force: true }); };
@@ -78,7 +83,7 @@ export async function runFix(opts) {
   const mPatched = async (label, edits, only) => {
     try { return await m(label, edits, only); } catch (e) {
       if (!/^build failed/.test(e.message)) throw e;
-      log(`  ${label}: build failed with the edits applied`);
+      log(`  ${label}: build failed with the edits applied: ${e.message.split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 300)}`);
       runs.push({ label, pages: 0, clean: 0, findings: 0, buildFailed: true });
       return { pages: [], findings: [], buildFailed: e.message.slice(0, 600) };
     }
@@ -136,8 +141,16 @@ export async function runFix(opts) {
     } finally { server.close(); }
   }
 
-  // 2. Plan: the rule-based fixers first, then the agent for what they left.
-  const { fixes: detFixes, ctx } = plan(before, repo, { probes });
+  // 2. Where each finding is written: asked of the pages, in a copy with marks (places.js).
+  const { sheets, index: { left } } = makeContext(repo);
+  const where = await placesOf(before, repo, join(work, 'marked'), { sheets, build, serveSubdir: opts.serve, states, log });
+  if (!opts.keepWork) removeCopy(join(work, 'marked'));
+  const more = before.findings.filter((f) => f.occurrences.filter((o) => o.page.includes(' @')).length > 2).length;
+  if (more) log(`  ${more} finding(s) are in more than two explored states: where they are written was asked in two of them, and on every page as loaded`);
+  if (where.failed) log(`  ${where.failed}: no finding can be led back to its source`);
+  if (left.length) log(`  not read: ${left.map((x) => `${x.at} (${x.why})`).join(', ')}`);
+  // 3. Plan: the rule-based fixers first, then the agent for what they left.
+  const { fixes: detFixes, ctx } = plan(before, repo, { probes, places: where.of });
   let fixes = detFixes;
   let agent = null;
   if (opts.agent) {
@@ -193,7 +206,8 @@ export async function runFix(opts) {
   // whole, and of the specs those a change can reach (gates.js specsFor); the
   // baseline runs them all.
   const suites = opts.test === undefined && testCmd ? testSuites(repo) : null;
-  if (suites) tests.suites = { unit: suites.unit, e2e: suites.e2e.script, specs: suites.e2e.specs.length };
+  if (suites?.left.length) log(`  not run: ${suites.left.join(', ')}, part of npm test; no test runner was recognised in it`);
+  if (suites) tests.suites = { ...(suites.left.length && { left: suites.left }), unit: suites.unit, e2e: suites.e2e.script, specs: suites.e2e.specs.length };
   // (Each run's whole output is kept in <out>/tests/<label>.log.)
   const testRun = (dir, units, label) => {
     const log = join(out, 'tests', `${label}.log`);
@@ -219,7 +233,7 @@ export async function runFix(opts) {
   // The typecheck, when the project has one and it is green as it is (the build is part of every measurement).
   const typecheck = projectChecks(join(work, 'before')).find((c) => c.name === 'typecheck' && run(c.cmd, c.args, { cwd: join(work, 'before') }).code === 0) ?? null;
   if (typecheck) log('typecheck: green on the unmodified copy; it must stay so');
-  const visual = { runs: [], enabled: opts.visual ?? !!agent };
+  const visual = { runs: [], enabled: opts.visual ?? true };
   let beforeShots = null;
   const excerptsOn = (units) => {
     const m = {};
@@ -230,18 +244,16 @@ export async function runFix(opts) {
     return m;
   };
   // Every capture is kept in <out>/visual/ (with the fixed elements' boxes), for re-scoring by hand.
-  let shotN = 0;
   const shootBuild = async (label, units) => {
     const server = await serve(serveDir(join(work, label), opts.serve));
     let shots;
     try { shots = await shoot(server.url, proofPaths, before.run.viewport, excerptsOn(units), { states }); } finally { server.close(); }
     const dir = join(out, 'visual');
     mkdirSync(dir, { recursive: true });
-    const tag = `${label}${label === 'before' ? `-${++shotN}` : ''}`;
     for (const [page, s] of Object.entries(shots)) {
       const slug = page.replace(/[^\w]+/g, '_').replace(/^_|_$/g, '') || 'root';
-      writeFileSync(join(dir, `${tag}-${slug}.png`), PNG.sync.write(s.png));
-      writeFileSync(join(dir, `${tag}-${slug}.boxes.json`), JSON.stringify(s.boxes));
+      writeFileSync(join(dir, `${label}-${slug}.png`), PNG.sync.write(s.png));
+      writeFileSync(join(dir, `${label}-${slug}.boxes.json`), JSON.stringify(s.boxes));
     }
     return shots;
   };
@@ -307,14 +319,26 @@ export async function runFix(opts) {
         }
       }
     }
-    const vu = units.filter((u) => !drop.has(u) && u.fixes.some((fx) => fx.source));
+    // The colour that was promised is the one the text has now?
+    const promised = units.filter((u) => !drop.has(u)).flatMap((u) => u.fixes.flatMap((fx) => { const e = fx.edits.find((x) => x.contrast), colour = e ? parseColor(e.text) : fx.promise; return colour ? [{ u, f: before.findings.find((x) => x.fingerprint === fx.fingerprint), colour }] : []; }));
+    if (promised.length) {
+      const server = await serve(serveDir(join(work, label), opts.serve));
+      try { for (const [fp, why] of await colourKept(promised, { serverUrl: server.url, viewport: before.run.viewport, states, pages: proofPaths })) drop.set(promised.find((x) => x.f.fingerprint === fp).u, why); } finally { server.close(); }
+    }
+    const vu = units.filter((u) => !drop.has(u) && u.fixes.length);
     if (visual.enabled && vu.length) {
-      if (!beforeShots) beforeShots = [await shootBuild('before', units), await shootBuild('before', units)];
+      if (!beforeShots) {
+        // What differs between two builds of the unchanged project changes by itself: this page's own noise, pixel by pixel.
+        if (!existsSync(join(work, 'before-again'))) { copyRepo(repo, join(work, 'before-again')); buildCopy(join(work, 'before-again'), { build, serveSubdir: opts.serve, log }); }
+        beforeShots = [await shootBuild('before', units), await shootBuild('before-again', units)];
+        visual.cut = Object.entries(beforeShots[0]).filter(([, s]) => s.cut).map(([k]) => k);
+        visual.unsteady = Object.entries(visualDiff(beforeShots[0], beforeShots[1], null)).filter(([, d]) => d.unstable || d.heightChanged).map(([k]) => k);
+      }
       const d = visualDiff(beforeShots[0], await shootBuild(label, units), beforeShots[1]);
       const bad = visualRegressed(d);
       visual.runs.push({ label, diff: d, regressed: bad.map((b) => b.page) });
       if (bad.length) {
-        log(`  ${label}: pixels changed outside the fixed elements on ${bad.map((b) => b.page).join(', ')}; checking each model/memory unit alone`);
+        log(`  ${label}: pixels changed outside the fixed elements on ${bad.map((b) => b.page).join(', ')}; checking each unit alone`);
         for (const [i, u] of vu.entries()) {
           const vl = `${label}-visual-${i + 1}`;
           copyRepo(repo, join(work, vl));
@@ -323,17 +347,35 @@ export async function runFix(opts) {
           const du = visualDiff(beforeShots[0], await shootBuild(vl, [u]), beforeShots[1]);
           const bu = visualRegressed(du);
           visual.runs.push({ label: vl, diff: du, regressed: bu.map((b) => b.page) });
-          if (bu.length) drop.set(u, `pixels changed outside the fixed element on ${bu.map((b) => `${b.page} (${b.heightChanged ? 'page height changed' : `${b.outside} pixels`})`).join(', ')}`);
+          // Whether that is worse, a person sees at once: a suggestion, not a failure.
+          if (bu.length) drop.set(u, { look: bu.map((b) => `${b.page} (${b.error ?? (b.heightChanged ? 'the page has another height' : `${b.outside} pixels`)})`).join(', '), run: vl });
         }
       }
     }
     return drop;
   };
 
-  // 3-4. Prove a set of automatic fixes: all together; if anything
+  // 4-5. Prove a set of automatic fixes: all together; if anything
   // regressed, each patch unit alone; then the delivered set as delivered,
   // through the gates.
   let isolationRuns = 0;
+  // A regression is what the fixes bring and nothing else does. So before one is held against a fix, its pages are measured
+  // once more, unchanged and with the same edits: what one of the two pairs does not see twice comes and goes by itself,
+  // and is counted neither way from then on.
+  const unsteady = new Set();
+  let again = 0;
+  const caused = async (edits, r, fixes) => {
+    const judge = () => evaluate(before, r, fixes, { standard, unsteady });
+    const e = judge();
+    if (!e.regressions.length || r.buildFailed || !fits(1)) return e;
+    const pages = [...new Set(e.regressions.map((x) => x.page))].slice(0, ISOLATE_PAGES), n = ++again;
+    log(`  ${e.regressions.length} regression(s): measured once more, unchanged and with the edits, on ${pages.length} page(s)`);
+    for (const [first, second] of [[before, await m(`before-again${n > 1 ? `-${n}` : ''}`, null, pages)], [r, await mPatched(`again-${n}`, edits, pages)]]) for (const k of unsteadyIn(first, second, e.regressions)) unsteady.add(k);
+    const left = judge();
+    if (left.regressions.length < e.regressions.length) log(`  ${e.regressions.length - left.regressions.length} of them come and go by themselves`);
+    return left;
+  };
+
   // Isolation of a set that regressed (ev), measured on a sample of the pages
   // that regressed or stopped checking cleanly (ISOLATE_PAGES: each regressed
   // rule's first page, as loaded and base states first): each unit the
@@ -361,7 +403,7 @@ export async function runFix(opts) {
     const regresses = async (group, label) => {
       const r = await mPatched(label, group.flatMap((u) => u.edits), sample);
       isolationRuns++;
-      const e = evaluate(before, r, group.flatMap((u) => u.fixes), { standard });
+      const fixes = group.flatMap((u) => u.fixes), e = group.length === 1 ? await caused(group[0].edits, r, fixes) : evaluate(before, r, fixes, { standard, unsteady });
       return { r, e, bad: !!(e.regressions.length || e.lost.length) };
     };
     const search = async (group, label) => {
@@ -401,20 +443,20 @@ export async function runFix(opts) {
     let accepted = [];
     if (!units.length) return { status, accepted };
     const all = await mPatched(`${prefix}after-all`, units.flatMap((u) => u.edits));
-    const ev = evaluate(before, all, set, { standard });
+    const ev = await caused(units.flatMap((u) => u.edits), all, set);
     if (!ev.regressions.length && !ev.lost.length) {
       accepted = units.filter((u) => u.fixes.some((fx) => ev.gone.has(fx.fingerprint)));
     } else accepted = await isolate(units, ev, prefix, status);
     // The delivered set, measured as delivered. Units that do not hold up
     // (still measured, or failing a gate) are dropped and the rest measured again.
-    for (let round = 1; accepted.length && round <= 4; round++) {
+    for (let round = 1; accepted.length && round <= ROUNDS; round++) {
       const label = `${prefix}confirm-${round}`;
       const r = await mPatched(label, accepted.flatMap((u) => u.edits));
-      const e = evaluate(before, r, accepted.flatMap((u) => u.fixes), { standard });
+      const e = await caused(accepted.flatMap((u) => u.edits), r, accepted.flatMap((u) => u.fixes));
       if (e.regressions.length || e.lost.length) {
         // Units that passed isolation on its sample but regress as delivered:
         // isolated again on what regressed now (a last round claims nothing).
-        if (round < 4 && !r.buildFailed && isolationRuns < maxIsolation) { accepted = await isolate(accepted, e, `${prefix}c${round}-`, status); continue; }
+        if (round < ROUNDS && !r.buildFailed && isolationRuns < maxIsolation) { accepted = await isolate(accepted, e, `${prefix}c${round}-`, status); continue; }
         for (const u of accepted) for (const fx of u.fixes) status.set(fx.fingerprint, { status: 'not-proven', why: r.buildFailed ? 'units built alone but the build failed with all of them applied' : 'units passed alone but regressed together', regressions: e.regressions });
         accepted = [];
         break;
@@ -440,14 +482,20 @@ export async function runFix(opts) {
       accepted = ok;
       const dropped = await gate(label, accepted);
       if (dropped.size) {
-        for (const [u, why] of dropped) for (const fx of u.fixes) status.set(fx.fingerprint, { status: 'rejected', why });
+        for (const [u, why] of dropped) for (const fx of u.fixes) status.set(fx.fingerprint, why.look && e.gone.has(fx.fingerprint)
+          ? { status: 'finding-gone', advice: `The finding is gone, and something else looks different too: ${why.look}. Compare the pictures of ${why.run} and before in visual/ first.` }
+          : { status: 'rejected', why: why.look ? `something else looks different: ${why.look}` : why });
         accepted = accepted.filter((u) => !dropped.has(u));
         continue;
       }
       for (const u of accepted) for (const fx of u.fixes) status.set(fx.fingerprint, e.gone.has(fx.fingerprint) ? { status: 'proven', run: label, after: r } : { status: 'not-proven', why: 'its edit is in the patch for another finding, but this finding was still measured after it' });
       break;
     }
-    if (accepted.length && !accepted.some((u) => u.fixes.some((fx) => status.get(fx.fingerprint)?.status === 'proven'))) accepted = [];
+    if (accepted.length && !accepted.some((u) => u.fixes.some((fx) => status.get(fx.fingerprint)?.status === 'proven'))) {
+      // (The rounds were over: what was left had not been measured as it is.)
+      for (const u of accepted) for (const fx of u.fixes) if (!status.has(fx.fingerprint)) status.set(fx.fingerprint, { status: 'not-proven', why: `stopped after ${ROUNDS} rounds: in each something of the set had to go, and what is left was not measured by itself. Run it again` });
+      accepted = [];
+    }
     for (const fx of set) if (!status.has(fx.fingerprint)) status.set(fx.fingerprint, { status: 'not-proven', why: 'applied, but the finding was still measured (or its page was not re-checked cleanly)' });
     return { status, accepted };
   };
@@ -541,13 +589,16 @@ export async function runFix(opts) {
 
   // 5. Deliver. A fix whose check cannot tell right words from wrong ones (fixers.js `measured`)
   // is a suggestion: its finding is gone, which proves only that something is written there.
-  for (const fx of auto) if (fx.review && status.get(fx.fingerprint)?.status === 'proven') status.set(fx.fingerprint, { ...status.get(fx.fingerprint), status: 'finding-gone' });
-  let delivered = accepted.filter((u) => !u.fixes.some((fx) => fx.review));
+  // So is one that changes a file of a submodule: this repository cannot take it, whoever keeps that one has to.
+  const ours = new Set(filesOf(repo).files), elsewhere = (fx) => fx.edits.find((e) => !ours.has(e.rel))?.rel;
+  for (const fx of auto) if ((fx.review || elsewhere(fx)) && status.get(fx.fingerprint)?.status === 'proven') status.set(fx.fingerprint, { ...status.get(fx.fingerprint), status: 'finding-gone',
+    ...(elsewhere(fx) && { elsewhere: elsewhere(fx), advice: `Measured, and the finding is gone. It is not in fixes.patch because ${elsewhere(fx)} is not a file of this repository but of one inside it (a submodule): it has to be changed there.` }) });
+  let delivered = accepted.filter((u) => !u.fixes.some((fx) => fx.review || elsewhere(fx)));
   // (The set was measured with those suggestions in it: measured again as it is delivered, without.)
   if (delivered.length && delivered.length < accepted.length) {
     let r = null;
     try { r = await mPatched('delivered', delivered.flatMap((u) => u.edits)); } catch (e) { if (!(e instanceof PastDeadline)) throw e; }
-    const e = r && evaluate(before, r, delivered.flatMap((u) => u.fixes), { standard });
+    const e = r && await caused(delivered.flatMap((u) => u.edits), r, delivered.flatMap((u) => u.fixes));
     const holds = e && !e.regressions.length && !e.lost.length;
     for (const u of delivered) for (const fx of u.fixes) {
       if (status.get(fx.fingerprint)?.status !== 'proven') continue;
@@ -559,7 +610,7 @@ export async function runFix(opts) {
   const proven = auto.filter((fx) => status.get(fx.fingerprint)?.status === 'proven');
   const provenEdits = dedupe(delivered.flatMap((u) => u.edits));
   const patch = diffOf(repo, provenEdits, join(work, 'diff-proven'));
-  const reviewEdits = accepted.filter((u) => u.fixes.some((fx) => fx.review)).flatMap((u) => u.edits);
+  const reviewEdits = auto.filter((fx) => status.get(fx.fingerprint)?.status === 'finding-gone').flatMap((fx) => fx.edits);
   const suggestEdits = [...reviewEdits, ...fixes.filter((f) => f.mode === 'suggest' && f.edits?.length).flatMap((f) => f.edits.map((e) => ({ ...e, fixes: [f.fingerprint] })))];
   // (Two suggestions for one spot: the first is in the file, both are in FIXES.md.)
   const spots = [];
@@ -583,17 +634,17 @@ export async function runFix(opts) {
     const f = before.findings.find((x) => x.fingerprint === fx.fingerprint);
     return {
       fingerprint: fx.fingerprint, rule: fx.rule, kind: f.kind, sc: f.sc, family: fx.family, locator: fx.locator, pages: fx.pages,
-      by: fx.mode === 'auto' ? fx.source ?? 'rules' : null,
+      by: fx.mode === 'auto' ? fx.source ?? 'rules' : null, ...(st?.elsewhere && { elsewhere: st.elsewhere }),
       status: fx.mode === 'auto' ? st.status : fx.mode === 'suggest' ? 'suggested' : 'not-covered',
       ...(st && !['proven', 'finding-gone'].includes(st.status) ? { why: st.why, ...(st.regressions?.length ? { regressions: st.regressions } : {}) } : {}),
       ...(fx.agent ? { agent: fx.agent } : {}), ...(fx.task ? { task: fx.task } : {}),
       at: fx.at ?? null,
       mapping: fx.mapping ? { status: fx.mapping.status, ...(fx.mapping.status !== 'mapped' ? { reason: fx.mapping.reason, candidates: fx.mapping.candidates } : {}) } : fx.at ? { status: 'mapped' } : null,
-      change: fx.change ?? fx.suggestedChange ?? null, basis: fx.basis ?? null, advice: fx.advice ?? null,
+      change: fx.change ?? fx.suggestedChange ?? null, basis: fx.basis ?? null, advice: st?.advice ?? fx.advice ?? null,
       edits: (fx.edits ?? []).map((e) => e.id ?? null).filter(Boolean),
       evidence: st?.status === 'proven' ? {
         before: { page: f.evidence.page, excerpt: f.evidence.excerpt, details: f.occurrences[0]?.details ?? [], screenshot: existsSync(join(evidenceDir, `${fx.fingerprint}-before.jpg`)) ? `evidence/${fx.fingerprint}-before.jpg` : null },
-        after: { measured: `not found by the same checks on ${fx.pages.join(', ')} (checked cleanly)`, ...(afterEvidence.get(fx.fingerprint) ?? {}) },
+        after: { measured: `not found by the same checks on ${fx.pages.filter((p) => st.after.pages.some((q) => q.key === p && q.status === 'ok' && !q.checkErrors.length)).join(', ')}${((n) => (n ? `; ${n} more of its pages and states were not measured after the fix` : ''))(fx.pages.filter((p) => !st.after.pages.some((q) => q.key === p && q.status === 'ok' && !q.checkErrors.length)).length)}`, ...(afterEvidence.get(fx.fingerprint) ?? {}) },
       } : undefined,
     };
   });
@@ -601,7 +652,7 @@ export async function runFix(opts) {
   // heading level fixed for heading-order also ends heading-level-skipped).
   // Counted apart, never as proven fixes.
   if (proven.length) {
-    const ev = evaluate(before, status.get(proven[0].fingerprint).after, fixes.filter((f) => f.mode !== 'auto'), { standard });
+    const ev = evaluate(before, status.get(proven[0].fingerprint).after, fixes.filter((f) => f.mode !== 'auto'), { standard, unsteady });
     for (const r of records) if (ev.gone.has(r.fingerprint) && (r.status === 'suggested' || r.status === 'not-covered')) r.goneWithPatch = true;
   }
   const count = (s) => records.filter((r) => r.status === s).length;
@@ -630,12 +681,14 @@ export async function runFix(opts) {
     goneWithPatch: records.filter((r) => r.goneWithPatch).length,
     mapped: records.filter((r) => r.mapping?.status === 'mapped').length,
     ambiguous: records.filter((r) => r.mapping?.status === 'ambiguous').length,
+    ...(left.length && { notReadSources: left }), ...(where.failed && { placesFailed: where.failed }), ...(where.unread.length && { notRead: where.unread }),
     regressionsDelivered: 0,
     baseline, measurements: runs, isolationRuns,
     // (Which browser our scans launched, and how it was had: engine/browser.js.)
     browser: engineBrowser(),
     tests: testCmd ? { command: testCmd, ...(tests.suites && { suites: tests.suites, e2e: suites.e2eOff ?? 'run', ...(suites.e2eBrowser?.ok && { e2eBrowser: (({ launch, ok, ...rec }) => rec)(suites.e2eBrowser) }) }), baseline: tests.baseline && { ok: tests.baseline.ok, seconds: tests.baseline.seconds, ...(tests.baseline.e2e && { e2e: tests.baseline.e2e }), ...(tests.baseline.passed && { passed: tests.baseline.passed }), ...(tests.baseline.failing?.length && { failing: tests.baseline.failing }), ...(tests.baseline.ok ? {} : { tail: tests.baseline.tail }) }, runs: tests.runs } : null,
-    visual: visual.enabled ? visual.runs.map((v) => ({ label: v.label, regressed: v.regressed, pages: Object.fromEntries(Object.entries(v.diff).map(([k, d]) => [k, d.unstable ? 'unstable' : d.error ?? `${d.outside} pixels outside${d.heightChanged ? ', height changed' : ''}`])) })) : null,
+    ...(visual.unsteady?.length && { unsteady: visual.unsteady }), ...(visual.cut?.length && { cut: visual.cut }), ...(unsteady.size && { unsteadyFindings: [...new Set([...unsteady].map((k) => { const p = k.split('\u0000'); return `${p[0]} on ${p.at(-1)}`; }))] }),
+    visual: visual.enabled && beforeShots ? visual.runs.map((v) => ({ label: v.label, regressed: v.regressed, pages: Object.fromEntries(Object.entries(v.diff).map(([k, d]) => [k, d.unstable ? 'unstable' : d.error ?? `${d.outside} pixels outside${d.heightChanged ? ', height changed' : ''}`])) })) : null,
     seconds: Math.round((Date.now() - t0) / 1000),
   };
   if (agent) {
@@ -772,7 +825,7 @@ export function markdown(r, before) {
   const L = [];
   L.push('# wrkr fixes', '');
   if (s.sourceEdits != null) L.push(`**${s.sourceEdits} source edit${s.sourceEdits === 1 ? '' : 's'}** in ${s.sourceFiles} file${s.sourceFiles === 1 ? '' : 's'} (fixes.patch) **resolve ${s.proven} findings**: one edit often resolves the same finding on many pages and states, so the findings count is not a count of fixes.`, '');
-  L.push(`${s.proven} of ${s.findings} findings resolved and **re-measured**: the same checks ran on the patched build and the finding was gone, with no new or extra finding on any page checked (${s.measurements.length} measurements${s.isolationRuns ? `, ${s.isolationRuns} of them isolating single fixes` : ''}). ${s.suggested} more are suggestions for a person. This is a set of measured fixes, not a statement of conformance.`, '');
+  L.push(`${s.proven} of ${s.findings} findings resolved and **re-measured**: the same checks ran on the patched build and the finding was gone, with no new or extra failure or question at the level the project aims for, on the ${r.proofPages?.length ?? r.pages.length} page(s) and state(s) that were checked cleanly both times (${s.measurements.length} measurements${s.isolationRuns ? `, ${s.isolationRuns} of them isolating single fixes` : ''}). ${s.suggested} more are suggestions for a person. This is a set of measured fixes, not a statement of conformance.`, '');
   L.push('| | count |', '|---|---|');
   L.push(`| proven fixes (in this patch) | ${s.proven} |`, `| applied but not proven (left out) | ${s.notProven + s.rejected} |`, `| suggestions (not applied) | ${s.suggested + s.findingGone} |`, `| no fixer for the rule | ${s.notCovered} |`, '');
   if (s.baseline?.reused) L.push(`The measurement before any fix is reused from an earlier run (${s.baseline.from}, measured ${s.baseline.date ?? 'at an unknown time'}): the repository's files and the explored states were checked to be the same. The measurements after the fixes are this run's.`, '');
@@ -794,12 +847,12 @@ export function markdown(r, before) {
   const sug = r.fixes.filter((f) => f.status === 'suggested');
   if (sug.length) {
     L.push('## Suggestions (need a person; not applied)', '');
-    for (const f of grouped(sug).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\` (the closest match to its markup)` : ''}: ${f.advice}${f.change ? ` Proposed: \`${f.change}\` (in suggestions.patch).` : ''}${f.agent ? ` Fix agent: ${f.agent.status}${f.agent.why ? ` (${String(f.agent.why).slice(0, 200)})` : ''}.` : ''}`);
+    for (const f of grouped(sug).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: ${f.advice}${f.change ? ` Proposed: \`${f.change}\` (in suggestions.patch).` : ''}${f.agent ? ` Fix agent: ${f.agent.status}${f.agent.why ? ` (${String(f.agent.why).slice(0, 200)})` : ''}.` : ''}`);
     L.push('');
   }
   const review = r.fixes.filter((f) => f.status === 'finding-gone');
   if (review.length) {
-    L.push('## To read before use (in suggestions.patch)', '', 'With these the finding is gone, which shows that something is written there, not that it is right.', '');
+    L.push('## To read before use (in suggestions.patch)', '', 'With these the finding is gone. That shows that something is written there, not that it is right, or something else changed with it.', '');
     for (const f of grouped(review).map((g) => ({ ...g[0], n: countOf(g) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: \`${f.change}\`. ${f.advice}`);
     L.push('');
   }
@@ -809,6 +862,11 @@ export function markdown(r, before) {
     for (const f of grouped(left).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: \`${String(f.change).slice(0, 160)}\` - ${short(f.why)}${f.regressions?.length ? ` (${f.regressions.slice(0, 3).map((x) => `${x.rule} +${x.excess} on ${x.page}`).join('; ')}${f.regressions.length > 3 ? `; ${f.regressions.length - 3} more` : ''})` : ''}`);
     L.push('');
   }
+  if (s.placesFailed) L.push(`Where the findings are written is not known for any of them: ${s.placesFailed}.`, '');
+  if (s.notReadSources) L.push(`Not read: ${s.notReadSources.map((x) => `\`${x.at}\` (${x.why})`).join(', ')}.`, '');
+  if (s.tests?.suites?.left) L.push(`**Part of the project's \`npm test\` was not run:** ${s.tests.suites.left.map((x) => `\`${x}\``).join(', ')}. No test runner was recognised in it. Run it yourself before merging.`, '');
+  if (s.unsteadyFindings) L.push(`Found in one measurement of the same source and not in the next, so held neither for nor against a fix: ${s.unsteadyFindings.slice(0, 5).join('; ')}${s.unsteadyFindings.length > 5 ? ` and ${s.unsteadyFindings.length - 5} more` : ''}.`, '');
+  if (s.visual) L.push(`Pictures of every page checked were compared with two builds of the unchanged project: what differs outside a fixed element, by one pixel or more, is not delivered as proven.${s.unsteady?.length ? ` Not judged, because these change by themselves: ${pagesText(s.unsteady)}.` : ''}${s.cut?.length ? ` Compared only down to 4000 pixels: ${pagesText(s.cut)}.` : ''}`, '');
   if (s.tests) {
     const failingBase = s.tests.runs.some((x) => x.newFailures) && !s.tests.baseline?.ok;
     L.push(`Repository tests (\`${s.tests.suites ? [...s.tests.suites.unit, s.tests.suites.e2e].join(', ') : s.tests.command}\`): ${s.tests.baseline?.ok ? `passed unmodified and were a gate (${s.tests.runs.filter((x) => !x.ok).length} failing run(s) of ${s.tests.runs.length})` : failingBase ? 'failed on the unmodified copy; a gate by name (no test may fail that passed there)' : 'failed on the unmodified copy with failures that could not be read, so they were not a gate'}.${s.tests.e2e && s.tests.e2e !== 'run' ? ` End-to-end tests: ${s.tests.e2e}.` : ''}${s.tests.e2eBrowser ? ` They ran on ${s.tests.e2eBrowser.label}${s.tests.e2eBrowser.how === 'reused' ? '' : ' (not the build their playwright was made for: results can differ)'}, launched through a wrapper config extending the repository's (the app under test unchanged).` : ''}`, '');
