@@ -5,7 +5,7 @@ name: Suites
 
 on:
   push:
-    branches: ['**']
+    branches: [next]
   workflow_dispatch:
 
 permissions:
