@@ -29,7 +29,7 @@ export function prSummary(report, { html = true, fixes = '', runUrl = '', failOn
   const bad = tripping(report, failOn, newOnly);
   const L = ['## wrkr: accessibility', ''];
   L.push(`**${s.fail} failure${s.fail === 1 ? '' : 's'}, ${s.review} to review** on ${report.pages?.length ?? 0} page${report.pages?.length === 1 ? '' : 's'}.${failOn !== 'none' ? (bad.length ? ` ${bad.length} ${newOnly ? 'new or regressed ' : ''}finding${bad.length === 1 ? '' : 's'} fail this check.` : ' Nothing fails this check.') : ''}`);
-  if (d.previousRuns) L.push('', `Since the last run: ${d.new} new, ${d.regressed} regressed, ${d.fixed} fixed, ${d.persisting} still there.`);
+  if (d.previousRuns) L.push('', `Since the last run: ${d.new} new, ${d.regressed} regressed, ${d.notSeen} not seen again, ${d.persisting} still there.`);
   const fails = report.findings.filter((f) => f.kind === 'fail').sort((a, b) => (b.delta === 'new' || b.delta === 'regressed') - (a.delta === 'new' || a.delta === 'regressed'));
   if (fails.length) {
     L.push('', '| | Problem | WCAG | Page |', '|---|---|---|---|');

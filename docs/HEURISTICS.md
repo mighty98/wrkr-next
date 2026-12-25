@@ -1,8 +1,8 @@
 # Heuristics register
 
-This page covers the accessibility checks and `wrkr verify`. It is not complete: code review, security
-and fix have word lists and chosen numbers of their own that are not written down here yet. An earlier
-version of this page said that every heuristic in the code was listed. That was wrong.
+This page covers the accessibility checks, `wrkr verify`, what is hidden from an AI, and `wrkr fix`. It is not
+complete: code review and security have word lists and chosen numbers of their own that are not written down here yet. An
+earlier version of this page said that every heuristic in the code was listed. That was wrong.
 
 The wrkr's rule: a **fail** must rest on a specification (WCAG success criterion, ACT rule, HTML or
 ECMAScript spec, W3C accname) or on a direct measurement in a real browser. Anything that rests on
@@ -27,7 +27,7 @@ paths referenced below name where each method lives there.
 | H5 | dom-checks `autocomplete-missing` | Label word patterns to nominate personal-data fields | review | not measured yet | Decision layer "does this field ask for the user's own information, and which kind?" |
 | H6 | render-checks `languageOfParts` | franc thresholds: winner margin 0.9, declared language below 0.75 | page-level fail (3.1.1), parts review | not measured yet | Calibrate the thresholds on labelled pages; for parts, decision layer |
 | H7 | dom-checks `main-heading-misplaced` | More than half the text before the h1 | review | not measured yet | Remove, or decision layer on page structure |
-| H8 | render-checks `layerFocus` | "A layer = newly shown, exposed (not aria-hidden/inert) floating (fixed/absolute) element containing focusables, or a newly shown dialog/menu/listbox"; passes when the next Tab reaches it | fail (2.4.3), gated by policy | v0.6.1: 0/15 (old definition, which counted hidden and pre-existing layers) | Measure on real sites; this is a definition we chose, not WCAG's |
+| H8 | render-checks `layerFocus` | "A layer = newly shown, exposed (not aria-hidden/inert) floating (fixed/absolute) element containing focusables, or a newly shown dialog/menu/listbox"; passes when the next Tab reaches it. Looked at when the page has come to rest (nothing the key set off is pending, no request open, nothing moving: `atRest`); a layer that never does in the trigger's share of the time is not judged | fail (2.4.3), gated by policy | v0.6.1: 0/15 (old definition, which counted hidden and pre-existing layers) | Measure on real sites; this is a definition we chose, not WCAG's |
 | H9 | dom-checks `table-without-headers` | Chrome's data-vs-layout table classification (itself a heuristic inside Chrome) | fail only when exposed as data table | not measured yet | It is what assistive technology is told, which is what users get; keep, but layout tables stay review |
 | ~~H10~~ | render-checks `contrastOnPixels` | (v0.7: removed. The halo rule read the text-shadow style; v0.7 measures per character as ACT afw4f7 defines it: shadow pixels are background pixels, and the best-case contrast counts them.) | – | – | done |
 | H12 | render-checks `fieldBoundary` | "Tight wrapper" = an ancestor holding no other focusable except buttons/labels and no text outside them; a button whose box touches the field (gap <= 1 px, sub-pixel rounding) makes a search bar -> review | fail / review, gated by policy | v0.6.1 (old rule): 2/11 | Measure on real sites |
@@ -156,7 +156,7 @@ read from a specification. None of them decides a fail by itself.
 | F8 | states.js | 422 as "the server rejected the submission" | RFC 9110's status for content it understood and cannot process |
 | F9 | personas.js | Low vision = 320 x 256 CSS px (400% of 1280 x 1024); 1.4.10 gives the 320 width, the height follows the window | Viewport |
 
-Run-time budgets: click probes 40, hover probes 20, navigation links 20, interaction depth 2,
+Run-time budgets of this part (engine/flows): click probes 40, hover probes 20, navigation links 20, interaction depth 2,
 Tab presses per cycle 400, invalid scenarios per form 6, watch with no input 10 s (also the longest
 wait for focus-shown content to go away in the keyboard tour), Orca Tab steps 150 and line-by-line
 steps 250, opening an explored state 3 attempts, one page state in the bench runner 20 min.
@@ -231,14 +231,105 @@ What is reported as a secret is decided by a list of its own (formats.json `assi
 | CHECK_BUDGET_MS | 120000 | engine/check.js: one check on one page |
 | short timer cut-off | 1000 ms | engine/idle.js: longer timers are polling/autoplay, not a reaction |
 | lookahead rounds | 3 | engine/state: learning rounds per hypothesis |
-| hover triggers | 40 | engine/render-checks hoverContent: triggers tried per page |
-| layer triggers | 30 | engine/render-checks layerFocus: triggers tried per page |
 | probe page load | 20000 ms | engine/render-checks openProbe / layerFocus / selectChangesContext: loading the page copy |
 | iframe Tab presses | focusable count + 5 | engine/check.js keyboardChecks: presses inside a frame before it is reported as a possible trap (review) |
 
-Exceeding a budget is recorded (checkErrors) and never turned into a finding.
+Exceeding a budget is recorded (checkErrors, or `tried` with what was not reached) and never turned into a finding.
+
+**What a check that presses leaves out is in the report** (`tried` of a page, engine/render-checks.js `tally`), with the reason:
+what its time did not reach (a check has 120 s on a page, and no number of controls ends it before that, so a slow machine sees less of a page
+with very many of them), what the second copy of the page does not have. Checks press in such a copy, and it
+is ready when every control of the checked page stands in it at the same place and what listens there listens here, as the browser says
+(`getEventListeners`, of each element and of document, window and body). A page that is another one each time is waited for until it is quiet
+(at most 5 s, as for the page itself), tried as far as it came, and what did not come is named. A check that tried nothing of what it had to try
+is an error of that check: for its own rules nothing on that page counts as gone, nor as new. What is pressed is
+what was meant: a control is looked for by its tag, its own words, its name and its target (and the line that draws it, in a marked copy), as they
+were when the page was opened, first at its place and then anywhere. One that reads differently now, or that moved among others that read the same,
+is left out with that reason, and no finding says "no other control does the same" when one of those could not be tried. Two at the same place
+that agree in all of it are not told apart (the "Delete" of two rows that changed places): a finding is then told at the place, not at the row.
+What a press does is what comes, goes, or changes its text, its value, its state or the address. A click that changes only a class or a style is
+left out and says so (a ripple does that on every click), and one that does nothing is named in the report with that (`aside`).
 
 ## WCAG numbers (from the standard, not chosen)
 
 4.5:1 / 3:1 contrast, 24 px targets, 320 CSS px reflow, 200% text, text-spacing values (1.5 / 0.12em /
 0.16em / 2em), 3 s audio, 5 s moving content: all from WCAG 2.2.
+
+## Fix (`fix/`)
+
+What the fixer decides by a number, a list or a name today. "Applied" means that it can decide whether an edit is
+delivered as proven; everything else only shapes a suggestion or is a limit. Facts are at the end.
+
+**Applied**
+
+| What | Where | What can go wrong | What replaces it |
+|---|---|---|---|
+| A plain colour written in a rule (no name of the project) becomes the nearest one that can be read, with the same hue and saturation | fixers.js `fixContrast` | Nobody is asked whether another colour of the project belongs there | The two readers, as for a named colour |
+| Colours with a name are decided together: one question for every line that gives a text its colour by a name alone. The AI says the names, and of each whether it stays as it is, gets another value or is new; what else takes a name in the styles stands beside it. The value is computed, the nearest that can be read at every place that takes it, and in a theme where nothing was found it gets the value the old name has there | fix/agent/shared.js | A name the AI takes can be the wrong one: the second reader is asked for each line, as before. A colour put together in another way than one name (a fallback, a function) is asked about by itself. Where a script or a template gives a name to something, that is not listed. A name with another value changes more than was found: when that can be seen, a person gets the repair. Several answers in one are lost together when the answer does not come | Counted on projects whose authors named the colours |
+| Names that would become one colour, or a button that would get lighter under the pointer instead of darker, are said to the AI with the values that keep the steps between them. It names the steps to keep; one it lets go is asked about once more, and then stands beside the repair | fix/agent/shared.js `stepped` | Two names are a step when one takes the place of the other in the same rule under the pointer, or when they would become the same. Others are not said. A step is kept as a ratio of lightness, so the darker of two gets much darker | Counted on projects whose authors named the colours |
+| A look that told a state (under the pointer, with the keyboard on it, pressed, switched off, the open page) and tells it no more after the repair makes that repair one for a person | fix/looks.js | Compared is what the browser computes for the element and what is in it, not a picture. A step that only gets smaller is not told. Of classes only those are known as a state that the element's own tag names under a condition | A picture of each state, and a reader |
+| A plain colour where the project takes a named one, and a new value for a name that is used elsewhere, are never applied: a person gets them, with the project's own colours that can be read there | fix/agent/index.js `look` | The names come from the browser. What the edit writes is read from its text by pattern: a colour made another way (a function, a preprocessor) is not recognised, and a second reader decides on it as on any other | The colour of the repaired page, asked of the browser with its names |
+| The text of a picture: one reader sees the page with and without it, another finds the picture by the text | fix/agent/pictures.js | Both can be wrong in the same way; a text can fit its picture and still leave out what matters there. They look at the first place of the line only: at the others it is the same picture, and what stands beside it may differ. The only picture of a page, one line that shows different pictures, and a place where it could not be seen, are handed over | Counted on pictures whose authors wrote a text |
+| What the control does is compared, for a name, at every place its line draws it: what it leads to, or else the words that say what was seen | fix/press.js `kindOf`, fix/agent/index.js `names` | Two places that do the same and show other words are taken for different, and a person gets the name. Only pages that were visited are places | Nothing: it errs to the side of asking a person |
+| A name gets a second try when a reader takes the first for something else | fix/agent/index.js `names` | With two things to pick from, a name that says nothing passes one of two tries three times in four. How many things there were, and that it was the second name, stands beside "proven" | Counted with planted wrong names (fix/bench/planted.mjs) |
+| The main part of a page: a reader picks, from the words of its parts, those the page is there for; the repaired page has to hold these and none of the others | fix/agent/parts.js | The reader can pick wrong, and gets the first 500 characters of each part. Parts are what the page shows when it opens; two that say the same are one. A part without words, and a page of one single part, are handed over | Counted on pages whose authors wrote a main part |
+| Source lines shown to the model around each place the parts of a page are written at: 6 | fix/agent/context.js | What it needs stands further away; then it answers that a person is needed | The whole component, read by the graph |
+| An `aria-label` that differs from the text shown goes when a reader finds what the control does from that text alone | fix/agent/index.js `shown` | Only controls on visited pages are tested; a shared component can be used elsewhere without text, where that was its only name. The report says so | More pages visited, or every use of the component read in the source |
+| What a page shows, changes or sends with nothing pressed is not what a control does: the page is looked at twice without a press, and that is taken off what each press shows | fix/press.js `effectOf` | What the page does by itself less often than that is still taken for the control's, when it happens at both presses. A key that shows the same letter the page shows by itself loses it | More looks at the page left alone |
+| A control the keyboard may not get to is no fault when Tab or the arrow keys get to it, or when Enter on a control they do get to does the same; else it goes into the tab order, and the page is walked again | fix/keys.js, fix/press.js | A widget that listens to other keys (Home, a letter) is told as a fault. Two controls that do the same are found by what is seen when a page is just opened. Of how many controls it was not seen what they do is said, and then a person gets it | The keys the page itself listens to |
+| A sign (no letter and no digit, or one letter on a control that gives itself a name without it: an X read out as "Close"), measured as hard to see, is a fault when a reader who sees the place says that it tells something, and none when they say it only decorates | fix/agent/index.js `signs` | One reader decides, at the first of its places, and can be wrong. What they said stands in the report | A second reader |
+| An answer that contradicts what the program knows (a letter that is not on the list, words quoted that stand nowhere, lines nobody showed), or that takes a step between two colours away without saying so, goes back once with that shown, then a person gets it | fix/agent/facts.js, index.js `asked` | Told what is wrong, a reader can say the next best thing. A control taken for another one is therefore no slip: that is the answer, and a person gets it | Counted with planted wrong answers |
+| A new focus outline is 2 pixels wide, 2 pixels away, in the colour of the text | fixers.js `fixFocus` | Visible, and perhaps not the project's look | The project's own focus style, seen on its other controls |
+| Which rule removes the outline or sizes a target: the selector is compared with the element's tag, id and classes | css.js `selectorTargets` | The wrong rule; then the finding stays, and the edit is not delivered | The browser says it, as it does for colours |
+| An element in a second scan is the same one when its tag reads the same without the attributes a fix sets, and the first 80 characters in it | prove.js `identity` | Two elements that read alike are one | Its mark |
+| Whether the project has a translation function: names of seven libraries and how their calls look, three calls | agent/conventions.js | An edit of a model is turned down, or text goes past the translation | The graph: what the texts on the page go through |
+| Which snapshots of tests may be written anew: only lines where class names or single declarations changed, or an attribute a fix changed | agent/gates.js `snapshotEdits` | A line that looks like a declaration and is content is let through | The snapshot written by the fixed copy, read by somebody |
+| Which parts of `npm test` are tests: the names of eight runners in its scripts | agent/gates.js `testSuites` | A runner nobody listed is not run; it is named in the report, and beside every proven fix | Run every part, and see which one reports tests |
+| Whether tests ran is read in what the command prints, in the forms of the runners we know: names of failures, and the whole line in which jest, vitest, node, mocha, playwright, pytest and cargo count their tests | suite.js `readRun`, `outcome` | A program that prints exactly such a line and tests nothing is believed. A runner that prints in another form: "no test could be read", so its tests count as nothing, neither passed nor a gate. Windows ends a missing command like any failure, so there it is told the same way | The runner's own report as data, where it writes one |
+| Whether the test an AI wrote for a fix ran at all before it: node names a file it could not load as one failed test with the name of the file | code.js `runTest` | A test whose name ends like its file is taken for one that did not run, and proves nothing. Where pytest is not installed a Python test runs as a script: its exit code and the kind of its last error are all there is | The runner's own report as data |
+| A test that fails with all fixes and passes the second time is taken for one that fails by chance | index.js `gate` | A fix that breaks something now and then passes | The unchanged copy run as often |
+| Whether a target's class rule is its own: the classes around it in the 3,000 characters before | fixers.js `fixTarget` | A size given to other elements too; it is measured, and pixels outside make it a suggestion | The browser says which rules match |
+| Fix memory: the same attributes and markup, or the same lines within 40 lines, is the same case; two failures end a template | agent/memory.js | For measured kinds only, and measured again each time | The line that decides, by its mark |
+| Without git: folders called `dist`, `build`, `out` and the like at the top are made by a build | copy.js `BUILT` | Somebody's own folder is not copied | Nothing: git says it |
+| What a model may change: accessibility attributes, for colours and sizes also style and class | agent/validate.js | A right edit is turned down | Stays: it keeps a model from changing more than was asked |
+
+**Limits**, said in the log or in FIXES.md: 2 explored states a fix is proven in and asked for its place in; 6 pages to
+find which fix made something worse; 15 measurements for that; 4 rounds of measuring what is left; 4,000 pixels of a page
+are compared; files over 512 KB are not read.
+
+**What a reader is shown** (not said in the report): 12 pictures of a page to find one among; 30 names of other controls;
+6 uses of a named colour; 80 characters of a text beside, a heading or a label; 2,000 characters of a page for its
+language; 500 characters of each part of a page (160 for the model that writes); answers of 1,000 to 3,000 tokens. With less to pick from a wrong text is found by chance more easily: among 12
+once in twelve, among 2 every second time. How many there were is in the report.
+
+Said at the start of a run, with how long it may take at worst (fix/time.js), and ended earlier by `--max-minutes`: 120 seconds for pressing the controls of a page that are asked about, as many for the others, for the walk with the keyboard and for Enter on what it gets to; what was
+not pressed is counted there. 120 seconds more go to the other places the same line draws them at; one that was not reached is
+not known, and its name goes to a person.
+
+Said where it happens: a finding's element is looked for where it stood when it was found, and has to read the same there (its words;
+without any, its attributes and what is inside it). Class and style may be other ones, when the one we look for stands nowhere else on
+the page; in a build with repairs also the attributes the repair changes. When another element stands there, none is taken instead.
+Of a translated project every place that holds a name the component uses is shown, with what it lacks.
+
+Said beside the word "proven", or in FIXES.md, because nothing guards against it:
+
+- Each control is pressed only on a page just opened. What a second press does (a switch that goes back) was not seen.
+- Whether the keyboard gets to a control is walked on a page as it opens (or after the welcome on it was closed), with Tab and the arrow
+  keys. Controls that are only there after something else was done are not walked to, and that is said with the finding.
+- Requests that only read (GET, GraphQL queries) are really sent to servers elsewhere while controls are pressed. The servers are named.
+- What a page's worker says into a socket is not held back. Requests that change data, beacons and the page's own sockets are.
+- Where the keyboard may get to a control now, Enter is compared with the pointer. When that could not be done, the fix is still proven, and that nobody could look is said.
+- Whether a colour the rules chose is the right one. It is one that can be read.
+- A colour a model wrote, and the text of a picture, are judged by the second reader at the first place they show.
+
+"The colour that most of the screen has" is the most frequent one in a picture of the window, exact to the bit: on a page of
+photographs that is hardly a background.
+
+Not said either: of the files of a project the first 300 names go to the model that
+repairs review and security findings, and 60,000 characters of a file (code.js).
+
+**Only suggestions:** the last label within 600 characters before a field; the field's name for `autocomplete`; the page's
+language from letter statistics over at least 200 characters; the names of icons, shown as what is drawn.
+
+**Facts:** 4.5:1 and 3:1, large text from 24 px or 18.66 px bold, 24 by 24 px (WCAG 2.2); which tags of Vue, Svelte and
+Angular are not drawn; how test runners print a failure.

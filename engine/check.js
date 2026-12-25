@@ -10,7 +10,7 @@ import { PNG } from 'pngjs';
 import { domChecks } from './dom-checks.js';
 import { installIdleTracker, settle, baseline, deadline, overBudget, lanes, SETTLE_BUDGET_MS } from './idle.js';
 import { judgeFindings } from './decide/judge.js';
-import { contrastOnPixels, textSpacing, textResize, hoverContent, layerFocus, languageOfParts, sameNameLinks, autoplayAudio, selectChangesContext, animatedGifs, pointerOnlyControls, fieldBoundary, linkHoverCue, buttonSpace, characterKeyShortcuts, motionActuation, imagesOfText, pasteBlocked, pointerCancellation, flashes, pointerGestures, redundantEntry, commitmentForms, watchTransient, transientContent, imageText } from './render-checks.js';
+import { contrastOnPixels, textSpacing, textResize, hoverContent, layerFocus, languageOfParts, sameNameLinks, autoplayAudio, selectChangesContext, animatedGifs, pointerOnlyControls, fieldBoundary, linkHoverCue, buttonSpace, characterKeyShortcuts, motionActuation, imagesOfText, pasteBlocked, pointerCancellation, flashes, pointerGestures, redundantEntry, commitmentForms, outline, tally, watchTransient, transientContent, imageText } from './render-checks.js';
 
 const require = createRequire(import.meta.url);
 const axeSource = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
@@ -48,6 +48,14 @@ async function runAxe(page, { bestPractice = false } = {}) {
     // with it, and the conformance report keeps a Level AAA table: they run.)
     const r = await window.axe.run(document, { rules: { 'color-contrast-enhanced': { enabled: true }, 'meta-refresh-no-exceptions': { enabled: true }, 'identical-links-same-purpose': { enabled: true } } });
     const out = [];
+    // What the check read off the page and held against a number of the standard. A check that has none says that
+    // something is there or not, never whether it is right (`measure`: fix/ counts only those as proof).
+    const measure = (id, n, el) => {
+      const d = [...n.any, ...n.all, ...n.none].map((c) => c.data).find((x) => x && (x.expectedContrastRatio ?? x.requiredContrastRatio ?? x.minSize) != null);
+      if (id === 'tabindex') return { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } };
+      // (A "cannot tell" says so with a contrast of 0, which no two colours have: nothing was measured then.)
+      return !d || (d.minSize == null && !d.contrastRatio) || (d.minSize != null && !(d.width > 0)) ? {} : { measure: d.minSize != null ? { what: 'size in px', is: `${d.width} x ${d.height}`, needs: d.minSize } : { what: 'contrast', is: d.contrastRatio, needs: parseFloat(d.expectedContrastRatio ?? d.requiredContrastRatio) } };
+    };
     const add = (list, kind) => {
       for (const v of list) {
         if (skip.includes(v.id)) continue;
@@ -58,7 +66,7 @@ async function runAxe(page, { bestPractice = false } = {}) {
         if (!sc.length && !bestPractice) continue;
         for (const n of v.nodes) {
           const el = document.querySelector(n.target[0]);
-          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el });
+          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el, ...(list === r.incomplete && { detail: `axe could not tell: ${[...n.any, ...n.all, ...n.none].map((c) => c.message).filter(Boolean).join(' ')}` }), ...measure(v.id, n, el) });
         }
       }
     };
@@ -115,8 +123,7 @@ async function runIbm(page) {
 
 // Mark elements with pointer listeners (data-wrkr-click) and key listeners
 // (data-wrkr-key), including ones added with addEventListener, which static
-// analysis can't see. Key listeners on document/window are delegation we can't
-// attribute, so they are recorded separately.
+// analysis can't see.
 async function markListeners(page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Runtime.evaluate', {
@@ -129,7 +136,6 @@ async function markListeners(page) {
         if (l.mouseenter || l.mouseover || el.hasAttribute('onmouseover') || el.hasAttribute('onmouseenter')) el.setAttribute('data-wrkr-hover', '');
         if (keys(l) || el.hasAttribute('onkeydown') || el.hasAttribute('onkeyup') || el.hasAttribute('onkeypress')) el.setAttribute('data-wrkr-key', '');
       }
-      window.__wrkr.delegatedKeys = keys(getEventListeners(document)) || keys(getEventListeners(window)) || keys(getEventListeners(document.body));
     })()`,
   });
   await cdp.detach();
@@ -263,6 +269,7 @@ async function stepState([MARK, cause, budget, style]) {
 // One pass per direction, one evaluation per step, captures only around the
 // focused element (v0.6 captured every candidate full-page before traversal).
 async function keyboardChecks(page, { pixels = true } = {}) {
+  const count = tally(page, pixels ? 'keyboard' : 'keyboard-phone', ['wrkr/focus-obscured', 'wrkr/keyboard-trap', 'wrkr/keyboard-trap-cycle', 'wrkr/focus-removed-on-focus', ...(pixels ? ['wrkr/focus-not-visible'] : [])]);
   const candidates = await page.evaluate((MARK) => {
     const sel = 'a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable=""], [contenteditable="true"]';
     return [...document.querySelectorAll(sel)].map((el, i) => { el.setAttribute(MARK, String(i)); return String(i); });
@@ -373,7 +380,7 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     await report(page, cyc[0], { rule: 'wrkr/keyboard-trap-cycle', kind: info.help ? 'review' : 'fail', sc: ['2.1.2'], detail: `focus cycles among ${cyc.length} controls; Tab, Shift+Tab and Esc${info.advised ? ` and the advised ${info.advised}` : ''} never leave them` });
   };
 
-  const order = [];
+  const order = [], covers = new Map(); // (covers: what was over a control each time the focus stood on it)
   const seen = new Set();
   let prev = null;
   let frameSteps = 0;
@@ -441,6 +448,7 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     order.push(id);
     prev = id;
     noteObscured(st);
+    if (st.cover) covers.set(id, [st.cover]);
     if (!pixels || !st.box || st.tag === 'IFRAME' || st.cover === 'hidden') continue;
     // 2.4.7: compare the focused element with itself unfocused, at the same
     // scroll position and moment (v0.6 compared captures taken at different
@@ -455,7 +463,8 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     // moved by themselves and don't count. Movement can only hide a failure,
     // never invent one.
     let visible = st.styleChanged; const ts = Date.now();
-    if (visible) { prof.shots += Date.now() - ts; continue; }
+    const pass = () => page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-pass', ''), [MARK, id]).catch(() => {});
+    if (visible) { await pass(); prof.shots += Date.now() - ts; continue; }
     try {
       if (!visible) {
         const vp = st.viewport;
@@ -498,10 +507,18 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     if ((await active()) !== id) await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.focus({ preventScroll: true }), [MARK, id]);
     await resync();
     prof.shots += Date.now() - ts;
-    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'] });
-    // Measured: focus changes the element's pixels (answers IBM's style_focus_visible review).
-    else await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-pass', ''), [MARK, id]).catch(() => {});
+    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'], measure: { what: 'pixels that change with the focus', is: 0, needs: 'any' } });
+    // Measured: focus changes how the element is painted (answers IBM's style_focus_visible review).
+    else await pass();
   }
+
+  // What Tab should have come to and did not: a radio button that is not the one of its group Tab stops at is come to by the arrows.
+  const cut = overBudget(), missed = await page.evaluate(([MARK, order]) => [...document.querySelectorAll(`[${MARK}]`)].filter((e) => {
+    if (order.includes(e.getAttribute(MARK)) || e.tabIndex < 0 || e.matches(':disabled') || e.closest('[inert]') || !e.getClientRects().length || getComputedStyle(e).visibility === 'hidden') return false;
+    return !(e.type === 'radio' && e.name && [...document.querySelectorAll('input[type=radio]')].some((o) => o !== e && o.name === e.name && o.form === e.form && order.includes(o.getAttribute(MARK))));
+  }).length, [MARK, order]).catch(() => 0);
+  for (const _ of order) count.tried();
+  count.left(`${missed} controls`, cut ? 'when the time for it was over' : 'that Tab never came to', missed);
 
   styleStep = false;
   // Backwards from the end of the page: elements scroll in from the top,
@@ -520,9 +537,14 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     }
     if (now === null) break;
     noteObscured(st);
+    if (st.cover) covers.set(st.id, [...covers.get(st.id) ?? [], st.cover]);
     if (now === order[0]) break;
     last = now;
   }
+  // (Of a walk that was cut short nobody knows what the rest would have been; one that Tab ended itself is the page's.)
+  await count.done({ bind: cut });
+  // Whether something lies on a focused control IBM asks a person. Stood on in both directions and seen each time: answered. (Covered: wrkr/focus-obscured says so.)
+  if (pixels) await page.evaluate(([MARK, ids]) => { for (const id of ids) document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-stood', ''); }, [MARK, [...covers].filter(([, l]) => l.length > 1 && !l.includes('offscreen')).map(([id]) => id)]).catch(() => {});
   if (cdp) await cdp.detach().catch(() => {});
   if (process.env.WRKR_DEBUG) console.log('keyboard profile', JSON.stringify(prof), 'candidates', candidates.length, 'order', order.length);
   for (const [cause, g] of obscured) {
@@ -643,7 +665,8 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
   const original = page.viewportSize();
   const steps = [
     ['idle-tracker', () => installIdleTracker(page)],
-    ['listeners', () => markListeners(page)],
+    // (And which controls the page has: what a copy of it has to have before anything is tried there, render-checks.js openProbe.)
+    ['listeners', async () => { await markListeners(page); const like = await outline(page); await page.evaluate((l) => { window.__wrkr.like = l; }, like); }],
     ['ax-roles', () => markAxRoles(page)],
     ['axe', () => runAxe(page, { bestPractice })],
     ['ibm', () => runIbm(page)],
@@ -696,9 +719,10 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
     const t0 = Date.now();
     deadline.at = Date.now() + CHECK_BUDGET_MS;
     if (reloaded.at) deadline.at = 0;
+    // (A check ends at its deadline by itself and says what it did not get to; one that hangs in an operation is stopped after that.)
     const running = run();
     try {
-      await Promise.race([running, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`check exceeded ${CHECK_BUDGET_MS / 1000}s budget`)), CHECK_BUDGET_MS); })]);
+      await Promise.race([running, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`check exceeded ${CHECK_BUDGET_MS / 1000}s budget`)), CHECK_BUDGET_MS + OP_BUDGET_MS); })]);
     } catch (e) {
       // Stop the check before the next one starts: its loops end at the
       // deadline, and its clean-up (e.g. restoring the viewport) runs. v0.6
@@ -756,15 +780,17 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
     }
   }).catch(() => {});
   // Reviews another check answered by measurement: axe's colour-contrast
-  // "incomplete" (it cannot read text over a background image) on an element
-  // whose text the pixel check measured as enough (data-wrkr-px-pass).
+  // "incomplete" (it cannot read text over a background image, or of one character) on an element
+  // whose text the pixel check measured, as enough or as a failure of its own (data-wrkr-px-said).
   await page.evaluate(() => {
     const list = window.__wrkr?.findings ?? [];
     for (let i = list.length - 1; i >= 0; i--) {
       const f = list[i];
-      if (f.rule === 'axe/color-contrast' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-px-pass')) list.splice(i, 1);
-      // IBM asks a person to confirm a focus indicator the focus check measured on pixels.
+      if (f.rule === 'axe/color-contrast' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-px-said')) list.splice(i, 1);
+      // IBM asks a person to confirm a focus indicator the focus check measured, by style or on pixels.
       else if (f.rule === 'ibm/style_focus_visible' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-focus-pass')) list.splice(i, 1);
+      // And whether anything lies on a control while it has the focus: it was stood on, from both sides.
+      else if (f.rule === 'ibm/element_tabbable_unobscured' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-focus-stood')) list.splice(i, 1);
     }
   }).catch(() => {});
   const allowed = Object.entries(POLICY.rules).filter(([, e]) => e.fail).map(([r]) => r);
@@ -774,6 +800,9 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
       f.claim = f.kind;
       if (f.kind === 'fail' && !ok.has(f.rule)) f.kind = 'review';
     }
+    // A control nobody can tab to is one fault, whoever tells it, and is told once (IBM's: that one is walked to and repaired, fix/keys.js), unless ours says more: a fault where IBM asks.
+    const list = window.__wrkr?.findings ?? [];
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].rule === 'wrkr/role-not-focusable' && list.some((x) => x.rule === 'ibm/widget_tabbable_exists' && x.el === list[i].el && (x.kind === 'fail' || list[i].kind !== 'fail'))) list.splice(i, 1);
   }, allowed).catch(() => { reloaded.at ||= Date.now(); }); // a navigation destroyed the context: check() starts over
   // Review findings a judge can answer (engine/decide/judge.js), when WRKR_JUDGE names one.
   if (process.env.WRKR_JUDGE && process.env.WRKR_JUDGE !== 'off') await judgeFindings(page).catch(() => {});

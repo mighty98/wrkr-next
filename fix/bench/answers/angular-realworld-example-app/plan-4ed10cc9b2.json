@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The field asks for the user's own new username on the register form, so it takes the username autocomplete token; it is one attribute on one input in one template.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 20,
+   "endLine": 26,
+   "change": "add autocomplete=\"username\" to the username input"
+  }
+ ],
+ "risk": "low"
+}

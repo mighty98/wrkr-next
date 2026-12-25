@@ -1,0 +1,25 @@
+{
+ "difficulty": "hard",
+ "reason": "The icon-only reset button (circular-arrow icon) has no accessible name. Its action is shown: the click runs onReset, which resets the timer, so it can be named 'Reset timer' through t() with a new key added to the en and zh locale files, plus an aria-label on the button. That is an edit in three files, so it is hard rather than one line.",
+ "sites": [
+  {
+   "file": "src/components/TimerPanel.tsx",
+   "startLine": 102,
+   "endLine": 102,
+   "change": "add aria-label={t('resetTimer')} to the reset icon-button"
+  },
+  {
+   "file": "src/locales/default/en.ts",
+   "startLine": 60,
+   "endLine": 60,
+   "change": "add resetTimer: 'Reset timer' key after sessionNumber"
+  },
+  {
+   "file": "src/locales/default/zh.ts",
+   "startLine": 59,
+   "endLine": 59,
+   "change": "add resetTimer key (Chinese text) after sessionNumber"
+  }
+ ],
+ "risk": "low"
+}

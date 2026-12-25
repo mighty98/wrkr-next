@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/components/TimerPanel.tsx",
+   "startLine": 44,
+   "endLine": 44,
+   "replacement": "        <div className=\"mode-switch\">"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The aria-label on the generic div.mode-switch is a prohibited attribute, so it is removed with no visible change; the group name is dropped as the recipe prescribes, since role=group is beyond it."
+}
