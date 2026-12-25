@@ -87,8 +87,9 @@ export async function checkState(state, freshContext, { links = null, checkOptio
     if (!raw) throw new Error('page navigated away during the check; its findings were lost');
     out.title = raw.title;
     out.checkErrors = raw.checkErrors;
+    out.notJudged = raw.notJudged;
     out.raw = raw;
-    if (out.replay?.held === false) out.extra = [await stillPass(state, freshContext, out)];
+    if (out.replay?.held === false) out.extra = [await stillPass(state, freshContext, out, checkOptions)];
   } catch (e) {
     out.status = 'error';
     out.error = String(e.message ?? e).split('\n')[0].slice(0, 300);
@@ -100,7 +101,7 @@ export async function checkState(state, freshContext, { links = null, checkOptio
 }
 
 // The second pass of a revealed state the full check did not keep.
-async function stillPass(state, freshContext, out) {
+async function stillPass(state, freshContext, out, checkOptions) {
   const ctx = await freshContext();
   try {
     const { page, held } = await state.open(ctx);

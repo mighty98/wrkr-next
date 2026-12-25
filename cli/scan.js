@@ -17,6 +17,7 @@ import { mayFail } from '../engine/check.js';
 import { renderHtml } from '../report/html.js';
 import { toSarif } from '../report/sarif.js';
 import { explain } from '../report/rules.js';
+import { lookedFor, openIn } from '../engine/decide/questions.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 export const CLI_VERSION = pkg.version;
@@ -46,7 +47,9 @@ const replaysOf = (records) => {
 };
 
 export async function scan(opts) {
-  const { url, urls = [url], pages: maxPages = urls.length, byTemplate = false, perTemplate = 3, viewport = { width: 1280, height: 800 }, outDir, formats, storeDir, provider = asLoaded, log = () => {}, target, concurrency = 1, checkOptions = {}, onFound = null } = opts;
+  const { url, urls = [url], pages: maxPages = urls.length, byTemplate = false, perTemplate = 3, viewport = { width: 1280, height: 800 }, outDir, formats, storeDir, provider = asLoaded, log = () => {}, target, concurrency = 1, onFound = null } = opts;
+  // (What an AI answered is remembered beside the store: the same thing in the same surroundings is asked about once.)
+  const checkOptions = { judged: resolve(storeDir, 'judged.jsonl'), ...opts.checkOptions };
   const t0 = Date.now();
   const runId = randomUUID();
   const date = new Date().toISOString();
@@ -69,7 +72,7 @@ export async function scan(opts) {
   const record = (pageUrl, state, r) => {
     if (r.skipped) return;
     const key = pageKey(pageUrl, state.id);
-    const rec = { key, url: pageUrl, state: { id: state.id, label: state.label, how: state.how, ...(state.cls ? { class: state.cls } : {}), ...(state.via ? { via: state.via, from: state.from, revealed: state.what } : {}) }, status: r.status, title: r.title ?? null, checkErrors: r.checkErrors ?? [], fail: 0, review: 0, seconds: r.seconds };
+    const rec = { key, url: pageUrl, state: { id: state.id, label: state.label, how: state.how, ...(state.cls ? { class: state.cls } : {}), ...(state.via ? { via: state.via, from: state.from, revealed: state.what } : {}) }, status: r.status, title: r.title ?? null, checkErrors: r.checkErrors ?? [], notJudged: r.notJudged ?? [], fail: 0, review: 0, seconds: r.seconds };
     if (r.replay) rec.replay = r.replay;
     if (r.attempts) rec.attempts = r.attempts;
     if (r.error) { rec.error = r.error; log(`  ${key}: error: ${r.error}`); }
@@ -83,7 +86,9 @@ export async function scan(opts) {
     axeVersion ??= r.raw.axeVersion;
     // (A second pass of a revealed state adds its instances; one per fingerprint.)
     const fps = new Set();
-    const inst = [r.raw, ...(r.extra ?? [])].filter(Boolean).flatMap((raw) => pageInstances(raw, rec)).filter((i) => !fps.has(i.fingerprint) && fps.add(i.fingerprint));
+    const once = (raws) => raws.filter(Boolean).flatMap((raw) => pageInstances(raw, rec)).filter((i) => !fps.has(i.fingerprint) && fps.add(i.fingerprint));
+    const first = once([r.raw]), second = once(r.extra ?? []), inst = [...first, ...second];
+    if (r.extra) rec.replay.added = second.map((i) => i.rule);
     rec.fail = inst.filter((i) => i.kind === 'fail').length;
     rec.review = inst.length - rec.fail;
     lists.push(inst);
@@ -170,7 +175,10 @@ export async function scan(opts) {
   // A page whose checks all ran is a measurement: absence of a finding there means fixed.
   const cleanPages = new Set(pageRecords.filter((p) => p.status === 'ok' && !p.checkErrors.length).map((p) => p.key));
   const store = new Store(storeDir);
-  const delta = store.delta(findings, cleanPages);
+  const byKey = new Map(pageRecords.map((p) => [p.key, p]));
+  const delta = store.delta(findings, cleanPages, (rule, page) => lookedFor(byKey.get(page), rule));
+  const notJudged = openIn(pageRecords);
+  for (const p of pageRecords) for (const x of p.notJudged) delete x.keys;
   for (const f of findings) f.delta = delta.status[f.fingerprint];
 
   mkdirSync(outDir, { recursive: true });
@@ -200,7 +208,7 @@ export async function scan(opts) {
     // Replayed states (cli/states.js settle): how many reached the explored state,
     // and the ones that did not (a replay mismatch), which were not checked.
     ...(pageRecords.some((p) => p.replay) ? { replays: replaysOf(pageRecords) } : {}),
-    summary: summarize(findings, delta),
+    summary: { ...summarize(findings, delta), notJudged },
     findings,
     fixed: delta.fixed,
     unverified: delta.unverified,

@@ -1,5 +1,7 @@
 // The agent-readiness result as terminal text (the JSON is the result itself).
 
+import { scoreText } from './score.js';
+
 const pct = (s) => (s === null || s === undefined ? '  - ' : `${String(Math.round(s * 100)).padStart(3)}%`);
 const pad = (s, n) => String(s).padEnd(n);
 
@@ -7,7 +9,7 @@ export function renderText(r, { verbose = false } = {}) {
   const L = [];
   const signedIn = r.states.filter((s) => s.signedIn && s.score !== null).length;
   L.push(`wrkr agent readiness: ${r.app}  (${r.source}${r.partial ? ', a statemap cut short: the states it reached' : ''}, ${r.seconds} s)`);
-  L.push(`score ${r.score}/100  grade ${r.grade}${r.uncapped !== r.score ? `  (capped from ${r.uncapped})` : ''}`);
+  L.push(`score ${scoreText(r)}`);
   L.push(`  ${r.parts.map((p) => `${p.part} ${p.earned}/${p.max}${p.states ? ` over ${p.states} states${signedIn ? `, ${signedIn} signed in` : ''}` : ''}`).join('  ·  ')}`);
   for (const c of r.caps) L.push(`  cap ${c.max}: ${c.why}${c.state ? ` (${c.state})` : ''}`);
   if (r.site.length) {
@@ -31,6 +33,7 @@ export function renderText(r, { verbose = false } = {}) {
     }
     L.push('', 'Operability across states');
     for (const m of r.operability) L.push(`  ${String(m.mean).padStart(3)}%  ${pad(m.id, 10)} ${m.title}${m.failingIn ? `  (short in ${m.failingIn}/${m.states} states)` : ''}`);
+    for (const n of r.notJudged ?? []) L.push(`     -  ${pad('meaningful', 10)} not judged, because ${n.why}: ${n.names} names of ${n.controls} controls in ${n.states} states (do they say what the control does or opens?)`);
     if (verbose) for (const s of scored) {
       L.push('', `  ${s.label}  (${s.key})`, `    actions: ${s.actions}`);
       for (const c of s.checks) { L.push(`    ${pad(c.status, 7)} ${c.id}`); for (const e of c.evidence) L.push(`        ${e}`); }

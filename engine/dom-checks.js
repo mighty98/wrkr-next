@@ -6,8 +6,9 @@ export function domChecks() {
   // from assistive technology (aria-hidden) or inert are out of scope.
   const inScope = (el) => el.checkVisibility?.({ checkVisibilityCSS: true }) !== false
     && !el.closest('[aria-hidden="true"], [inert]');
-  const add = (rule, kind, sc, el, { anyway = false, detail } = {}) => {
-    if (anyway || inScope(el)) out.push({ rule: `wrkr/${rule}`, kind, sc, el, ...(detail ? { detail } : {}) });
+  // measure: what the check read off the page and holds against the standard: { what, is, needs }. One without it asks somebody.
+  const add = (rule, kind, sc, el, { anyway = false, detail, measure } = {}) => {
+    if (anyway || inScope(el)) out.push({ rule: `wrkr/${rule}`, kind, sc, el, ...(detail ? { detail } : {}), ...(measure ? { measure } : {}) });
   };
   const norm = (s) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -22,14 +23,14 @@ export function domChecks() {
     if (node.nodeType !== 1) return '';
     if (node.getAttribute('aria-hidden') === 'true' || node.checkVisibility?.({ visibilityProperty: true }) === false) return '';
     if (node.nodeName === 'IMG') return node.getAttribute('alt') ?? '';
+    // (What a field holds is no text of the page: it can be somebody's own.)
+    if (node.nodeName === 'SELECT' || node.nodeName === 'TEXTAREA') return '';
     return [...node.childNodes].map(shownText).join(' ');
   };
-  const accName = (el) => norm(
-    el.getAttribute('aria-label')
-    || (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => document.getElementById(id)?.textContent).join(' ')
-    || [...el.childNodes].map(shownText).join(' ')
-    || el.getAttribute('title'),
-  );
+  const plain = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
+  const idsText = (el, attr) => plain((el.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
+  const nameOf = (el) => plain(el.getAttribute('aria-label')) || idsText(el, 'aria-labelledby') || plain([...el.childNodes].map(shownText).join(' ')) || plain(el.getAttribute('title'));
+  const accName = (el) => norm(nameOf(el));
   // The block a piece of inline content belongs to (by computed display).
   const blockOf = (el) => { let e = el.parentElement; while (e && e !== document.body && getComputedStyle(e).display.startsWith('inline')) e = e.parentElement; return e ?? document.body; };
   const textBefore = (el) => {
@@ -103,10 +104,75 @@ export function domChecks() {
     return null;
   };
 
+  // What needs understanding is not decided here: the judge is asked (engine/decide/judge.js), with what a person has at that
+  // place. rule: the finding this file made of the same element, to which the answer is written.
+  // open: why it cannot be asked after all; it is counted as not judged.
+  const ask = (q, el, facts, rule, open) => window.__wrkr.toJudge.push({ q, el, facts, ...(rule ? { rule: `wrkr/${rule}` } : {}), ...(open ? { open } : {}) });
+  /** Of a text around something: enough to understand it, not a whole page. */
+  const ENOUGH = 300;
+  const short = (s) => { const t = plain(s); return t.length > ENOUGH ? `${t.slice(0, ENOUGH)}…` : t; };
+  /** What stands beside el inside box, nearest first: in its line only (up to the next block or line break), or in all of box. */
+  const sides = (el, box, line) => {
+    const side = (dir) => {
+      let text = '';
+      for (let e = el; e && e !== box; e = e.parentElement) for (let s = e[dir]; s; s = s[dir]) {
+        const block = s.nodeType === 1 && (s.tagName === 'BR' || !/^(?:inline|contents|none)/.test(getComputedStyle(s).display));
+        if (block && line) return text;
+        // (Another list inside the item is about other items.)
+        const t = s.nodeType === 1 && s.matches('ul, ol, menu') ? '' : block ? ` ${shownText(s)} ` : shownText(s);
+        text = dir === 'nextSibling' ? text + t : t + text;
+        if (text.length > ENOUGH) return dir === 'nextSibling' ? `${text.slice(0, ENOUGH)}…` : `…${text.slice(-ENOUGH)}`;
+      }
+      return text;
+    };
+    return [side('previousSibling'), side('nextSibling')];
+  };
+  const beside = (el, box, line) => { const [before, after] = sides(el, box, line); return plain(before + after) ? plain(`${before}${shownText(el)}${after}`) : ''; };
+  /** The line of text something stands in. Empty when it stands alone. */
+  const lineOf = (el) => beside(el, blockOf(el), true);
+  /** Where a link goes, without the values in its address: they can be somebody's own. */
+  const leadsTo = (a) => {
+    let u; try { u = new URL(a.href, document.baseURI); } catch { return a.getAttribute('href'); }
+    if (!/^https?:$/.test(u.protocol)) return u.protocol;
+    if (u.hash && u.href.split('#')[0] === location.href.split('#')[0]) return `this page, at ${u.hash}`;
+    const asks = [...new Set(u.searchParams.keys())];
+    return `${u.origin === location.origin ? '' : u.host}${u.pathname}${asks.length ? `?${asks.join('&')}` : ''}`;
+  };
+
   // Headings: skipped levels and a main heading that isn't where it should be.
   const headings = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role=heading]')].map((el) => ({
     el, level: el.getAttribute('role') === 'heading' ? Number(el.getAttribute('aria-level') ?? 2) : Number(el.tagName[1]),
   }));
+  /**
+   * The heading el stands under: the last one before it whose section el is in. A section ends where the page's own structure
+   * says so: with the landmark, the sectioning element or the sectioning root (HTML: a cell, a dialog, a figure and so on) the
+   * heading stands in, and so does that of an item of a list. The footer of the page belongs to the page, not to the last heading before it.
+   */
+  const SECTION = 'article, aside, nav, section, main, dialog, details, fieldset, figure, blockquote, td, th, li, dd, [role=listitem], [role=article], [role=complementary], [role=navigation], [role=region], [role=main], [role=dialog], [role=alertdialog], [role=cell], [role=gridcell]';
+  const under = headings.filter((h) => inScope(h.el) && nameOf(h.el)).map((h) => ({ el: h.el, section: h.el.parentElement?.closest(SECTION) }));
+  const pageFooter = (el) => { const f = el.closest('footer, [role=contentinfo]'); return f && (f.getAttribute('role') === 'contentinfo' || !f.parentElement.closest('article, aside, main, nav, section')) ? f : null; };
+  const headingOver = (el) => {
+    let lo = 0, hi = under.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (under[m].el.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) lo = m + 1; else hi = m; }
+    const footer = pageFooter(el);
+    for (let i = lo - 1; i >= 0; i--) { const { el: h, section } = under[i]; if (!h.contains(el) && (!section || section.contains(el)) && (!footer || footer.contains(h))) return h; }
+    return null;
+  };
+  /** What a person has around el besides its line: heading, item of a list, cell of a table with its headers, landmark. */
+  const placeOf = (el) => {
+    const li = el.parentElement?.closest('li, dd, dt, [role=listitem]'), over = li?.parentElement?.closest('li');
+    const cell = el.parentElement?.closest('td, th'), table = cell?.closest('table'), title = headingOver(el);
+    const own = (x) => [...x.childNodes].filter((n) => !(n.nodeType === 1 && n.matches('ul, ol, menu'))).map(shownText).join(' ');
+    const heads = cell ? (cell.headers ? idsText(cell, 'headers')
+      : [...table.querySelectorAll('th')].filter((th) => th !== cell && th.closest('table') === table && (th.cellIndex === cell.cellIndex || th.parentElement === cell.parentElement)).map(shownText).join(', ')) : '';
+    const region = el.parentElement?.closest('nav, main, aside, section[aria-label], section[aria-labelledby], form[aria-label], form[aria-labelledby], [role=navigation], [role=region], [role=dialog]');
+    return {
+      'item of a list': li ? beside(el, li) : '', 'item above it': over ? short(own(over)) : '',
+      'cell of a table': cell ? beside(el, cell) : '', 'headers of that cell': short(heads),
+      'rest of its row': cell ? short([...cell.parentElement.cells].filter((c) => c !== cell).map((c) => plain(shownText(c))).filter(Boolean).join(' | ')) : '', 'heading above it': title ? short(nameOf(title)) : '',
+      'part of the page': region ? plain(region.getAttribute('aria-label')) || idsText(region, 'aria-labelledby') : '',
+    };
+  };
   // Neither 1.3.1 nor 2.4.6 requires sequential heading levels (no ACT rule;
   // axe calls it best practice), so these are review items, not WCAG failures.
   let prev = 0;
@@ -203,79 +269,30 @@ export function domChecks() {
     if (kids.length >= 2 && run(kids) >= 2) add('list-not-marked-up', 'review', ['1.3.1'], parent, { detail: 'consecutive blocks start with a bullet or a number but are not a list' });
   }
 
-  // Link purpose: generic text without context, and same text for different targets.
-  // Names that say nothing about any destination (engine/agent/operability.js `meaningful`
-  // keeps the wider list for agents; words that name an action, like "next" or "close",
-  // are not here).
-  const GENERIC = new Set(['click here', 'here', 'more', 'read more', 'learn more', 'click', 'link', 'this link', 'details', 'go', 'continue', 'see more', 'more info', 'more information', 'more details', 'view more', 'view', 'info', 'continue reading', 'read on', 'this', 'click this link']);
-  // Of those, the phrases that can't be anything else. A single word may be a name ("Go",
-  // the language, as a logo's alt; "Info", a section): never certain, review only.
-  const ONLY_GENERIC = new Set(['click here', 'here', 'more', 'read more', 'learn more', 'click', 'link', 'this link', 'see more', 'more info', 'more information', 'more details', 'view more', 'continue reading', 'read on', 'click this link']);
-  // role=button makes it a button: link-purpose rules (2.4.4) don't apply.
+  // 2.4.4 link purpose: whether a name says where a link goes, together with what stands around it, is a matter of
+  // understanding, in every language. Every link is asked about, also one with a name that looks fine. One without a name
+  // is a failure of its own (axe/link-name). role=button makes it a button: 2.4.4 doesn't apply.
   const links = [...document.querySelectorAll('a[href]')].filter((a) => !['button', 'menuitem', 'tab'].includes(a.getAttribute('role')));
-  // Programmatically determined link context: the text of the block the link
-  // sits in (its sentence, paragraph, list item or cell), minus the link itself.
-  // The page body is not a block of context.
-  const contextWords = (a) => {
-    const block = blockOf(a);
-    if (block === document.body || block === document.documentElement) return [];
-    return norm(shownText(block)).replace(norm(shownText(a)), ' ').split(' ').filter((w) => /[\p{L}\p{N}]/u.test(w));
-  };
-  // Words that can't say what a link is for on their own: prices and the like.
-  const NOT_PURPOSE = /^(?:fra|from|kr|price|pris|now|was|only|usd|eur|gbp|nok|sek|dkk)$/i;
-  const realWords = (words) => words.filter((w) => /\p{L}{3,}/u.test(w) && !NOT_PURPOSE.test(w.replace(/[^\p{L}]/gu, '')));
-  // Does anything give the link a context at all (2.4.4 "programmatically determined link
-  // context", Understanding 2.4.4 and its sufficient techniques)? Its sentence, paragraph,
-  // list item, parent list item, cell and the headings above it (H77-H81) all sit inside its
-  // landmark or section; so the test is: any other word in that landmark or section (or the
-  // page, when it has none), in the region's own name, in the cell's header cells, or in
-  // aria-describedby (ARIA1). Only a link alone in its region with a name that says nothing
-  // is certain to fail; everything else is a judgement (review), however thin the context.
-  const REGION = 'main, nav, aside, header, footer, article, section, form, dialog, [role=main], [role=navigation], [role=complementary], [role=banner], [role=contentinfo], [role=region], [role=article], [role=form], [role=dialog], [role=search]';
-  const idsText = (el, attr) => (el.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
-  const hasContext = (a) => {
-    const own = new Set(norm(shownText(a)).split(' '));
-    const others = (text) => realWords(norm(text).split(' ')).filter((w) => !own.has(w));
-    if (others(idsText(a, 'aria-describedby')).length) return true;
-    const region = a.parentElement?.closest(REGION) ?? document.body;
-    // Every shown text node in the region: visibility is inherited and can be turned back on
-    // below a hidden element, so each text node is judged by its own parent.
-    const texts = [];
-    const tw = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
-    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
-      const p = n.parentElement;
-      if (p && !p.closest('script, style, template, [aria-hidden="true"]') && p.checkVisibility?.({ visibilityProperty: true }) !== false) texts.push(n.textContent);
-    }
-    if (others(`${texts.join(' ')}${region.getAttribute('aria-label') ?? ''} ${idsText(region, 'aria-labelledby')}`).length) return true;
-    const cell = a.closest('td');
-    const table = cell?.closest('table');
-    const heads = cell ? [...table.querySelectorAll('th')].filter((th) => th.closest('table') === table && (th.cellIndex === cell.cellIndex || th.parentElement === cell.parentElement)) : [];
-    return others(heads.map(shownText).join(' ')).length > 0;
-  };
-  // Same name, different targets (shown in the finding's detail).
-  const sameName = new Map();
-  for (const a of links) { const n = accName(a).replace(/[\s.…:!»›>→]+$/u, ''); (sameName.get(n) ?? sameName.set(n, new Set()).get(n)).add(a.href.replace(/#.*$/, '')); }
-  for (const a of links) {
-    const name = accName(a);
-    // Trailing punctuation and ellipses don't change the text ("Read more...", "More »").
-    const bare = name.replace(/[\s.…:!»›>→]+$/u, '');
-    const targets = sameName.get(bare)?.size ?? 1;
-    const also = targets > 1 ? `; ${targets} different targets share this name on the page` : '';
-    // A generic name ("Read more", "click here"): fail only when nothing gives it a context
-    // (F63, F84 in context); with a context, whether that context says enough is a judgement.
-    if (GENERIC.has(bare) && !a.getAttribute('aria-describedby')) {
-      const certain = ONLY_GENERIC.has(bare) && !hasContext(a);
-      add('link-purpose-unclear', certain ? 'fail' : 'review', ['2.4.4'], a, { detail: `link text "${name}"${certain ? ', with no sentence, paragraph, list item, cell, heading or description to give it a context' : ''}${also}` }); // with a context: judged by engine/decide (HEURISTICS.md H1)
-    }
-    // A name with no letter or digit ("." , "»") says nothing about the link (F89-like),
-    // unless its sentence, paragraph, list item or cell does (2.4.4 "in context": two
-    // or more real words, not a price). A name of pictographs (emoji) shows every user
-    // the same thing, so its purpose is ambiguous to users in general (2.4.4 exception).
-    // Fail when nothing at all gives a context, review when the context is thin.
-    else if (name && !/[\p{L}\p{N}]/u.test(name) && !/\p{Extended_Pictographic}/u.test(name)) {
-      const said = realWords(contextWords(a));
-      if (said.length < 2) add('link-name-not-text', hasContext(a) ? 'review' : 'fail', ['2.4.4', '4.1.2'], a, { detail: `link text "${name}"${also}` });
-    }
+  const areas = [...document.querySelectorAll('map[name] area[href]')].filter((a) => [...document.querySelectorAll('img[usemap]')].some((i) => i.useMap === `#${a.closest('map').name}` && inScope(i)));
+  const linkName = (a) => (a.tagName === 'AREA' ? plain(a.getAttribute('aria-label')) || plain(a.alt) : nameOf(a));
+  // Where the links of one name lead that stand under the same heading, or under none.
+  const sameName = new Map(), titles = new Map();
+  for (const a of [...links, ...areas]) {
+    const n = norm(linkName(a)), h = headingOver(a), l = sameName.get(n) ?? sameName.set(n, new Map()).get(n);
+    titles.set(a, h); (l.get(h) ?? l.set(h, new Set()).get(h)).add(a.href.replace(/#.*$/, ''));
+  }
+  for (const a of [...links.filter(inScope), ...areas]) {
+    const name = linkName(a);
+    if (!name) continue;
+    const same = sameName.get(norm(name)), others = new Set([...same.values()].flatMap((l) => [...l])).size - 1, near = same.get(titles.get(a)).size - 1, line = lineOf(a), title = plain(a.getAttribute('title'));
+    // Measured, and not yet a failure: what stands around the link can say where it goes.
+    const bare = !/[\p{L}\p{N}]/u.test(name);
+    if (bare) add('link-name-not-text', 'review', ['2.4.4', '4.1.2'], a, { detail: `link text "${name}"${others ? `; links with this name lead to ${others} other ${others > 1 ? 'places' : 'place'} on the page` : ''}` });
+    ask('link-purpose', a, {
+      'name of the link': name, 'text it stands in': line, ...placeOf(a), 'description it refers to': short(`${idsText(a, 'aria-describedby')} ${title !== name ? title : ''}`),
+      'leads to': leadsTo(a), 'other links with this name': near ? `lead to ${near} other ${near > 1 ? 'places' : 'place'}${titles.get(a) ? ' under the same heading' : ''}` : '',
+      'what was measured': bare ? 'the name has no letter and no digit' : '',
+    }, bare ? 'link-name-not-text' : null);
   }
 
   // 2.2.2 pause, stop, hide (F16): a <marquee> scrolls its content and has no control of its
@@ -314,7 +331,7 @@ export function domChecks() {
   }
   for (const el of document.querySelectorAll('[tabindex]')) {
     // F44 fails 2.4.3 only when the resulting order doesn't preserve meaning: a judgement.
-    if (el.tabIndex > 0) add('positive-tabindex', 'review', ['2.4.3'], el);
+    if (el.tabIndex > 0) add('positive-tabindex', 'review', ['2.4.3'], el, { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } });
   }
   // 1.3.5 identify input purpose: fields collecting the user's own data need a
   // valid autocomplete token. Whether a field is about the user ("your email"
@@ -470,6 +487,7 @@ export function domChecks() {
   // (16 directions, the sampling resolution), outside the target itself
   // (CHECKER_ISSUES.md #3: collapsed menus and covered links counted).
   const RING = Array.from({ length: 16 }, (_, k) => [Math.cos((k * Math.PI) / 8), Math.sin((k * Math.PI) / 8)]);
+  const sized = ({ r }) => ({ measure: { what: 'size in px', is: `${Math.round(r.width)} x ${Math.round(r.height)}`, needs: 24 } });
   for (const t of targets) {
     if (!small(t.r) || inlineInText(t.el)) continue;
     const c = centre(t.r);
@@ -482,7 +500,7 @@ export function domChecks() {
     // open consent dialog, say) can't be hit-tested there: decide by
     // geometry, among rendered, unclipped targets, as before.
     const reachable = vc[0] >= 0 && vc[1] >= 0 && vc[0] < innerWidth && vc[1] < innerHeight;
-    if (!reachable) { add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el); continue; }
+    if (!reachable) { add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el, sized(t)); continue; }
     if (!hits(t.el, vc[0], vc[1])) continue; // not hit-testable at its centre: not a pointer target here
     const inT = (x, y) => x >= t.r.left - dx && x <= t.r.right - dx && y >= t.r.top - dy && y <= t.r.bottom - dy;
     const crowded = near.some((o) => {
@@ -502,7 +520,7 @@ export function domChecks() {
     // Size left at the browser default, or a control whose <label> also
     // activates it (HTML label activation enlarges the real click area; whether
     // 2.5.8 counts it is debated): review rather than fail.
-    if (crowded) add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el);
+    if (crowded) add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el, sized(t));
   }
   window.scrollTo({ left: sx, top: sy, behavior: 'instant' });
 
@@ -574,24 +592,24 @@ export function domChecks() {
     if (why.length) out.push({ rule: 'wrkr/duplicate-id-referenced', kind: 'fail', sc: ['1.3.1', '4.1.2'], el: group[0], detail: `id "${id}" x${group.length}: ${why.join('; ')}`, instances: group.slice(1) });
   }
 
-  // Alt text that isn't a description.
-  for (const img of document.querySelectorAll('img[alt], input[type=image][alt], area[alt]')) {
-    const alt = norm(img.getAttribute('alt'));
-    // The alt is not what AT gets when aria-label(ledby) names the image or a role hides it.
-    if (img.hasAttribute('aria-label') || img.hasAttribute('aria-labelledby') || ['presentation', 'none'].includes(img.getAttribute('role'))) continue;
-    // F30: a file name ("chart.png") or a placeholder word ("image", "spacer") is not an
-    // alternative: it fails whether the image informs (no description) or decorates (not
-    // ignorable, F39). Certain when the alt is exactly that; a camera-style name ("dsc 1234")
-    // or a word that may describe the picture ("arrow", "bullet") is review.
-    if (/^[^\s/]+\.(png|jpe?g|gif|svg|webp|avif|bmp)$/.test(alt)) add('alt-is-filename', 'fail', ['1.1.1'], img, { detail: `alt "${alt}"` });
-    else if (/\.(png|jpe?g|gif|svg|webp|avif|bmp)$/.test(alt) || /^(img|dsc|image|photo)[-_ ]?\d+$/.test(alt)) add('alt-is-filename', 'review', ['1.1.1'], img); // pattern candidate (HEURISTICS.md H2)
-    else if (['image', 'picture', 'photo', 'graphic', 'icon', 'img', 'spacer', 'blank'].includes(alt)) add('alt-is-generic', 'fail', ['1.1.1'], img, { detail: `alt "${alt}"` });
-    else if (['bullet', 'arrow'].includes(alt)) add('alt-is-generic', 'review', ['1.1.1'], img);
-    // An image that is the control (image button, image-only link): its alt
-    // is the control's name, so a generic action word doesn't say what it does.
-    else if ((img.matches('input[type=image]') || (img.closest('a[href], button') && !norm(img.closest('a[href], button').textContent))) && GENERIC.has(alt)) {
-      add('alt-is-generic', 'review', ['1.1.1'], img);
-    }
+  // 1.1.1 pictures: whether a text says the same as the picture is seen by looking at both. Every picture with a text is asked
+  // about. One without a text is a failure of its own (axe/image-alt).
+  for (const p of document.querySelectorAll('img, input[type=image], svg, [role=img]')) {
+    if (['presentation', 'none'].includes(p.getAttribute('role')) || p.parentElement?.closest('svg, [role=img]') || !inScope(p)) continue;
+    const box = p.getBoundingClientRect();
+    const text = plain(p.getAttribute('aria-label')) || idsText(p, 'aria-labelledby') || plain(p.getAttribute('alt')) || plain([...p.children].find((c) => c.localName === 'title' && p.localName === 'svg')?.textContent);
+    if (!text || box.width < 1 || box.height < 1) continue;
+    let file = ''; try { const u = new URL(p.currentSrc || p.src || 'data:'); if (u.protocol !== 'data:') file = decodeURIComponent(u.pathname.split('/').pop()); } catch { /* no address: no file name */ }
+    // F30, measured, and not yet a failure: on a page that is about the files themselves it is the right text.
+    const isFile = !!file && norm(text) === norm(file);
+    if (isFile) add('alt-is-filename', 'review', ['1.1.1'], p, { detail: `alt "${text}" is the name of its file` });
+    const part = p.parentElement?.closest('a[href], button, [role=button], [role=link]');
+    ask('image-alt', p, {
+      'text of the picture': text, file, 'shown at': `${Math.round(box.width)} x ${Math.round(box.height)} px`,
+      'part of': part ? `a ${part.matches('a, [role=link]') ? `link${part.href ? ` to ${leadsTo(part)}` : ''}` : 'button'}, read out as "${nameOf(part)}"` : p.localName === 'input' ? 'a button by itself' : '',
+      'text it stands in': lineOf(p), caption: short(p.closest('figure')?.querySelector('figcaption')?.textContent), ...placeOf(p), 'title of the page': document.title,
+      'what was measured': isFile ? 'the text is the name of the picture\'s file' : '',
+    }, isFile ? 'alt-is-filename' : null);
   }
 
   for (const m of document.querySelectorAll('video')) {
@@ -666,90 +684,63 @@ export function domChecks() {
     }
   }
 
-  // A form shown in its error state (G83, G139; F81 for colour): a message
-  // says there are errors, so the fields in error must be identified and
-  // described in text (3.3.1), and not by colour alone (1.4.1).
-  //   error message: a visible alert, live region or element whose class names
-  //     an error or validation, in the form or just before it, whose text says
-  //     errors (error, invalid, incorrect, problem, fix, wrong, not valid);
-  //   a field is identified when it has aria-invalid="true", when error text
-  //     is in its label, its description (aria-describedby/-errormessage) or
-  //     next to it (an alert or error-classed element in the part of the form
-  //     that holds only this field), or when the message names it (its label
-  //     text, or a link to it);
-  //   a field is marked by colour when it differs from the other fields of its
-  //     kind in the form only in colours (border, background, outline, shadow).
-  // Reported: each field marked by colour only and not identified
-  // (error-shown-by-colour-only), or the message itself when no field is
-  // identified or marked in any way (error-field-not-identified).
+  // 3.3.1 and 1.4.1, forms that show an error: whether a form says that something is wrong, of which field, and what, is
+  // read in its words, in every language. Every form is written down as a person meets it, its fields in brackets with what
+  // is set on them, and asked about.
   {
-    const ERR = /\b(errors?|invalid|incorrect|problems?|fix|wrong|not valid)\b/i;
-    const ERR_EL = '[role=alert], [aria-live], [class*=error i], [class*=invalid i], [class*=validation i]';
     const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), select, textarea';
-    const kindOf = (f) => (f.tagName === 'INPUT' ? (/^(text|email|tel|password|search|url|number|date)$/.test(f.type) ? 'text' : f.type) : f.tagName);
-    const say = (el) => norm(el?.innerText ?? el?.textContent ?? '');
-    const COLOUR_PROPS = ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor', 'backgroundColor', 'outlineColor', 'boxShadow'];
-    const SHAPE_PROPS = ['borderTopWidth', 'borderTopStyle', 'borderLeftWidth', 'borderLeftStyle', 'backgroundImage', 'outlineStyle', 'outlineWidth', 'fontWeight', 'fontStyle'];
-    // Fields are compared as they look unfocused: an earlier check (the
-    // keyboard traversal) may have left focus, and its focus style, on one.
+    /** A longer one is not given in part, because what is missing could be the answer: it is counted as not judged. */
+    const WHOLE = 6000;
+    const COLOURS = { 'text colour': 'color', background: 'backgroundColor', 'top border colour': 'borderTopColor', 'left border colour': 'borderLeftColor', 'bottom border colour': 'borderBottomColor', 'outline colour': 'outlineColor', shadow: 'boxShadow' };
+    const SHAPES = { 'top border': ['borderTopWidth', 'borderTopStyle'], 'left border': ['borderLeftWidth', 'borderLeftStyle'], 'bottom border': ['borderBottomWidth', 'borderBottomStyle'], outline: ['outlineWidth', 'outlineStyle'], icon: ['backgroundImage'], weight: ['fontWeight'], slant: ['fontStyle'] };
+    // Fields are compared as they look unfocused: an earlier check (the keyboard traversal) may have left focus on one.
     const focused = document.activeElement?.matches?.(FIELD) ? document.activeElement : null;
     focused?.blur();
-    for (const form of document.querySelectorAll('form')) {
-      const fields = [...form.querySelectorAll(FIELD)].filter((f) => inScope(f));
-      if (!fields.length) continue;
-      const around = [...form.querySelectorAll(ERR_EL)];
-      for (let s = form.previousElementSibling, n = 0; s && n < 2; s = s.previousElementSibling, n++) around.push(...(s.matches(ERR_EL) ? [s] : []), ...s.querySelectorAll(ERR_EL));
-      const messages = around.filter((el) => inScope(el) && !el.matches(FIELD) && ERR.test(say(el)) && say(el).length < 400);
-      if (!messages.length) continue;
-      // The part of the form that holds only this field.
-      const ownBox = (f) => { let b = f; while (b.parentElement && b.parentElement !== form && b.parentElement.querySelectorAll(FIELD).length === 1) b = b.parentElement; return b; };
-      const fieldText = (f) => [...(f.labels ?? [])].map(say).join(' ') + ' ' + ['aria-describedby', 'aria-errormessage'].flatMap((a) => (f.getAttribute(a) ?? '').split(/\s+/)).filter(Boolean).map((id) => say(document.getElementById(id))).join(' ');
-      const labelOf = (f) => norm([...(f.labels ?? [])].map((l) => [...l.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(' ')).join(' ') || f.getAttribute('aria-label') || '');
-      const summaryText = messages.map(say).join(' ');
-      const summaryLinks = new Set(messages.flatMap((m) => [...m.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute('href').slice(1))));
-      const identified = (f) => f.getAttribute('aria-invalid') === 'true'
-        || ERR.test(fieldText(f))
-        || [...ownBox(f).querySelectorAll(ERR_EL)].some((e) => e !== f && say(e))
-        || (f.id && summaryLinks.has(f.id))
-        || (labelOf(f).length >= 3 && summaryText.includes(labelOf(f)));
-      // Fields of one kind that look two ways: the marked ones are the group
-      // with a class every one of them has and no field of the other group
-      // has (the class that marks the error, whatever its name). When that
-      // does not single out one group, no field counts as marked.
-      const marks = new Map();
-      const sig = (f, props) => { const cs = getComputedStyle(f); return props.map((p) => cs[p]).join('|'); };
-      const byKind = new Map();
-      for (const f of fields) byKind.set(kindOf(f), [...(byKind.get(kindOf(f)) ?? []), f]);
-      for (const same of byKind.values()) {
-        const groups = new Map();
-        for (const f of same) { const k = sig(f, [...COLOUR_PROPS, ...SHAPE_PROPS]); groups.set(k, [...(groups.get(k) ?? []), f]); }
-        if (groups.size !== 2) continue;
-        const [A, B] = [...groups.values()];
-        const extra = (G, H) => [...G[0].classList].filter((c) => G.every((f) => f.classList.contains(c)) && !H.some((f) => f.classList.contains(c)));
-        const ea = extra(A, B).length, eb = extra(B, A).length;
-        if (!ea === !eb) continue;
-        const [marked, other] = ea ? [A, B] : [B, A];
-        // A cue other than colour: an icon (background image), a thicker
-        // border or outline, heavier or italic text. A thinner or restyled
-        // border (2px inset to 1px solid) shows no more than the colour does.
-        const cs1 = getComputedStyle(marked[0]), cs0 = getComputedStyle(other[0]);
-        const px = (cs, p) => parseFloat(cs[p]) || 0;
-        const ring = (cs) => (cs.outlineStyle === 'none' ? 0 : px(cs, 'outlineWidth'));
-        const cue = (cs1.backgroundImage !== 'none' && cs1.backgroundImage !== cs0.backgroundImage)
-          || ['borderTopWidth', 'borderLeftWidth', 'borderBottomWidth'].some((p) => px(cs1, p) > px(cs0, p) + 0.5)
-          || ring(cs1) > ring(cs0) + 0.5
-          || Number(cs1.fontWeight) > Number(cs0.fontWeight) || (cs1.fontStyle !== cs0.fontStyle && cs1.fontStyle !== 'normal');
-        const how = cue ? 'shape' : 'colour';
-        for (const f of marked) marks.set(f, how);
+    const all = [...document.querySelectorAll(FIELD)].filter(inScope);
+    // Fields without a form belong to what holds them all.
+    const holds = (fields) => { let b = fields[0].parentElement; while (b && !fields.every((f) => b.contains(f))) b = b.parentElement; return b; };
+    const free = all.filter((f) => !f.form), forms = [...new Set(all.filter((f) => f.form).map((f) => f.form))].map((form) => ({ form, fields: all.filter((f) => f.form === form) }));
+    if (free.length) forms.push({ form: holds(free), fields: free });
+    const announced = [...document.querySelectorAll('[role=alert], [role=status], [aria-live]:not([aria-live=off]), output')].filter(inScope);
+    for (const { form, fields } of forms) {
+      // How fields of one kind differ in their looks, where they do.
+      const looks = new Map();
+      for (const same of Map.groupBy(fields, (f) => `${f.localName} ${f.type}`).values()) {
+        // (The colour of a line that is not drawn is none.)
+        const css = same.map((f) => { const s = getComputedStyle(f), l = {}; for (const p of [...Object.values(COLOURS), ...Object.values(SHAPES).flat()]) { const line = /^(border\w+|outline)Color$/.exec(p)?.[1]; l[p] = line && !parseFloat(s[`${line}Width`]) ? 'none' : s[p]; } return l; });
+        const differ = (props) => new Set(css.map((s) => props.map((p) => s[p]).join(' '))).size > 1;
+        const says = [...Object.entries(COLOURS).map(([k, p]) => [k, [p]]), ...Object.entries(SHAPES)].filter(([, props]) => differ(props));
+        same.forEach((f, i) => { if (says.length) looks.set(f, { text: says.map(([k, props]) => `${k} ${props.map((p) => css[i][p]).join(' ')}`).join(', '), colour: says.some(([k]) => k in COLOURS) }); });
       }
-      const anyIdentified = fields.some(identified);
-      if (!anyIdentified && !marks.size && !summaryLinks.size) {
-        add('error-field-not-identified', 'fail', ['3.3.1'], messages[0], { detail: `"${say(messages[0]).slice(0, 80)}" but no field is marked or named as the one in error` });
-        continue;
-      }
-      for (const [f, how] of marks) {
-        if (how === 'colour' && !identified(f)) add('error-shown-by-colour-only', 'fail', ['1.4.1', '3.3.1'], f, { detail: `the form says "${say(messages[0]).slice(0, 60)}"; this field differs from the others only in colour, with no error text or aria-invalid` });
-      }
+      // (A message that is there for screen readers alone is one nobody sees.)
+      const refersTo = (e, attr, as) => { const l = (e.getAttribute(attr) ?? '').split(/\s+/).map((id) => document.getElementById(id)).filter((x) => x && plain(x.textContent)); return l.length ? `${as} ${l.map((x) => `"${plain(x.textContent)}"${x.checkVisibility?.({ visibilityProperty: true }) === false ? ' (not to be seen on the page)' : ''}`).join(' ')}` : ''; };
+      const field = (f) => `[${[
+        `${f.localName === 'input' ? f.type : f.localName} "${plain([...(f.labels ?? [])].map(shownText).join(' ')) || nameOf(f) || plain(f.placeholder)}"`,
+        /^(?:checkbox|radio)$/.test(f.type) ? (f.checked ? 'chosen' : 'not chosen') : f.value ? 'filled in' : 'empty',
+        f.required || f.getAttribute('aria-required') === 'true' ? 'required' : '', f.disabled ? 'disabled' : '', f.readOnly ? 'read only' : '', f.getAttribute('aria-invalid') && f.getAttribute('aria-invalid') !== 'false' ? 'set as invalid for screen readers (aria-invalid)' : '',
+        refersTo(f, 'aria-describedby', 'described by'), refersTo(f, 'aria-errormessage', 'error message'),
+        looks.has(f) ? `looks: ${looks.get(f).text}` : '',
+      ].filter(Boolean).join('; ')}]`;
+      const written = (n) => {
+        if (n.nodeType === 3) return n.textContent;
+        if (n.nodeType !== 1 || n.checkVisibility?.({ visibilityProperty: true }) === false) return '';
+        if (n.getAttribute('aria-hidden') === 'true') return plain(n.textContent) ? ` (seen but not read out: "${plain(n.textContent)}") ` : '';
+        if (fields.includes(n)) return ` ${field(n)} `;
+        if (n.matches(FIELD)) return '';
+        const said = refersTo(n, 'aria-describedby', 'described by'), t = n.localName === 'img' ? n.alt : n.localName === 'input' ? `[button "${nameOf(n) || n.value || n.alt}"${said ? `; ${said}` : ''}]` : [...n.childNodes].map(written).join('');
+        const to = n.localName === 'a' && n.hash && fields.find((f) => f.id && `#${f.id}` === n.hash);
+        const more = `${to ? ' (a link to that field)' : ''}${said && n.localName !== 'input' ? ` (${said})` : ''}`;
+        return /^(?:inline|contents)/.test(getComputedStyle(n).display) ? `${t}${more}` : ` / ${t}${more} / `;
+      };
+      const elsewhere = fields.filter((f) => !form.contains(f));
+      const whole = plain(`${written(form)}${elsewhere.length ? ` / elsewhere on the page: ${elsewhere.map(field).join(' ')}` : ''}`).replace(/(?:\/ ?){2,}/g, '/ '), [before, after] = sides(form, document.body);
+      const facts = {
+        'the form, its fields in brackets': whole, 'text before the form': short(before), 'text after the form': short(after),
+        'messages announced to screen readers elsewhere on the page': short(announced.filter((a) => !form.contains(a)).map(shownText).join(' / ')), 'title of the page': document.title,
+      };
+      const open = whole.length > WHOLE ? 'the form is too long to be given whole' : null;
+      ask('form-errors', form, facts, null, open);
+      if (fields.some((f) => looks.get(f)?.colour)) ask('error-by-colour', form, facts, null, open);
     }
     focused?.focus({ preventScroll: true });
   }

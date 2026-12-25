@@ -48,6 +48,13 @@ async function runAxe(page, { bestPractice = false } = {}) {
     // with it, and the conformance report keeps a Level AAA table: they run.)
     const r = await window.axe.run(document, { rules: { 'color-contrast-enhanced': { enabled: true }, 'meta-refresh-no-exceptions': { enabled: true }, 'identical-links-same-purpose': { enabled: true } } });
     const out = [];
+    // What the check read off the page and held against a number of the standard. A check that has none says that
+    // something is there or not, never whether it is right (`measure`: fix/ counts only those as proof).
+    const measure = (id, n, el) => {
+      const d = [...n.any, ...n.all, ...n.none].map((c) => c.data).find((x) => x && (x.expectedContrastRatio ?? x.requiredContrastRatio ?? x.minSize) != null);
+      if (id === 'tabindex') return { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } };
+      return !d ? {} : { measure: d.minSize != null ? { what: 'size in px', is: `${d.width} x ${d.height}`, needs: d.minSize } : { what: 'contrast', is: d.contrastRatio, needs: d.expectedContrastRatio ?? d.requiredContrastRatio } };
+    };
     const add = (list, kind) => {
       for (const v of list) {
         if (skip.includes(v.id)) continue;
@@ -58,7 +65,7 @@ async function runAxe(page, { bestPractice = false } = {}) {
         if (!sc.length && !bestPractice) continue;
         for (const n of v.nodes) {
           const el = document.querySelector(n.target[0]);
-          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el });
+          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el, ...measure(v.id, n, el) });
         }
       }
     };
@@ -498,7 +505,7 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     if ((await active()) !== id) await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.focus({ preventScroll: true }), [MARK, id]);
     await resync();
     prof.shots += Date.now() - ts;
-    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'] });
+    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'], measure: { what: 'pixels that change with the focus', is: 0, needs: 'any' } });
     // Measured: focus changes the element's pixels (answers IBM's style_focus_visible review).
     else await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-pass', ''), [MARK, id]).catch(() => {});
   }
@@ -625,15 +632,14 @@ export async function check(page, opts = {}) {
   }
 }
 
-async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice = false } = {}) {
+async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice = false, judged = null } = {}) {
   await page.evaluate(() => {
-    window.__wrkr = { findings: [], checkErrors: [], timings: [] };
+    window.__wrkr = { findings: [], toJudge: [], notJudged: [], checkErrors: [], timings: [] };
     // Each finding remembers where its element was when it was made
     // (CHECKER_ISSUES.md #13): checks that act on the page can re-render
     // elements, which would leave the report pointing at a detached copy.
     const path = (e) => { const p = []; for (let x = e; x && x.parentElement; x = x.parentElement) p.unshift(`${x.tagName.toLowerCase()}:nth-child(${[...x.parentElement.children].indexOf(x) + 1})`); return p.length ? `html > ${p.slice(0).join(' > ')}` : 'html'; };
-    const list = window.__wrkr.findings;
-    list.push = function (...fs) {
+    for (const list of [window.__wrkr.findings, window.__wrkr.toJudge]) list.push = function (...fs) {
       for (const f of fs) if (f?.el?.isConnected) Object.defineProperty(f, 'at', { value: { path: path(f.el), tag: f.el.tagName }, enumerable: false });
       return Array.prototype.push.apply(this, fs);
     };
@@ -748,7 +754,7 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
   // Elements detached since their finding was made: the element now at the
   // same place, if it is the same kind of element.
   await page.evaluate(() => {
-    for (const f of window.__wrkr?.findings ?? []) {
+    for (const f of [...window.__wrkr?.findings ?? [], ...window.__wrkr?.toJudge ?? []]) {
       if (!f.el || f.el.isConnected || !f.at) continue;
       let now = null;
       try { now = document.querySelector(f.at.path.replace(/^html > /, ':root > ')); } catch {}
@@ -775,8 +781,8 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
       if (f.kind === 'fail' && !ok.has(f.rule)) f.kind = 'review';
     }
   }, allowed).catch(() => { reloaded.at ||= Date.now(); }); // a navigation destroyed the context: check() starts over
-  // Review findings a judge can answer (engine/decide/judge.js), when WRKR_JUDGE names one.
-  if (process.env.WRKR_JUDGE && process.env.WRKR_JUDGE !== 'off') await judgeFindings(page).catch(() => {});
+  // What needs understanding (engine/decide/judge.js): asked when WRKR_JUDGE names an AI, else counted as not judged.
+  await judgeFindings(page, undefined, { file: judged }).catch((e) => page.evaluate((error) => window.__wrkr?.checkErrors.push({ check: 'judge', error }), String(e.message ?? e).slice(0, 300)).catch(() => {}));
 }
 
 // Benchmark adapter.

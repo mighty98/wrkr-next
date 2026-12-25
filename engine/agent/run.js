@@ -6,8 +6,9 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { siteChecks, makeHttp, toolQuality } from './site.js';
 import { agentFacts, WEBMCP_SHIM } from './facts.js';
-import { scoreState, findingsFor, STATE_CHECKS } from './operability.js';
-import { scoreAll, stateCheckSummary, SITE_POINTS, STATE_POINTS } from './score.js';
+import { scoreState, findingsFor, namesOf, STATE_CHECKS } from './operability.js';
+import { judged } from '../decide/judge.js';
+import { scoreAll, stateCheckSummary, SITE_POINTS, STATE_POINTS, judgedOf } from './score.js';
 import { runTask } from './tasks.js';
 
 const STATIC_FILE = /[.](m?js|css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|html?|webmanifest|txt)$/i;
@@ -59,11 +60,14 @@ export async function statesOf({ urls = [], statesFile = null, statemapFile = nu
 const tasksFor = (tasks, s, i) => tasks.filter((t) => (t.state === undefined ? i === 0 : t.state === '*' || t.state === s.key || s.key.startsWith(`${t.state} @`) || s.key === t.state || new URL(s.url).pathname === t.state));
 
 export async function agentReadiness(opts) {
-  const { urls = [], statesFile = null, statemapFile = null, reportDir = null, tasks = [], backend = 'script', allowLive = false, maxStates = Infinity, site = true, registry, log = () => {}, http = makeHttp() } = opts;
+  const { urls = [], statesFile = null, statemapFile = null, reportDir = null, tasks = [], backend = 'script', allowLive = false, maxStates = Infinity, site = true, registry, judge, judgedFile = null, log = () => {}, http = makeHttp() } = opts;
   const t0 = Date.now();
   const { app, states, source, partial = false } = await statesOf({ urls, statesFile, statemapFile });
   const scanReport = reportDir && existsSync(join(reportDir, 'report.json')) ? JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8')) : null;
   if (reportDir && !scanReport) log(`no report.json in ${reportDir}: WCAG findings are not cited`);
+  // What the scan saw the controls of a page as loaded do (cli/scan.js interactions.json).
+  const acted = reportDir && existsSync(join(reportDir, 'interactions.json')) ? JSON.parse(readFileSync(join(reportDir, 'interactions.json'), 'utf8')) : null;
+  const pressed = new Map(Object.values(acted?.starts ?? {}).map((x) => [x.url, x.controls.filter((c) => !c.via && c.action === 'click').flatMap((c) => { const to = x.states.find((t) => t.id === c.state); return to ? [{ path: c.path, did: to.what }] : []; })]));
   const picked = states.slice(0, maxStates);
 
   // 1. Every state's facts (opened here, or carried by the statemap).
@@ -81,7 +85,7 @@ export async function agentReadiness(opts) {
           await context.addInitScript(WEBMCP_SHIM);
           const { page } = await s.open(context);
           await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
-          s.facts = await agentFacts(page);
+          s.facts = await agentFacts(page, { seen: pressed.get(s.url) ?? [] });
           log(`state ${s.key}: ${s.facts.controls.length} controls`);
           const mine = tasksFor(tasks, s, i);
           if (mine.length) {
@@ -107,7 +111,10 @@ export async function agentReadiness(opts) {
       await browser.close().catch(() => {});
     }
   }
-  for (const s of picked) if (s.facts) Object.assign(s, scoreState(s.facts, { findings: findingsFor(scanReport, s.key) }));
+  for (const s of picked) if (s.facts) {
+    const ask = namesOf(s.facts), said = await judged('control-name', [...ask.values()], judge, { file: judgedFile, url: s.url });
+    Object.assign(s, scoreState(s.facts, { findings: findingsFor(scanReport, s.key), names: new Map([...ask.keys()].map((k, i) => [k, said[i]])) }));
+  }
 
   // 2. Site checks, told what the states showed.
   const first = picked.find((s) => s.facts);
@@ -133,12 +140,17 @@ export async function agentReadiness(opts) {
     states: picked.map((s) => ({ key: s.key, label: s.label, cls: s.cls, signedIn: s.signedIn, url: s.url, mocked: s.mocked, ...(s.error && { error: s.error }), score: s.score === undefined || s.score === null ? null : Math.round(s.score * 100), controls: s.controls ?? null, actions: s.actions ?? null, checks: s.checks ?? [], ...(s.tasks && { tasks: s.tasks }) })),
     operability: stateCheckSummary(scored).map((m) => ({ id: m.id, title: m.title, weight: m.weight, mean: Math.round(m.mean * 100), states: m.n, failingIn: m.failing.length, failing: m.failing.slice(0, 10) })),
     wcagReport: scanReport ? reportDir : null,
+    notJudged: notJudged(picked), judged: judgedOf(scored, Object.keys(STATE_CHECKS)),
   };
   // (Not in the JSON: what the site checks learned and the states' facts, for --generate-files.)
   Object.defineProperty(result, 'learned', { value: { ...(sited?.learned ?? {}), app, facts: picked.filter((s) => s.facts).map((s) => ({ key: s.key, url: s.url, signedIn: s.signedIn, signInPage: !!(s.signInPage || (s.facts.password && !s.signedIn)), label: s.label, facts: s.facts })) }, enumerable: false });
   result.next = nextFixes(result);
   return result;
 }
+
+/** Names nobody judged, over all states: [{ why, names, controls, states }]. */
+const notJudged = (states) => [...Map.groupBy(states.flatMap((s) => (s.checks ?? []).flatMap((c) => c.open ?? [])), (x) => x.why)]
+  .map(([why, l]) => ({ why, names: l.reduce((n, x) => n + x.names, 0), controls: l.reduce((n, x) => n + x.controls, 0), states: l.length }));
 
 // Fixes ranked by the points they would win back.
 export function nextFixes(r) {

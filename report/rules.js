@@ -112,14 +112,9 @@ export const WRKR_RULES = {
     fix: 'Do not autoplay audio, or stop it within 3 seconds, or offer a control at the start of the page to pause or mute it.',
   },
   'wrkr/alt-is-filename': {
-    title: 'Image alternative text is a file name',
-    why: 'The `alt` text of this image is a file name or a camera-generated name, which tells the user nothing about the image.',
+    title: 'Image alternative text is the name of its file',
+    why: 'The text of this image is exactly the name of its file. That says something only where the page is about the file itself, for example a list of files.',
     fix: 'Write `alt` text that conveys what the image shows or does in context, or use `alt=""` if it is purely decorative.',
-  },
-  'wrkr/alt-is-generic': {
-    title: 'Image alternative text may be meaningless',
-    why: 'The `alt` text is a generic word such as "image" or "photo". It might be adequate (rarely), so a person must judge.',
-    fix: 'Describe the purpose or content of the image, or use `alt=""` if it is decorative.',
   },
   'wrkr/decorative-image-with-title': {
     title: 'Decorative image has a title',
@@ -167,8 +162,8 @@ export const WRKR_RULES = {
     fix: 'Put one `h1` naming the page at the start of the main content.',
   },
   'wrkr/link-purpose-unclear': {
-    title: 'Link text does not say where it goes',
-    why: 'The accessible name of this link is generic ("click here", "more", "read more"). When there is no surrounding sentence that explains it, the purpose cannot be determined; when there is, a person must judge whether that context is enough.',
+    title: 'Link does not say where it goes',
+    why: 'An AI read the name of this link with what stands around it (its sentence, list item, table cell, the heading above it, its description) and could not tell from them where it goes.',
     fix: 'Make the link text describe the destination, e.g. "Read the 2026 annual report", or add context with `aria-label` / `aria-describedby`.',
   },
   'wrkr/page-title-not-descriptive': {
@@ -288,7 +283,7 @@ export const WRKR_RULES = {
   },
   'wrkr/link-name-not-text': {
     title: 'Link text has no words',
-    why: 'The link\'s accessible name is only punctuation or symbols (such as "." or "»"), which tells a screen reader user nothing about where it goes.',
+    why: 'The link\'s accessible name is only punctuation or symbols (such as "." or "»"). Whether what stands around it says where it goes, a person has to judge.',
     fix: 'Put the words that describe the destination inside the link.',
   },
   'wrkr/link-colour-only-on-hover': {

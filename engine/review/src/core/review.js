@@ -13,7 +13,6 @@ import { minutes } from '../../../graph/whole.mjs';
 import { onlyFirst, tellFinding } from '../../../first.js';
 import { relevantLearnings, learningsUnitText, dismissedBy } from '../check/learnings.js';
 import { Ledger, DEFAULT_MODELS, hasAI, agentMode, aiSource, setAgentCwd } from '../model/llm.js';
-import { isGenerated } from '../source/lang.js';
 import { matchesAny } from '../config/config.js';
 import { aboutChange, partsOf } from '../../../reading/parts.js';
 import { readChange, tell } from '../../../reading/index.js';
@@ -61,9 +60,15 @@ export async function review(opts) {
   const base = opts.exactBase || baseRef === EMPTY_TREE ? baseRef : (mergeBase(root, baseRef, headSha === 'WORKTREE' ? 'HEAD' : headSha) || baseRef);
 
   const repo = new Repo({ root, base, head: headSha, say: opts.say });
-  let files = parseDiff(diffText(root, base, headSha));
-  const ignored = cfg.ignore || [];
-  files = files.filter((f) => !f.binary && !isGenerated(f.path) && !matchesAny(f.path, ignored));
+  // what is not read is said, with the reason
+  const apart = [], ignored = cfg.ignore || [], why = (f) => {
+    if (f.binary) return 'not a text';
+    if (/\.svg$/i.test(f.path)) return 'a picture';
+    if (matchesAny(f.path, ignored)) return '`ignore` in the settings leaves it out';
+    const side = f.status === 'deleted' ? 'base' : 'head';
+    return repo.theirs(f.path, side)?.why ?? repo.says(f.path, side);
+  };
+  let files = parseDiff(diffText(root, base, headSha)).filter((f) => { const w = why(f); if (w) apart.push({ file: f.path, reason: w }); return !w; });
   if (opts.onlyLines) files = restrictTo(files, opts.onlyLines); // incremental re-review
   if (opts.files?.length) files = files.filter((f) => inPaths(f.path, opts.files)); // a selection: these files or folders
 
@@ -87,17 +92,16 @@ export async function review(opts) {
   const pr = { title: opts.title || '', body: (opts.body || commitBodies(root, base, headSha)).slice(0, 4000), commits: commitSubjects(root, base, headSha) };
   const llm = opts.noLlm ? false : hasAI();
   if (llm && agentMode()) setAgentCwd(root);
-  const read = files.filter((f) => !unread(f.path));
   let routes = null, learnedOut = 0, about = '', under = '', parts = [], trace = null, told = null;
-  if (read.length && (llm || opts.includePacks)) {
+  if (files.length && (llm || opts.includePacks)) {
     about = aboutChange(pr, files, analysis.changedSymbols) + rulesText(cfg) + (cfg.learningsMode === 'retrieve' ? '' : learningsText(cfg));
     // an earlier answer still counts when the rest is the same and only other files and commits have come or gone since
     under = [opts.title, opts.body, rulesText(cfg), cfg.learningsMode === 'retrieve' ? '' : learningsText(cfg)].join('\n');
-    parts = await partsOf(repo, read, analysis);
+    parts = await partsOf(repo, files, analysis);
     lap('parts');
   }
   if (llm && parts.length) {
-    if (cfg.learningsMode === 'retrieve') { const known = new Map(read.map((f) => [f.path, learningsUnitText(relevantLearnings(cfg, [f]))])); for (const p of parts) p.text += known.get(p.file) || ''; }
+    if (cfg.learningsMode === 'retrieve') { const known = new Map(files.map((f) => [f.path, learningsUnitText(relevantLearnings(cfg, [f]))])); for (const p of parts) p.text += known.get(p.file) || ''; }
     let telling = null;   // what the change does is told while its suspicions are settled, and the routes are looked for
     const r = await readChange({ repo, parts, about, under, models, ledger, effort: cfg.effort, concurrency: agentMode() ? Math.min(cfg.concurrency || 4, 4) : cfg.concurrency, prove: opts.prove, onRead: (readings) => { telling = tell({ repo, parts, readings, about, models, ledger }); telling.catch(() => {}); setTimeout(() => { routes ??= analysis.routes(); }, 300); } });   // (a failure is heard below)
     lap('read');
@@ -157,7 +161,7 @@ export async function review(opts) {
       findings: final.length, less_important: less,
       bySeverity: final.reduce((m, f) => ({ ...m, [f.severity]: (m[f.severity] || 0) + 1 }), {}),
       walkthrough: told ? [{ files: files.map((f) => f.path), summary: told.summary, changes: told.files }] : [],
-      files: files.map((f) => ({ path: f.path, status: f.status, added: f.added, removed: f.removed, tier: unread(f.path) ? 'skip' : 'deep' })),
+      files: files.map((f) => ({ path: f.path, status: f.status, added: f.added, removed: f.removed, tier: 'deep' })),
       learnings_applied: (cfg.learnings || []).length, learnings_filtered: learnedOut,
       assessment: told?.assessment ?? null,
       files_reviewed: files.length,
@@ -165,6 +169,7 @@ export async function review(opts) {
     },
     findings: final,
     show,
+    unchecked: [...apart, ...analysis.unchecked],
     blast_radius: blast,
     cost: ledger.summary(),
     stats: { ms: Date.now() - t0, files: files.length, timing, sides: analysis.sides, ...(early ? { early: { shown: early.facts.length } } : {}) },
@@ -186,7 +191,6 @@ function rulesText(cfg) {
 }
 
 /** Nothing in it for a reader: made by a tool, or a picture. */
-const unread = (p) => isGenerated(p) || /\.(snap|svg|png|jpg|gif|ico|lock)$/.test(p);
 
 function anchor(x, f) {
   const vis = visibleLines(f);

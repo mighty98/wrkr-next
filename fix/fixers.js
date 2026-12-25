@@ -9,14 +9,14 @@
 //                   is handed over with what it rests on and never applied
 //   mode 'none'     no fixer for this rule
 import { franc } from 'franc-min';
-import { parseColor, colorsIn, sameColor, ratio, nearestPassing, formatLike, toHex, luminance } from './color.js';
+import { parseColor, colorsIn, sameColor, sameTint, seenOn, ratio, nearestPassing, formatLike, toHex } from './color.js';
 import { selectorTargets } from './css.js';
 import { lineOf, readTag } from './source.js';
 
 export const FAMILIES = {
   name: ['axe/button-name', 'axe/link-name', 'axe/input-button-name', 'axe/aria-command-name', 'axe/svg-img-alt', 'axe/role-img-alt'],
   label: ['axe/label', 'axe/select-name', 'axe/label-title-only', 'wrkr/placeholder-only-label', 'wrkr/label-for-missing-control'],
-  alt: ['axe/image-alt', 'axe/input-image-alt', 'axe/area-alt', 'wrkr/alt-is-filename', 'wrkr/alt-is-generic', 'wrkr/decorative-image-with-title'],
+  alt: ['axe/image-alt', 'axe/input-image-alt', 'axe/area-alt', 'wrkr/alt-is-filename', 'wrkr/image-alt-not-equivalent', 'wrkr/decorative-image-with-title'],
   contrast: ['axe/color-contrast', 'wrkr/contrast-on-pixels'],
   target: ['wrkr/target-too-small', 'axe/target-size'],
   focus: ['wrkr/focus-not-visible'],
@@ -29,11 +29,10 @@ export const FAMILIES = {
 };
 export const familyOf = (rule) => Object.keys(FAMILIES).find((k) => FAMILIES[k].includes(rule)) ?? null;
 
-// Does the check measure what the user gets? Then "the finding is gone" proves the fix. For every
-// other rule the check only sees that something is written there: the words, the role or the
-// language may be wrong and the finding is gone all the same.
-const MEASURED = new Set([...['contrast', 'target', 'focus', 'order'].flatMap((k) => FAMILIES[k]), 'axe/link-in-text-block']);
-export const measured = (rule) => MEASURED.has(rule);
+// Does the check measure what the user gets? It says so itself, where it is written: what it read off the page and what the
+// standard asks for. Then "the finding is gone" proves the fix. Every other check only sees that something is there: the
+// words, the role or the language may be wrong and the finding is gone all the same.
+export const measured = (f) => !!f.measure;
 
 // Icon classes (fa-trash, bi-x): the part after the prefix names the picture that is drawn.
 const ICON_PREFIX = /^(?:fa[srlbd]?|fa-solid|fa-regular|bi|icon|icons?|ti|ri|mdi|glyphicon|lucide|feather|la|ion|gg|ph|tabler|heroicon|hi|md|fi|ai|bx|bxs)-(.+)$/;
@@ -48,7 +47,7 @@ const safeValue = (v) => !/[{}"<>]/.test(v);
 // Set a static attribute on the tag at `m` (a mapped location): replace the
 // value when the attribute is written statically, insert it after the tag
 // name otherwise. null when the attribute is bound to an expression.
-function setAttr(m, name, value) {
+export function setAttr(m, name, value) {
   const a = attrOf(m.tag, name);
   if (a?.bound) return null;
   if (a && a.vStart != null && a.quote) return { file: m.file, rel: m.rel, start: a.vStart, end: a.vEnd, text: value };
@@ -81,7 +80,7 @@ const mappingNote = (m) => (m.status === 'ambiguous' ? `${m.reason}: ${m.candida
 const clickOf = (tag) => tag.attrs.map((a) => a.raw).find((raw) => /^(?:on:?click|@click|v-on:click|\(click\))[\w.:-]*\s*=/i.test(raw ?? '')) ?? null;
 const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 3)}...` : t);
 
-function fixName(f, m) {
+function fixName(f, m, ctx) {
   if (m.status !== 'mapped') return result(f, 'name', 'suggest', { mapping: m, advice: `Give the control an accessible name (visible text or \`aria-label\`). Source not located: ${mappingNote(m)}.` });
   const inner = innerSource(m.text, m.tag);
   const cls = attrOf(m.tag, 'class')?.value ?? '';
@@ -113,14 +112,15 @@ function fixName(f, m) {
   // and lowers a number there). So no name is written from it; it is shown to whoever names it.
   const title = attrOf(m.tag, 'title');
   const href = attrOf(m.tag, 'href');
-  const click = clickOf(m.tag);
+  const click = clickOf(m.tag), did = ctx.pressed(f);
   const seen = [
+    ...(did?.effect?.length ? [`pressed twice in a copy of the app, both times it ${did.effect.join('; ')}`] : did?.effect ? ['pressed in a copy of the app, nothing was seen to happen'] : did?.why ? [`what it does was not seen in a copy of the app (${did.why})`] : []),
     ...(title && !title.bound && title.value?.trim() ? [`its source has \`title="${title.value.trim()}"\`, which does not reach the page as a name`] : []),
     ...(click ? [`a click runs \`${cut(click.replace(/\s+/g, ' '), 120)}\``] : []),
     ...(href && !href.bound && href.value && !/^(#|javascript:)/.test(href.value) ? [`it leads to \`${href.value}\``] : []),
     ...(tokens[0] ? [`the picture inside it is the ${tokens[0].how}, which says what is drawn, not what the control does`] : []),
   ];
-  return result(f, 'name', 'suggest', { at: where(m), mapping: m, advice: `Name it after what it does, with visible text or an \`aria-label\`. ${seen.length ? `What the source shows: ${seen.join('; ')}.` : 'Nothing written at this place says what that is.'}` });
+  return result(f, 'name', 'suggest', { at: where(m), mapping: m, advice: `Name it after what it does, with visible text or an \`aria-label\`. ${seen.length ? `What is known of it: ${seen.join('; ')}.` : 'Nothing written at this place says what that is.'}` });
 }
 
 function fixLabel(f, m, ctx) {
@@ -162,7 +162,7 @@ function fixAlt(f, m) {
       'axe/input-image-alt': 'Give the image button an `alt` that names its action, e.g. `alt="Search"`.',
       'axe/area-alt': 'Give each `<area>` an `alt` naming its destination.',
       'wrkr/alt-is-filename': 'Replace the file name with text that says what the image shows, or `alt=""` if it is decorative.',
-      'wrkr/alt-is-generic': 'Replace the generic word with what the image shows, or `alt=""` if it is decorative.',
+      'wrkr/image-alt-not-equivalent': 'Say what the image shows, or `alt=""` if it is decorative.',
       'wrkr/decorative-image-with-title': 'Decide: if the image carries meaning, move the title into `alt`; if it is decorative, remove the title.',
     }[f.rule];
     return result(f, 'alt', 'suggest', { at: where(m), mapping: m, advice });
@@ -177,85 +177,49 @@ export function isLarge(styles) {
   return px >= 24 || (px >= 18.66 && w >= 700);
 }
 
-// Tokens of the same scale: same first name segment (--brand-*, --text-*),
-// one colour each.
-function siblingTokens(name, tokens) {
-  const family = name.replace(/^--/, '').split('-')[0];
-  const out = [];
-  for (const [n, list] of tokens) {
-    if (n === name || n.replace(/^--/, '').split('-')[0] !== family || list.length !== 1) continue;
-    out.push({ name: n, original: list[0].original, L: luminance(list[0].color) });
-  }
-  return out;
-}
-
 function fixContrast(f, m, ctx) {
   if (f.kind !== 'fail') return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: 'Measured on pixels as needing review; adjust the colours if the text is not readable.' });
   const st = f.evidence?.styles ?? {};
   const fg = parseColor(st.color);
   const probe = ctx.probe(f);
   const bg = probe?.bg;
-  if (!fg || fg.a < 1 || parseFloat(st.opacity ?? '1') < 1) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: 'The text colour is translucent; pick an opaque colour with at least 4.5:1 against its background.' });
+  if (!fg || parseFloat(st.opacity ?? '1') < 1) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: 'The text is made translucent by `opacity`; give it an opaque colour with at least 4.5:1 against its background instead.' });
   if (!bg) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `The background could not be measured as one colour (${probe?.why ?? 'element not found again'}); pick a text colour with at least ${isLarge(st) ? 3 : 4.5}:1 against it.` });
   const target = isLarge(st) ? 3 : 4.5;
-  // Where is the colour written? On the element itself first, then the style rules.
-  const origins = [];
-  if (m.status === 'mapped') {
-    const ca = attrOf(m.tag, 'color');
-    if (ca && !ca.bound && sameColor(parseColor(ca.value), fg)) origins.push({ file: m.file, rel: m.rel, start: ca.vStart, end: ca.vEnd, original: ca.value, how: `the \`color\` attribute at ${m.rel}:${m.line}` });
-    const sa = attrOf(m.tag, 'style');
-    if (!origins.length && sa && !sa.bound) {
-      const d = /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(sa.value);
-      const c = d && colorsIn(d[1]).find((x) => sameColor(x.color, fg));
-      if (c) { const at = sa.vStart + d.index + d[0].indexOf(d[1]) + c.start; origins.push({ file: m.file, rel: m.rel, start: at, end: at + c.text.length, original: c.text, how: `the inline style at ${m.rel}:${m.line}` }); }
-    }
+  // Where is the colour written? The browser said which one counts here (places.js): a style of the element or of one around
+  // it, or a declaration, and of the names in that the one that holds.
+  const col = ctx.colour(f);
+  const written = (x) => {
+    const ca = attrOf(x.tag, 'color');
+    if (ca && !ca.bound && sameColor(parseColor(ca.value), fg)) return { file: x.file, rel: x.rel, start: ca.vStart, end: ca.vEnd, original: ca.value, how: `the \`color\` attribute at ${x.rel}:${x.line}` };
+    const sa = attrOf(x.tag, 'style'), d = sa && !sa.bound && /(?:^|;)\s*color\s*:\s*([^;]+)/i.exec(sa.value), c = d && colorsIn(d[1]).find((y) => sameColor(y.color, fg));
+    if (!c) return null;
+    const at = sa.vStart + d.index + d[0].indexOf(d[1]) + c.start;
+    return { file: x.file, rel: x.rel, start: at, end: at + c.text.length, original: c.text, how: `the inline style at ${x.rel}:${x.line}` };
+  };
+  const declared = ({ sheet: sh, rule: r, decl: d }, seen = new Set()) => {
+    const c = colorsIn(d.value).find((x) => sameColor(x.color, fg)), token = d.prop.startsWith('--') ? d.prop : null;
+    if (c) return { file: sh.file, rel: sh.rel, start: d.vStart + c.start, end: d.vStart + c.end, original: c.text, color: c.color, token, how: token ? `the token \`${token}\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` : `\`${r.selector} { color }\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` };
+    for (const [, name] of d.value.matchAll(/var\(\s*(--[\w-]+)/g)) if (col.tokens[name] && !seen.has(name)) { const o = declared(col.tokens[name], seen.add(name)); if (o) return o; }
+    return null;
+  };
+  const o = col?.inline?.own.length ? written(ctx.index.at(col.inline.own[0])) : col?.decl ? declared(col) : null;
+  // (A translucent colour: from what it looks like on this background, written as an opaque one.)
+  const shown = seenOn(fg, bg), best = nearestPassing(shown, bg, target);
+  if (!o || !best) {
+    const why = !col ? (m.reason ?? 'its page was not opened with marks in the source') : col.inline || col.decl ? `it is put together where it is written${col.decl ? ` (\`${col.rule.selector} { color: ${col.decl.value || '...'} }\` in ${col.sheet.rel})` : ''}` : `no line we read sets it, so it may be a library's style or the browser's own.${ctx.notRead()}`;
+    return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `${best ? `Use ${toHex(best.color)} (same hue, ${best.ratio.toFixed(2)}:1 on ${toHex(bg)})` : `No colour of this hue reaches ${target}:1 on ${toHex(bg)}`}${o ? '' : `; where the colour ${toHex(fg)} is written is not known: ${why}`}`.replace(/\.?$/, '.') });
   }
-  if (!origins.length) {
-    const el = ctx.element(f, m);
-    const tokens = ctx.tokens();
-    const direct = [], all = [];
-    for (const sh of ctx.sheets) {
-      for (const r of sh.rules) {
-        for (const d of r.decls) {
-          if (d.prop !== 'color') continue;
-          const v = /var\(\s*(--[\w-]+)/.exec(d.value);
-          let o = null;
-          if (v) { const t = tokens.get(v[1]); if (t?.length === 1 && sameColor(t[0].color, fg)) o = t[0]; } else {
-            const c = colorsIn(d.value).find((x) => sameColor(x.color, fg));
-            if (c) o = { file: sh.file, rel: sh.rel, start: d.vStart + c.start, end: d.vStart + c.end, original: c.text, how: `\`${r.selector} { color }\` in ${sh.rel}:${lineOf(sh.text, d.start).line}` };
-          }
-          if (!o) continue;
-          all.push(o);
-          if (selectorTargets(r.selector, el)) direct.push(o);
-        }
-      }
-    }
-    const uniq = (xs) => [...new Map(xs.map((x) => [`${x.file}:${x.start}`, x])).values()];
-    const pick = uniq(direct).length ? uniq(direct) : uniq(all);
-    if (pick.length === 1) origins.push(pick[0]);
-    else if (pick.length > 1) return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `The colour ${toHex(fg)} is written in ${pick.length} places that could style this element (${pick.map((p) => p.how).join('; ')}); change the one that applies to a colour with at least ${target}:1.` });
-  }
-  const best = nearestPassing(fg, bg, target);
-  if (!origins.length || !best) {
-    return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, advice: `${best ? `Use ${toHex(best.color)} (same hue, ${best.ratio.toFixed(2)}:1 on ${toHex(bg)})` : `No colour of this hue reaches ${target}:1 on ${toHex(bg)}`}; the source of the colour ${toHex(fg)} was not found${m.status === 'mapped' ? '' : ` (${mappingNote(m)})`}.` });
-  }
-  const o = origins[0];
-  // A design token is one step of a scale (--brand, --brand-hover,
-  // --brand-active; --text, --text-muted, --text-light). Moving it past or
-  // onto a sibling changes the design system beyond this element, in states
-  // the proof does not measure (hover now lighter than the base): a person
-  // decides that.
+  // A named colour belongs to the design: a new value changes every place that uses it, on pages and in states nobody measured
+  // here. And another of the project's names that can be read may be the same colour and mean something else, a border or the
+  // main text. Both are somebody's decision: the names that hold here are said with what they are used for.
   if (o.token) {
-    const scale = siblingTokens(o.token, ctx.tokens());
-    const L = luminance(best.color), L0 = luminance(o.color);
-    const crossed = scale.filter((s) => Math.sign(L - s.L) !== Math.sign(L0 - s.L));
-    if (crossed.length) {
-      return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, suggestedChange: `${o.original} → ${formatLike(o.original, best.color)}`, advice: `The colour comes from the token \`${o.token}\`; the nearest passing value ${toHex(best.color)} (${best.ratio.toFixed(2)}:1 on ${toHex(bg)}) would move it past or onto ${crossed.map((s) => `\`${s.name}\` (${s.original})`).join(', ')}, changing the order of its scale. Adjust the scale, or give this text its own colour.` });
-    }
+    const steps = ctx.colours(f).filter((t) => t.name !== o.token && sameTint(shown, t.color)).map((t) => ({ ...t, r: ratio(t.color, bg) })).filter((t) => t.r >= target);
+    return result(f, 'contrast', 'suggest', { at: where(m), mapping: m, suggestedChange: `${o.original} → ${formatLike(o.original, best.color)}`, advice: `The colour comes from the token \`${o.token}\`. ${steps.length ? `The project has the same colour in a step that can be read here: ${steps.map((t) => `\`${t.name}\` (${t.original}, ${t.r.toFixed(2)}:1, used for ${ctx.uses(t.name).join(', ') || 'nothing yet'})`).join(', ')}; whether it is meant for this text, its colour does not say. Else give` : 'Give'} this text a colour of its own: the nearest that can be read is ${toHex(best.color)} (${best.ratio.toFixed(2)}:1 on ${toHex(bg)}). A new value for \`${o.token}\` would change everything that uses it.` });
   }
   return result(f, 'contrast', 'auto', {
-    at: where(m), edits: [{ file: o.file, rel: o.rel, start: o.start, end: o.end, text: formatLike(o.original, best.color), contrast: { fg, bg, target, original: o.original } }],
-    basis: `${o.how}; ${ratio(fg, bg).toFixed(2)}:1 → ${best.ratio.toFixed(2)}:1 on ${toHex(bg)} (hue and saturation kept, lightness moved ${(best.delta * 100).toFixed(1)}%)`,
+    at: where(m), edits: [{ file: o.file, rel: o.rel, start: o.start, end: o.end, text: formatLike(o.original, best.color), contrast: { fg: shown, bg, target, original: o.original } }], promise: best.color,
+    basis: `${o.how}; ${ratio(shown, bg).toFixed(2)}:1 → ${best.ratio.toFixed(2)}:1 on ${toHex(bg)} (hue and saturation kept, lightness moved ${(best.delta * 100).toFixed(1)}%)`,
     change: `${o.original} → ${formatLike(o.original, best.color)}`,
   });
 }
@@ -329,28 +293,18 @@ function fixFocus(f, m, ctx) {
 // franc's ISO 639-3 -> BCP 47 primary tags for the languages it is reliable on.
 const ISO3 = { eng: 'en', fra: 'fr', deu: 'de', spa: 'es', ita: 'it', por: 'pt', nld: 'nl', swe: 'sv', dan: 'da', nob: 'nb', pol: 'pl', ces: 'cs', tur: 'tr', rus: 'ru', ukr: 'uk', jpn: 'ja', cmn: 'zh', kor: 'ko', arb: 'ar', hin: 'hi', fin: 'fi', hun: 'hu', ron: 'ro', ell: 'el', heb: 'he', ind: 'id', vie: 'vi', tha: 'th' };
 
-// The served <html> of a lang finding: the mapped one, else those whose
-// written `lang` agrees with the rendered one.
-function servedHtml(f, m, all) {
-  const renderedLang = /^<html\b[^>]*\slang="([^"]*)"/.exec(f.evidence?.excerpt ?? '')?.[1] ?? null;
-  return m.status === 'mapped' ? all.filter((h) => h.file === m.file && h.tag.start === m.tag.start)
-    : all.filter((h) => { const a = attrOf(h.tag, 'lang'); return a?.bound || (a?.value ?? null) === renderedLang; });
-}
-
 function fixLang(f, m, ctx) {
-  const all = ctx.htmlTags();
-  const html = servedHtml(f, m, all);
-  if (html.length !== 1) return result(f, 'lang', 'suggest', { advice: `Add \`lang\` to \`<html>\`. ${html.length ? `${html.length} <html> tags in the source (${html.map((h) => h.rel).join(', ')}); set it in the one that is served.` : 'No <html> tag in the source (the page shell may be generated by the framework config).'}` });
-  const h = html[0];
+  if (m.status !== 'mapped') return result(f, 'lang', 'suggest', { mapping: m, advice: `Add \`lang\` to \`<html>\`. Source not located: ${mappingNote(m)}.` });
+  const h = m;
   const cur = attrOf(h.tag, 'lang');
   if (f.rule === 'axe/html-lang-valid' && cur && !cur.bound) {
     const fixed = cur.value.replace(/_/g, '-').replace(/^([a-z]{2,3})(-[a-z]{2})?$/i, (_, a, b) => `${a.toLowerCase()}${b ? b.toUpperCase() : ''}`);
-    if (fixed !== cur.value && /^[a-z]{2,3}(-[A-Z]{2})?$/.test(fixed)) return result(f, 'lang', 'auto', { at: { rel: h.rel, line: h.line }, edits: [setAttr(h, 'lang', fixed)], basis: `\`${cur.value}\` is the same tag written in a non-BCP 47 form`, change: `lang="${fixed}"` });
+    if (fixed !== cur.value && /^[a-z]{2,3}(-[A-Z]{2})?$/.test(fixed)) return result(f, 'lang', 'auto', { at: { rel: h.rel, line: h.line }, edits: [setAttr(h, 'lang', fixed)], basis: `\`${cur.value}\` is the same tag written in a non-BCP 47 form`, change: `lang="${fixed}"`, sameThing: true });
   }
   // One <html> (an SPA's index.html) serves every page it was found on: its
   // language is read from all their text, so one edit gets one decision
   // (not "en" from the home page and "too little text" from /login).
-  const same = (ctx.findings ?? [f]).filter((g) => /html-has-lang|html-lang-valid/.test(g.rule) && servedHtml(g, ctx.locate(g), all).some((x) => x.file === h.file && x.tag.start === h.tag.start));
+  const same = (ctx.findings ?? [f]).filter((g) => /html-has-lang|html-lang-valid/.test(g.rule)).filter((g) => { const x = ctx.locate(g); return x.file === h.file && x.tag?.start === h.tag.start; });
   const text = [...new Set((same.length ? same : [f]).map((g) => ctx.probe(g)?.text ?? ''))].join(' ').trim();
   const guess = text.length >= 200 ? franc(text, { minLength: 50 }) : 'und';
   const tag = ISO3[guess];
@@ -361,12 +315,7 @@ function fixLang(f, m, ctx) {
 
 function fixStructure(f, m, ctx) {
   if (f.rule === 'axe/landmark-one-main') {
-    const c = ctx.mainCandidates();
-    if (c.length === 1) {
-      const e = setAttr(c[0], 'role', 'main');
-      if (e) return result(f, 'structure', 'suggest', { at: { rel: c[0].rel, line: c[0].line }, edits: [e], advice: `Mark the page's main content as \`<main>\` or \`role="main"\`. The container at ${c[0].rel}:${c[0].line} is a candidate only because of what it is called (${c[0].why}); nobody looked at what it holds.`, change: 'role="main"' });
-    }
-    return result(f, 'structure', 'suggest', { advice: c.length ? `Several containers could be the main content (${c.map((x) => `${x.rel}:${x.line}`).join(', ')}); wrap the right one in \`<main>\`.` : 'Wrap the page\'s main content in `<main>`; no container in the source says which it is.' });
+    return result(f, 'structure', 'suggest', { advice: 'Wrap the page\'s main content in `<main>`. Which part that is, nobody judged here.' });
   }
   const advice = {
     'axe/heading-order': 'Use the heading level that follows the outline (h2 under h1, h3 under h2…). Changing the level changes the outline, so a person must confirm it; style with CSS rather than picking levels by size.',
@@ -423,7 +372,7 @@ function fixReach(f, m) {
 }
 
 // The element's own visible text from the scanned markup (the excerpt is the whole element).
-const visibleText = (excerpt = '') => excerpt.replace(/^<[^>]*>/, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
+export const visibleText = (excerpt = '') => excerpt.replace(/^<[^>]*>/, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')
   .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 
 // An aria-label that does not contain the visible text replaces it as the name, so a voice user
@@ -433,14 +382,13 @@ function fixMismatch(f, m) {
   const visible = visibleText(f.evidence?.excerpt);
   const quote = visible.length > 60 ? `${visible.slice(0, 57)}...` : visible;
   if (m.status !== 'mapped') return result(f, 'mismatch', 'suggest', { mapping: m, advice: `Start the accessible name with the visible text ("${quote}"), or drop the \`aria-label\` so the visible text is the name. Source not located: ${mappingNote(m)}.` });
-  // Used through a component (<AppLink name="login">): the aria-label is on its root element.
-  const own = attrOf(m.tag, 'aria-label');
-  const site = own ? m : m.component && attrOf(m.component.tag, 'aria-label') ? { ...m.component, status: 'mapped' } : m;
+  // Written on the element itself, or given to the part of the page it is drawn by.
+  const site = [m, ...m.around].find((x) => attrOf(x.tag, 'aria-label')) ?? m;
   const a = attrOf(site.tag, 'aria-label');
   if (!a || !visible) return result(f, 'mismatch', 'suggest', { at: where(m), mapping: m, advice: `Start the accessible name with the visible text${visible ? ` ("${quote}")` : ''}; speech-input users say what they see.` });
   const raw = site.text.slice(a.start, a.end);
   const at = { rel: site.rel, ...lineOf(site.text, site.tag.start) };
-  return result(f, 'mismatch', 'suggest', { at, mapping: m, advice: `Either start \`${raw}\` with the visible text ("${quote}"), or remove it if that text alone says enough; speech-input users say what they see. Nobody judged whether it does.` });
+  return result(f, 'mismatch', 'suggest', { at, mapping: m, drop: { ...dropAttr(site, a), line: at.line }, advice: `Either start \`${raw}\` with the visible text ("${quote}"), or remove it if that text alone says enough; speech-input users say what they see. Nobody judged whether it does.` });
 }
 
 const FIXERS = { reach: fixReach, mismatch: fixMismatch, order: fixOrder, autocomplete: fixAutocomplete, name: fixName, label: fixLabel, alt: fixAlt, contrast: fixContrast, target: fixTarget, focus: fixFocus, lang: fixLang, structure: fixStructure };
@@ -449,5 +397,7 @@ export function fixFinding(f, ctx) {
   const family = familyOf(f.rule);
   if (!family) return result(f, null, 'none', { advice: 'No fixer for this rule yet.' });
   const m = ctx.locate(f);
-  return FIXERS[family](f, m, ctx);
+  const r = FIXERS[family](f, m, ctx);
+  // (Applied only where the check says what it measured, or where the edit says the same thing in the form the standard has for it.)
+  return r.mode !== 'auto' || measured(f) || r.sameThing ? r : { ...r, mode: 'suggest', advice: `${r.basis}. The check does not say what it measured, so nothing would show whether this is right.` };
 }

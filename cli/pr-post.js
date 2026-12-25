@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHost, detectHost, describeHost, withGhToken } from './githost/index.js';
+import { openWords } from '../engine/decide/questions.js';
 
 const MARK = 'wrkr-a11y:state';
 const STATE_RE = /<!-- wrkr-a11y:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr-a11y:state (\{.*?\})\)/s;
@@ -30,6 +31,7 @@ export function prSummary(report, { html = true, fixes = '', runUrl = '', failOn
   const L = ['## wrkr: accessibility', ''];
   L.push(`**${s.fail} failure${s.fail === 1 ? '' : 's'}, ${s.review} to review** on ${report.pages?.length ?? 0} page${report.pages?.length === 1 ? '' : 's'}.${failOn !== 'none' ? (bad.length ? ` ${bad.length} ${newOnly ? 'new or regressed ' : ''}finding${bad.length === 1 ? '' : 's'} fail this check.` : ' Nothing fails this check.') : ''}`);
   if (d.previousRuns) L.push('', `Since the last run: ${d.new} new, ${d.regressed} regressed, ${d.fixed} fixed, ${d.persisting} still there.`);
+  for (const w of openWords(s.notJudged ?? [])) L.push('', `${w[0].toUpperCase()}${w.slice(1)}.`);
   const fails = report.findings.filter((f) => f.kind === 'fail').sort((a, b) => (b.delta === 'new' || b.delta === 'regressed') - (a.delta === 'new' || a.delta === 'regressed'));
   if (fails.length) {
     L.push('', '| | Problem | WCAG | Page |', '|---|---|---|---|');

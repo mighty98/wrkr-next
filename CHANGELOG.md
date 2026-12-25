@@ -22,6 +22,48 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - For a change, accessibility lists what the change brings. What was there before is counted, not listed.
 - One problem is one finding: the same mistake seen by two checks, or on five buttons, is told once with its places.
 
+**No list of words decides about your links and pictures any more.**
+
+- "Read more" and "click here" used to be found by a list of English phrases, "image" and "spacer" by another. They missed
+  every other language, told on good links, and could fail a page. They are gone.
+- With an AI you name (`WRKR_JUDGE=claude`), every link and every picture with a text is judged with what stands around it, in
+  any language. The finding says that an AI judged it and which words it went by, and it asks for a look. It fails nothing.
+- The same goes for forms that show an error: whether they say which field is wrong, and what, used to be guessed from English
+  words and class names. The judge gets the form as it stands, never what somebody typed into it.
+- `wrkr agent` no longer scores names by 50 English words. The judge reads whether a name says what the control does. Without
+  an AI that check has no score and its weight goes to the others, so **the readiness score can change** with nothing changed
+  in your app. The score now says how much of it was judged ("82/100, 1 of 7 checks of its screens not judged") wherever it
+  is shown, and is not compared with one that was counted differently.
+- Without one, the report says how many links, pictures and forms were not judged. They are neither passed nor failed, and an old
+  finding of this kind is not called fixed.
+- A text that is exactly the name of the picture's file, and a link name without a letter or digit, are still found without
+  an AI. They ask for a look, because there are places where they are right.
+
+**What opens on hover is checked to the end.**
+
+- A card or menu that goes away while it is checked is opened a second time, for the checks that leave it alone. That
+  second check never ran: it broke off each time with "checkOptions is not defined", also in 1.0.2. What only it can see
+  is reported now, and the page no longer counts as one whose checks failed.
+
+**Fixes know the place a finding comes from.**
+
+- Which line made an element, and which line gives a text its colour, is asked of the running page. It used to be worked
+  out from how alike two texts are.
+- When an element is written in several places, all of them are listed and nothing is changed. When the place is not
+  known, the report says why.
+- A finding is looked at again where it stood, and only when that is the same element. Of several that begin alike the first
+  one used to be taken, so a question to the AI could show the picture and the surroundings of another one, and so could the
+  picture after a repair. Where another element stands there now, the report says that it was not found.
+- For a new text in a translated project the AI is shown the texts of the component in every language, wherever they are kept,
+  and which of them a language lacks.
+- A fix counts as proven only when the finding is gone and nothing else on the page looks different, not by one pixel.
+  Otherwise it is a suggestion, with the pictures.
+- `wrkr fix` says at the start how long it may take at worst, and again in time once your pages were measured.
+  `--max-minutes N` ends it: nothing new is measured or pressed after that, and what was left out is said.
+- A run that is broken off, by an error or by Ctrl+C, takes its copies away. They hold links into your project's own
+  `node_modules`, which are taken away first. What was proven until then stays, and the error names the file.
+- A colour that comes from a named colour of the design is a suggestion: changing it would change every place that uses it.
+
 **Review and verify work together.** (With an AI.)
 
 - The change is read once for both. What the reading suspects comes with a test, and the wrkr runs that test on the
@@ -30,6 +72,8 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - The review lists what gives somebody a wrong result, and only counts what is less important. `--show all`, or
   `review.show: all` in `.wrkr.yml`, lists both.
 - Findings of the security engine are settled the same way. What stays unclear is listed as not settled, with its reason.
+- When a search in the project breaks off, the review goes on and says so. Whatever is cut from what the AI is shown is
+  told to it, with how much is missing.
 
 **Without an AI too**
 
@@ -39,6 +83,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
   difference with the clicks that lead to it and the changed line behind it.
 - The test it saves for a broken flow asks for what differed, so it fails while the bug is there. It used to ask only for
   a page without errors. There is a Playwright version of each.
+
+**Reads more of a project**
+
+- Scripts inside HTML pages and templates are read, so a button of a plain page leads to the code it runs.
+- Calls that are right are no longer reported as "called with the wrong arguments" in many cases in Kotlin, C#, Java, PHP,
+  Ruby and Python: default values of `null`, records, extensions, blocks behind a call.
+- Django: a view that a file only passes on is found behind its address.
+- Code of your own in a folder called `build`, `out` or `target` is reviewed. What is left out is named, with the reason.
+- A file that is nested too deeply is left out and named. It used to end the whole review.
+- The first look takes at most half of the memory that is free.
 
 **Safer**
 
@@ -78,6 +132,20 @@ uploads and dragging are not compared; a very large app is walked up to a limit,
 
 **Wrong before, right now.**
 
+- `wrkr fix` could call a fix proven when no test had run again after it: a test that left itself out once the code was
+  changed counted as passed. If you took over fixes of a code review or security finding, run `wrkr fix` again on the
+  code as it was before them.
+- `wrkr fix` could also call a fix proven when the test the AI wrote for it had never run on your code: a test file that
+  cannot be loaded (it asks for something only the fix adds) counted as a test that fails. That is so in 1.0.2 and
+  earlier. If you took over a fix of a code review finding, look whether its test really shows the problem, or run
+  `wrkr fix` again on the code as it was before.
+- A proven fix now says what stands behind it, for example "a new scan no longer finds it; no tests in this project".
+  Where a check cannot tell right from wrong (a name, a picture's text, which colour), it says that a second AI judged it.
+- For Python projects "build: green" beside a fix meant only that the files in the top folder compiled, also when the fix
+  changed files elsewhere. Now every changed file is read for syntax errors, in every language the wrkr reads.
+- When the place of an accessibility problem in your code cannot be found (a picture written in a script's string, say),
+  the report names the nearest place that is known.
+- Test commands that did not start were told as run ("4 of 4 specs") in `wrkr fix` for accessibility. They are named now.
 - `wrkr verify` calls changed functions on both versions again. In the npm package a file was missing, so it called
   nothing and still said "nothing found".
 - When the AI does not answer, the review says that the change was not reviewed. It used to say "nothing found".

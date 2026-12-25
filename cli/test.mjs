@@ -137,4 +137,11 @@ try {
   assert.notEqual(stateId(st({})), stateId(st({ route: '/login' })), 'id depends on the route');
   assert.notEqual(stateId(st({})), stateId(st({ world: { bodies: { [ep]: 'h2' }, storage: null, override: null } })), 'id depends on the bodies');
 }
+// A finding only a judge makes is not "fixed" on a page where nobody was asked.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-judged-')), store = new Store(dir), f = { ...a, rule: 'wrkr/link-purpose-unclear', occurrences: [{ page: '/' }] };
+  store.commit({ runId: '1', date: '', tool: {}, target: '', pages: ['/'], findings: [f], digest: '', delta: store.delta([f], new Set(['/'])), reportDigest: '' });
+  assert.deepEqual([false, true].map((asked) => { const d = store.delta([], new Set(['/']), () => asked); return [d.fixed.length, d.unverified.length]; }), [[0, 1], [1, 0]]);
+  rmSync(dir, { recursive: true, force: true });
+}
 console.log('cli self-test: ok');

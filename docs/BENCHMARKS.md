@@ -231,6 +231,9 @@ What changed:
   `claude-sonnet-5-5`). Off by default; every call's tokens and cost go to `WRKR_JUDGE_LOG`; the
   test suite uses the mock provider (`node --test engine/decide/judge.test.mjs`).
 
+(Since 25 December 2026 the questions are worded anew and asked of every link and picture. The numbers here are of the old
+ones; those of the new are in [HEURISTICS.md](HEURISTICS.md), "The judge".)
+
 **Judge precision and recall** (`node bench/judge/measure.mjs`; per question, answers "not met"):
 
 | question | criterion | true finds: W3C BAD (seen) + ACT (held out) | false fails: BAD "after" + ACT | precision (Wilson 95% low) | recall, W3C BAD defects that reached it | earns fail |

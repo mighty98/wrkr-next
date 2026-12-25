@@ -49,7 +49,7 @@ const PRICES = {
 export const costOf = (u, model) => { const p = PRICES[model] ?? PRICES['claude-sonnet-5-5']; return (u.input * p[0] + u.output * p[1] + (u.cacheWrite ?? 0) * p[2] + (u.cacheRead ?? 0) * p[3]) / 1e6; };
 
 const appFiles = () => readdirSync(HERE).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
-const load = (name) => {
+export const load = (name) => {
   const def = JSON.parse(readFileSync(join(HERE, `${name}.json`), 'utf8'));
   const world = JSON.parse(readFileSync(join(HERE, 'worlds', `${def.world ?? name}.json`), 'utf8'));
   // (An app that answers its own API in a service worker, react-admin's MSW demo, keeps it.)
@@ -61,7 +61,7 @@ const load = (name) => {
 };
 
 // The app's build, served on its own port (gate/serve.mjs), for the length of the run.
-async function serve(def, port) {
+export async function serve(def, port) {
   const dist = def.serve.dist.replace('${HELDOUT}', HELDOUT);
   const dir = /^[A-Za-z]:|^\//.test(dist) ? dist : join(ROOT, dist);
   if (!existsSync(dir)) throw new Error(`no build at ${dir}`);
@@ -92,7 +92,7 @@ function unlock() { if (!held) return; held = false; rmSync(join(LOCK, 'held', '
 process.on('exit', unlock);
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { unlock(); process.exit(130); });
 
-async function opened(browser, world, stateId, origin, signedOut = false) {
+export async function opened(browser, world, stateId, origin, signedOut = false) {
   const context = await browser.newContext({ ...DEVICE, serviceWorkers: world.ownServiceWorker ? 'allow' : 'block' });
   await context.addInitScript(WEBMCP_SHIM);
   const o = await openState(context, world, stateId, origin, { signedOut });

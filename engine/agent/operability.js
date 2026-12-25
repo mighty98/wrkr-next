@@ -5,6 +5,8 @@
 // state's matching findings are cited as evidence instead of being re-derived,
 // so the agent score never adds WCAG findings of its own.
 
+import { AROUND } from './facts.js';
+
 export const STATE_CHECKS = {
   named: { title: 'Every control has an accessible name', weight: 25, ora: ['ax-accessible-names'], wcag: ['axe/button-name', 'axe/link-name', 'axe/input-button-name', 'axe/aria-command-name', 'axe/aria-input-field-name', 'axe/aria-toggle-field-name', 'axe/select-name', 'axe/summary-name', 'wrkr/link-name-not-text'] },
   unique: { title: 'Controls can be told apart by name or context', weight: 15, ora: [], wcag: ['wrkr/same-name-different-target', 'wrkr/field-labels-not-unique', 'axe/identical-links-same-purpose'] },
@@ -25,7 +27,23 @@ const listOf = (xs, f, n = 5) => xs.slice(0, n).map(f);
 // Targets that differ: links by href; anything else is a different action.
 const target = (c) => (c.role === 'link' ? `link ${c.href ?? ''}` : `${c.role} #${c.i}`);
 
-export function scoreState(facts, { findings = [] } = {}) {
+/** Controls by what an agent picks them by, their role and name. */
+const byName = (controls) => Map.groupBy(controls.filter((c) => c.name), (c) => `${c.role}|${c.name.trim()}`);
+const places = (l) => new Set(l.map(target)).size;
+/** What the judge is asked about the names of a state: Map role|name -> facts. */
+export const namesOf = (facts) => new Map([...byName(facts.controls ?? [])].map(([k, l]) => {
+  const n = places(l), all = (f) => { const t = [...new Set(l.map(f).filter(Boolean))].join(' | '); return t.length > AROUND ? `${t.slice(0, AROUND)}…` : t; };
+  return [k, {
+    'role of the control': l[0].role, 'name of the control': l[0].name.trim(), 'title of the page': facts.title ?? '',
+    'controls with this role and name': l.length === 1 ? 'this one only' : `${l.length}, ${l[0].role === 'link' ? (n > 1 ? `they lead to ${n} different places` : 'they all lead to the same place') : 'each a control of its own'}`,
+    'what it lies in, from the outside': all((c) => c.place?.in.join(' > ')), 'heading above it': all((c) => c.place?.heading), 'text read before it and those beside it': all((c) => c.place?.before),
+    'controls of this role beside it, in their order, itself in brackets': all((c) => c.place?.beside),
+    'text of the row, item or part it is in': all((c) => c.context), 'what it did when it was pressed': all((c) => c.did?.join('; ')),
+  }];
+}));
+
+/** names: what the judge said, Map role|name -> { verdict, reason } or { why } it was not judged (engine/decide/judge.js judged). */
+export function scoreState(facts, { findings = [], names = null } = {}) {
   const controls = facts.controls ?? [];
   const checks = [];
   const add = (id, score, evidence, extra = {}) => {
@@ -53,25 +71,17 @@ export function scoreState(facts, { findings = [] } = {}) {
     ...listOf(ambiguous, (g) => `${g.length}× ${g[0].role} "${g[0].name}"${g[0].context ? ` in "${g[0].context}"` : ''}`),
   ], nAmb ? { fix: 'Name repeated actions after their object ("Delete invoice 42", aria-label) so an agent picks the right one.' } : {});
 
-  // meaningful: a name that says nothing. Only a number or symbols ("12", "•••") is never
-  // enough. A generic word ("article", "profile", "edit", "more") is enough once, and says
-  // nothing when several controls with different targets share it on one screen: the agent
-  // must guess which one, whatever row it sits in.
-  const GENERIC = /^(?:click here|here|more|read more|learn more|more info|details|view|view more|open|show|go|link|button|icon|item|article|post|profile|user|edit|delete|remove|select|info|see more|continue|next|previous|prev|back|submit|ok|yes|no|x|close|menu|options|actions|settings|image|picture|photo|download|share|like|favorite|favourite|star|follow)$/i;
-  const bare = (n) => !/\p{L}/u.test(n);
-  const byName = new Map();
-  for (const c of named) { const k = c.name.trim().toLowerCase(); (byName.get(k) ?? byName.set(k, []).get(k)).push(c); }
-  const vague = named.filter((c) => {
-    const n = c.name.trim();
-    if (bare(n)) return true;
-    if (!GENERIC.test(n)) return false;
-    const same = byName.get(n.toLowerCase());
-    return new Set(same.map(target)).size > 1;
-  });
-  add('meaningful', frac(named.length - vague.length, named.length), [
-    `${named.length - vague.length}/${named.length} named controls say what they do`,
-    ...listOf([...new Map(vague.map((c) => [`${c.role}|${c.name}`, c])).values()], (c) => `${byName.get(c.name.trim().toLowerCase()).length}× ${c.role} "${c.name}"${bare(c.name.trim()) ? ' (no words)' : ' (generic, different targets)'}`),
-  ], vague.length ? { fix: 'Name each control after what it acts on: "Favorite: How to train your dragon (12)", "Read article: How to train your dragon", "Profile: jake".' } : {});
+  // meaningful: whether a name says what the control does is read, in any language, by the judge. What is not judged is
+  // neither good nor bad: it is left out of the score and counted. That one name stands on controls that lead to
+  // different places is measured, and given to the judge.
+  const groupsOf = [...byName(controls)].map(([k, l]) => ({ l, said: names?.get(k) ?? { why: 'no AI was asked' } })), sum = (l) => l.reduce((n, g) => n + g.l.length, 0);
+  const judgedOnes = groupsOf.filter((g) => !g.said.why), vague = judgedOnes.filter((g) => g.said.verdict === 'fails'), shared = groupsOf.filter((g) => places(g.l) > 1);
+  add('meaningful', frac(sum(judgedOnes) - sum(vague), sum(judgedOnes)), [
+    ...(judgedOnes.length ? [`${sum(judgedOnes) - sum(vague)}/${sum(judgedOnes)} controls have a name that says what they do, as an AI judged it (${judgedOnes[0].said.by})`] : []),
+    ...listOf(vague, (g) => `${g.l.length}× ${g.l[0].role} "${g.l[0].name}": ${g.said.reason}`),
+    ...[...Map.groupBy(groupsOf.filter((g) => g.said.why), (g) => g.said.why)].map(([why, l]) => `not judged, because ${why}: ${l.length} names of ${sum(l)} controls (do they say what the control does or opens?)`),
+    ...(shared.length ? [`${shared.length} names stand on several controls that lead to different places or do something of their own: ${listOf(shared, (g) => `${g.l.length}× ${g.l[0].role} "${g.l[0].name}"`).join(', ')}`] : []),
+  ], { by: judgedOnes[0]?.said.by ?? null, open: [...Map.groupBy(groupsOf.filter((g) => g.said.why), (g) => g.said.why)].map(([why, l]) => ({ why, names: l.length, controls: sum(l) })), ...(vague.length ? { fix: 'Name each control after what it acts on: "Favorite: How to train your dragon (12)", "Read article: How to train your dragon", "Profile: jake".' } : {}) });
 
   // native
   const nonNative = controls.filter((c) => !c.native);
