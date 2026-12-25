@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The field asks for the user's own email while registering, so it takes the HTML autocomplete token 'email'. Add autocomplete=\"email\" to the input. Nothing else on the page changes.",
+ "sites": [
+  {
+   "file": "src/pages/Register.vue",
+   "startLine": 38,
+   "endLine": 45,
+   "change": "add autocomplete=\"email\" to the email input"
+  }
+ ],
+ "risk": "low"
+}

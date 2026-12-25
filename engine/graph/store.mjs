@@ -25,6 +25,8 @@ export class Store {
   again() { if (this.dir) try { this.at = deserialize(readFileSync(join(this.dir, LIST))); } catch { /* none yet, or unreadable */ } }
 
   has(key) { return this.at.has(key); }
+  /** How many bytes are kept under a key; 0 when there is nothing. */
+  sizeOf(key) { return this.at.get(key)?.[2] || 0; }
   /** Of these keys those that are not here; the others are kept while this process runs. */
   hold(keys) {
     if (!HELD.has(this.dir)) HELD.set(this.dir, new Set());
@@ -67,7 +69,7 @@ export class Store {
         this.tidy();
         const draft = join(this.dir, `${LIST}.${process.pid}`);
         writeFileSync(draft, serialize(this.at));
-        renameSync(draft, join(this.dir, LIST));
+        become(draft, join(this.dir, LIST));
         const live = new Set([...this.at.values()].map((p) => p[0]));
         for (const f of readdirSync(this.dir)) if (!f.startsWith(LIST) && f !== LOCK && !live.has(f)) rmSync(join(this.dir, f), { force: true });
       });
@@ -82,7 +84,7 @@ export class Store {
         let age = 0;
         try { age = Date.now() - statSync(lock).mtimeMs; } catch { continue; /* just let go */ }
         if (age > LEFT) { rmSync(lock, { recursive: true, force: true }); continue; }
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+        wait(20);
       }
     }
     try { return work(); } finally { rmSync(lock, { recursive: true, force: true }); }
@@ -102,6 +104,12 @@ export class Store {
     this.at = new Map([...all].map(([k, b]) => { const p = [name, from, b.length]; from += b.length; return [k, p]; }));
     writeFileSync(join(this.dir, name), Buffer.concat([...all.values()]));
   }
+}
+
+const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Puts a file in the place of another one. Windows refuses that while somebody reads the old one, which takes a moment: then again, as long as the lock is surely ours. */
+function become(draft, file) {
+  for (const until = Date.now() + LEFT / 2; ; wait(5)) try { renameSync(draft, file); return; } catch (e) { if (!/^(EPERM|EACCES|EBUSY)$/.test(e.code) || Date.now() > until) throw e; }
 }
 
 function readAll(fd, from, length) {

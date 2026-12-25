@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "startLine": 11,
+   "endLine": 11,
+   "replacement": "      <a [routerLink]=\"['/profile', article.author.username]\" [attr.aria-label]=\"article.author.username\">"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The avatar link has no text and its image has no alt, so aria-label on the anchor is bound to the author's username (the link target, already shown as the author link text), which names the link without inventing words."
+}

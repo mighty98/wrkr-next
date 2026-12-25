@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sample } from './reach.js';
-import { diffSnaps, compare, kindOf, describeDiff, actionSteps, actionsText, gather, isCore, shapeOf, severityOf, newProblems, sameAddress, blankOwn } from './walk.js';
+import { diffSnaps, compare, kindOf, describeDiff, actionSteps, actionsText, gather, isCore, severityOf, newProblems, sameAddress, blankOwn } from './walk.js';
 
 test('walk: two renders of a state are compared line by line and control by control', () => {
   const base = { path: '/#/', lines: ['todos', '1 item left', 'Clear completed'], controls: ['button "Clear completed"', 'a "All" → /#/'] };
@@ -13,7 +13,7 @@ test('walk: two renders of a state are compared line by line and control by cont
   assert.deepEqual(d.onlyBase, ['1 item left', 'Clear completed']);
   assert.deepEqual(d.onlyHead, ['1 items left']);
   assert.deepEqual(d.controlsBase, ['button "Clear completed"']);
-  assert.match(describeDiff(d), /the base showed: "1 item left", "Clear completed"; the head shows: "1 items left"/);
+  assert.match(describeDiff(d), /^before, the page showed "1 item left", "Clear completed"; now it shows "1 items left"$/);
   assert.deepEqual(diffSnaps(base, { ...base, path: '/#/active' }).path, { base: '/#/', head: '/#/active' });
 });
 
@@ -125,6 +125,51 @@ test('ran: a function on the last line, a file of one function, and what only go
   assert.deepEqual(run([{ functionName: './src/p.js', ranges: [{ startOffset: 0, endOffset: text.length, count: 1 }] }]), [false, 0, 'loaded']);
 });
 
+test('answers: every changed line that can run ends in one of five, side by side ones as one', async () => {
+  const { answerText, answers, behindText, missedText } = await import('./answers.js'), { Ran } = await import('./ran.js');
+  const lines = new Map([['a.js', new Set([2, 3, 4, 5, 6, 7, 9, 12, 13])], ['b.js', new Set([1])], ['c.css', new Set([1])]]), r = new Ran(new Map(), 'head'), runs = new Map([['a.js', new Set([2, 3, 4, 5, 6, 7, 9, 12])], ['b.js', new Set([1])], ['c.css', null]]);
+  for (const l of [2, 3, 4, 5, 6, 7]) r.ran.add(`a.js:${l}`); r.seen.add('a.js'); r.near.add('a.js:9');
+  r.meets({ 'a.js:2': { n: ['0'] } }); r.meets({ 'a.js:2': { n: ['0', '1'] }, 'a.js:3': { n: ['0', '1'] } });
+  const add = ['click "Add"'], walk = { stopped: null, lines: [{ of: 'the change', path: 'a.js', line: 12, ran: false, known: true, needs: ['`n > 3` is true'] }], ran_after: { 'a.js:2': add, 'a.js:3': add, 'a.js:5': add }, ran_unseen: { 'a.js:6': ['the page there never came to rest'] } };
+  // (a difference that came through two lines side by side: both have it, not only the first)
+  const given = { lines, runs, ran: r, walks: [walk], differences: [{ cause: [{ file: 'a.js', line: 4 }], lines: ['a.js:4', 'a.js:5'] }], open: { unsure: [{ say: '', lines: ['a.js:7'] }], untried: [] } }, all = answers(given);
+  assert.deepEqual(all.map(answerText), [
+    'a.js:2-3 ran, and both versions showed the same for what it met. It ran after: click "Add". Then `n` was 0, 1.', 'a.js:4-5 ran, and what came of it is different now (see above).',
+    'a.js:6 ran, but was not compared, because the page there never came to rest.', 'a.js:7 ran, but was not compared, because a difference was seen with it that did not show again.',
+    'a.js:9 did not run. The code around it ran, and went another way each time.', 'a.js:12 did not run. It runs only when `n > 3` is true, and nothing on the page made that so.', 'b.js:1 did not run. No page that was opened loads this file.']);
+  // what decides behind a line and never came out one way is named, with what it would take
+  const unmet = [{ code: 'rest === 4', path: 'b.js', line: 8, is: true }, { code: 'n > 9', path: 'a.js', line: 2, is: true, dear: { text: 'Add', times: 9999 } }], one = { ...walk, lines: [...walk.lines, { of: 'the change', path: 'a.js', line: 2, ran: true, needs: [], unmet }] };
+  assert.match(answerText(answers({ ...given, walks: [one] })[0]), /^a\.js:2 ran, .* Not met: `rest === 4` \(b\.js:8\) was never true, `n > 9` was never true, which would take 9,999 times "Add"\. What happens then was not checked\.$/);
+  // a condition the change wrote: checked in part; one behind it: checked, and the number stands in the headline
+  const two = answers({ ...given, walks: [one] }).slice(0, 1);
+  assert.equal(missedText(two), 'the change was checked only in part: `n > 9` (a.js:2) was never true, which would take 9,999 times "Add"');
+  assert.equal(behindText(two), 'the same for what it met, 1 case behind it not met'); assert.deepEqual([missedText(all.slice(0, 1)), behindText(all)], [null, null]);
+  const like = { ...walk, lines: [{ of: 'the change', path: 'a.js', line: 2, ran: true, apart: false, was: 'n > 9 ? 9 : n', now: 'Math.min(n, 9)', needs: [] }] };
+  assert.match(answerText(answers({ ...given, walks: [like] })[0]), /With what it met, the code before the change gives the same as the code now: `n > 9 \? 9 : n` and `Math\.min\(n, 9\)` were never seen to differ\.$/);
+  const near = answers({ ...given, walks: [{ ...walk, lines: [{ ...like.lines[0], was: 'n > 9', now: 'n >= 9', parts: { at: '`n` is 9' } }] }] }).slice(0, 1);
+  assert.match(answerText(near[0]), /never seen to differ\. They differ when `n` is 9, and that never came\.$/); assert.equal(missedText(near), 'the change was checked only in part: it differs from before when `n` is 9 (a.js:2), and that never came');
+  const gone = { ...walk, lines: [{ ...walk.lines[0], leaving: 'pagehide' }] };
+  assert.equal(answerText(answers({ ...given, walks: [gone] }).find((x) => x.from === 12)), 'a.js:12 did not run. It belongs to what the app does in the moment its page is left (pagehide), and this check cannot see that moment.');
+  assert.equal(missedText(all), '5 of 9 changed lines were not checked');
+  assert.deepEqual([missedText(all.slice(0, 2)), missedText(all.slice(-1))], [null, 'the changed line was not checked']);
+  assert.match(answerText(answers({ ...given, walks: [{ ...walk, stopped: 'limit' }] }).at(-1)), /^b\.js:1 did not run before the check came to its limit\. No page/);
+});
+
+test('level and compare: files by the name of a build, chance by trying it, and an error is told wherever it is', async () => {
+  const { compare, learnt, level } = await import('./walk.js'), shared = { never: new Set(), loops: new Set(), names: new Map(), chance: new Set() };
+  // (as the page does it: a file goes by the name the other version has for it)
+  const windows = (...rolls) => rolls.map((l) => ({ side: shared, waits: '', apart: null, twin: shared.chance.size ? { waits: '', tell() {}, now: () => 1 } : null, tell() {}, now: () => 1, draws: () => new Map(l.map(([k, n]) => [shared.names.get(k) ?? k, n])) }));
+  const at = async (...rolls) => { const vs = windows(...rolls); await level(vs); return vs[0].apart; };
+  const built = [[['/a-1.js', 2], ['/b-1.js', 1]], [['/a-2.js', 2], ['/b-2.js', 1]]];
+  assert.equal(await at(...built), 'dice'); assert.equal(await at(...built), null);
+  const more = [[['/a-1.js', 2]], [['/a-2.js', 3]]], known = learnt([shared]);
+  assert.equal(await at(...more), 'dice'); assert.ok(learnt([shared]) > known); assert.equal(await at(...more), null);
+  const seen = (of, thrown = []) => ({ apart: 'dice', at: 1, waits: '', snap: { path: '/', lines: [of], controls: [] }, problems: { thrown, console: [], failed: [] }, ...{} });
+  assert.equal(compare(seen('one'), seen('two')), null);
+  assert.deepEqual(compare(seen('one'), seen('two', ['TypeError: x']))?.h.thrown, ['TypeError: x']);
+  assert.equal(compare({ ...seen('one'), at: 0 }, seen('two', ['TypeError: x'])), null, 'the old version may still come there');
+});
+
 test('base copy of a project with a submodule: the submodule is there, at the commit the base names, and ours is untouched', async () => {
   const { checkoutBase } = await import('./git.js'), { spawnSync } = await import('node:child_process'), fs = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
   const top = fs.mkdtempSync(join(tmpdir(), 'wrkr-sub-')), lib = join(top, 'lib'), app = join(top, 'app');
@@ -210,6 +255,9 @@ test('walk: two sides that did the same are compared, and one kind of difference
   assert.equal(sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"ONE","sum":1}'), sends('POST app/n {"name":"two","sum":2}', 'POST app/n {"name":"TWO","sum":2}'));
   assert.notEqual(sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"ONE","sum":1}'), sends('POST app/n {"name":"one","sum":1}', 'POST app/n {"name":"one","sum":2}'));
   assert.equal(compare(see(['1 left']), see(['1 left'], ['TypeError: x'])).kind, 'errors');
+  // after a step only the new version has, what it shows is held against nothing; what goes wrong is
+  assert.equal(compare(see(['1 left']), see(['2 left']), true), null);
+  assert.equal(compare(see(['1 left']), see(['2 left'], ['TypeError: x']), true).kind, 'errors');
 });
 
 test('held: the names the changed lines use, and what kinds their values are of', async () => {
@@ -298,11 +346,13 @@ document.querySelector('button').onclick = async () => { const s = (await db).tr
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 });
 
-test('walk: one cause is told once; another kind of difference, another line and a line nobody knows stay apart', () => {
-  const at = (line) => [{ file: 'a.js', line }], d = (name, steps, cause, diff, more = {}) => { const x = { onlyBase: [], onlyHead: [], controlsBase: [], controlsHead: [], path: null, ...diff }; return { name, steps: Array(steps).fill({}), cause, shape: shapeOf({ kind: 'state', diff: x, ...more }) }; };
-  const list = [d('click dragons', 3, at(7), { onlyBase: ['dragons'] }), d('click git', 2, at(7), { onlyBase: ['git'] }), d('click git, signed out', 4, at(7), { onlyBase: ['git'] }),
-    d('the button stays', 2, at(7), { controlsHead: ['button "Remove"'] }), d('another line', 2, at(9), { onlyBase: ['x'] }), d('no line', 2, null, { onlyBase: ['y'] }), d('no line either', 2, null, { onlyBase: ['y'] })];
+test('walk: one cause is told once, with everything it shows; another line and a line nobody knows stay apart', () => {
+  const at = (line) => [{ file: 'a.js', line }], d = (name, steps, cause) => ({ name, steps: Array(steps).fill({}), cause });
+  const list = [d('click dragons', 3, at(7)), d('click git', 2, at(7)), d('click git, signed out', 4, at(7)),
+    d('the button stays', 5, at(7)), d('another line', 2, at(9)), d('no line', 2, null), d('no line either', 2, null)];
   // what has been shown while the walk went on is not taken back for a shorter way
   assert.deepEqual(gather([list[1], { ...list[0], early: true }]).map((x) => [x.name, x.also.length]), [['click dragons', 1]]);
-  assert.deepEqual(gather(list).map((x) => [x.name, x.also.map((y) => y.name)]), [['click git', ['click dragons', 'click git, signed out']], ['the button stays', []], ['another line', []], ['no line', []], ['no line either', []]]);
+  assert.deepEqual(gather(list).map((x) => [x.name, x.also.map((y) => y.name)]), [['click git', ['click dragons', 'click git, signed out', 'the button stays']], ['another line', []], ['no line', []], ['no line either', []]]);
+  // the worst one stands for all
+  assert.deepEqual(gather([list[1], { ...list[3], severity: 'high' }]).map((x) => [x.name, x.also[0].name]), [['the button stays', 'click git']]);
 });

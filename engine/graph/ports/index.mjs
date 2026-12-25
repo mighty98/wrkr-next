@@ -1,6 +1,7 @@
 // Both ends of every connection of a project, and what follows from them.
 import { Callers } from './callers.mjs';
 import { Checks } from './checks.mjs';
+import { Native } from './native.mjs';
 import { alone, misfits } from './compare.mjs';
 import { connect, nameOf } from './connect.mjs';
 import { homeOf, impact } from './impact.mjs';
@@ -37,6 +38,7 @@ export class Ports {
       const types = new Types(trace), shapes = this.shapes = new Shapes(trace, types, new Checks(trace, types));
       const callers = this.callers = new Callers(trace, reach, this.known, !!this.before);
       this.served = new Served(trace, reach, this.read, shapes, this.before, new Routers(trace, (f) => callers.callsOf(f))); this.uses = new Uses(trace, shapes, callers);
+      trace.native = new Native(trace, shapes, (f) => callers.callsOf(f).filter((c) => c.e).map(({ e, site }) => ({ e, frame: trace.frame(site.env()) })));
       this.answers = this.served.all();
     }
     return this.answers;
@@ -78,9 +80,11 @@ export class Ports {
 
   impact(lines, options) {
     const got = impact(this, lines, options), names = new Map(this.of('http').filter((p) => p.handler).map((p) => [p.handler, nameOf(p)]));
+    // each step in the words of the code: who, what it does with the next one, and on which line
+    const told = (way) => way.map(({ f, by, path, line, may }) => ({ name: f ? names.get(f) && !f.name ? names.get(f) : f.q : '', by, path, line, ...(may ? { may } : {}) }));
     return {
-      functions: got.functions.map(({ f, far }) => ({ ...this.place(f, names.get(f)), far })),
-      ports: got.ports.map((p) => ({ port: this.view(p), across: this.across(p).map((x) => ({ port: this.view(x.port), how: x.how })) })),
+      functions: got.functions.map(({ f, far, way }) => ({ ...this.place(f, names.get(f)), far, way: told(way) })),
+      ports: got.ports.map(({ port: p, way }) => ({ port: this.view(p), way: told(way), across: this.across(p).map((x) => ({ port: this.view(x.port), how: x.how })) })),
       unseen: { calls: got.unseen.map((u) => ({ path: u.mod.path, line: u.line, name: u.name })), left: got.left, ...this.blind() },
     };
   }

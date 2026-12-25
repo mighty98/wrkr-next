@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { brokenBetween } from './change.mjs';
+import { Change, brokenBetween } from './change.mjs';
 import { WORKTREE } from './project.mjs';
 
 const tops = [];
@@ -43,6 +43,28 @@ test('only the files of the touched connection are opened, and a file two steps 
   assert.deepEqual([say(two), two.first], [['no route GET /api/orders/{id} web/order.js:3', 'no route POST /api/orders web/order.js:6'], false]);
   assert.ok(two.files < 10, `${two.files} files were opened`);
   assert.deepEqual(await brokenBetween(root, first, commit({ 'web/settings.js': SHOP['web/settings.js'], 'other/part1.js': 'export {};\n' })), { broken: [], first: false, files: 0 });
+});
+
+test('where a file had to be left out nothing is said of the two sides, and why', async () => {
+  const at = (n, more = '') => `import express from 'express';\nconst app = express();\napp.get('/api/${n}', (req, res) => { res.json({ total: 1${more} }); });\napp.listen(3000);\n`;
+  const page = "export async function show() {\n  const { total } = await (await fetch('/api/a')).json();\n  return total;\n}\n";
+  // one server is longer than the other files: they fit where it does not
+  const long = Array.from({ length: 60 }, (_, i) => `export const rate${i} = (n) => n * ${i};\n`).join('');
+  const { root, first, commit } = repository({ 'a.js': at('a') + long, 'b.js': at('b'), 'page.js': page, 'page2.js': page.replace('/a', '/b') });
+  // a field more, which breaks nothing
+  const head = commit({ 'a.js': at('a', ', tax: 2') + long, 'b.js': at('b', ', tax: 2') });
+  const asked = async (left) => {
+    const c = new Change(root, first, head, { room: () => ({ left, full: false }) });
+    try { return { broken: await c.broken(), took: left - c.room.left }; } catch (e) { return { why: e.message, unseen: c.unseen }; }
+  };
+  const { broken, took } = await asked(1e9), wrong = [];
+  assert.deepEqual(broken, []);
+  // the older version is opened first: from here on it fits, and the newer one not whole
+  for (const part of [5, 7, 9]) {
+    const got = await asked(took * part / 10);
+    if (got.why) { assert.match(got.why, /more files than there is memory for/); assert.equal(got.unseen, got.why); } else wrong.push(`${part} of 10: ${say(got)}`);
+  }
+  assert.deepEqual(wrong, []);
 });
 
 test('what is not committed yet, and a file that is new or gone', async () => {

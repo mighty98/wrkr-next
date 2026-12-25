@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "Tag text is var(--text-lighter) #aaa (2.3:1 on white) from the rule .tag-default.tag-outline. Add one new token --text-lighter-strong #757575 (4.61:1, same neutral hue) in the theme block after --text-lighter, and point that rule at it. The rule only matches the outlined tag items, so the 16 instances change together. Border and background are untouched.",
+ "sites": [
+  {
+   "file": "public/main.css",
+   "startLine": 46,
+   "endLine": 46,
+   "change": "keep --text-lighter; add new token --text-lighter-strong: #757575"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1056,
+   "endLine": 1056,
+   "change": "color var(--text-lighter) to var(--text-lighter-strong)"
+  }
+ ],
+ "risk": "low"
+}

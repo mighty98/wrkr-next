@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TraceMap, eachMapping } from '@jridgewell/trace-mapping';
+import { TraceMap, eachMapping, originalPositionFor } from '@jridgewell/trace-mapping';
 import { ask } from './held.js';
 
 /**
@@ -27,7 +27,7 @@ export function changedLines(root, mergeBase, files) {
   return out;
 }
 
-const tidy = (s) => { try { s = decodeURIComponent(s); } catch { /* as it is */ } return s.replace(/^[a-z-]+:\/\/[^/]*\//i, '').replace(/[?#].*$/, '').replace(/^(\.{1,2}\/)+/, '').replace(/^\/+/, ''); };
+const tidy = (s) => { try { s = decodeURIComponent(s); } catch { /* as it is */ } return s.replace(/\\/g, '/').replace(/^[a-z-]+:\/\/[^/]*\//i, '').replace(/[?#].*$/, '').replace(/^(\.{1,2}\/)+/, '').replace(/^\/+/, ''); };
 /** Is this served or mapped name the file at `path`? Its folders may be cut off on either side (public/, a workspace, webpack's own prefix). */
 export const isFile = (name, path) => { const n = tidy(name); return !!n && (n === path || path.endsWith(`/${n}`) || n.endsWith(`/${path}`)); };
 
@@ -42,30 +42,38 @@ export class Ran {
     this.known = new Map();   // a script's hash -> where its changed lines are
     this.seen = new Set();    // changed files that were part of a script the browser ran
     this.ran = new Set();     // 'path:line' that ran at any time
+    this.near = new Set();    // 'path:line' whose function ran and went another way
+    this.met = new Map();     // 'path:line' -> name -> the values it ran with (held.js)
     this.used = new Set();    // changed files whose changed code did its work, not only got loaded
+    this.sources = new Map(); // a script's hash -> the names of the files its source map leads to, or null without one
+    this.questions = null;    // what else is asked of this side while it runs (questions.js)
     this.shut = new Map();    // a function -> its pieces that were once seen not to run
   }
 
   /**
    * Watch a stage (engine/state/stage.js), which counts what runs. Returns take(): what of the change has run since the
    * last time: { ran: ['path:line'], files, work, used, near, ground }. near: the function around the
-   * change ran, and went another way. ground: the pieces of the changed files that ran.
+   * change ran, and went another way; close: around which lines; done: the lines
+   * that did their work, not only got loaded. ground: the pieces of the changed files that ran.
    */
   on(stage) {
     const { cdp, scripts } = stage, asked = new Set();
     const take = async () => {
-      const all = { ran: new Set(), files: new Set(), work: new Set(), ground: new Set(), used: false, near: false };
+      const all = { ran: new Set(), files: new Set(), work: new Set(), ground: new Set(), close: new Set(), done: new Set(), used: false, near: false };
       for (const s of await stage.coverage().catch(() => [])) {
         const meta = scripts.get(s.scriptId);
         if (!meta?.url || /^(chrome|node|extensions):/.test(meta.url)) continue;
         const places = await this.places(cdp, meta);
-        for (const f of places) { all.files.add(f.path); this.count(f, s.functions, all); }
+        await this.questions?.put(cdp, meta, this);
+        for (const f of places) { all.files.add(f.path); if (!stage.shadow) this.count(f, s.functions, all); }
         if (places.length && !asked.has(meta.hash)) { asked.add(meta.hash); await ask(cdp, meta, places, s.functions); }
       }
-      return { ran: [...all.ran], files: [...all.files], work: all.work.size, used: all.used, near: all.near && !all.used, ground: [...all.ground] };
+      return { ran: [...all.ran], files: [...all.files], work: all.work.size, used: all.used, near: all.near && !all.used, ground: [...all.ground], close: [...all.close], done: [...all.done] };
     };
     return Object.assign(take, { page: { cdp, scripts, mapOf: (meta) => this.mapOf(meta) } });
   }
+
+  meets(met) { for (const [at, names] of Object.entries(met)) for (const [k, l] of Object.entries(names)) { const all = this.met.get(at) ?? this.met.set(at, new Map()).get(at), set = all.get(k) ?? all.set(k, new Set()).get(k); for (const x of l) set.add(x); } }
 
   /** Where the changed files are in a script: [{ path, from, to, lines: [{ line, at }] }], offsets in the script. */
   places(cdp, meta) {
@@ -81,6 +89,7 @@ export class Ran {
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
     const out = new Map(), put = (path, line, at) => { if (!out.has(path)) out.set(path, { path, from: at, to: at, lines: [], all: new Map() }); const f = out.get(path); f.from = Math.min(f.from, at); f.to = Math.max(f.to, at); if (!f.all.has(line)) f.all.set(line, []); f.all.get(line).push(at); };
     const map = meta.sourceMapURL ? await this.map(meta) : null;
+    this.sources.set(meta.hash, map && [...map.sources, ...map.resolvedSources]);
     if (map) {
       const which = map.resolvedSources.map((s) => (s && !/node_modules/.test(s) ? [...this.lines.keys()].find((p) => isFile(s, p)) : null));
       if (which.some(Boolean)) { const by = new Map([...map.sources, ...map.resolvedSources].map((s, i) => [s, which[i % which.length]])); eachMapping(map, (m) => { const p = m.source != null && by.get(m.source); if (p && m.originalLine) put(p, m.originalLine, (starts[m.generatedLine - 1] ?? 0) + m.generatedColumn); }); }
@@ -96,6 +105,22 @@ export class Ran {
       this.seen.add(f.path);
     }
     return [...out.values()];
+  }
+
+  /** Where in the changed files somebody called from, by the stack of an error of the page: 'path:line', the nearest first, or null. */
+  async calledFrom({ scripts }, stack) {
+    for (const [, url, line, column] of stack.matchAll(/(https?:\/\/[^\s()]+):(\d+):(\d+)\)?$/gm)) {
+      const meta = [...scripts.values()].find((s) => s.url === url), own = [...this.lines.keys()].find((p) => isServed(url, p)), map = meta?.sourceMapURL ? await this.mapOf(meta) : null;
+      const from = map && originalPositionFor(map, { line: Number(line) - (meta.startLine ?? 0), column: Number(column) - 1 }), path = from?.source ? !/node_modules/.test(from.source) && [...this.lines.keys()].find((p) => isFile(from.source, p)) : own;
+      if (path) return `${path}:${from?.source ? from.line : line}`;
+    }
+    return null;
+  }
+
+  /** The names a script's source map has for the files it leads to, or null. */
+  async sourcesOf(meta) {
+    if (!this.sources.has(meta.hash)) { const map = await this.mapOf(meta); this.sources.set(meta.hash, map && [...map.sources, ...map.resolvedSources]); }
+    return this.sources.get(meta.hash);
   }
 
   /** A script's source map, read once. */
@@ -136,10 +161,10 @@ export class Ran {
       const whole = within.filter((x) => x.ranges[0].count && x.ranges[0].startOffset > at && x.ranges[0].startOffset < at + text.length);
       let best = null;
       for (const x of functions) for (const r of x.ranges) if (holds(r, at) && (!best || size(r) <= size(best.r))) best = { r, x };
-      if (!best?.r.count && !whole.length) { if (within.includes(best?.x) && best.x.ranges[0].count) all.near = true; continue; }
+      if (!best?.r.count && !whole.length) { if (within.includes(best?.x) && best.x.ranges[0].count) { all.near = true; this.near.add(`${f.path}:${line}`); all.close?.add(`${f.path}:${line}`); } continue; }
       const key = `${f.path}:${line}`;
       all.ran.add(key); this.ran.add(key);
-      if (whole.length || within.includes(best.x) || working) { all.used = true; this.used.add(f.path); }
+      if (whole.length || within.includes(best.x) || working) { all.used = true; all.done?.add(key); this.used.add(f.path); }
     }
   }
 }
@@ -154,27 +179,31 @@ export function fate(...sides) {
 }
 
 /**
- * One roll of the dice for both sides: the same random numbers and ids, so what differs is the change. (The time: stage.js.)
- * Whoever rolls has dice of his own: what is done by hand, by a timer, by a frame of an animation (pending.js says which),
- * and each script from elsewhere, for nobody knows which of them comes first. New ones with every action: `__wrkrDeal`.
+ * One roll of the dice for both sides: the same random numbers and ids, so what differs is the change. (The time: moment.js.)
+ * Each file of the app that rolls has dice of its own, and so has each script from elsewhere: a change that rolls once more
+ * in one file moves nothing in the others. New ones with every action: `__wrkrDeal`. How often each file has rolled since
+ * the page opened, in the order of their first roll: `__wrkrDraws`. `__wrkrChance`, when a page is given one: names: what a
+ * file is called in the other version (a build puts another word into the name of each file); files, other: these have
+ * other dice than usual, so that it shows what hangs on them (level in walk.js).
  */
 export const SAME_DICE = (seed) => {
-  let dice = new Map(), round = 0, whose = '', same = 0;
-  window.__wrkrDeal = (n) => { dice = new Map(); round = n; same = 0; };
-  // (Who asks is read off the stack; not each time for one who asks thousands of times.)
+  let dice = new Map(), round = 0; const draws = new Map();
+  window.__wrkrDeal = (n) => { dice = new Map(); round = n; };
+  window.__wrkrDraws = () => [...draws];
+  // Who asks is the nearest file on the stack that is not ours.
   const asks = () => {
-    if (same > 64 && same % 64) { same++; return whose; }
-    const was = Error.stackTraceLimit; Error.stackTraceLimit = 6;
-    const line = (new Error().stack ?? '').split('\n').slice(1).find((l) => /https?:/.test(l) && !/wrkr-probe/.test(l)), host = /https?:\/\/([^/:)]+(:\d+)?)/.exec(line ?? '')?.[1];
-    Error.stackTraceLimit = was;
-    const who = !host || host === location.host ? '' : host;
-    same = who === whose ? same + 1 : 0;
-    return whose = who;
+    const E = Error, was = E.stackTraceLimit, say = E.prepareStackTrace;
+    E.stackTraceLimit = 6; E.prepareStackTrace = (_, frames) => frames;
+    const frames = new E().stack; E.stackTraceLimit = was; E.prepareStackTrace = say;
+    const at = Array.isArray(frames) && frames.map((f) => f.getScriptNameOrSourceURL?.() ?? '').find((u) => /^https?:/.test(u) && !/wrkr-probe/.test(u));
+    if (!at) return '';
+    const u = new URL(at), name = `${u.host === location.host ? '' : u.host}${u.pathname}`; return window.__wrkrChance?.names[name] ?? name;
   };
   const next = () => {
-    const who = `${window.__wrkrState?.by ?? ''} ${asks()}`;
+    const who = asks();
+    draws.set(who, (draws.get(who) ?? 0) + 1);
     let a = dice.get(who);
-    if (a === undefined) { a = (seed + Math.imul(round, 0x9e3779b1)) | 0; for (let i = 0; i < who.length; i++) a = Math.imul(a ^ who.charCodeAt(i), 0x01000193); }
+    if (a === undefined) { const c = window.__wrkrChance; a = (seed + Math.imul(round, 0x9e3779b1) + (c?.files.includes(who) ? Math.imul(c.other, 0x85ebca6b) : 0)) | 0; for (let i = 0; i < who.length; i++) a = Math.imul(a ^ who.charCodeAt(i), 0x01000193); }
     a = (a + 0x6d2b79f5) | 0; dice.set(who, a); let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   Math.random = next;
   if (globalThis.crypto) {

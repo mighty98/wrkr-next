@@ -10,7 +10,7 @@ import { NOTHING, UNKNOWN } from './trace.mjs';
 export const HELD = 'an answer';
 
 export class Flow {
-  constructor(trace) { this.trace = trace; this.r = trace.r; this.marks = new Map(); this.known = new Map(); this.homes = new Set(); }
+  constructor(trace) { this.trace = trace; this.r = trace.r; this.marks = new Map(); this.known = new Map(); this.homes = new Set(); this.made = new Map(); }
 
   /** Marks a call, by what is called, or a parameter; false when that was known. */
   mark(x, ways) {
@@ -35,12 +35,12 @@ export class Flow {
     if (e.made && e.f.k === 'name' && e.f.n === 'Promise' && e.a[0]?.k === 'fn' && !this.r.table(frame.env.mod).get('Promise')) return { ends: this.promised(e.a[0].fn, trace.outer(frame, this.r.env(e.a[0].fn)), on) };
     if (e.f.k !== 'attr') return null;
     const { n } = e.f, list = LISTS[lang]?.[n], wait = WAITS[lang]?.[n];
-    if (n === 'allSettled' && e.a[0]) return { ends: [this.many(trace.of(e.a[0], frame, on).flatMap((x) => trace.each(x, on)).map((x) => written({ k: 'obj', p: [['value', ends([x])]], spread: [] }, frame)), frame)] };
+    if (n === 'allSettled' && e.a[0]) return { ends: [this.many(trace.of(e.a[0], frame, on).flatMap((x) => trace.each(x, on)).map((x) => written(trace.once(`settled ${trace.sign(x)}`, () => ({ k: 'obj', p: [['value', this.ends([x])]], spread: [] })), frame)), frame)] };
     if (!list && !wait && n !== 'pipe') return null;
     const l = trace.of(e.f.o, frame, on);
     if (l.some((x) => this.is(x))) return { ends: n === 'pipe' ? this.piped(l, e.a, frame, on) : wait === 'made' ? this.applied(e.a[0], [l], frame, on) : this.listOf(l, list || wait, e, frame, on) };
     // `regions.map((region) => api.get(region))`: a list made of answers
-    if (list && !l.some((x) => x.k === 'object' || x.k === 'function' || x.k === 'module')) return { ends: this.listOf(l, list, e, frame, on) };
+    if (list && trace.native?.owns(e.f.o, n, frame)) return { ends: this.listOf(l, list, e, frame, on) };
     return { callee: l.flatMap((x) => trace.member(x, n, on)) };
   }
   listOf(l, how, e, frame, on) {
@@ -77,10 +77,10 @@ export class Flow {
   }
 
   /** What a function gets that is given to a call by its name: `request.then(show)`. null when it gets nothing of this. */
-  handed(e, frame, on = new Set()) {
+  handed(e, frame, on) {
     const { trace } = this, { lang } = frame.env.mod, how = LISTS[lang]?.[e.n], l = trace.of(e.o, frame, on).filter((x) => x.from === HELD || (how && x.k === 'written'));
     if (!l.length || (!how && e.n !== 'subscribe' && WAITS[lang]?.[e.n] !== 'made')) return null;
-    return how ? [...(how === 'all' ? [[UNKNOWN]] : []), l.flatMap((x) => trace.each(x, on))].map(ends) : [ends(l)];
+    return how ? [...(how === 'all' ? [[UNKNOWN]] : []), l.flatMap((x) => trace.each(x, on))].map((x) => this.ends(x)) : [this.ends(l)];
   }
 
   /** What was put into a list or an object after it was written: `all.push(order)`, `all[order.id] = order`. */
@@ -166,12 +166,14 @@ export class Flow {
   /** What a function gives for these arguments, each a list of ends. */
   applied(e, args, frame, on) {
     const { trace } = this;
-    return e ? trace.of(e, frame, on).flatMap((x) => (x.k === 'function' && x.f.params ? trace.gives(x.f, trace.enter(x.f, {}, frame, x.on, x.frame || frame, args.map(ends)), on) : [UNKNOWN])) : [UNKNOWN];
+    return e ? trace.of(e, frame, on).flatMap((x) => (x.k === 'function' && x.f.params ? trace.gives(x.f, trace.enter(x.f, NOBODY, frame, x.on, x.frame || frame, args.map((l) => this.ends(l))), on) : [UNKNOWN])) : [UNKNOWN];
   }
   /** What is set: a value, or what a function makes of the one before. */
   value(e, frame, on) { return e.k === 'fn' ? this.applied(e, [[UNKNOWN]], frame, on) : this.trace.of(e, frame, on); }
   /** (Lists made of lists grow: what is in one counts to what a question may cost.) */
-  many(l, frame) { this.trace.left -= l.length; return written({ k: 'seq', e: [ends(l)], many: true }, frame); }
+  many(l, frame) { this.trace.left -= l.length; const e = this.ends(l); return written(this.trace.once(`many ${this.r.id(e)}`, () => ({ k: 'seq', e: [e], many: true })), frame); }
+  /** Values that were worked out, as an expression. */
+  ends(l) { const { trace } = this; return trace.once(`ends ${l.map((x) => trace.sign(x)).join('/')}`, () => ({ k: 'ends', l })); }
   /** A state set to what was made of itself leads back to itself: what it is, its other values say. */
   once(x, on, work) { const key = `state ${this.r.id(x)}`; if (on.has(key)) return []; on.add(key); try { return work(); } finally { on.delete(key); } }
 
@@ -192,7 +194,8 @@ const inRounds = (way) => way.some((_, k) => k > 0 && k * 2 <= way.length && way
 const sources = (b) => (b.v?.k === 'join' ? b.v.of : [b.v]).filter(Boolean);
 /** The name a function gives to a value it writes. */
 const nameOf = (fn, is) => (fn.binds || []).find((b) => typeof b.to === 'string' && sources(b).some(is))?.to;
-const ends = (l) => ({ k: 'ends', l });
+/** The call of a function that a library makes: it is written nowhere. */
+const NOBODY = {};
 const written = (e, frame) => ({ k: 'written', e, frame });
 /** A function and those written in it. */
 export function every(fn, visit) { visit(fn); for (const f of [...(fn.lambdas || []), ...(fn.params ? fn.fns || [] : [])]) every(f, visit); }

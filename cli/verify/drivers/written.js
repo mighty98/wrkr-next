@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { isConfig, languageOf, openGraph } from '../../../engine/graph/index.mjs';
 import { field, grammar, kids, lineOf } from '../../../engine/graph/parse.mjs';
-import { changedEntries, NO, SKIP_DIR } from './calls.js';
+import { changedEntries, NO } from './calls.js';
 import { SPOKEN } from './guests.js';
 
 /** Per language: what is a test, what others may use, and how a value is written (the grammar's own node names). */
@@ -171,7 +171,7 @@ function pythonText(text) {
 
 const isTest = (p) => LANGUAGES[languageOf(p)]?.test.test(p);
 /** A source file in one of these languages whose functions can be called. */
-export const isWritten = (p) => { const lang = languageOf(p); return lang !== 'ecma' && SPOKEN.includes(lang) && !SKIP_DIR.test(p) && !isTest(p); };
+export const isWritten = (p) => { const lang = languageOf(p); return lang !== 'ecma' && SPOKEN.includes(lang) && !isTest(p); };
 
 const git = (root, args) => { const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 }); return r.status === 0 ? r.stdout : ''; };
 const text = (root, p) => { try { return readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n'); } catch { return undefined; } };
@@ -222,9 +222,9 @@ function scanFacts(mod, owners, src) {
 /** A type as it is written without its package and what is in its brackets. */
 const typeName = (t, rest) => `${t?.as ? t.as.n.split('.').pop() : t?.k === 'seq' ? `${typeName(t.t)}[]` : t?.n ? t.n.split('.').pop() : '?'}${rest ? '[]' : ''}`;
 
-/** The graph of a project's files in some languages, as they are in the working tree. */
-export async function openWritten(root, langs) {
-  const files = git(root, ['ls-files', '-co', '--exclude-standard']).split('\n').filter((p) => p && (isConfig(p) || (langs.has(languageOf(p)) && !SKIP_DIR.test(p))));
+/** The graph of a project's files in some languages, as they are in the working tree. ours: which of them its people wrote (`oursOf`). */
+export async function openWritten(root, langs, ours) {
+  const files = git(root, ['ls-files', '-co', '--exclude-standard']).split('\n').filter((p) => p && (isConfig(p) || (langs.has(languageOf(p)) && !ours.not(p))));
   const graph = await openGraph(files.map((path) => ({ path })), { read: (paths) => new Map(paths.map((p) => [p, text(root, p)])), limit: 1_000_000 });
   const defs = new Map(graph.defs.map((d) => [`${d.path} ${d.name}`, d]));
   const scans = new Map(), calls = new Map();
