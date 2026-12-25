@@ -1,0 +1,4 @@
+{
+ "belongs": "A",
+ "why": "It is a dark navigation link beside black Sign in and Sign up links, and A (--text, the body text token) matches their dark look most closely while passing contrast."
+}

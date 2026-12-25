@@ -95,10 +95,21 @@ function theAgent() {
   return agents.get(cwd);
 }
 
-function asText(content) {
+const picturesOf = (content) => (Array.isArray(content) ? content.filter((c) => c?.type === 'image') : []);
+/** Text for an agent; each picture is named where it stood, and goes along beside the text. */
+function asText(content, seen = { n: 0 }) {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((c) => (typeof c === 'string' ? c : c?.type === 'text' ? c.text : '')).join('\n\n');
+  if (Array.isArray(content)) return content.map((c) => (typeof c === 'string' ? c : c?.type === 'text' ? c.text : c?.type === 'image' ? `[picture ${++seen.n}]` : '')).join('\n\n');
   return '';
+}
+
+/** Can whoever answers be shown a picture? With a key, yes; a coding agent says so itself. */
+export async function takesPictures() { return agentMode() ? theAgent().takesPictures() : hasKey(); }
+/** A question with a picture for somebody who cannot take one: said, never asked without it. */
+const noPictures = (who) => Object.assign(new Error(`${who} cannot be shown a picture, so this was not asked.`), { noPictures: true });
+/** An address of one's own refused a question that had a picture. Whether the picture was the reason, only its own words can say. */
+async function withPictures(user, call) {
+  try { return await call(); } catch (e) { if (e?.status === 400 && process.env.ANTHROPIC_BASE_URL && picturesOf(user).length) throw Object.assign(new Error(`The AI at your own address refused a question with a picture: ${String(e.message || e).slice(0, 300)}`), { cause: e }); throw e; }
 }
 
 /**
@@ -108,10 +119,11 @@ function asText(content) {
  * Cost is 0 to us and recorded as "paid by your plan".
  */
 export async function agentJSON({ ledger, stage, system, messages, schema, model, reads = false }) {
-  const a = theAgent();
+  const a = theAgent(), pictures = messages.flatMap((m) => picturesOf(m.content)), seen = { n: 0 };
+  if (pictures.length && !await a.takesPictures()) throw noPictures(a.choice.label);
   const answerRule = ['Answer with exactly one JSON object and nothing else (no prose, no code fence). It must match this JSON Schema:', JSON.stringify(schema)].join('\n');
-  const convo = messages.map((m, i) => (messages.length === 1 ? asText(m.content)
-    : `### ${m.role === 'assistant' ? 'YOUR EARLIER ANSWER' : i === 0 ? 'TASK' : 'FOLLOW-UP'}\n${asText(m.content)}`)).join('\n\n');
+  const convo = messages.map((m, i) => (messages.length === 1 ? asText(m.content, seen)
+    : `### ${m.role === 'assistant' ? 'YOUR EARLIER ANSWER' : i === 0 ? 'TASK' : 'FOLLOW-UP'}\n${asText(m.content, seen)}`)).join('\n\n');
   const base = ['You are running as a code reviewer for thewrkr. ' + (reads ? 'You may read and search the files of this project; do not edit anything or run commands.' : 'Everything you need is below; do not edit files or run commands.'), '', ...system, '', convo, '', answerRule].join('\n');
   // the same size of model as with a key, by the name agents give it; what the person set themselves comes first
   const size = process.env.WRKR_AGENT_MODEL || /haiku|sonnet|opus/.exec(model || '')?.[0];
@@ -120,7 +132,7 @@ export async function agentJSON({ ledger, stage, system, messages, schema, model
     const t0 = Date.now();
     let r;
     try {
-      r = await a.prompt(prompt, size ? { model: size } : {});
+      r = await a.prompt(prompt, { ...(size ? { model: size } : {}), pictures });
     } catch (e) {
       const msg = friendlyAgentError(a, e);
       ledger.add({ stage, model: `agent:${a.choice.id}`, input: 0, output: 0, cache_read: 0, cache_write: 0, usd: 0, paid_by: 'your plan', ms: Date.now() - t0, error: msg });
@@ -153,7 +165,9 @@ export function friendlyAgentError(a, e) {
 
 /**
  * One structured call. `system` is an array of text blocks; the last stable
- * block gets a cache breakpoint so repeated units in a PR reuse it.
+ * block gets a cache breakpoint so repeated units in a PR reuse it. `user` is text, or a list of
+ * { type: 'text', text } and { type: 'image', source: { type: 'base64', media_type, data } }; where nobody can take a
+ * picture the call fails with `noPictures`.
  */
 export async function callJSON({ ledger, stage, model, system, user, schema, effort = 'medium', maxTokens = 32000 }) {
   if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema, model });
@@ -171,9 +185,9 @@ export async function callJSON({ ledger, stage, model, system, user, schema, eff
   const t0 = Date.now();
   let msg;
   if (useFallback) {
-    msg = await c.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage();
+    msg = await withPictures(user, () => c.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage());
   } else {
-    msg = await c.messages.stream(params).finalMessage();
+    msg = await withPictures(user, () => c.messages.stream(params).finalMessage());
   }
   const u = msg.usage || {};
   const servedBy = msg.model || model;
@@ -192,13 +206,13 @@ export async function lookJSON({ ledger, stage, model, system, user, schema, too
   // an agent has its own way to read the project it works in
   if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema, model, reads: true });
   const c = getClient(), sys = system.map((text, i) => ({ type: 'text', text, ...(i === system.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) }));
-  const messages = [{ role: 'user', content: [{ type: 'text', text: user }] }];
+  const messages = [{ role: 'user', content: typeof user === 'string' ? [{ type: 'text', text: user }] : [...user] }];
   let looked = 0;
   for (let turn = 0; ; turn++) {
     // what was said so far is read from the cache on the next turn
     const last = messages.at(-1).content.at(-1), t0 = Date.now();
     last.cache_control = { type: 'ephemeral' };
-    const msg = await c.messages.stream({ model, max_tokens: maxTokens, system: sys, messages, tools, ...(turn >= turns ? { tool_choice: { type: 'none' } } : {}), output_config: { effort, format: { type: 'json_schema', schema } } }).finalMessage();
+    const msg = await withPictures(user, () => c.messages.stream({ model, max_tokens: maxTokens, system: sys, messages, tools, ...(turn >= turns ? { tool_choice: { type: 'none' } } : {}), output_config: { effort, format: { type: 'json_schema', schema } } }).finalMessage());
     delete last.cache_control;
     const u = msg.usage || {};
     ledger.add({ stage, model: msg.model || model, input: u.input_tokens || 0, output: u.output_tokens || 0, cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0, usd: costOf(msg.model || model, u), ms: Date.now() - t0, stop: msg.stop_reason });

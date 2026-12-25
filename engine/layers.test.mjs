@@ -41,3 +41,37 @@ test('layer controls: disabled items are not owed focus; a click-only item is', 
   } finally { await browser.close(); server.close(); }
   assert.deepEqual(wrong, []);
 });
+
+// Focus that a layer takes late: after its effects ran, once it has slid in, when its text came from a server. Looked at in
+// between, each of them is a fault that comes and goes. The one that never takes it is a fault, whenever one looks.
+const dialog = (then, style = '') => `<!doctype html><html lang="en"><head><title>Boards</title><style>#d { position: fixed; top: 100px; left: 100px; ${style} }</style></head><body>
+  <button id="t">New board</button><a href="#a">First</a><a href="#b">Second</a>
+  <div id="d" role="dialog" aria-label="New board" hidden><input id="name" aria-label="Name"></div>
+  <script>const d = document.getElementById('d'), name = document.getElementById('name'); document.getElementById('t').onclick = () => { d.hidden = false; ${then} };</script></body></html>`;
+const SLIDES = 'animation: in 1.5s; } @keyframes in { from { transform: translateY(-300px) } to { transform: none }';
+const LATE = [
+  ['a frame and a timer later', dialog('requestAnimationFrame(() => setTimeout(() => name.focus(), 400))'), 0],
+  ['once it has slid in', dialog("d.addEventListener('animationend', () => name.focus())", SLIDES), 0],
+  ['when the server has answered', dialog("fetch('/slow').then((r) => r.text()).then(() => name.focus())"), 0],
+  ['never', dialog(''), 1],
+  ['never, and it slides in', dialog('', SLIDES), 1],
+];
+
+test('a layer is asked where the focus is when it has come to rest', async () => {
+  let html = '';
+  const server = createServer((req, res) => { if (req.url === '/slow') return void setTimeout(() => res.end('ready'), 600); res.writeHead(200, { 'content-type': 'text/html' }); res.end(html); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch(), wrong = [];
+  try {
+    for (const [name, page, want] of LATE) {
+      html = page;
+      const ctx = await browser.newContext(), p = await ctx.newPage();
+      await p.goto(`http://127.0.0.1:${server.address().port}/`);
+      await check(p, { only: ['layers'] });
+      const got = await p.evaluate(() => window.__wrkr.findings.filter((f) => f.rule === 'wrkr/layer-opens-without-focus').length);
+      if (got !== want) wrong.push(`${name}: ${got} (want ${want})`);
+      await ctx.close();
+    }
+  } finally { await browser.close(); server.close(); }
+  assert.deepEqual(wrong, []);
+});

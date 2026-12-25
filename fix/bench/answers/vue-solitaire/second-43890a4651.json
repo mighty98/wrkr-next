@@ -1,0 +1,4 @@
+{
+ "answer": "1, 2",
+ "why": "Part 2 is the card table; part 1 holds the game's own controls (New, Replay, Share, Options, Undo) and score, with no site-wide links to leave out."
+}

@@ -1,0 +1,25 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/components/TimerPanel.tsx",
+   "startLine": 102,
+   "endLine": 102,
+   "replacement": "          <button className=\"icon-button reset-button\" onClick={onReset} aria-label={t('resetTimer')}>"
+  },
+  {
+   "file": "src/locales/default/en.ts",
+   "startLine": 60,
+   "endLine": 60,
+   "replacement": "  sessionNumber: 'Session {{current}} of {{total}}',\n  resetTimer: 'Reset timer',"
+  },
+  {
+   "file": "src/locales/default/zh.ts",
+   "startLine": 59,
+   "endLine": 59,
+   "replacement": "  sessionNumber: '本轮第 {{current}} / {{total}} 段',\n  resetTimer: '重置计时器',"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Names the circular-arrow reset button by what it does, resetting the timer, through t() with a new resetTimer key in the English and Chinese locale files."
+}

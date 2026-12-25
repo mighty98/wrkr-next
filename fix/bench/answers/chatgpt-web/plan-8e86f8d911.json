@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "The span is dimmed by the shared .is-disabled rule (opacity .50), which other elements use too, so the span needs its own class and its own rule after that shared rule that sets an opaque colour with at least 4.5:1 and opacity 1.",
+ "sites": [
+  {
+   "file": "src/lib/Sidebar.svelte",
+   "startLine": 44,
+   "endLine": 44,
+   "change": "add a class to the placeholder span so it can have its own rule"
+  },
+  {
+   "file": "src/app.scss",
+   "startLine": 125,
+   "endLine": 129,
+   "change": "add a rule after .is-disabled for that class with opacity 1 and an opaque text colour at 4.5:1"
+  }
+ ],
+ "risk": "medium"
+}

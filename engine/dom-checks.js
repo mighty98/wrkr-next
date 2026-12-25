@@ -6,8 +6,9 @@ export function domChecks() {
   // from assistive technology (aria-hidden) or inert are out of scope.
   const inScope = (el) => el.checkVisibility?.({ checkVisibilityCSS: true }) !== false
     && !el.closest('[aria-hidden="true"], [inert]');
-  const add = (rule, kind, sc, el, { anyway = false, detail } = {}) => {
-    if (anyway || inScope(el)) out.push({ rule: `wrkr/${rule}`, kind, sc, el, ...(detail ? { detail } : {}) });
+  // measure: what the check read off the page and holds against the standard: { what, is, needs }. One without it asks somebody.
+  const add = (rule, kind, sc, el, { anyway = false, detail, measure } = {}) => {
+    if (anyway || inScope(el)) out.push({ rule: `wrkr/${rule}`, kind, sc, el, ...(detail ? { detail } : {}), ...(measure ? { measure } : {}) });
   };
   const norm = (s) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -314,7 +315,7 @@ export function domChecks() {
   }
   for (const el of document.querySelectorAll('[tabindex]')) {
     // F44 fails 2.4.3 only when the resulting order doesn't preserve meaning: a judgement.
-    if (el.tabIndex > 0) add('positive-tabindex', 'review', ['2.4.3'], el);
+    if (el.tabIndex > 0) add('positive-tabindex', 'review', ['2.4.3'], el, { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } });
   }
   // 1.3.5 identify input purpose: fields collecting the user's own data need a
   // valid autocomplete token. Whether a field is about the user ("your email"
@@ -470,6 +471,7 @@ export function domChecks() {
   // (16 directions, the sampling resolution), outside the target itself
   // (CHECKER_ISSUES.md #3: collapsed menus and covered links counted).
   const RING = Array.from({ length: 16 }, (_, k) => [Math.cos((k * Math.PI) / 8), Math.sin((k * Math.PI) / 8)]);
+  const sized = ({ r }) => ({ measure: { what: 'size in px', is: `${Math.round(r.width)} x ${Math.round(r.height)}`, needs: 24 } });
   for (const t of targets) {
     if (!small(t.r) || inlineInText(t.el)) continue;
     const c = centre(t.r);
@@ -482,7 +484,7 @@ export function domChecks() {
     // open consent dialog, say) can't be hit-tested there: decide by
     // geometry, among rendered, unclipped targets, as before.
     const reachable = vc[0] >= 0 && vc[1] >= 0 && vc[0] < innerWidth && vc[1] < innerHeight;
-    if (!reachable) { add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el); continue; }
+    if (!reachable) { add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el, sized(t)); continue; }
     if (!hits(t.el, vc[0], vc[1])) continue; // not hit-testable at its centre: not a pointer target here
     const inT = (x, y) => x >= t.r.left - dx && x <= t.r.right - dx && y >= t.r.top - dy && y <= t.r.bottom - dy;
     const crowded = near.some((o) => {
@@ -502,7 +504,7 @@ export function domChecks() {
     // Size left at the browser default, or a control whose <label> also
     // activates it (HTML label activation enlarges the real click area; whether
     // 2.5.8 counts it is debated): review rather than fail.
-    if (crowded) add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el);
+    if (crowded) add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el, sized(t));
   }
   window.scrollTo({ left: sx, top: sy, behavior: 'instant' });
 

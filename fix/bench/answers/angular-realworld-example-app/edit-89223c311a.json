@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/app.component.html",
+   "startLine": 3,
+   "endLine": 3,
+   "replacement": "<main>\n<router-outlet></router-outlet>\n</main>"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The router outlet is where every page's content is placed between the repeated header and footer, so wrapping it in one main gives each page a single main landmark."
+}
