@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/App.svelte",
+   "startLine": 58,
+   "endLine": 58,
+   "replacement": "<main class=\"main-content-column\" id=\"content\">"
+  },
+  {
+   "file": "src/App.svelte",
+   "startLine": 60,
+   "endLine": 60,
+   "replacement": "</main>"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The Router column that holds what each page is for becomes the one main element, with its class and id kept, while the repeated navbar and sidebar stay outside it."
+}

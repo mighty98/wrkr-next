@@ -91,11 +91,12 @@ export function pageInstances(raw, pageRef) {
       fingerprint: sha(`wrkr-fp/2|${id}|${n}`).slice(0, 20),
       legacy: [sha(`wrkr-fp/1|${base}|${n1}`).slice(0, 20)],
       group: sha(`wrkr-group/1|${f.rule}|${el.shape}`).slice(0, 12),
-      rule: f.rule, kind: f.kind, sc, locator: f.locator, occurrence: n,
+      rule: f.rule, kind: f.kind, sc, locator: f.locator, occurrence: n, ...(f.measure ? { measure: f.measure } : {}),
       role: ax?.role ?? el.attrRole ?? null, name: ax ? ax.name : (el.attrName || null), tag: el.tag,
       // `path`: the element's child indices from <html> when the finding was made (lets a
       // benchmark find the element again on the same page; null if it was already detached).
-      occurrences: [{ page: pageRef.key, url: pageRef.url, state: pageRef.state.id, ...(pageRef.state.via ? { via: pageRef.state.label } : {}), kind: f.kind, details: f.details, path: el.path ?? null }],
+      // `nth`: which of all elements with its tag it is, and of how many.
+      occurrences: [{ page: pageRef.key, url: pageRef.url, state: pageRef.state.id, ...(pageRef.state.via ? { via: pageRef.state.label } : {}), kind: f.kind, details: f.details, path: el.path ?? null, ...(el.nth && { nth: el.nth }) }],
       evidence: {
         page: pageRef.key, state: pageRef.state.id, ...(pageRef.state.via ? { via: pageRef.state.label } : {}), excerpt: el.excerpt, connected: el.connected, freshLoad: !!el.freshLoad,
         styles: Object.fromEntries(stylesFor(f.rule).map((p) => [p, el.styles[p]]).filter(([, v]) => v !== undefined && v !== '')),
@@ -111,6 +112,7 @@ export function mergeInstances(lists) {
   for (const list of lists) {
     for (const i of list) {
       const m = byFp.get(i.fingerprint);
+      for (const o of i.occurrences) o.excerpt ??= i.evidence.excerpt;
       if (!m) { byFp.set(i.fingerprint, i); continue; }
       if (i.kind === 'fail') m.kind = 'fail';
       m.occurrences.push(...i.occurrences);
@@ -118,6 +120,8 @@ export function mergeInstances(lists) {
       if (!m.evidence.shot && i.evidence.shot) m.evidence = i.evidence;
     }
   }
+  // (An occurrence keeps its own markup only where it is not that of the finding: another page may show it with other attributes.)
+  for (const m of byFp.values()) for (const o of m.occurrences) if (o.excerpt === m.evidence.excerpt) delete o.excerpt;
   return [...byFp.values()];
 }
 

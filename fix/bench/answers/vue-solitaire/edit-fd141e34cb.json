@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "index.html",
+   "startLine": 104,
+   "endLine": 104,
+   "replacement": "    <main id=\"app\">"
+  },
+  {
+   "file": "index.html",
+   "startLine": 109,
+   "endLine": 109,
+   "replacement": "    </main>"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The game board div#app, which holds the deck, flop, final and play areas, becomes a main element so the page has exactly one main landmark while the header stays outside it."
+}

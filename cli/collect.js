@@ -4,6 +4,7 @@
 // for component grouping, an outerHTML excerpt, the computed styles that
 // matter to the rule, and a screenshot with the element outlined in context.
 import { ALL_STYLE_PROPS } from '../report/rules.js';
+import { inPage } from './find.js';
 
 const ELEMENT_MARK = 'data-wrkr-e';
 // Display limits for evidence (presentation, not detection): how much markup
@@ -112,12 +113,14 @@ function describeInPage([MARK, PROPS, EXCERPT, SHAPE_NODES, targets]) {
     }
     return h ? (h.textContent ?? '').replace(/\s+/g, ' ').trim() : null;
   };
+  // (Which of all with its tag it is, and of how many: cli/find.js finds it by that when a repair moved it.)
+  const tags = new Map(), nth = (el) => { const t = el.localName; if (!tags.has(t)) tags.set(t, [...document.getElementsByTagName(t)]); const l = tags.get(t), i = l.indexOf(el); return i < 0 ? null : [i, l.length]; };
   const describe = (el, e, path) => {
       const cs = el.isConnected ? getComputedStyle(el) : null;
       const r = el.getBoundingClientRect();
       if (el.isConnected) el.setAttribute(MARK, String(e));
       return {
-        path,
+        path, nth: nth(el),
         tag: el.tagName.toLowerCase(),
         connected: el.isConnected,
         excerpt: excerpt(el),
@@ -150,8 +153,13 @@ function describeInPage([MARK, PROPS, EXCERPT, SHAPE_NODES, targets]) {
       index.set(el, e);
       els.push(describe(el, e, f.__path ?? pathOfAt(f.at) ?? null));
     }
-    out.push({ rule: f.rule, kind: f.kind, sc: f.sc ?? [], detail: f.detail ?? null, e });
+    out.push({ rule: f.rule, kind: f.kind, sc: f.sc ?? [], detail: f.detail ?? null, ...(f.measure ? { measure: f.measure } : {}), e });
   }
+  // The checks leave the focus on some element, and its colours are then those of the focus, not those the finding was measured
+  // with. The styles are read once more without it; all else stays as it was, since what opens with the focus may be gone now.
+  document.activeElement?.blur?.();
+  for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+  for (const [el, e] of index) if (el.isConnected) { const cs = getComputedStyle(el); els[e].styles = Object.fromEntries(PROPS.map((p) => [p, cs.getPropertyValue(p)])); }
   // Document order, for numbering instances that share a locator: by the DOM
   // path recorded when the finding was made (valid for detached elements too).
   const cmp = (a, b) => {
@@ -161,7 +169,7 @@ function describeInPage([MARK, PROPS, EXCERPT, SHAPE_NODES, targets]) {
   };
   els.map((x, i) => [x, i]).sort(([a], [b]) => cmp(a, b)).forEach(([x], i) => { x.order = i; });
   const axeMeta = { ...(window.axe ? Object.fromEntries(window.axe.getRules().map((r) => [r.ruleId, { help: r.help, description: r.description, helpUrl: r.helpUrl }])) : {}), ...(window.__wrkr.ibmMeta ?? {}) };
-  return { findings: out, elements: els, checkErrors: window.__wrkr.checkErrors ?? [], axeMeta, axeVersion: window.axe?.version ?? null, title: document.title };
+  return { findings: out, elements: els, checkErrors: window.__wrkr.checkErrors ?? [], tried: window.__wrkr.tried ?? [], axeMeta, axeVersion: window.axe?.version ?? null, title: document.title };
 }
 
 // Role, name and semantic ancestors of every marked element, from Chrome's
@@ -260,11 +268,11 @@ export async function collect(page, { screenshots = true, reopen } = {}) {
     let fresh;
     try {
       fresh = await reopen();
-      const found = await fresh.page.evaluate(describeInPage, [ELEMENT_MARK, ALL_STYLE_PROPS, EXCERPT_CHARS, SHAPE_NODES, lost.map(({ e, path }) => ({ e, path }))]);
+      // (Only where what stands there is the same element: another one's looks and picture would be told as this one's.)
+      const there = await inPage(fresh.page, (here, l) => l.map((p) => !!here(p)), lost.map(({ el }) => ({ path: el.path, tag: el.tag, excerpt: el.excerpt })));
+      const found = await fresh.page.evaluate(describeInPage, [ELEMENT_MARK, ALL_STYLE_PROPS, EXCERPT_CHARS, SHAPE_NODES, lost.filter((_, i) => there[i]).map(({ e, path }) => ({ e, path }))]);
       await evidence(fresh.page, found, screenshots);
       for (const [e, d] of Object.entries(found)) {
-        // Same element if it is the same kind of element at the same place.
-        if (d.tag !== raw.elements[e].tag) continue;
         raw.elements[e] = { ...d, order: raw.elements[e].order, freshLoad: true };
       }
     } catch {

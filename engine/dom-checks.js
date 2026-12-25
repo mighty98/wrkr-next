@@ -6,8 +6,9 @@ export function domChecks() {
   // from assistive technology (aria-hidden) or inert are out of scope.
   const inScope = (el) => el.checkVisibility?.({ checkVisibilityCSS: true }) !== false
     && !el.closest('[aria-hidden="true"], [inert]');
-  const add = (rule, kind, sc, el, { anyway = false, detail } = {}) => {
-    if (anyway || inScope(el)) out.push({ rule: `wrkr/${rule}`, kind, sc, el, ...(detail ? { detail } : {}) });
+  // measure: what the check read off the page and holds against the standard: { what, is, needs }. One without it asks somebody.
+  const add = (rule, kind, sc, el, { anyway = false, detail, measure } = {}) => {
+    if (anyway || inScope(el)) out.push({ rule: `wrkr/${rule}`, kind, sc, el, ...(detail ? { detail } : {}), ...(measure ? { measure } : {}) });
   };
   const norm = (s) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -314,7 +315,7 @@ export function domChecks() {
   }
   for (const el of document.querySelectorAll('[tabindex]')) {
     // F44 fails 2.4.3 only when the resulting order doesn't preserve meaning: a judgement.
-    if (el.tabIndex > 0) add('positive-tabindex', 'review', ['2.4.3'], el);
+    if (el.tabIndex > 0) add('positive-tabindex', 'review', ['2.4.3'], el, { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } });
   }
   // 1.3.5 identify input purpose: fields collecting the user's own data need a
   // valid autocomplete token. Whether a field is about the user ("your email"
@@ -433,15 +434,28 @@ export function domChecks() {
   const small = (r) => r.width < 24 || r.height < 24;
   const centre = (r) => [r.left + r.width / 2, r.top + r.height / 2];
   const circleHitsRect = ([cx, cy], r) => Math.hypot(Math.max(r.left - cx, 0, cx - r.right), Math.max(r.top - cy, 0, cy - r.bottom)) < 12;
-  // Inline exception: a link inside a sentence, i.e. its block has words other
-  // than link text. A row of links separated by spaces is not a sentence.
+  // Inline exception: a link inside a sentence, i.e. words that are no link run into it or on from it, with nothing
+  // between them that starts a new line or a box of its own. (A row of links separated by spaces is not a sentence,
+  // and neither is a card that is one link, with a heading and a text of its own in it.)
   const inlineInText = (el) => {
-    if (el.tagName !== 'A' || !getComputedStyle(el).display.startsWith('inline')) return false;
-    const block = blockOf(el);
-    const linkText = [...block.querySelectorAll('a')].map((a) => shownText(a)).join(' ');
-    let rest = norm(shownText(block));
-    for (const w of norm(linkText).split(' ').filter(Boolean)) rest = rest.replace(w, '');
-    return /[a-z0-9]{2,}/i.test(rest);
+    const flows = (e) => /^(inline|contents)/.test(getComputedStyle(e).display), unseen = (e) => e.checkVisibility?.({ visibilityProperty: true }) === false || e.getAttribute('aria-hidden') === 'true';
+    if (el.tagName !== 'A' || !flows(el) || [...el.querySelectorAll('*')].some((e) => !unseen(e) && !flows(e))) return false;
+    // (Node after node, away from the link: into what flows along with it, and out of it again.)
+    const runs = (from, dir) => {
+      const [next, first] = dir < 0 ? ['previousSibling', 'lastChild'] : ['nextSibling', 'firstChild'], block = blockOf(el);
+      // true: words; false: here the line ends; null: nothing yet.
+      const into = (n) => {
+        if (n.nodeType === 3) return /[\p{L}\p{N}]/u.test(n.textContent) || null;
+        if (n.nodeType !== 1 || unseen(n)) return null;
+        if (n.localName === 'br' || !flows(n)) return false;
+        if (n.localName === 'a') return null;
+        for (let c = n[first]; c; c = c[next]) { const r = into(c); if (r !== null) return r; }
+        return null;
+      };
+      for (let e = from; e && e !== block; e = e.parentElement) for (let s = e[next]; s; s = s[next]) { const r = into(s); if (r !== null) return r; }
+      return false;
+    };
+    return runs(el, -1) || runs(el, 1);
   };
   // User-agent exception: the target's size is set by the browser, not the
   // author. Compare size-related styles with the same element in a blank
@@ -470,6 +484,7 @@ export function domChecks() {
   // (16 directions, the sampling resolution), outside the target itself
   // (CHECKER_ISSUES.md #3: collapsed menus and covered links counted).
   const RING = Array.from({ length: 16 }, (_, k) => [Math.cos((k * Math.PI) / 8), Math.sin((k * Math.PI) / 8)]);
+  const sized = ({ r }) => ({ measure: { what: 'size in px', is: `${Math.round(r.width)} x ${Math.round(r.height)}`, needs: 24 } });
   for (const t of targets) {
     if (!small(t.r) || inlineInText(t.el)) continue;
     const c = centre(t.r);
@@ -482,7 +497,7 @@ export function domChecks() {
     // open consent dialog, say) can't be hit-tested there: decide by
     // geometry, among rendered, unclipped targets, as before.
     const reachable = vc[0] >= 0 && vc[1] >= 0 && vc[0] < innerWidth && vc[1] < innerHeight;
-    if (!reachable) { add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el); continue; }
+    if (!reachable) { add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el, sized(t)); continue; }
     if (!hits(t.el, vc[0], vc[1])) continue; // not hit-testable at its centre: not a pointer target here
     const inT = (x, y) => x >= t.r.left - dx && x <= t.r.right - dx && y >= t.r.top - dy && y <= t.r.bottom - dy;
     const crowded = near.some((o) => {
@@ -502,7 +517,7 @@ export function domChecks() {
     // Size left at the browser default, or a control whose <label> also
     // activates it (HTML label activation enlarges the real click area; whether
     // 2.5.8 counts it is debated): review rather than fail.
-    if (crowded) add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el);
+    if (crowded) add('target-too-small', uaSized(t.el) || t.el.labels?.length ? 'review' : 'fail', ['2.5.8'], t.el, sized(t));
   }
   window.scrollTo({ left: sx, top: sy, behavior: 'instant' });
 

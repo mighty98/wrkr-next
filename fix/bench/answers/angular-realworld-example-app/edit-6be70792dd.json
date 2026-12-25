@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 39,
+   "endLine": 45,
+   "replacement": "              <input\n                formControlName=\"password\"\n                name=\"password\"\n                placeholder=\"Password\"\n                class=\"form-control form-control-lg\"\n                type=\"password\"\n                aria-label=\"Password\"\n              />"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds aria-label=\"Password\" to the shared password input, which has only a placeholder, keeping the placeholder and adding no visible text."
+}

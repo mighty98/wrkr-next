@@ -417,8 +417,7 @@ function printRuns(rs, opts, ai) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);
@@ -623,8 +622,8 @@ async function findingCommand(cmd, rest, opts) {
   let r;
   if (cmd === 'fix') {
     r = await tool(deps, 'fix_finding', { id, apply: !!opts.apply, path: opts.path });
-    const patch = dataOf(r)?.patch;
-    if (!opts.apply) (await import('./fixes.js')).keepFix(process.cwd(), patch ? { id, label: 'proven', explanation: 'Gone on a rebuilt copy of the page, and nothing else got worse.', patch: readFileSync(patch, 'utf8') } : { id, label: 'suggestion', why: textOf(r).split('\n').findLast((l) => /^No proven fix|^The fix run/.test(l)) ?? 'wrkr could not write a fix it can prove' });
+    const { patch, backing } = dataOf(r) ?? {};
+    if (!opts.apply) (await import('./fixes.js')).keepFix(process.cwd(), patch ? { id, label: 'proven', backing, patch: readFileSync(patch, 'utf8') } : { id, label: 'suggestion', why: textOf(r).split('\n').findLast((l) => /^No proven fix|^The fix run/.test(l)) ?? 'wrkr could not write a fix it can prove' });
   }
   else if (cmd === 'explain') r = await tool(deps, 'explain_finding', { id });
   else {

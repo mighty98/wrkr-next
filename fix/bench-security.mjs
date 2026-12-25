@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import '../engine/env.js';
 import { copyRepo, removeCopy } from './copy.js';
 import { fixOne, modelFor, findingsOf, LABEL } from './code.js';
+import { outcome } from './suite.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -66,7 +67,9 @@ if (merging) {
 
 function tally(rows) {
   // Counted per finding (a case's fix covers all its findings); fixes = model answers, per case.
-  const t = { fixes: rows.length, findings: 0, proven: 0, unproven: 0, suggestion: 0, regressions: { newFinding: 0, testsWorse: 0, buildRed: 0, stillFires: 0 }, seconds: 0 };
+  // (A fix our own code fell over is no suggestion: it is said, and not counted.)
+  const all = rows; rows = rows.filter((r) => !/^error: /.test(r.why ?? ''));
+  const t = { fixes: rows.length, fell: all.length - rows.length, withTests: rows.filter((r) => (r.steps ?? []).some((x) => /^tests: (unchanged or better|worse)$/.test(x))).length, findings: 0, proven: 0, unproven: 0, suggestion: 0, regressions: { newFinding: 0, testsWorse: 0, buildRed: 0, stillFires: 0 }, seconds: 0 };
   for (const r of rows) {
     const n = r.findings ?? 1;
     t.findings += n;
@@ -75,7 +78,7 @@ function tally(rows) {
     for (const w of r.rejected ?? []) {
       if (/new finding/.test(w)) t.regressions.newFinding++;
       else if (/tests got worse/.test(w)) t.regressions.testsWorse++;
-      else if (/build|typecheck/.test(w)) t.regressions.buildRed++;
+      else if (/build|typecheck|syntax error/.test(w)) t.regressions.buildRed++;
       else if (/still reports/.test(w)) t.regressions.stillFires++;
     }
   }
@@ -228,7 +231,7 @@ if (arg('cves') && !merging) {
     if (!upCode.some((h) => h.file.endsWith('.py'))) { row.status = 'skipped: the upstream fix changes no Python code'; row.counted = false; sh('git', ['checkout', '-q', '--force', c.fix], dir); continue; }
     row.counted = true; counted++;
     const scan = await scanDir(dir);
-    if (scan.error) { row.status = scan.error; continue; }
+    if (scan.error) { row.status = row.error = scan.error; continue; }
     const files = new Set(upCode.map((h) => h.file));
     const hits = scan.findings.filter((f) => files.has(f.file));
     row.upstream = { files: [...files], tests: upTests };
@@ -253,8 +256,8 @@ if (arg('cves') && !merging) {
           }
           const py = process.platform === 'win32' ? 'python' : 'python3';
           const t = sh(py, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', ...upTests], copy.dir, 15 * 60_000);
-          const txt = t.stdout + t.stderr;
-          r.upstreamTests = t.code === 0 ? 'pass' : /ModuleNotFoundError|ImportError|error collecting|No module named/.test(txt) ? 'could not run here (dependencies not installed)' : `fail: ${txt.split('\n').filter((l) => /FAILED|Error/.test(l)).slice(0, 3).join(' | ')}`;
+          const txt = t.stdout + t.stderr, ran = outcome({ code: t.code, out: txt }); // (all skipped also ends with 0)
+          r.upstreamTests = ran.state === 'passed' ? 'pass' : t.code === 0 ? `no test ran: ${ran.said}` : /ModuleNotFoundError|ImportError|error collecting|No module named/.test(txt) ? 'could not run here (dependencies not installed)' : `fail: ${txt.split('\n').filter((l) => /FAILED|Error/.test(l)).slice(0, 3).join(' | ')}`;
         } finally { removeCopy(copy.dir); }
       }
       delete r.changed;
@@ -273,10 +276,15 @@ fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(results, null, 1
 
 // A short summary.
 const L = [`# Security fixes under the gates`, '', `AI: ${results.ai}. Started ${results.started}, finished ${results.finished}.`, ''];
-const line = (name, t) => `| ${name} | ${t.findings} (${t.fixes} fixes) | ${t.proven} (${t.provenRate ?? '–'}%) | ${t.unproven} | ${t.suggestion} | ${t.regressions.newFinding} | ${t.regressions.testsWorse} | ${t.regressions.buildRed} | ${t.regressions.stillFires} | ${Math.round(t.seconds / 60)} min |`;
-L.push('| set | findings | proven | not proven | suggestion | rejected: new finding | rejected: tests worse | rejected: build red | rejected: still fires | time |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
+const line = (name, t) => `| ${name} | ${t.findings} (${t.fixes} fixes) | ${t.proven} (${t.provenRate ?? '–'}%) | ${t.unproven} | ${t.suggestion} | ${t.regressions.newFinding} | ${t.withTests ? `${t.regressions.testsWorse} (tests were read for ${t.withTests} of ${t.fixes} fixes)` : 'no tests were read'} | ${t.regressions.buildRed} | ${t.regressions.stillFires} | ${Math.round(t.seconds / 60)} min |`;
+L.push('| set | findings | proven | not proven | suggestion | rejected: new finding | rejected: tests worse | rejected: build or syntax red | rejected: still fires | time |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|');
 if (results.python) { L.push(line('BenchmarkPython held-out (odd)', results.python.total), line('… expected vulnerable', results.python.truePositives), line('… expected not vulnerable', results.python.falsePositives)); for (const [rule, t] of Object.entries(results.python.byRule ?? {})) L.push(line(`… cases with ${rule}`, t)); }
 if (results.cves) L.push(line(`CVE fix commits (${results.cves.detected}/${results.cves.commits} detected)`, results.cves.total));
 if (results.cves) L.push('', `CVE: proven fixes in the same place as upstream: ${results.cves.samePlace}; upstream's own tests pass on our fix: ${results.cves.upstreamTestsPass}.`);
 fs.writeFileSync(path.join(out, 'RESULTS.md'), `${L.join('\n')}\n`);
 console.log(L.join('\n'));
+// Green only when nothing fell over.
+const unread = (results.cves?.rows ?? []).filter((r) => r.error), broke = (results.python?.total.fell ?? 0) + (results.cves?.total.fell ?? 0);
+for (const r of unread) console.error(`FELL OVER: ${r.cve}: ${r.error}`);
+if (broke) console.error(`FELL OVER: ${broke} fix(es) our own code broke off at; "why" begins with "error:" in the rows. Not counted above`);
+if (unread.length || broke) process.exitCode = 1;

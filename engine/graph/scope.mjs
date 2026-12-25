@@ -77,6 +77,7 @@ export function takesFrom(r, path) {
   if (!lang?.module) return [];
   const add = (i) => { for (const m of lang.module(r, i, mod) || []) if (m !== mod) out.add(m.path); };
   for (const s of mod.stars || []) add(s);
+  for (const from of mod.loads || []) add({ from, name: '*' });   // `make(() => import('./a'))`
   for (const { x } of r.sitesOf(path)) {
     for (const i of x.imports || []) add(i);
     // `const { a } = require('./a')`, `(await import('./a')).default`

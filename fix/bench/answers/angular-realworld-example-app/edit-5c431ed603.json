@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 30,
+   "endLine": 36,
+   "replacement": "              <input\n                formControlName=\"email\"\n                name=\"email\"\n                placeholder=\"Email\"\n                class=\"form-control form-control-lg\"\n                type=\"text\"\n                autocomplete=\"email\"\n              />"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds autocomplete=\"email\" to the shared email input, which asks for the user's own email on login and register."
+}

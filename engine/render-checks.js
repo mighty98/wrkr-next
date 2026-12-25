@@ -5,16 +5,61 @@
 import { PNG } from 'pngjs';
 import { textLines } from './text-in-pixels.js';
 import { francAll } from 'franc-min';
-import { installIdleTracker, settle, baseline, overBudget, deadline, SETTLE_BUDGET_MS } from './idle.js';
+import { atRest, installIdleTracker, settle, baseline, overBudget, deadline, SETTLE_BUDGET_MS } from './idle.js';
 
 const push = (page, finding, selectorAttr, value) => page.evaluate(([f, attr, v]) => {
   const el = document.querySelector(`[${attr}="${v}"]`);
   if (el) window.__wrkr.findings.push({ ...f, el });
 }, [finding, selectorAttr, value]);
 
+/**
+ * What a check tried, of what it had to try. A check that presses or clicks and gets to nothing finds nothing, and that is no
+ * clean result: what it left, and why, goes into the report. Where it tried nothing at all, nobody judged its rules on that page, and
+ * that is said; nothing failed. `none`: answered without trying (what takes no focus, Enter does not start).
+ */
+export function tally(page, check, rules) {
+  let tried = 0;
+  const left = new Map(), aside = new Map(), say = (what, why) => process.env.WRKR_DEBUG && console.log(`  ${check}: left out ${what}: ${why}`);
+  const words = (m) => [...m].map(([why, k]) => `${k} ${why}`).join(', ');
+  return {
+    /** (-1: it was begun, and could not be ended.) */
+    tried(n = 1) { tried += n; },
+    /** What there was nothing to find out about: with its reason too, and no gap. */
+    none(what, why) { aside.set(why, (aside.get(why) ?? 0) + 1); say(what, why); },
+    left(what, why, n = 1) { if (n <= 0) return; left.set(why, (left.get(why) ?? 0) + n); say(what, why); },
+    /** bind: a check that may leave out some and still answers for its rules (keyboardChecks) binds none of them. */
+    async done({ bind = true } = {}) {
+      const n = [...left.values()].reduce((a, b) => a + b, 0);
+      if (!n && !aside.size) return;
+      const t = { check, tried, of: tried + n, why: words(left), rules: n && (bind || !tried) ? rules : [], ...(aside.size ? { aside: words(aside) } : {}), ...([...left.keys()].some((w) => w.includes(OVER)) && { over: true }) };
+      // (told: all that was left out are controls that did not come, and those are named already, under "copy".)
+      await page.evaluate(([t, apart]) => { if (apart && window.__wrkr.tried?.some((x) => x.check === 'copy')) t.told = true; if (t.over) t.over = window.__wrkr.seconds; (window.__wrkr.tried ??= []).push(t); }, [t, n > 0 && [...left.keys()].every((w) => w === APART)]).catch(() => {});
+    },
+  };
+}
+const OVER = 'when the time for it was over', APART = 'not found in the copy of the page that is acted on';
+
+/**
+ * In page: a style attribute that is changed to measure something, and put back as it was: the author's own text, and no attribute
+ * where there was none. (Changed through el.style, Chrome writes the attribute only when somebody asks for it; taking it away before
+ * that leaves style="", which a rule for [style] matches. So it is written first.)
+ */
+const KEEP = () => {
+  const kept = (window.__wrkrKept ??= new Map());
+  window.__wrkrKeep = (el) => { if (!kept.has(el)) kept.set(el, el.getAttribute('style')); };
+  window.__wrkrBack = (el, done = false) => {
+    if (!kept.has(el)) return;
+    const was = kept.get(el);
+    el.setAttribute('style', was ?? '');
+    if (was === null) el.removeAttribute('style');
+    if (done) kept.delete(el);
+  };
+};
+
 // ---------- 1.4.3 contrast over gradients and images, measured on pixels ----------
 // Text whose background isn't one flat colour (an image or gradient behind
-// it). Measured as ACT rule afw4f7 defines it, per visible character:
+// it), and text axe left open for another reason (one character, something
+// lying near it). Measured as ACT rule afw4f7 defines it, per visible character:
 //   foreground colours = the pixels of the character that change colour when
 //     the CSS color property changes (anti-aliased pixels included): the
 //     difference between a capture with the text painted and one with its
@@ -37,10 +82,17 @@ export async function contrastOnPixels(page) {
     const parse = (c) => (c.match(/[\d.]+/g) ?? []).map(Number);
     const out = [];
     let n = 0;
+    const open = new Set((window.__wrkr?.findings ?? []).filter((f) => f.rule === 'axe/color-contrast' && f.kind === 'review').map((f) => f.el));
     for (const el of document.querySelectorAll('body *')) {
       // ACT afw4f7 excepts text that doesn't express anything in human
       // language: nodes with no letter or digit (a lone '.', '|', '-').
-      const texts = [...el.childNodes].filter((t) => t.nodeType === 3 && /[\p{L}\p{N}]/u.test(t.textContent));
+      // (One that axe asks about is measured all the same: a sign that can be read needs nobody to look at it.)
+      const words = [...el.childNodes].filter((t) => t.nodeType === 3 && /[\p{L}\p{N}]/u.test(t.textContent));
+      // A letter that stands for a shape is a sign as well: an X on a button that is read out as "Close". The page says so
+      // itself: the control shows this one letter and gives itself a name without it. (A digit says how many, whatever the name is.)
+      const said = el.textContent.trim(), by = el.closest('a[href], button, summary, [role]'), name = by?.getAttribute('aria-label')?.trim() || (by?.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ').trim();
+      const shape = open.has(el) && /^\p{L}$/u.test(said) && by?.textContent.trim() === said && name && !name.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(said.toLowerCase());
+      const sign = open.has(el) && (!words.length || !!shape), texts = sign ? [...el.childNodes].filter((t) => t.nodeType === 3 && t.textContent.trim()) : words;
       if (!texts.length || !el.checkVisibility?.()) continue;
       // Walk up until an opaque flat background or an image/gradient is found.
       let complex = false;
@@ -50,19 +102,21 @@ export async function contrastOnPixels(page) {
         const bg = parse(cs.backgroundColor);
         if (bg.length >= 3 && (bg[3] ?? 1) === 1) break;
       }
-      if (!complex) continue;
+      if (!complex && !open.has(el)) continue;
       const docW = document.documentElement.scrollWidth, docH = document.documentElement.scrollHeight;
       // One box per visible character, in document coordinates.
       const chars = [];
       const range = document.createRange();
       for (const t of texts) {
         const s = t.textContent;
-        for (let i = 0; i < s.length; i++) {
+        for (let i = 0, next = 0; i < s.length; i = next) {
           // Letters and digits: punctuation glyphs are thin strokes that
           // rasterise to blends of text and background, and carry the
           // text's meaning only with the letters around them.
-          if (!/[\p{L}\p{N}]/u.test(s[i])) continue;
-          range.setStart(t, i); range.setEnd(t, i + 1);
+          const c = String.fromCodePoint(s.codePointAt(i));
+          next = i + c.length;
+          if (sign ? !c.trim() : !/[\p{L}\p{N}]/u.test(c)) continue;
+          range.setStart(t, i); range.setEnd(t, next);
           const q = range.getBoundingClientRect();
           const x = q.left + scrollX - 1, y = q.top + scrollY - 1, w = q.width + 2, h = q.height + 2;
           if (q.width < 1 || q.height < 1 || x < 0 || y < 0 || x + w > docW || y + h > docH) continue;
@@ -87,7 +141,7 @@ export async function contrastOnPixels(page) {
         if (Number(as.opacity) < 1 || as.filter !== 'none' || as.mixBlendMode !== 'normal') plain = 0;
       }
       out.push({
-        id, text: el.textContent.trim().slice(0, 30), large: size >= 24 || (bold && size >= 18.66), color: plain === 1 ? parse(cs.color).slice(0, 3) : null,
+        id, sign, open: open.has(el), text: el.textContent.trim().slice(0, 30), large: size >= 24 || (bold && size >= 18.66), color: plain === 1 ? parse(cs.color).slice(0, 3) : null,
         box: { x: left, y: top, width: right - left, height: bottom - top },
         chars: chars.map((c) => ({ x: Math.round(c.x - left), y: Math.round(c.y - top), w: Math.round(c.w), h: Math.round(c.h) })),
       });
@@ -102,6 +156,7 @@ export async function contrastOnPixels(page) {
   };
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(KEEP);
   // Items are measured a viewport at a time: scroll so a group of items is in
   // view, capture the view painted, with the group's text transparent, and
   // painted again (3 captures per viewport instead of per item; capturing
@@ -111,16 +166,23 @@ export async function contrastOnPixels(page) {
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: { ...box, scale: 1 }, captureBeyondViewport: beyond, fromSurface: true });
     return PNG.sync.read(Buffer.from(data, 'base64'));
   };
-  const toggle = (ids, on) => page.evaluate(([ids, on]) => {
-    for (const id of ids) {
-      const el = document.querySelector(`[data-wrkr-px="${id}"]`);
-      if (on) el?.style.setProperty('color', 'transparent', 'important'), el?.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
-      else el?.style.removeProperty('color'), el?.style.removeProperty('-webkit-text-fill-color');
+  // (Without the element's own transitions: a colour that takes 0.2 s to change was caught at its start or at its end, and the
+  // same button was a fault in one measurement and nothing in the next. And the style attribute comes back as the author wrote it:
+  // KEEP, above.)
+  const toggle = (ids, on) => page.evaluate(async ([ids, on]) => {
+    const els = ids.map((id) => document.querySelector(`[data-wrkr-px="${id}"]`)).filter(Boolean), kept = window.__wrkrKept;
+    for (const el of els) {
+      if (on) window.__wrkrKeep(el);
+      if (!kept.has(el)) continue;
+      window.__wrkrBack(el);
+      el.style.setProperty('transition', 'none', 'important');
+      if (on) for (const p of ['color', '-webkit-text-fill-color']) el.style.setProperty(p, 'transparent', 'important');
     }
     // (Painted before the next capture: a capture taken at once showed the frame before the
     // change, so the text hidden in "painted again", and every item over a gradient or an image
     // was refused as "changed between captures", unmeasured: ACT afw4f7's gradient case.)
-    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (!on) for (const el of els) window.__wrkrBack(el, true);
   }, [ids, on]);
   const view = await page.evaluate(() => ({ w: document.documentElement.clientWidth, h: innerHeight, y: scrollY }));
   // Text decorations (underlines) take the text colour but are not
@@ -192,34 +254,47 @@ export async function contrastOnPixels(page) {
         box = { x: 0, y: Math.min(...ys), width: Math.max(...xe), height: Math.max(...ye) - Math.min(...ys) };
       }
       const t0 = Date.now();
-      let A, B, A2;
-      try {
-        A = await capture(box, beyond);
+      const look = async () => {
+        const A = await capture(box, beyond);
         await toggle(ids, true);
-        B = await capture(box, beyond);
+        const B = await capture(box, beyond);
         await toggle(ids, false);
-        A2 = await capture(box, beyond);
+        const A2 = await capture(box, beyond);
+        return A.width === B.width && A.height === B.height && A.width === A2.width ? new Map(g.items.map((it) => [it.id, measure(it, A, B, A2, box.x, box.y)])) : null;
+      };
+      let got;
+      try {
+        got = await look();
+        // (Text that is there with its colour and without it: it is hidden, or the picture was a frame late. Said only when a second look says the same.)
+        if (got && [...got.values()].includes(Infinity)) { const second = await look(); for (const [id, was] of got) if (was === Infinity && second) got.set(id, second.get(id)); }
       } catch { await toggle(ids, false).catch(() => {}); continue; }
       prof.cap += Date.now() - t0; prof.groups++;
       const t1 = Date.now();
-      if (A.width !== B.width || A.height !== B.height || A.width !== A2.width) continue;
+      if (!got) continue;
       for (const it of g.items) {
-        const worst = measure(it, A, B, A2, box.x, box.y);
+        const worst = got.get(it.id);
         if (process.env.WRKR_DEBUG) console.log('item', JSON.stringify(it.text), worst?.toFixed(2), it.color);
         const need = it.large ? 3 : 4.5;
         // (Enhanced contrast, 1.4.6 AAA, from the same measurement: 7:1, 4.5:1 for large text.
         // Text below the minimum fails both; text between the two fails only the enhanced.)
         const needAAA = it.large ? 4.5 : 7;
-        if (worst !== null && worst < need) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)` }, 'data-wrkr-px', it.id);
-        else if (worst !== null && worst < needAAA) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
-        // Measured and enough: check.js drops axe's "incomplete" (it can't
-        // read text over a background image) for this element.
-        else if (worst !== null && worst !== Infinity) await page.evaluate(([id, w]) => document.querySelector(`[data-wrkr-px="${id}"]`)?.setAttribute('data-wrkr-px-pass', w), [it.id, worst.toFixed(2)]);
+        const was = worst === null || worst === Infinity ? null : Number(worst.toFixed(2));
+        if (was !== null && worst < need && !it.sign) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)`, measure: { what: 'contrast', is: was, needs: need } }, 'data-wrkr-px', it.id);
+        else if (was !== null && worst < needAAA && !it.sign) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
+        // What was measured answers axe's "cannot tell" about this element: check.js drops that. A sign that cannot
+        // be read well is a question still (it may tell something, or only decorate), and so is what could not be measured: said with it.
+        await page.evaluate(([id, open, was, need, asks, why]) => {
+          const el = document.querySelector(`[data-wrkr-px="${id}"]`), f = open && window.__wrkr.findings.find((x) => x.el === el && x.rule === 'axe/color-contrast' && x.kind === 'review');
+          if (!asks) el?.setAttribute('data-wrkr-px-said', was);
+          else if (f && was !== null) Object.assign(f, { detail: `a sign, and no text: ${was}:1 measured on the pixels, where text needs ${need}:1`, measure: { what: 'contrast', is: was, needs: need, sign: true } });
+          else if (f) f.detail = `${f.detail ? `${f.detail} ` : ''}On the pixels it could not be measured either: ${why}`;
+        }, [it.id, it.open, was, need, was === null || (it.sign && worst < need), worst === null ? 'the place changed by itself while it was looked at' : 'nothing of it is painted when the page opens, so something lies on it or it is hidden']);
       }
       prof.px += Date.now() - t1;
     }
   } finally {
-    await page.evaluate(() => document.querySelectorAll('[data-wrkr-nodeco]').forEach((e) => e.remove())).catch(() => {});
+    // (Whatever it stopped at.)
+    await page.evaluate(() => { for (const el of [...window.__wrkrKept.keys()]) window.__wrkrBack(el, true); document.querySelectorAll('[data-wrkr-nodeco]').forEach((e) => e.remove()); }).catch(() => {});
     if (process.env.WRKR_DEBUG) console.log('contrast profile', JSON.stringify(prof));
     await cdp.detach().catch(() => {});
   }
@@ -408,6 +483,7 @@ async function newlyClipped(page, apply, undo, finding) {
       if (!b || b.length !== vis.length || b.some((x, i) => x !== vis[i])) window.__wrkrBefore.delete(node);
     }
   });
+  try {
   await page.evaluate(apply);
   await page.evaluate((f) => {
     const lost = new Map();
@@ -422,7 +498,7 @@ async function newlyClipped(page, apply, undo, finding) {
     }
     for (const [el, n] of lost) window.__wrkr.findings.push({ ...f, el, detail: `${n} character(s) of visible text clipped` });
   }, finding);
-  await page.evaluate(undo);
+  } finally { await page.evaluate(undo).catch(() => {}); }
 }
 
 export async function textSpacing(page) {
@@ -440,18 +516,17 @@ export async function textSpacing(page) {
 // Text-only resize to 200%. Full-page zoom usually reflows fine, which also
 // satisfies 1.4.4, so clipping here is a review item, not a failure.
 export async function textResize(page) {
+  await page.evaluate(KEEP);
   await newlyClipped(page,
     () => {
       for (const el of document.querySelectorAll('body, body *')) {
-        el.dataset.wrkrStyle = el.getAttribute('style') ?? '';
+        if (!el.style) continue;
+        window.__wrkrKeep(el);
         el.style.setProperty('font-size', `${parseFloat(getComputedStyle(el).fontSize) * 2}px`, 'important');
       }
     },
     () => {
-      for (const el of document.querySelectorAll('[data-wrkr-style]')) {
-        if (el.dataset.wrkrStyle) el.setAttribute('style', el.dataset.wrkrStyle); else el.removeAttribute('style');
-        delete el.dataset.wrkrStyle;
-      }
+      for (const el of [...window.__wrkrKept.keys()]) window.__wrkrBack(el, true);
     },
     { rule: 'wrkr/text-resize-clipped', kind: 'review', sc: ['1.4.4'] });
 }
@@ -474,7 +549,7 @@ export async function hoverContent(page) {
     const els = new Set(document.querySelectorAll('[data-wrkr-hover]'));
     for (const s of sels) { try { document.querySelectorAll(s).forEach((e) => els.add(e)); } catch {} }
     let n = 0;
-    return [...els].filter((e) => e.checkVisibility?.() && !e.matches('a[href], button')).slice(0, 40)
+    return [...els].filter((e) => e.checkVisibility?.() && !e.matches('a[href], button'))
       .map((e) => { const id = String(n++); e.setAttribute('data-wrkr-hv', id); return id; });
   });
   const visible = () => page.evaluate(() => {
@@ -506,11 +581,13 @@ export async function hoverContent(page) {
   }, id);
   const anyShown = () => page.evaluate(() => [...document.querySelectorAll('[data-wrkr-shown]')].some((e) => e.checkVisibility?.()));
 
-  for (const id of triggers) {
-    if (overBudget()) break;
+  const count = tally(page, 'hover', ['wrkr/hover-content', 'wrkr/hover-only-controls']);
+  for (const [ti, id] of triggers.entries()) {
+    if (overBudget()) { count.left(`triggers from ${id}`, OVER, triggers.length - ti); break; }
     await pointTo(0, 0);
     const at = await aim(id);
     if (!at) continue;
+    count.tried();
     await visible();
     await pointTo(at.x, at.y);
     const opened = await shown();
@@ -553,49 +630,65 @@ export async function hoverContent(page) {
     await clear();
   }
   await page.mouse.move(0, 0);
+  await count.done();
 }
 
 // ---------- 2.4.3 layers that open without taking focus ----------
 // Activate each scripted button with the keyboard; if a dialog/menu appears
 // and focus stays outside it, focus order is broken. Runs in a fresh copy of
 // the page (reloaded per trigger) so the main page's state is untouched.
-const MARK_TRIGGERS = `document.querySelectorAll('button:not([type=submit]), [role=button], [aria-haspopup], [aria-expanded], [onclick], body *').forEach((el, i) => {
-  if (el.matches('button:not([type=submit]), [role=button], [aria-haspopup], [aria-expanded], [onclick]') || getEventListeners(el).click) el.setAttribute('data-wrkr-tr', String(i));
-})`;
+// Not tried: links to another page (HTML: activating a hyperlink navigates; a link that opens a layer declares it with
+// aria-haspopup / -expanded / -controls). Trying them cost a reload each.
+const TRIGGERS = (mark) => `(() => {
+  const l = [];
+  document.querySelectorAll('button:not([type=submit]), [role=button], [aria-haspopup], [aria-expanded], [onclick], body *').forEach((el, i) => {
+    if (!el.matches('button:not([type=submit]), [role=button], [aria-haspopup], [aria-expanded], [onclick]') && !getEventListeners(el).click) return;
+    if (${mark}) el.setAttribute('data-wrkr-tr', String(i));
+    if (el.checkVisibility?.()) l.push([el, String(i)]);
+  });
+  return l.filter(([e]) => {
+    if (!e.matches('a[href]') || e.matches('[aria-haspopup], [aria-expanded], [aria-controls]')) return true;
+    const u = new URL(e.href, location.href), here = new URL(location.href);
+    u.hash = ''; here.hash = '';
+    return u.href === here.href || !/^https?:/.test(u.protocol);
+  }).map(([, id]) => id);
+})()`;
 
-async function markTriggers(probe) {
-  const cdp = await probe.context().newCDPSession(probe);
-  await cdp.send('Runtime.evaluate', { includeCommandLineAPI: true, expression: MARK_TRIGGERS });
-  await cdp.detach();
+/** Marks what could open a layer; which of them are there to be tried. mark: false: only counts them (the page that is checked). */
+async function markTriggers(page, mark = true) {
+  const cdp = await page.context().newCDPSession(page);
+  try { return (await cdp.send('Runtime.evaluate', { includeCommandLineAPI: true, returnByValue: true, expression: TRIGGERS(mark) })).result?.value ?? []; } finally { await cdp.detach().catch(() => {}); }
 }
 
 export async function layerFocus(page) {
   // One probe copy, reloaded only after a trigger changed it (v0.6 reloaded
   // after every trigger); navigation is aborted by the probe, not followed.
-  const P = await openProbe(page);
+  const P = await openProbe(page), count = tally(page, 'layers', ['wrkr/layer-opens-without-focus', 'wrkr/layer-control-unreachable']);
   let probe = P.probe;
   try {
-    await markTriggers(probe);
-    // Not tried: links to another page (HTML: activating a hyperlink
-    // navigates; a link that opens a layer declares it with aria-haspopup /
-    // -expanded / -controls). Trying them cost a reload each.
-    const ids = await probe.evaluate(() => [...document.querySelectorAll('[data-wrkr-tr]')]
-      .filter((e) => e.checkVisibility?.())
-      .filter((e) => {
-        if (!e.matches('a[href]') || e.matches('[aria-haspopup], [aria-expanded], [aria-controls]')) return true;
-        const u = new URL(e.href, location.href), here = new URL(location.href);
-        u.hash = ''; here.hash = '';
-        return u.href === here.href || !/^https?:/.test(u.protocol);
-      })
-      .map((e) => e.getAttribute('data-wrkr-tr')).slice(0, 30));
-    // Each trigger gets an equal share of the time left (run-time budget);
-    // the per-leaf clicks for layer-control-unreachable stop at it.
+    const ids = await markTriggers(probe), known = new Map();
+    for (const id of ids) known.set(id, await inIt(probe, KNOW, `[data-wrkr-tr="${id}"]`).catch(() => null));
+    // (Of a copy that was loaded again nobody says that the third trigger is still the third one: it is looked for, and marked.)
+    const mark = async (id) => {
+      const it = known.get(id) && await inIt(probe, FIND, known.get(id)).catch(() => null);
+      if (it?.at) await probe.evaluate(([at, id]) => { for (const e of document.querySelectorAll(`[data-wrkr-tr="${id}"]`)) e.removeAttribute('data-wrkr-tr'); document.querySelector(at).setAttribute('data-wrkr-tr', id); }, [it.at, id]);
+      return it?.why ?? (it ? null : 'gone after what was tried before it');
+    };
+    /** Something of the copy, on the checked page; what is only there in the layer is told at the control that opens it. */
+    const tell = async (it, trigger, f) => { const on = await inIt(page, FIND, it).catch(() => ({})); await page.evaluate(([at, f]) => { const el = document.querySelector(at); if (el) window.__wrkr.findings.push({ ...f, el }); }, [on.at ?? trigger, on.at ? f : { ...f, detail: `in what it opens, ${it.who.split(' | ').slice(0, 2).filter(Boolean).map((x, i) => (i ? `"${x.slice(0, 60)}"` : `<${x}>`)).join(' ')} ${f.detail ?? 'cannot be reached with Tab'}` }]); };
+    if (P.have < P.of) { const n = (await markTriggers(page, false)).length - ids.length; count.left(`${n} on the page`, APART, n); }
+    // (All of them, until the time is over: one that takes no focus or opens nothing costs next to nothing.)
+    // Each trigger gets an equal share of the time left (run-time budget). The per-leaf clicks for
+    // layer-control-unreachable load the page anew each, so they come when every trigger was tried.
+    const inLayers = [];
     for (const [ti, id] of ids.entries()) {
-      if (overBudget()) break;
+      if (overBudget()) { count.left(`triggers from ${id}`, OVER, ids.length - ti); break; }
       const until = Date.now() + (deadline.at - Date.now()) / (ids.length - ti);
+      const lost = await mark(id), there = lost ? null : await inIt(page, FIND, known.get(id)).catch(() => ({ why: 'gone from the page meanwhile' }));
+      if (lost || there.why) { count.left(`trigger ${id} ${known.get(id)?.who ?? ''}`, lost ?? there.why); continue; }
       const tt = Date.now();
       const ph = [];
-      const mark = (n) => ph.push(`${n}:${Date.now() - tt}`);
+      const took = (n) => ph.push(`${n}:${Date.now() - tt}`);
       await installIdleTracker(probe);
       // The trigger must be a control that takes focus: Enter goes to the
       // focused element, so a trigger that can't be focused triggers nothing
@@ -608,18 +701,20 @@ export async function layerFocus(page) {
       const start = await probe.evaluate((id) => {
         const t = document.querySelector(`[data-wrkr-tr="${id}"]`);
         t?.focus();
-        if (!t || document.activeElement !== t) return null;
+        if (!t) return { why: 'gone' };
+        if (document.activeElement !== t) return { why: 'focus', tag: `<${t.localName}>` };
         window.__wrkrFx.start();
         window.__wrkrShown = window.__wrkrFxRec.seen;
         const tr = window.__wrkrIdle;
         if (tr) { tr.armed = ++tr.cause; tr.open = 0; }
         return { url: location.href, cause: tr?.cause ?? 0 };
       }, id);
-      if (!start) continue;
+      if (start.why === 'gone') { count.left(`trigger ${id}`, 'gone after what was tried before it'); continue; }
+      if (start.why) { count.none(`trigger ${id} ${start.tag}`, 'it takes no focus, so Enter does not start it'); continue; }
       const startUrl = start.url;
-      P.state.navs = []; P.state.popups = [];
+      P.state.navs = []; P.state.popups = []; P.state.asked.clear();
       await probe.keyboard.press('Enter');
-      mark('pre');
+      took('pre');
       const after = await probe.evaluate(async ([id, cause, budget]) => {
         const tr = window.__wrkrIdle;
         if (tr && cause) {
@@ -629,7 +724,7 @@ export async function layerFocus(page) {
         }
         const fx = window.__wrkrFx.stop();
         const t = document.querySelector(`[data-wrkr-tr="${id}"]`);
-        if (!t) return { fx, res: null };
+        if (!t) return { fx, res: null, gone: true };
         // A layer is anything the activation made appear (it was not visible
         // before: pre-existing layers are not this trigger's) that floats over
         // the page (fixed/absolute) and can take focus, whatever its role, or
@@ -645,26 +740,33 @@ export async function layerFocus(page) {
           .filter((e) => !e.contains(t));
         if (!layers.length) return { fx, res: null };
         const path = (e) => { const p = []; for (; e && e !== document.body; e = e.parentElement) p.unshift(`${e.tagName.toLowerCase()}:nth-child(${[...e.parentElement.children].indexOf(e) + 1})`); return `body > ${p.join(' > ')}`; };
+        window.__wrkrLayers = layers;
         return { fx, res: { focusInside: layers.some((l) => l.contains(document.activeElement)), trigger: path(t), layer: path(layers[0]), layers: layers.map(path) } };
       }, [id, start.cause, SETTLE_BUDGET_MS]).catch(() => ({ fx: { tokens: ['unknown'] }, res: null }));
-      mark('settle');
+      took('settle');
       const fx = after.fx;
+      if (after.gone) count.left(`trigger ${id}`, 'drawn anew when it was pressed, so what it opened was not looked at'); else count.tried();
       const changed = fx.tokens.length > 0 || P.state.popups.length > 0;
       const res = after.res;
-      mark('res');
-      if (res && !res.focusInside) {
+      took('res');
+      // Outside so far. An app moves the focus once its layer is drawn, has slid in, or what it shows is there: looked at in between,
+      // that is a fault that comes and goes. So it is looked at again at rest; a layer that never comes to rest in the time there is, nobody says anything about.
+      const inside = () => probe.evaluate(() => window.__wrkrLayers.some((l) => l.contains(document.activeElement)));
+      const rest = async (cause) => { try { return (await atRest(probe, { cause, asked: P.state.asked, until })) ? { inside: await inside() } : null; } catch { return null; } };
+      const now = res && !res.focusInside ? await rest(start.cause) : null;
+      if (now && !now.inside && await probe.evaluate(() => window.__wrkrLayers.some((l) => l.isConnected && l.checkVisibility?.())).catch(() => false)) {
         // A layer that comes next in the focus order (a disclosure menu right
         // after its button) keeps the order meaningful: one Tab reaches it.
-        const nextInside = await probe.evaluate(() => { window.__wrkrTabFrom = document.activeElement; }).then(async () => {
-          await probe.keyboard.press('Tab');
-          return probe.evaluate((layers) => layers.some((p) => document.querySelector(p)?.contains(document.activeElement)), res.layers);
-        }).catch(() => false);
+        const tab = await baseline(probe);
+        await probe.keyboard.press('Tab');
+        const nextInside = (await rest(tab))?.inside ?? true;
         if (!nextInside) {
+          const shown = await twin(probe, res.layer, page);
           await page.evaluate((r) => {
             const el = document.querySelector(r.trigger);
-            const layer = document.querySelector(r.layer);
+            const layer = r.on && document.querySelector(r.on);
             if (el) window.__wrkr.findings.push({ rule: 'wrkr/layer-opens-without-focus', kind: 'fail', sc: ['2.4.3'], el, instances: layer ? [layer] : [], detail: `Enter opens ${r.layer}; focus stays outside it and the next Tab doesn't reach it` });
-          }, res);
+          }, { trigger: there.at, layer: res.layer, on: shown.at ?? null });
         }
         // Back to where Enter left focus, for the reachability checks below.
         await probe.evaluate((p) => document.querySelector(p)?.focus(), res.trigger).catch(() => {});
@@ -696,12 +798,7 @@ export async function layerFocus(page) {
           .filter((e) => !window.__wrkrReached.has(e.getAttribute('data-wrkr-lc')))
           .map((e) => { const p = []; for (let x = e; x && x !== document.body; x = x.parentElement) p.unshift(`${x.tagName.toLowerCase()}:nth-child(${[...x.parentElement.children].indexOf(x) + 1})`); return `body > ${p.join(' > ')}`; }));
         if (unreached.length) {
-          await page.evaluate((paths) => {
-            for (const s of paths) {
-              const el = document.querySelector(s);
-              if (el) window.__wrkr.findings.push({ rule: 'wrkr/layer-control-unreachable', kind: 'fail', sc: ['2.1.1'], el });
-            }
-          }, unreached);
+          for (const at of unreached) { const it = await inIt(probe, KNOW, at).catch(() => null); if (it) await tell(it, there.at, { rule: 'wrkr/layer-control-unreachable', kind: 'fail', sc: ['2.1.1'] }); }
         }
         // Controls that aren't marked up as controls (a <span> with a click
         // handler delegated to the document): find them by behaviour. Click each
@@ -715,28 +812,9 @@ export async function layerFocus(page) {
             .filter((e) => !e.children.length && e.checkVisibility?.() && !e.closest(FOCUSABLE) && (e.textContent.trim() || e.title || e.getAttribute('aria-label')))
             .map(path);
         }, res.layer);
-        for (const leaf of leaves) {
-          if (overBudget() || Date.now() > until) break;
-          probe = await P.load();
-          await markTriggers(probe);
-          await installIdleTracker(probe);
-          await probe.evaluate((id) => document.querySelector(`[data-wrkr-tr="${id}"]`)?.focus(), id);
-          let before = await baseline(probe);
-          await probe.keyboard.press('Enter');
-          await settle(probe, before);
-          const beforeHtml = await probe.evaluate(() => document.body.innerHTML.length + ':' + [...document.querySelectorAll('body *')].filter((e) => e.checkVisibility?.()).length);
-          before = await baseline(probe);
-          const clicked = await probe.locator(leaf).click({ timeout: 2000 }).then(() => true).catch(() => false);
-          if (!clicked) continue;
-          await settle(probe, before);
-          const afterHtml = await probe.evaluate(() => document.body.innerHTML.length + ':' + [...document.querySelectorAll('body *')].filter((e) => e.checkVisibility?.()).length);
-          if (afterHtml !== beforeHtml) {
-            await page.evaluate((s) => {
-              const el = document.querySelector(s);
-              if (el) window.__wrkr.findings.push({ rule: 'wrkr/layer-control-unreachable', kind: 'fail', sc: ['2.1.1'], detail: 'acts on click but cannot receive keyboard focus', el });
-            }, leaf);
-          }
-        }
+        const asked = [];
+        for (const at of leaves) asked.push(await inIt(probe, KNOW, at).catch(() => null));
+        if (asked.length) inLayers.push({ id, on: there.at, leaves, asked });
       }
       // Back to the state before Enter when a layer opened or the URL
       // changed, cheapest way first: Escape, or Enter on the trigger again
@@ -747,7 +825,7 @@ export async function layerFocus(page) {
       // them cost ~6 s per trigger.
       // A fragment change (Enter on an in-page link) only scrolls: put the
       // URL back in place.
-      mark('leaves');
+      took('leaves');
       const moved = await probe.evaluate((url) => {
         if (location.href === url) return false;
         const a = new URL(location.href), b = new URL(url);
@@ -773,12 +851,36 @@ export async function layerFocus(page) {
           await settle(probe, c);
           if ((back = await same())) break;
         }
-        if (!back) { probe = await P.load(); await markTriggers(probe); }
-        mark('undo');
+        if (!back) probe = await P.load();
+        took('undo');
       }
       if (process.env.WRKR_DEBUG) console.log('layer trigger', id, ph.join(' '), 'changed', changed, 'layer', !!res, 'moved', moved);
     }
+    for (const [i, { id, on, leaves, asked }] of inLayers.entries()) {
+      const until = Date.now() + (deadline.at - Date.now()) / (inLayers.length - i);
+      for (const [li, leaf] of asked.entries()) {
+        if (overBudget() || Date.now() > until) { count.left(`in the layer of trigger ${id}, from ${leaves[li]}`, 'in a layer when the time for it was over', asked.length - li); break; }
+        probe = await P.load();
+        await installIdleTracker(probe);
+        const not = await mark(id);
+        if (!leaf || not) { count.left(`${leaves[li]} in the layer of trigger ${id}`, not ?? 'gone from the page meanwhile'); continue; }
+        await probe.evaluate((id) => document.querySelector(`[data-wrkr-tr="${id}"]`)?.focus(), id);
+        let before = await baseline(probe);
+        await probe.keyboard.press('Enter');
+        await settle(probe, before);
+        const beforeHtml = await probe.evaluate(() => document.body.innerHTML.length + ':' + [...document.querySelectorAll('body *')].filter((e) => e.checkVisibility?.()).length);
+        before = await baseline(probe);
+        const here = await inIt(probe, FIND, leaf).catch(() => ({ why: APART }));
+        if (here.why) { count.left(`${leaves[li]} in the layer of trigger ${id}`, here.why); continue; }
+        const clicked = await probe.locator(here.at).click({ timeout: 2000 }).then(() => true).catch(() => false);
+        if (!clicked) continue;
+        await settle(probe, before);
+        const afterHtml = await probe.evaluate(() => document.body.innerHTML.length + ':' + [...document.querySelectorAll('body *')].filter((e) => e.checkVisibility?.()).length);
+        if (afterHtml !== beforeHtml) await tell(leaf, on, { rule: 'wrkr/layer-control-unreachable', kind: 'fail', sc: ['2.1.1'], detail: 'acts on click but cannot receive keyboard focus' });
+      }
+    }
   } finally {
+    await count.done();
     await P.close();
   }
 }
@@ -789,20 +891,98 @@ export async function layerFocus(page) {
 // replayed again), never on the page being checked. Navigation the probe
 // starts is recorded and aborted, so the probe stays on its page; popups are
 // recorded and closed.
+//
+// A copy is ready when it is the page: every control of the checked page stands in it at the same place, and what listens there
+// listens here. "load" does not say that: an app draws itself after it, and a check that looked at once found nothing to press, on
+// most runs, and said nothing. Who listens, the browser is asked (getEventListeners), of each element and of document, window and
+// body: an app that listens for all its buttons at one place has nothing on the buttons, and then that one place is waited for.
+// Controls that never come (a page that is another one each time, a state that is not at its address) are waited for until the copy
+// is as quiet as a page has to be to be checked (cli/states.js). Then what did come is tried, and what did not is named in the report.
+//
+// And the one that is pressed has to be the one that is meant: two buttons that changed places stand where the other one stood.
+// So a control is known by what it is, not by its place (WHO): its tag, what it says itself, its name, where it leads, and in a
+// copy that was marked the line that draws it. One that reads differently now, and stands nowhere else, is left out. Two that agree
+// in all of that are not told apart: whichever is pressed, a person could not say which it was either.
+const QUIET_BUDGET_MS = 5000;
+const WHO = `(e, inner) => {
+  const squeeze = (t) => (t ?? '').replace(/\\s+/g, ' ').trim(), text = (n) => (n.nodeType === 3 ? n.data : n.nodeType !== 1 || n.matches('script, style, template') || inner(n) ? '' : [...n.childNodes].map(text).join(''));
+  // (The words of controls inside it are theirs.)
+  const said = squeeze([...e.childNodes].map(text).join('')), at = ['role', 'type', 'name', 'aria-label', 'title', 'alt', 'placeholder', 'href'].flatMap((a) => (e.hasAttribute(a) ? [a + '=' + squeeze(e.getAttribute(a))] : []));
+  return [e.localName, said, ...at, ...e.getAttributeNames().filter((n) => /^data-wrkr-s\\d+$/.test(n)).sort()].join(' | ');
+}`;
+const CONTROL = 'a[href], button, input, select, textarea, summary, [tabindex], [role], [onclick], [aria-haspopup], [aria-expanded]';
+const PLACE = `(e) => { const p = []; for (let x = e; x && x !== document.body && x !== document.documentElement; x = x.parentElement) p.unshift(x.localName + ':nth-child(' + ([...x.parentElement.children].indexOf(x) + 1) + ')'); return e === document.body ? 'body' : e === document.documentElement ? 'html' : ['body', ...p].join(' > '); }`;
+const OUTLINE = `(() => {
+  const l = (e, ...types) => { const on = getEventListeners(e); return types.flatMap((t) => on[t] ?? []).filter((x) => x.listener !== window.__wrkrIdle?.input).length; };
+  const CLICK = ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'], KEYS = ['keydown', 'keyup', 'keypress'], MOVE = ['touchstart', 'touchmove', 'pointermove', 'mousemove'];
+  const at = (e) => { const p = []; for (let x = e; x && x !== document.body; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x)); return e.localName + ' ' + p.join(); };
+  const out = [['document', document], ['window', window], ['body', document.body]].flatMap(([n, e]) => (e ? [['clicks', CLICK], ['keys', KEYS]].flatMap(([k, types]) => Array.from({ length: l(e, ...types) }, (_, i) => 'the ' + n + ' listening to ' + k + ' (' + (i + 1) + ')')) : []));
+  const all = new Map();
+  for (const e of document.body?.querySelectorAll('*') ?? []) { const hears = l(e, ...CLICK, ...MOVE) > 0; if (hears || e.matches(${JSON.stringify(CONTROL)})) { all.set(e, hears); out.push(at(e) + (hears ? ' 1' : ' 0')); } }
+  // (Who each of them was when the page was opened, before anything was tried on it.)
+  const who = ${WHO};
+  window.__wrkrWho = new Map([...all.keys()].map((e) => [e, who(e, (n) => all.has(n))]));
+  return out;
+})()`;
+/** In page: { who, at } of the element a selector finds: as it was at the start, or as it is when it came later. null: there is none. */
+const KNOW = `(sel) => { const e = document.querySelector(sel), was = window.__wrkrWho; return e && { who: was?.get(e) ?? (${WHO})(e, (n) => was?.has(n) || n.matches(${JSON.stringify(CONTROL)})), at: (${PLACE})(e) }; }`;
+/** In page: where that one stands here. { at } | { why }. */
+const FIND = `({ who, at }) => {
+  const of = ${WHO}, was = window.__wrkrWho, read = (e) => was?.get(e) ?? of(e, (n) => was?.has(n) || n.matches(${JSON.stringify(CONTROL)})), here = document.querySelector(at);
+  if (here && read(here) === who) return { at };
+  const l = [...document.querySelectorAll(who.split(' | ')[0])].filter((e) => read(e) === who);
+  return l.length === 1 ? { at: (${PLACE})(l[0]) } : { why: l.length ? 'that changed their place, with others that read the same' : here ? 'where something else stands in the copy of the page (another text, name or target)' : ${JSON.stringify(APART)} };
+}`;
+const inIt = (pg, fn, arg) => pg.evaluate(`(${fn})(${JSON.stringify(arg)})`);
+/** The control that `sel` finds in one of the two pages, in the other: { at: a selector there } | { why }. */
+const twin = async (from, sel, to) => { try { const it = await inIt(from, KNOW, sel); return it ? await inIt(to, FIND, it) : { why: 'gone from the page meanwhile' }; } catch (e) { return { why: `that could not be looked for (${String(e.message ?? e).split('\n')[0].slice(0, 80)})` }; } };
+
+export async function outline(page, cdp = null) {
+  const own = cdp ?? await page.context().newCDPSession(page);
+  try { return (await own.send('Runtime.evaluate', { includeCommandLineAPI: true, returnByValue: true, expression: OUTLINE })).result?.value ?? []; } catch { return []; } finally { if (!cdp) await own.detach().catch(() => {}); }
+}
+/** What of the first does not stand in the second (one that listens there and did not here is the same control). */
+const absent = (like, there) => { const is = new Set(there); return like.filter((x) => !is.has(x) && !(x.endsWith(' 0') && is.has(`${x.slice(0, -1)}1`))); };
+/** Told once a page: what its copy never had, by name. The rest of the page was tried. */
+const tellAbsent = (page, gone, of) => page.evaluate(([gone, of]) => {
+  if (!window.__wrkr || window.__wrkr.tried?.some((t) => t.check === 'copy')) return;
+  const said = gone.map((x) => {
+    const m = /^(\S+) ([\d,]*) ([01])$/.exec(x); // (a control: its tag, its place, whether it listens)
+    if (!m) return x;
+    let e = document.body; for (const i of m[2] ? m[2].split(',') : []) e = e?.children[i];
+    const name = (e?.getAttribute('aria-label') || e?.innerText || e?.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return `<${m[1]}>${name ? ` "${name}"` : ''}`;
+  }), names = [...new Set(said)];
+  (window.__wrkr.tried ??= []).push({ check: 'copy', tried: of - gone.length, of, why: `${gone.length} did not come, or did not listen, when the page was opened again to try things in: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`, rules: [] });
+}, [gone, of]).catch(() => {});
+
 export async function openProbe(page) {
-  const url = page.url();
-  const state = { navs: [], popups: [], dialogs: [], errors: [], armed: false };
-  const P = { state };
+  const url = page.url(), like = await page.evaluate(() => window.__wrkr?.like ?? null).catch(() => null) ?? await outline(page);
+  const state = { navs: [], popups: [], dialogs: [], errors: [], asked: new Set(), armed: false };
+  const P = { state, of: like.length, have: like.length, gone: [] };
+  // (What never came in one copy is not waited for in the next.)
+  const ready = async (pg) => {
+    let quiet = false;
+    pg.waitForLoadState('networkidle', { timeout: QUIET_BUDGET_MS }).catch(() => {}).then(() => { quiet = true; });
+    for (;;) {
+      const last = quiet || overBudget(), gone = absent(like, await outline(pg, pg.__wrkrMe.cdp)), have = like.length - gone.length;
+      if (have >= P.have || last) { P.have = have; P.gone = gone; return; }
+      await new Promise((ok) => setTimeout(ok, 16));
+    }
+  };
   // A page copy, loaded and armed. The events of a copy count only while it
   // is the current probe.
   const make = async () => {
     const pg = await page.context().newPage();
-    const me = { pg, armed: false };
+    const me = { pg, armed: false, cdp: await page.context().newCDPSession(pg) };
     pg.__wrkrMe = me;
     const current = () => P.probe === pg;
     pg.on('dialog', (d) => { if (current()) state.dialogs.push(d.type()); d.dismiss().catch(() => {}); });
     pg.on('pageerror', (e) => { if (current()) state.errors.push(String(e.message ?? e).slice(0, 100)); });
     pg.on('popup', (p) => { if (current()) state.popups.push(p.url()); p.close().catch(() => {}); });
+    // (Nobody waits for the answer to a ping, and a stream of events is open for as long as the page is.)
+    pg.on('request', (rq) => { if (current() && !['ping', 'eventsource'].includes(rq.resourceType())) state.asked.add(rq); });
+    for (const e of ['requestfinished', 'requestfailed']) pg.on(e, (rq) => state.asked.delete(rq));
     await pg.route('**/*', (route) => {
       const req = route.request();
       if (me.armed && req.isNavigationRequest() && req.frame() === pg.mainFrame()) {
@@ -816,6 +996,7 @@ export async function openProbe(page) {
     });
     await pg.goto(url, { waitUntil: 'load', timeout: 20000 }).catch(() => pg.waitForLoadState('domcontentloaded').catch(() => {}));
     await installIdleTracker(pg);
+    await ready(pg);
     await pg.evaluate(PROBE_HELPERS).catch(() => {});
     me.armed = true;
     return pg;
@@ -830,12 +1011,15 @@ export async function openProbe(page) {
     me.armed = false;
     await pg.goto(url, { waitUntil: 'load', timeout: 20000 }).catch(() => pg.waitForLoadState('domcontentloaded').catch(() => {}));
     await installIdleTracker(pg);
+    await ready(pg);
     await pg.evaluate(PROBE_HELPERS).catch(() => {});
     me.armed = true;
     state.dirty = false;
     return pg;
   };
   P.probe = await make();
+  if (P.gone.length) await tellAbsent(page, P.gone, P.of);
+  if (process.env.WRKR_DEBUG) console.log(`  copy of ${url}: ${P.have} of ${P.of} controls${P.gone.length ? `; not there: ${P.gone.slice(0, 5).join('; ')}` : ''}`);
   state.dirty = false;
   P.close = async () => { await P.probe?.close().catch(() => {}); };
   return P;
@@ -854,6 +1038,7 @@ const PROBE_HELPERS = `(() => {
   // when the DOM did not change: a mutation observer watches the whole page
   // between actions and during each one; with no mutation (and no URL
   // change) the visible set is the one measured last.
+  const held = (e) => (e.matches('[type=checkbox], [type=radio]') ? String(e.checked) : e.type === 'password' ? String(e.value.length) : e.value), short = (s) => s.replace(/\\s+/g, ' ').trim().slice(0, 60);
   let quiet = false, last = null;
   const watch = new MutationObserver(() => { quiet = false; });
   watch.observe(document.documentElement, { attributes: true, childList: true, subtree: true, characterData: true });
@@ -865,13 +1050,18 @@ const PROBE_HELPERS = `(() => {
       const rec = { url: location.href, focus: document.activeElement, seen: reuse ? last.now : visible(), attrs: new Set() };
       rec.obs = new MutationObserver((ms) => { for (const m of ms) rec.attrs.add(m.target); });
       rec.obs.observe(document.body, { attributes: true, attributeFilter: STATE, subtree: true });
-      rec.state = new Map();
+      // What it says and what a field holds: a counter that goes up shows nothing new, and is what the click was for.
+      rec.moved = new MutationObserver((ms) => rec.changes.push(...ms)); rec.changes = [];
+      rec.moved.observe(document.body, { characterData: true, characterDataOldValue: true, childList: true, attributes: true, attributeFilter: ['class', 'style'], attributeOldValue: true, subtree: true });
+      rec.held = new Map([...document.querySelectorAll('input, select, textarea')].map((e) => [e, held(e)]));
       quiet = true;
       window.__wrkrFxRec = rec;
     },
     stop() {
       const rec = window.__wrkrFxRec;
-      rec.obs.disconnect();
+      for (const m of rec.obs.takeRecords()) rec.attrs.add(m.target);
+      rec.changes.push(...rec.moved.takeRecords());
+      rec.obs.disconnect(); rec.moved.disconnect();
       if (watch.takeRecords().length) quiet = false;
       const now = quiet && location.href === rec.url ? rec.seen : visible();
       last = { url: location.href, now };
@@ -887,13 +1077,21 @@ const PROBE_HELPERS = `(() => {
       for (const e of hidden) tokens.push('hide:' + (e.isConnected ? path(e) : 'removed'));
       for (const e of rec.attrs) if (e.isConnected) for (const a of STATE) if (e.hasAttribute(a)) tokens.push('state:' + path(e) + '[' + a + '=' + e.getAttribute(a) + ']');
       if (location.href !== rec.url) tokens.push('nav:' + location.href);
+      const both = (e) => e?.isConnected && now.has(e) && rec.seen.has(e), text = (l) => [...l].filter((n) => n.nodeType === 3).map((n) => n.data).join('');
+      const says = new Set(), looks = new Set();
+      for (const m of rec.changes) {
+        if (m.type === 'attributes') { if ((m.target.getAttribute(m.attributeName) ?? '') !== (m.oldValue ?? '') && both(m.target)) looks.add(m.target); }
+        else if (m.type === 'characterData' ? m.oldValue !== m.target.data : text(m.addedNodes) !== text(m.removedNodes)) says.add(m.type === 'characterData' ? m.target.parentElement : m.target);
+      }
+      for (const e of says) if (both(e)) tokens.push('text:' + path(e) + '=' + short(text(e.childNodes)));
+      for (const [e, was] of rec.held) if (e.isConnected && held(e) !== was) tokens.push('value:' + path(e) + '=' + short(held(e)));
       const f = document.activeElement;
       // HTML focusing on click: a pointer press focuses the nearest focusable
       // inclusive ancestor of its target. That is the browser's, not the page's.
       const byDefault = f && window.__wrkrFxTarget && f.contains(window.__wrkrFxTarget);
       const focus = f && f !== rec.focus && f !== document.body && !byDefault ? { path: path(f), tabbable: f.tabIndex >= 0 && f.checkVisibility() } : null;
       window.__wrkrFxTarget = null;
-      return { tokens: [...new Set(tokens)], focus };
+      return { tokens: [...new Set(tokens)], focus, looks: looks.size };
     },
   };
 })()`;
@@ -948,14 +1146,14 @@ export async function pointerOnlyControls(page) {
     if (el) window.__wrkr.findings.push({ ...f, el });
   }, [p, finding]);
 
-  const P = await openProbe(page);
+  const P = await openProbe(page), count = tally(page, 'pointer', ['wrkr/click-not-keyboard-accessible', 'wrkr/custom-control-ignores-keys', 'wrkr/click-without-role']);
   try {
     // Where to click: a point on the element where hit-testing returns the
     // element or a non-control descendant, preferring the element's own box,
     // then its own rendered content (text, images), in document order.
     const aim = (p) => P.probe.evaluate(([p, NATIVE, ROLES]) => {
       const el = document.querySelector(p);
-      if (!el?.checkVisibility()) return null;
+      if (!el?.checkVisibility()) return { none: !el };
       el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       const ROLE_SEL = ROLES.map((r) => `[role=${r}]`).join(',');
       // A control inside the element (not the element itself).
@@ -995,18 +1193,20 @@ export async function pointerOnlyControls(page) {
       // Anything but an aborted navigation changed the probe: reload before the next action.
       if (fx.tokens.length || P.state.popups.length || P.state.dialogs.length || P.state.errors.length) P.state.dirty = true;
       else await P.probe.evaluate(() => document.activeElement?.blur()).catch(() => {});
-      return { tokens: [...new Set(tokens)], focus: fx.focus, errors: [...P.state.errors] };
+      return { tokens: [...new Set(tokens)], focus: fx.focus, looks: fx.looks ?? 0, errors: [...P.state.errors] };
     };
     const fresh = async () => { if (P.state.dirty) await P.load(); };
     const click = async (p) => {
       await fresh();
-      const at = await aim(p);
-      if (!at) return null;
+      const on = await twin(page, `[data-wrkr-pc="${p}"]`, P.probe);
+      if (on.why) return { left: on.why };
+      const at = await aim(on.at);
+      if (!at || !('x' in at)) return at && { left: at.none ? APART : 'not shown in the copy of the page that is acted on' };
       await P.probe.mouse.move(at.x, at.y);
       await settle(P.probe, await baseline(P.probe));
       await P.probe.evaluate(([x, y]) => { window.__wrkrFxTarget = document.elementFromPoint(x, y); }, [at.x, at.y]);
       const fx = await observe(() => P.probe.mouse.click(at.x, at.y));
-      return { ...fx, at };
+      return { ...fx, at, on: on.at };
     };
     // Effects match when they share a navigation/popup URL or any shown, hidden
     // or state token: the keyboard reaches the click's function.
@@ -1016,25 +1216,39 @@ export async function pointerOnlyControls(page) {
     // split, not a threshold): a search for a keyboard path cut short by it
     // ends in review, never in a fail.
     for (const [ci, p] of candidates.entries()) {
-      if (overBudget()) break;
+      if (overBudget()) { count.left(`from ${p}`, OVER, candidates.length - ci); break; }
       const until = Date.now() + (deadline.at - Date.now()) / (candidates.length - ci);
       const late = () => overBudget() || Date.now() > until;
       const tc = Date.now();
       const c = await click(p).catch((e) => ({ err: e.message }));
       if (process.env.WRKR_DEBUG) console.log('pointer', Date.now() - tc, p.slice(-60), JSON.stringify(c)?.slice(0, 300));
-      if (!c || c.err) continue; // not hit-testable outside its controls: every click is a control's
+      if (!c) { count.none(p, 'no point of it can be hit outside its controls: every click is a control\'s'); continue; }
+      if (c.err || c.left) { count.left(p, c.left ?? `that could not be clicked (${c.err.split('\n')[0]})`); continue; }
+      count.tried();
       // The handler threw: what it was meant to do can't be observed. Review.
       if (!c.tokens.length && c.errors.length) {
         await report(p, { rule: 'wrkr/click-not-keyboard-accessible', kind: 'review', sc: ['2.1.1'], detail: `click on ${c.at.at} throws (${c.errors[0]}); its effect can't be observed` });
         continue;
       }
-      if (!c.tokens.length && !c.focus) continue; // the click does nothing observable
+      const know = (at) => inIt(P.probe, KNOW, at).catch(() => null), unsure = (why) => { count.tried(-1); count.left(p, why); };
+      if (!c.tokens.length && !c.focus) {
+        if (c.looks) unsure('whose click changed only a class or a style, which is not compared with what the keyboard does');
+        else count.none(p, 'did nothing when it was clicked: nothing came, went, changed its text, its state or the address');
+        continue;
+      }
       // It does something: a pointer target (2.5.8 counts it).
       await page.evaluate((p) => [...document.querySelectorAll('[data-wrkr-pc]')].find((e) => e.getAttribute('data-wrkr-pc') === p)?.setAttribute('data-wrkr-acts', ''), p);
       // Focus moved to a tabbable element: Tab reaches the same place.
       if (!c.tokens.length && c.focus?.tabbable) continue;
+      if (!c.tokens.length) { unsure('whose click only puts the focus on something Tab does not come to'); continue; }
       // A tabbable link to the same URL (HTML: Enter follows the hyperlink).
       const navs = c.tokens.filter((t) => t.startsWith('nav:') || t.startsWith('popup:')).map((t) => t.slice(t.indexOf(':') + 1));
+      const hiddenTargets = [];
+      for (const t of c.tokens) if (t.startsWith('hide:body')) { const it = await know(t.slice(5)); if (it) hiddenTargets.push(it); }
+      // (What it is and what is around it is read as it was before the click, which can draw all of it anew.)
+      await fresh();
+      const on = await twin(page, `[data-wrkr-pc="${p}"]`, P.probe);
+      if (on.why) { unsure(on.why); continue; }
       const info = await P.probe.evaluate(([p, navs, NATIVE, ROLES]) => {
         const el = document.querySelector(p);
         const tabbable = (e) => e.tabIndex >= 0 && e.checkVisibility() && !e.closest('[inert]');
@@ -1052,29 +1266,35 @@ export async function pointerOnlyControls(page) {
           beside: el?.parentElement ? [...el.parentElement.querySelectorAll(NATIVE + ', [tabindex]')].filter((e) => !el.contains(e) && tabbable(e)).map(window.__wrkrFx.path) : [],
           above: (() => { for (let a = el?.parentElement; a && a !== document.body; a = a.parentElement) if (tabbable(a)) return window.__wrkrFx.path(a); return null; })(),
         };
-      }, [p, navs, NATIVE_CONTROL, INTERACTIVE_ROLE]).catch(() => null);
-      if (!info) continue;
+      }, [on.at, navs, NATIVE_CONTROL, INTERACTIVE_ROLE]).catch(() => null);
+      if (!info) { unsure('whose surroundings could not be read'); continue; }
       if (info.sameUrl) continue;
       // Keyboard actions, cheapest first; stop at the first that reproduces the effect.
-      const hiddenTargets = c.tokens.filter((t) => t.startsWith('hide:body')).map((t) => t.slice(5));
       const actions = [
-        ...(info.focusable ? ['Enter', ' '].map((key) => ({ via: 'self', target: p, key })) : []),
+        ...(info.focusable ? ['Enter', ' '].map((key) => ({ via: 'self', target: on.at, key })) : []),
         ...info.inside.map((target) => ({ via: 'inside', target, key: 'Enter' })),
         ...(info.above ? ['Enter', ' '].map((key) => ({ via: 'inside', target: info.above, key })) : []),
         ...info.beside.map((target) => ({ via: 'inside', target, key: 'Enter' })),
         { via: 'escape', target: null, key: 'Escape' },
         ...hiddenTargets.map((h) => ({ via: 'hidden', within: h, key: 'Enter' })),
       ];
-      let path = null, cut = false;
+      for (const a of actions) if (a.target) a.who = await know(a.target);
+      let path = null, cut = false, lost = null;
+      // (Each load of the copy can have another order: the control that is focused is the one that was meant, or it was not tried.)
+      const stands = async (who) => { const it = who && await inIt(P.probe, FIND, who).catch(() => null); if (!it?.at) lost = 'where a control that may do the same with the keyboard was not found again'; return it?.at; };
       for (const a of actions) {
         if (late()) { cut = true; break; }
         await fresh();
+        const box = a.within && await stands(a.within);
+        if (a.within && !box) continue;
         const targets = a.within
-          ? await P.probe.evaluate(([h, NATIVE]) => [...(document.querySelector(h)?.querySelectorAll(NATIVE) ?? [])].filter((e) => e.tabIndex >= 0 && e.checkVisibility()).map(window.__wrkrFx.path), [a.within, NATIVE_CONTROL]).catch(() => [])
-          : [a.target];
-        for (const target of targets) {
+          ? await P.probe.evaluate(([h, NATIVE]) => [...(document.querySelector(h)?.querySelectorAll(NATIVE) ?? [])].filter((e) => e.tabIndex >= 0 && e.checkVisibility()).map(window.__wrkrFx.path), [box, NATIVE_CONTROL]).then((l) => Promise.all(l.map(know))).catch(() => [])
+          : [a.target ? a.who : false];
+        for (const who of targets) {
           if (late()) { cut = true; break; }
           await fresh();
+          const target = who === false ? null : await stands(who);
+          if (target === undefined) continue;
           await P.probe.evaluate((t) => { if (t) document.querySelector(t)?.focus(); else document.activeElement?.blur(); }, target).catch(() => {});
           const k = await observe(() => P.probe.keyboard.press(a.key));
           if (same(c, k)) { path = a.via; break; }
@@ -1082,6 +1302,7 @@ export async function pointerOnlyControls(page) {
         if (path) break;
       }
       if (path === 'inside' || path === 'hidden' || path === 'escape') continue; // a wrapper: the control inside (or the dialog) has the function
+      if (!path && lost) { unsure(lost); continue; }
       if (!path) {
         // Content that changes by itself is not the click's effect: the
         // effect must reproduce in a fresh copy.
@@ -1093,7 +1314,7 @@ export async function pointerOnlyControls(page) {
           }
           P.state.dirty = true;
           const again = await click(p).catch(() => null);
-          if (!again || !same(c, again)) continue;
+          if (!again?.tokens || !same(c, again)) { unsure(again?.left ?? 'that did something else when it was clicked again'); continue; }
         }
       }
       const detail = `click on ${c.at.at} ${c.tokens.slice(0, 3).join(', ')}${c.tokens.length > 3 ? ', …' : ''}`;
@@ -1107,6 +1328,7 @@ export async function pointerOnlyControls(page) {
       if (!info.hasRole) await report(p, { rule: 'wrkr/click-without-role', kind: 'fail', sc: ['4.1.2'], detail: `${detail}; no interactive role` });
     }
   } finally {
+    await count.done();
     await P.close();
   }
 }
@@ -1180,23 +1402,29 @@ export async function languageOfParts(page) {
 // In a fresh copy of the page, change each select with the keyboard (as a
 // keyboard user browsing options would) and see whether the page navigates.
 export async function selectChangesContext(page) {
-  const count = await page.evaluate(() => document.querySelectorAll('select').length);
+  const count = await page.evaluate(() => { const l = document.querySelectorAll('select'); l.forEach((e, i) => e.setAttribute('data-wrkr-sel', String(i))); return l.length; });
   if (!count) return;
   // One probe copy for all selects (v0.6 loaded one per select and waited 3 s
   // for a navigation each time): the probe records and aborts navigation
   // requests, so it is reloaded only after a select changed its URL or opened
   // a window.
-  const P = await openProbe(page);
+  const P = await openProbe(page), sum = tally(page, 'select-context', ['wrkr/select-changes-context']);
   try {
-    for (let i = 0; i < count && !overBudget(); i++) {
+    for (let i = 0; i < count; i++) {
+      if (overBudget()) { sum.left(`selects from ${i}`, OVER, count - i); break; }
       if (P.state.dirty) await P.load();
-      const start = await P.probe.evaluate((i) => {
-        const s = document.querySelectorAll('select')[i];
-        if (!s?.checkVisibility?.() || s.disabled || s.options.length < 2) return null;
+      const on = await twin(page, `[data-wrkr-sel="${i}"]`, P.probe);
+      if (on.why) { sum.left(`select ${i}`, on.why); continue; }
+      const start = await P.probe.evaluate((at) => {
+        const s = document.querySelector(at);
+        if (!s) return 0;
+        if (!s.checkVisibility?.() || s.disabled || s.options.length < 2) return null;
         s.focus();
         return location.href;
-      }, i).catch(() => null);
-      if (!start) continue;
+      }, on.at).catch(() => 0);
+      if (start === 0) { sum.left(`select ${i}`, APART); continue; }
+      if (!start) { sum.none(`select ${i}`, 'hidden, switched off, or nothing to choose from'); continue; }
+      sum.tried();
       P.state.navs = []; P.state.popups = [];
       const before = await baseline(P.probe);
       await P.probe.keyboard.press('ArrowDown');
@@ -1205,10 +1433,11 @@ export async function selectChangesContext(page) {
       const changed = P.state.navs.length > 0 || P.state.popups.length > 0 || url !== start;
       if (url !== start || P.state.popups.length) P.state.dirty = true;
       if (changed) {
-        await page.evaluate(([i, d]) => window.__wrkr.findings.push({ rule: 'wrkr/select-changes-context', kind: 'fail', sc: ['3.2.2'], detail: d, el: document.querySelectorAll('select')[i] }), [i, `ArrowDown on the focused select ${P.state.navs.length ? 'requests ' + P.state.navs[0] : P.state.popups.length ? 'opens a window' : 'changes the URL to ' + url}`]);
+        await page.evaluate(([i, d]) => window.__wrkr.findings.push({ rule: 'wrkr/select-changes-context', kind: 'fail', sc: ['3.2.2'], detail: d, el: document.querySelector(`[data-wrkr-sel="${i}"]`) }), [i, `ArrowDown on the focused select ${P.state.navs.length ? 'requests ' + P.state.navs[0] : P.state.popups.length ? 'opens a window' : 'changes the URL to ' + url}`]);
       }
     }
   } finally {
+    await sum.done();
     await P.close();
   }
 }
@@ -1225,22 +1454,24 @@ export async function selectChangesContext(page) {
 // probe copy (the filter is repeated in both evaluations).
 export async function buttonSpace(page) {
   const count = await page.evaluate(() => {
-    const els = [...document.querySelectorAll('[role=button]')].filter((el) => !el.matches('button, input, summary') && el.checkVisibility?.() && el.tabIndex >= 0).slice(0, 20);
+    const els = [...document.querySelectorAll('[role=button]')].filter((el) => !el.matches('button, input, summary') && el.checkVisibility?.() && el.tabIndex >= 0);
     els.forEach((el, i) => el.setAttribute('data-wrkr-rb', String(i)));
     return els.length;
   });
   if (!count) return;
-  const P = await openProbe(page);
+  const P = await openProbe(page), sum = tally(page, 'button-space', ['wrkr/button-ignores-space']);
   const press = async (id, key) => {
     if (P.state.dirty) await P.load();
-    const ok = await P.probe.evaluate((id) => {
-      const el = [...document.querySelectorAll('[role=button]')].filter((e) => !e.matches('button, input, summary') && e.checkVisibility?.() && e.tabIndex >= 0)[Number(id)];
+    const on = await twin(page, `[data-wrkr-rb="${id}"]`, P.probe);
+    if (on.why) return on;
+    const ok = await P.probe.evaluate((at) => {
+      const el = document.querySelector(at);
       el?.focus();
       if (!el || document.activeElement !== el) return false;
       window.__wrkrFx.start();
       return true;
-    }, id).catch(() => false);
-    if (!ok) return null;
+    }, on.at).catch(() => false);
+    if (!ok) return { why: 'that did not take the focus in the copy of the page' };
     P.state.navs = []; P.state.popups = []; P.state.dialogs = [];
     const before = await baseline(P.probe);
     await P.probe.keyboard.press(key);
@@ -1252,16 +1483,20 @@ export async function buttonSpace(page) {
     return effect;
   };
   try {
-    for (let i = 0; i < count && !overBudget(); i++) {
+    for (let i = 0; i < count; i++) {
+      if (overBudget()) { sum.left(`buttons from ${i}`, OVER, count - i); break; }
       const id = String(i);
       const enter = await press(id, 'Enter');
-      if (!enter?.length) continue;
+      if (enter.why) { sum.left(`button ${i}`, enter.why); continue; }
+      sum.tried();
+      if (!enter.length) continue;
       const space = await press(id, ' ');
-      if (space && !space.length) {
+      if (space.length === 0) {
         await push(page, { rule: 'wrkr/button-ignores-space', kind: 'review', sc: [], detail: `role="button": Enter does something (${enter[0]}), Space does nothing` }, 'data-wrkr-rb', id);
       }
     }
   } finally {
+    await sum.done();
     await P.close();
   }
 }
@@ -1311,7 +1546,7 @@ export async function animatedGifs(page) {
 // for every element, so it can't tell a link apart from its text.)
 const CUE_PROPS = ['textDecorationLine', 'borderBottomStyle', 'borderBottomWidth', 'borderTopStyle', 'borderTopWidth', 'fontWeight', 'fontStyle', 'fontFamily', 'backgroundColor', 'backgroundImage', 'boxShadow', 'outlineStyle'];
 export async function linkHoverCue(page) {
-  const n = await page.evaluate(() => [...document.querySelectorAll('[data-wrkr-colour-link]')].slice(0, 20)
+  const n = await page.evaluate(() => [...document.querySelectorAll('[data-wrkr-colour-link]')]
     .map((a, i) => a.setAttribute('data-wrkr-cl', String(i))).length);
   const styles = (id) => page.evaluate(([id, props]) => {
     const a = document.querySelector(`[data-wrkr-cl="${id}"]`);
@@ -1319,7 +1554,9 @@ export async function linkHoverCue(page) {
     const cs = getComputedStyle(a);
     return Object.fromEntries(props.map((p) => [p, cs[p]]));
   }, [id, CUE_PROPS]);
-  for (let i = 0; i < n && !overBudget(); i++) {
+  const count = tally(page, 'link-hover-cue', ['wrkr/link-colour-only-on-hover']);
+  for (let i = 0; i < n; i++) {
+    if (overBudget()) { count.left(`links from ${i}`, OVER, n - i); break; }
     const id = String(i);
     const at = await page.evaluate((id) => {
       const a = document.querySelector(`[data-wrkr-cl="${id}"]`);
@@ -1331,6 +1568,7 @@ export async function linkHoverCue(page) {
       return hit && (hit === a || a.contains(hit)) ? { x, y } : null;
     }, id);
     if (!at) continue; // not hit-testable: can't be hovered
+    count.tried();
     await page.mouse.move(0, 0);
     const before = await styles(id);
     const c = await baseline(page);
@@ -1343,6 +1581,7 @@ export async function linkHoverCue(page) {
       && !(p === 'fontWeight' && Math.abs(Number(after[p]) - Number(before[p])) < 300));
     if (!changed.length) await push(page, { rule: 'wrkr/link-colour-only-on-hover', kind: 'fail', sc: ['1.4.1'], detail: 'the link differs from its text by colour alone (3:1 or more), and hovering it adds no other cue (G183)' }, 'data-wrkr-cl', id);
   }
+  await count.done();
 }
 
 export async function sameNameLinks(page) {
@@ -1443,7 +1682,7 @@ export async function characterKeyShortcuts(page) {
     }
   } catch { listens = true; } finally { await cdp.detach().catch(() => {}); }
   if (!listens) return;
-  const P = await openProbe(page);
+  const P = await openProbe(page), sum = tally(page, 'key-shortcuts', ['wrkr/character-key-shortcut']);
   const act = async (keys, prep) => {
     if (P.state.dirty) await P.load();
     if (prep) await prep();
@@ -1458,16 +1697,24 @@ export async function characterKeyShortcuts(page) {
     return effect;
   };
   const acting = [];
+  let untried = 0, missed = false;
   try {
     const find = async (keys) => {
-      if (overBudget() || acting.length >= 5) return;
+      if (overBudget()) { untried += keys.length; return; }
       const fx = await act(keys);
       if (!fx.length) return;
-      if (keys.length === 1) { acting.push({ key: keys[0], effect: fx[0] }); return; }
+      if (keys.length === 1) {
+        // (A text that changes without a key, a clock or a counter that runs, is not what the key does.)
+        const by = (t) => t.replace(/^((?:text|value):[^=]*)=.*$/s, '$1'), self = new Set((await act([])).map(by)), own = fx.filter((t) => !self.has(by(t)));
+        if (own.length) acting.push({ key: keys[0], effect: own[0] });
+        return;
+      }
       const mid = keys.length >> 1;
       await find(keys.slice(0, mid));
       await find(keys.slice(mid));
     };
+    // (In a copy without a single control of the page nobody knows what a key does on it. With all of them, one press of all keys tells.)
+    if (P.of && !P.have) sum.left('the keys', APART, P.of); else sum.tried();
     await find(SHORTCUT_KEYS);
     // The way to turn them off or remap them, verified by what it does: each toggle on the
     // page (checkbox, switch, radio; also one inside a closed dialog or panel) is flipped in a
@@ -1476,7 +1723,8 @@ export async function characterKeyShortcuts(page) {
     // label says. A key that one toggle covers is not tried again with the next.
     if (acting.length) {
       const n = await P.probe.evaluate((sel) => document.querySelectorAll(sel).length, TOGGLES).catch(() => 0);
-      for (let i = 0; i < Math.min(n, 8) && acting.some((a) => !a.off) && !overBudget(); i++) {
+      for (let i = 0; i < n && acting.some((a) => !a.off); i++) {
+        if (overBudget()) { missed = true; break; }
         const flip = () => P.probe.evaluate(([sel, i]) => {
           const t = document.querySelectorAll(sel)[i];
           const vis = !!t?.checkVisibility?.({ visibilityProperty: true });
@@ -1490,10 +1738,14 @@ export async function characterKeyShortcuts(page) {
         }
       }
     }
+    sum.left('keys', OVER, untried);
+    // ("No toggle turns it off" is only said when each of them was tried.)
+    if (missed) sum.left('the toggles', `key that does something: not every toggle on the page was tried ${OVER}, and none so far turns it off`);
   } finally {
+    await sum.done();
     await P.close();
   }
-  if (!acting.length) return;
+  if (!acting.length || missed) return;
   // A toggle shown on the page settles it; one hidden (in a dialog not open) only if a visible
   // control names shortcuts and so leads to it.
   const names = await page.evaluate(() => [...document.querySelectorAll('input, button, select, [role=switch], [role=checkbox], [role=button], a[href], label, summary')]
@@ -1501,7 +1753,7 @@ export async function characterKeyShortcuts(page) {
   const open = acting.filter((a) => !(a.off && (a.off.visible || names)));
   if (!open.length) return;
   await page.evaluate(() => document.body.setAttribute('data-wrkr-ks', '0')).catch(() => {});
-  const keys = open.map((a) => `"${a.key}" (${a.effect})`).join(', ');
+  const keys = `${open.slice(0, 5).map((a) => `"${a.key}" (${a.effect})`).join(', ')}${open.length > 5 ? ` and ${open.length - 5} more` : ''}`;
   const hidden = open.some((a) => a.off);
   await push(page, {
     rule: 'wrkr/character-key-shortcut', kind: names && !hidden ? 'review' : 'fail', sc: ['2.1.4'],
@@ -1553,9 +1805,10 @@ export async function motionActuation(page) {
     }).catch(() => {});
     await settle(P.probe, before);
   };
-  const P = await openProbe(page);
-  let changed = [], alternative = false, canStop = false;
+  const P = await openProbe(page), sum = tally(page, 'motion', ['wrkr/motion-no-control-alternative', 'wrkr/motion-cannot-be-turned-off']);
+  let changed = [], alternative = false, canStop = false, missedControl = false, missedToggle = false;
   try {
+    if (P.of && !P.have) sum.left('the movement', APART, P.of); else sum.tried();
     const s0 = await snap();
     await move();
     changed = diff(s0, await snap());
@@ -1563,39 +1816,50 @@ export async function motionActuation(page) {
     if (!changed.length) return;
     // A control that changes the same thing.
     const CONTROLS = 'button, input[type=button], input[type=submit], input[type=image], [role=button], [role=slider], [role=spinbutton], input[type=range]:not([disabled]), input[type=number]';
-    const n = await P.probe.evaluate((sel) => document.querySelectorAll(sel).length, CONTROLS).catch(() => 0);
-    for (let i = 0; i < Math.min(n, 12) && !alternative && !overBudget(); i++) {
-      await P.load();
+    // ("No control does the same" is only said when each of them was tried.)
+    await P.load();
+    const all = async (sel) => { const l = []; for (const at of await P.probe.evaluate((sel) => [...document.querySelectorAll(sel)].map(window.__wrkrFx.path), sel).catch(() => [null])) l.push(at && await inIt(P.probe, KNOW, at).catch(() => null)); return l; };
+    const controls = await all(CONTROLS), toggles = await all(TOGGLES);
+    const again = async (who) => { await P.load(); return who && (await inIt(P.probe, FIND, who).catch(() => null))?.at; };
+    for (const who of controls) {
+      if (alternative) break;
+      if (overBudget()) { missedControl = true; break; }
+      const at = await again(who);
+      if (!at) { missedControl = true; continue; }
       const a = await snap();
       const before = await baseline(P.probe);
-      await P.probe.evaluate(([sel, i]) => {
-        const c = document.querySelectorAll(sel)[i];
+      await P.probe.evaluate((at) => {
+        const c = document.querySelector(at);
         if (!c) return;
         if (c.matches('input[type=range], input[type=number]')) { c.stepUp?.(); c.dispatchEvent(new Event('input', { bubbles: true })); c.dispatchEvent(new Event('change', { bubbles: true })); } else c.click();
-      }, [CONTROLS, i]).catch(() => {});
+      }, at).catch(() => {});
       await settle(P.probe, before);
       P.state.dirty = true;
       const d = diff(a, await snap());
       if (d.some((k) => changed.includes(k))) alternative = true;
     }
     // A toggle after which the motion changes nothing.
-    const t = await P.probe.evaluate((sel) => document.querySelectorAll(sel).length, TOGGLES).catch(() => 0);
-    for (let i = 0; i < Math.min(t, 8) && !canStop && !overBudget(); i++) {
-      await P.load();
-      await P.probe.evaluate(([sel, i]) => document.querySelectorAll(sel)[i]?.click(), [TOGGLES, i]).catch(() => {});
+    for (const who of toggles) {
+      if (canStop) break;
+      if (overBudget()) { missedToggle = true; break; }
+      const at = await again(who);
+      if (!at) { missedToggle = true; continue; }
+      await P.probe.evaluate((at) => document.querySelector(at)?.click(), at).catch(() => {});
       const a = await snap();
       await move();
       P.state.dirty = true;
       if (!diff(a, await snap()).some((k) => changed.includes(k))) canStop = true;
     }
+    if ((!alternative && missedControl) || (!canStop && missedToggle)) sum.left('controls', 'answer to a movement: not every control was tried, and none of the others does the same or stops it');
   } finally {
+    await sum.done();
     await P.close();
   }
   if (alternative && canStop) return;
   await page.evaluate(() => document.body.setAttribute('data-wrkr-motion', '0')).catch(() => {});
   const what = `moving the device changes ${changed.length} thing(s) on the page (${changed.slice(0, 3).map((k) => k.replace(/^.:.*\//, '')).join(', ')})`;
-  if (!alternative) await push(page, { rule: 'wrkr/motion-no-control-alternative', kind: 'fail', sc: ['2.5.4'], detail: `${what}, and no control on the page changes the same` }, 'data-wrkr-motion', '0');
-  if (!canStop) await push(page, { rule: 'wrkr/motion-cannot-be-turned-off', kind: 'fail', sc: ['2.5.4'], detail: `${what}, and no toggle on the page stops it responding to motion` }, 'data-wrkr-motion', '0');
+  if (!alternative && !missedControl) await push(page, { rule: 'wrkr/motion-no-control-alternative', kind: 'fail', sc: ['2.5.4'], detail: `${what}, and no control on the page changes the same` }, 'data-wrkr-motion', '0');
+  if (!canStop && !missedToggle) await push(page, { rule: 'wrkr/motion-cannot-be-turned-off', kind: 'fail', sc: ['2.5.4'], detail: `${what}, and no toggle on the page stops it responding to motion` }, 'data-wrkr-motion', '0');
 }
 
 // ---------- 1.4.5 images of text ----------
@@ -1635,8 +1899,10 @@ export async function imagesOfText(page) {
   }).catch(() => []);
   if (!cands.length) return;
   cands.sort((a, b) => b.area - a.area);
-  for (const c of cands.slice(0, 30)) {
-    if (overBudget()) break;
+  const count = tally(page, 'images-of-text', ['wrkr/image-of-text']);
+  for (const [ci, c] of cands.entries()) {
+    if (overBudget()) { count.left(`images from ${ci}, the smaller ones`, OVER, cands.length - ci); break; }
+    count.tried();
     // (What is painted over it or inside it, hidden while it is captured: an image of text is
     // text in the image, not a caption laid on top of it.)
     await page.evaluate((i) => {
@@ -1675,6 +1941,7 @@ export async function imagesOfText(page) {
       detail: `image shows text (${found.letters} letters in ${found.lines.length} line(s), ${Math.round(found.share * 100)}% of its ink)${short ? `; its name has ${named} letters, so it cannot say that text` : ''}${essential ? '; its name describes the lettering, so the presentation may be essential: check' : ''}`,
     }, 'data-wrkr-iot', String(c.i));
   }
+  await count.done();
 }
 
 // ---------- 3.3.8 accessible authentication: paste ----------
@@ -1692,7 +1959,7 @@ export async function pasteBlocked(page) {
       && (i.type === 'password' || (i.autocomplete ?? '').split(/\s+/).some((t) => AUTH.test(t))
         || (/(otp|one.?time|verification code|passcode|2fa|mfa|totp)/i.test(named(i)) && /^(text|tel|number|password)$/.test(i.type))));
     const out = [];
-    for (const [n, f] of fields.slice(0, 12).entries()) {
+    for (const [n, f] of fields.entries()) {
       let ev;
       try {
         const dt = new DataTransfer();
@@ -1731,7 +1998,6 @@ export async function pointerCancellation(page) {
       expression: `(() => {
         const out = [];
         for (const e of document.querySelectorAll('body *')) {
-          if (out.length >= 15) break;
           const l = getEventListeners(e);
           if (!(l.mousedown || l.pointerdown || l.touchstart || e.hasAttribute('onmousedown') || e.hasAttribute('onpointerdown'))) continue;
           if (e.matches(${JSON.stringify(DOWN_EXEMPT)}) || e.closest('[draggable=true], [role=slider], [role=scrollbar]')) continue;
@@ -1739,8 +2005,7 @@ export async function pointerCancellation(page) {
           const r = e.getBoundingClientRect();
           if (r.width < 4 || r.height < 4 || r.width * r.height > innerWidth * innerHeight * 0.5) continue;
           e.setAttribute('data-wrkr-down', String(out.length));
-          const p = []; for (let x = e; x && x.parentElement; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x));
-          out.push(p);
+          out.push(out.length);
         }
         return out;
       })()`,
@@ -1748,25 +2013,27 @@ export async function pointerCancellation(page) {
     paths = result?.value ?? [];
   } catch {} finally { await cdp.detach().catch(() => {}); }
   if (!paths.length) return;
-  const P = await openProbe(page);
+  const P = await openProbe(page), sum = tally(page, 'pointer-cancel', ['wrkr/activates-on-pointer-down']);
   const found = [];
   try {
-    for (const [i, path] of paths.entries()) {
-      if (overBudget()) break;
+    for (const i of paths) {
+      if (overBudget()) { sum.left(`from ${i}`, OVER, paths.length - i); break; }
       if (P.state.dirty) await P.load();
       const pg = P.probe;
-      // (The probe is a fresh load: the element is found again by its place in the document.)
+      const on = await twin(page, `[data-wrkr-down="${i}"]`, pg);
+      if (on.why) { sum.left(`element ${i}`, on.why); continue; }
       const at = await pg.evaluate((p) => {
-        let e = document.documentElement;
-        for (const k of p) e = e?.children[k];
-        if (!e) return null;
+        const e = document.querySelector(p);
+        if (!e) return 0;
         e.scrollIntoView({ block: 'center', inline: 'center' });
         const r = e.getBoundingClientRect();
         const x = r.left + r.width / 2, y = r.top + r.height / 2;
         const top = document.elementFromPoint(x, y);
         return top && (top === e || e.contains(top)) ? { x, y } : null;
-      }, path).catch(() => null);
-      if (!at) continue;
+      }, on.at).catch(() => 0);
+      if (at === 0) { sum.left(`element ${i}`, APART); continue; }
+      if (!at) { sum.none(`element ${i}`, 'something lies on it, or it is not on the screen'); continue; }
+      sum.tried();
       await pg.mouse.move(at.x, at.y);
       await pg.evaluate(() => window.__wrkrFx.start()).catch(() => {});
       P.state.navs = []; P.state.popups = []; P.state.dialogs = [];
@@ -1789,6 +2056,7 @@ export async function pointerCancellation(page) {
       else if (shown.length && !undone) found.push({ i, kind: 'review', what: shown[0] });
     }
   } finally {
+    await sum.done();
     await P.close();
   }
   for (const f of found) {
@@ -1914,7 +2182,6 @@ export async function pointerGestures(page) {
       expression: `(() => {
         const out = [];
         for (const e of document.querySelectorAll('body *')) {
-          if (out.length >= 8) break;
           const l = getEventListeners(e);
           const g = l.touchstart || l.touchmove || l.gesturestart || (l.pointerdown && l.pointermove) || (l.mousedown && l.mousemove);
           if (!g || e.matches(${JSON.stringify(GESTURE_EXEMPT)}) || e.closest('[draggable=true], [role=slider]')) continue;
@@ -1922,8 +2189,7 @@ export async function pointerGestures(page) {
           const r = e.getBoundingClientRect();
           if (r.width < 40 || r.height < 24) continue;
           e.setAttribute('data-wrkr-gesture', String(out.length));
-          const p = []; for (let x = e; x && x.parentElement; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x));
-          out.push(p);
+          out.push(out.length);
         }
         return out;
       })()`,
@@ -1931,7 +2197,7 @@ export async function pointerGestures(page) {
     paths = result?.value ?? [];
   } catch {} finally { await cdp.detach().catch(() => {}); }
   if (!paths.length) return;
-  const P = await openProbe(page);
+  const P = await openProbe(page), sum = tally(page, 'gestures', ['wrkr/gesture-without-single-pointer']);
   const snap = () => P.probe.evaluate(() => {
     const out = {};
     const path = (e) => { const p = []; for (let x = e; x && x.parentElement; x = x.parentElement) p.unshift(x.tagName + ([...x.parentElement.children].indexOf(x))); return p.join('/'); };
@@ -1948,14 +2214,13 @@ export async function pointerGestures(page) {
     return out;
   }).catch(() => ({}));
   const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
-  const locate = (path) => P.probe.evaluate((p) => {
-    let e = document.documentElement;
-    for (const k of p) e = e?.children[k];
+  const locate = (at) => P.probe.evaluate((p) => {
+    const e = document.querySelector(p);
     if (!e) return null;
     e.scrollIntoView({ block: 'center', inline: 'nearest' });
     const r = e.getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height };
-  }, path).catch(() => null);
+  }, at).catch(() => null);
   // (Touch input needs touch emulation on the copy: one DevTools session per copy page.)
   const sessions = new WeakMap();
   const touch = async (type, pts) => {
@@ -1975,8 +2240,8 @@ export async function pointerGestures(page) {
   };
   const found = [];
   try {
-    for (const [i, path] of paths.entries()) {
-      if (overBudget()) break;
+    for (const i of paths) {
+      if (overBudget()) { sum.left(`from ${i}`, OVER, paths.length - i); break; }
       // What changes by itself while a gesture would run.
       await P.load();
       const idle0 = await snap();
@@ -1984,11 +2249,16 @@ export async function pointerGestures(page) {
       const idle = new Set(diff(idle0, await snap()));
       P.state.dirty = true;
       const effects = [];
+      const mine = () => twin(page, `[data-wrkr-gesture="${i}"]`, P.probe);
+      let made = 0, why = APART;
       for (const [name, run] of Object.entries(GESTURES)) {
-        if (overBudget()) break;
+        if (overBudget()) { why = OVER; break; }
         await P.load();
-        const b = await locate(path);
+        const on = await mine();
+        if (on.why) { why = on.why; continue; }
+        const b = await locate(on.at);
         if (!b) continue;
+        made++;
         const a = await snap();
         const before = await baseline(P.probe);
         P.state.dirty = true;
@@ -1997,37 +2267,48 @@ export async function pointerGestures(page) {
         const changed = diff(a, await snap()).filter((k) => !idle.has(k));
         if (changed.length) effects.push({ name, changed });
       }
-      if (!effects.length) continue;
+      if (!made) { sum.left(`element ${i}`, why); continue; }
+      if (!effects.length) { sum.tried(); continue; }
       // Controls near it: in it, or in its container up to three levels.
       await P.load();
-      const ctrls = await P.probe.evaluate((p) => {
-        let e = document.documentElement;
-        for (const k of p) e = e?.children[k];
+      const on = await mine();
+      if (on.why) { sum.left(`element ${i}`, on.why); continue; }
+      const near = await P.probe.evaluate((p) => {
+        const e = document.querySelector(p);
         if (!e) return [];
         let box = e;
         for (let d = 0; d < 3 && box.parentElement && box.parentElement !== document.body; d++) box = box.parentElement;
         return [...box.querySelectorAll('button, [role=button], [role=tab], input[type=button], [aria-controls], a[href^="#"], [tabindex="0"]')]
           .filter((c) => c.checkVisibility({ visibilityProperty: true }) && c !== e)
-          .slice(0, 12)
-          .map((c) => { const q = []; for (let x = c; x && x.parentElement; x = x.parentElement) q.unshift([...x.parentElement.children].indexOf(x)); return q; });
-      }, path).catch(() => []);
+          .map(window.__wrkrFx.path);
+      }, on.at).catch(() => null);
+      const ctrls = [];
+      for (const at of near ?? []) ctrls.push(await inIt(P.probe, KNOW, at).catch(() => null));
       P.state.dirty = true;
       const covered = new Set();
-      for (const cp of ctrls) {
-        if (overBudget() || effects.every((e) => covered.has(e.name))) break;
+      // ("No control near it does the same" is only said when each of them was clicked.)
+      let missed = !near ? 'whose controls nearby could not be read' : null;
+      for (const ctrl of ctrls) {
+        if (effects.every((e) => covered.has(e.name))) break;
+        if (overBudget()) { missed = OVER; break; }
         await P.load();
+        const there = ctrl && await inIt(P.probe, FIND, ctrl).catch(() => null);
+        if (!there?.at) { missed = 'with a control nearby that was not found again'; continue; }
         const a = await snap();
         const before = await baseline(P.probe);
         P.state.dirty = true;
-        await P.probe.evaluate((p) => { let e = document.documentElement; for (const k of p) e = e?.children[k]; e?.click(); }, cp).catch(() => {});
+        await P.probe.evaluate((p) => document.querySelector(p)?.click(), there.at).catch(() => {});
         await settle(P.probe, before);
         const d = new Set(diff(a, await snap()));
         for (const e of effects) if (e.changed.some((k) => d.has(k))) covered.add(e.name);
       }
       const left = effects.filter((e) => !covered.has(e.name));
+      if (left.length && missed) { sum.left(`element ${i}`, missed); continue; }
+      sum.tried();
       if (left.length) found.push({ i, what: left.map((e) => `${e.name} changes ${e.changed.length} thing(s)`).join('; ') });
     }
   } finally {
+    await sum.done();
     await P.close();
   }
   for (const f of found) {
@@ -2163,7 +2444,7 @@ export async function transientContent(page) {
 // Images inside links and buttons are left out: their alternative names the
 // control's purpose, which need not be the image's text (2.4.4, 4.1.2).
 // Images without alt are axe's (image-alt), hidden ones have no alternative
-// to judge. At most 40 images per page, larger ones first.
+// to judge. Larger ones first, until the time is over.
 export async function imageText(page) {
   const { ocrAvailable, ocrWorker, prepare, flatness, readWords, strongWords, judgeImageText } = await import('./ocr.js');
   if (!ocrAvailable()) throw new Error('tesseract.js not installed: image text not read');
@@ -2184,23 +2465,24 @@ export async function imageText(page) {
       img.setAttribute('data-wrkr-ocr', String(k));
       out.push({ id: String(k++), alt, near, area: r.width * r.height });
     }
-    return out.sort((a, b) => b.area - a.area).slice(0, 40);
+    return out.sort((a, b) => b.area - a.area);
   });
   if (!imgs.length) return;
-  const scroll = await page.evaluate(() => [scrollX, scrollY]);
+  const scroll = await page.evaluate(() => [scrollX, scrollY]), count = tally(page, 'image-text', ['wrkr/image-text-not-in-alt']);
   const worker = await ocrWorker();
   // Only the image is painted while it is captured: a cookie banner, sticky
   // header or dialog over it would otherwise be read as the image's text.
   const solo = await page.addStyleTag({ content: 'html *{visibility:hidden!important}html [data-wrkr-ocr-now]{visibility:visible!important}' }).catch(() => null);
   try {
-    for (const im of imgs) {
-      if (overBudget()) break;
+    for (const [n, im] of imgs.entries()) {
+      if (overBudget()) { count.left(`images from ${n}, the smaller ones`, OVER, imgs.length - n); break; }
       let shot;
       const sel = `[data-wrkr-ocr="${im.id}"]`;
       try {
         await page.evaluate((s) => document.querySelector(s)?.setAttribute('data-wrkr-ocr-now', ''), sel);
         shot = await page.locator(sel).screenshot({ timeout: 5000, scale: 'css' });
       } catch { continue; } finally { await page.evaluate((s) => document.querySelector(s)?.removeAttribute('data-wrkr-ocr-now'), sel).catch(() => {}); }
+      count.tried();
       let words = await readWords(worker, prepare(shot));
       if (!strongWords(words).length) words = await readWords(worker, prepare(shot, { invert: true }));
       const v = judgeImageText({ words, flat: flatness(shot), alt: im.alt, near: im.near });
@@ -2213,6 +2495,7 @@ export async function imageText(page) {
       await push(page, { rule: 'wrkr/image-text-not-in-alt', kind: 'fail', sc: ['1.1.1'], detail }, 'data-wrkr-ocr', im.id);
     }
   } finally {
+    await count.done();
     await solo?.evaluate((e) => e.remove()).catch(() => {});
     await worker.terminate().catch(() => {});
     await page.evaluate(([x, y]) => window.scrollTo({ left: x, top: y, behavior: 'instant' }), scroll).catch(() => {});

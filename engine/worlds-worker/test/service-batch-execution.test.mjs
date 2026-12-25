@@ -27,12 +27,12 @@ test('each generated case records its own response, rows and calls, after a rese
   });
   try {
     let rows = 0, resets = 0, clock = [];
-    const calls = [];
+    const calls = [], accounts = {name: 'postgres:accounts', added: 1, removed: 0, digest: `sha256:${'a'.repeat(64)}`, sample: ['{"name":"a"}']};
     const session = {
       baseUrl: live.baseUrl,
       world: {writes: async () => rows ? [{path: '/app/data.json', change: 'added', digest: `sha256:${String(rows).repeat(64).slice(0, 64)}`}] : [], moveClock: async instant => { clock.push(instant); }},
       networkEvents: async () => [...calls],
-      storageSegments: {reset: async () => { resets += 1; return true; }, diff: async () => [{name: 'postgres:accounts', added: 1, removed: 0}]},
+      storageSegments: {reset: async () => { resets += 1; return true; }, diff: async () => [accounts]},
     };
     const batch = batchOf(
       {method: 'POST', path: '/accounts', headers: {}, body: {name: 'a'}, auth: {scheme: 'basic', username: 'a:b', password: 'c'}},
@@ -49,7 +49,7 @@ test('each generated case records its own response, rows and calls, after a rese
     assert.deepEqual(created.headers, {'content-type': 'application/json', 'set-cookie': 'session'});
     assert.deepEqual(created.body, {echo: {name: 'a'}});
     assert.deepEqual(created.calls, ['api.example.com:443 POST /v1/charges answered']);
-    assert.deepEqual(created.storage, [{name: 'postgres:accounts', added: 1, removed: 0}]);
+    assert.deepEqual(created.storage, [accounts]);
     assert.equal(created.writes.length, 1);
     assert.equal(failed.status, 500);
     assert.match(failed.body, /at handler/u);

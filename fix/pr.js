@@ -35,7 +35,7 @@ function authorArgs(dir) {
 
 export function commitMessage(fixes, title = null) {
   const head = title ?? (fixes.length === 1 ? `fix: ${fixes[0].title}` : `fix: ${fixes.length} findings of the wrkr`);
-  const lines = fixes.map((f) => `- ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}: ${f.label}${f.steps?.length ? `; ${f.steps.map((s) => `${s.name} ${s.result}`).join(', ')}` : ''}`);
+  const lines = fixes.map((f) => `- ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}: ${f.label}${f.backing ? ` (${f.backing})` : ''}${f.steps?.length ? `; ${f.steps.map((s) => `${s.name} ${s.result}`).join(', ')}` : ''}`);
   return `${head.slice(0, 72)}\n\n${lines.join('\n')}\n\nMade and proven by the wrkr (wrkr fix).`;
 }
 
@@ -43,7 +43,8 @@ export function prBody(fixes, { note = '' } = {}) {
   const L = ['Fixes made by the wrkr and proven on a copy of this repository before this pull request was opened.', ''];
   for (const f of fixes) {
     L.push(`### ${f.title}`);
-    if (f.explanation) L.push(f.explanation);
+    if (f.backing) L.push(`What stands behind it: ${f.backing}.`, '');
+    if (f.explanation) L.push(f.explanation, '');
     for (const s of f.steps ?? []) L.push(`- ${s.name}: ${s.result}`);
     L.push('');
   }

@@ -1,0 +1,14 @@
+{
+ "names": [
+  {
+   "control": 1,
+   "name": "Open chat menu",
+   "why": "Pressed, it opens a menu of actions on this chat (Chat Profile Settings, New Chat, Clone Chat); the button only shows three dots."
+  },
+  {
+   "control": 2,
+   "name": "Sort chats",
+   "why": "Pressed, it opens a menu of sort orders (Name, Created, Last Use, Last View) for the chat list."
+  }
+ ]
+}

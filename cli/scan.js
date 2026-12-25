@@ -8,13 +8,13 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { VERSION as CHECKER_VERSION } from '../engine/check.js';
 import { pageInstances, mergeInstances, finalize, findingsDigest, sha } from './findings.js';
-import { Store } from './store.js';
+import { Store, wholly } from './store.js';
 import { asLoaded } from './states.js';
 import { checkState, inWorkers } from './check-state.js';
 import { TemplateQueue } from './templates.js';
 import { crossPage } from './site-checks.js';
 import { mayFail } from '../engine/check.js';
-import { renderHtml } from '../report/html.js';
+import { leftOut, renderHtml } from '../report/html.js';
 import { toSarif } from '../report/sarif.js';
 import { explain } from '../report/rules.js';
 
@@ -70,6 +70,9 @@ export async function scan(opts) {
     if (r.skipped) return;
     const key = pageKey(pageUrl, state.id);
     const rec = { key, url: pageUrl, state: { id: state.id, label: state.label, how: state.how, ...(state.cls ? { class: state.cls } : {}), ...(state.via ? { via: state.via, from: state.from, revealed: state.what } : {}) }, status: r.status, title: r.title ?? null, checkErrors: r.checkErrors ?? [], fail: 0, review: 0, seconds: r.seconds };
+    // (What a check that presses had to leave out, engine/render-checks.js tally: never silently.)
+    if (r.tried?.length) rec.tried = r.tried;
+    for (const t of r.tried ?? []) { if (t.why && !(t.told && t.tried)) log(`  ${key}: ${leftOut(t)}`); if (t.aside) log(`  ${key}: ${t.check}: ${t.aside}`); }
     if (r.replay) rec.replay = r.replay;
     if (r.attempts) rec.attempts = r.attempts;
     if (r.error) { rec.error = r.error; log(`  ${key}: error: ${r.error}`); }
@@ -167,8 +170,9 @@ export async function scan(opts) {
   const findings = finalize(mergeInstances(lists), { wcag: WCAG.criteria, axeMeta });
   // Every state a finding was seen in (one finding per fingerprint, across states).
   for (const f of findings) f.states = [...new Set(f.occurrences.map((o) => o.state))];
-  // A page whose checks all ran is a measurement: absence of a finding there means fixed.
-  const cleanPages = new Set(pageRecords.filter((p) => p.status === 'ok' && !p.checkErrors.length).map((p) => p.key));
+  // A page whose checks all ran is a measurement: a finding that is not there was not seen again.
+  // (Not of a rule whose check left something out there.)
+  const byKey = new Map(pageRecords.map((p) => [p.key, p])), cleanPages = { has: (key, rule) => byKey.has(key) && wholly(byKey.get(key), rule) };
   const store = new Store(storeDir);
   const delta = store.delta(findings, cleanPages);
   for (const f of findings) f.delta = delta.status[f.fingerprint];
@@ -202,9 +206,9 @@ export async function scan(opts) {
     ...(pageRecords.some((p) => p.replay) ? { replays: replaysOf(pageRecords) } : {}),
     summary: summarize(findings, delta),
     findings,
-    fixed: delta.fixed,
+    notSeen: delta.notSeen,
     unverified: delta.unverified,
-    wcag: Object.fromEntries([...new Set(findings.flatMap((f) => f.sc).concat(delta.fixed.flatMap((f) => f.sc)))].sort(scOrder).map((c) => [c, WCAG.criteria[c]])),
+    wcag: Object.fromEntries([...new Set(findings.flatMap((f) => f.sc).concat(delta.notSeen.flatMap((f) => f.sc)))].sort(scOrder).map((c) => [c, WCAG.criteria[c]])),
     wcagSource: { source: WCAG.source, license: WCAG.license },
   };
   const reportDigest = sha(JSON.stringify({ ...report, run: { ...report.run, seconds: undefined, browser: undefined } }));
@@ -237,7 +241,7 @@ function summarize(findings, delta) {
     components: new Set(findings.map((f) => f.group)).size,
     byCriterion: Object.values(by).sort((a, b) => (a.sc === 'best-practice') - (b.sc === 'best-practice') || (a.sc === 'best-practice' ? 0 : scOrder(a.sc, b.sc))),
     bySeverity: sev,
-    delta: { previousRuns: delta.previousRuns, new: count('new'), persisting: count('persisting'), regressed: count('regressed'), fixed: delta.fixed.length, unverified: delta.unverified.length },
+    delta: { previousRuns: delta.previousRuns, new: count('new'), persisting: count('persisting'), regressed: count('regressed'), notSeen: delta.notSeen.length, unverified: delta.unverified.length },
   };
 }
 

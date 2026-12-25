@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The username field has only a placeholder and no visible label in the picture, so one aria-label=\"Username\" on that input names it in one place, keeping the placeholder and adding no visible text.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 20,
+   "endLine": 26,
+   "change": "add aria-label=\"Username\" to the username input, keeping its placeholder"
+  }
+ ],
+ "risk": "low"
+}

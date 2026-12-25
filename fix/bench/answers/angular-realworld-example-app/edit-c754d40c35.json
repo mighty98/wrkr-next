@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 20,
+   "endLine": 26,
+   "replacement": "                <input\n                  formControlName=\"username\"\n                  name=\"username\"\n                  placeholder=\"Username\"\n                  class=\"form-control form-control-lg\"\n                  type=\"text\"\n                  autocomplete=\"username\"\n                />"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds autocomplete=\"username\" to the register form's username input, which asks for the user's own name."
+}
