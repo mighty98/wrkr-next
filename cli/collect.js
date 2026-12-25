@@ -4,6 +4,7 @@
 // for component grouping, an outerHTML excerpt, the computed styles that
 // matter to the rule, and a screenshot with the element outlined in context.
 import { ALL_STYLE_PROPS } from '../report/rules.js';
+import { inPage } from './find.js';
 
 const ELEMENT_MARK = 'data-wrkr-e';
 // Display limits for evidence (presentation, not detection): how much markup
@@ -150,7 +151,7 @@ function describeInPage([MARK, PROPS, EXCERPT, SHAPE_NODES, targets]) {
       index.set(el, e);
       els.push(describe(el, e, f.__path ?? pathOfAt(f.at) ?? null));
     }
-    out.push({ rule: f.rule, kind: f.kind, sc: f.sc ?? [], detail: f.detail ?? null, e });
+    out.push({ rule: f.rule, kind: f.kind, sc: f.sc ?? [], detail: f.detail ?? null, ...(f.measure ? { measure: f.measure } : {}), e });
   }
   // Document order, for numbering instances that share a locator: by the DOM
   // path recorded when the finding was made (valid for detached elements too).
@@ -260,11 +261,11 @@ export async function collect(page, { screenshots = true, reopen } = {}) {
     let fresh;
     try {
       fresh = await reopen();
-      const found = await fresh.page.evaluate(describeInPage, [ELEMENT_MARK, ALL_STYLE_PROPS, EXCERPT_CHARS, SHAPE_NODES, lost.map(({ e, path }) => ({ e, path }))]);
+      // (Only where what stands there is the same element: another one's looks and picture would be told as this one's.)
+      const there = await inPage(fresh.page, (here, l) => l.map((p) => !!here(p)), lost.map(({ el }) => ({ path: el.path, tag: el.tag, excerpt: el.excerpt })));
+      const found = await fresh.page.evaluate(describeInPage, [ELEMENT_MARK, ALL_STYLE_PROPS, EXCERPT_CHARS, SHAPE_NODES, lost.filter((_, i) => there[i]).map(({ e, path }) => ({ e, path }))]);
       await evidence(fresh.page, found, screenshots);
       for (const [e, d] of Object.entries(found)) {
-        // Same element if it is the same kind of element at the same place.
-        if (d.tag !== raw.elements[e].tag) continue;
         raw.elements[e] = { ...d, order: raw.elements[e].order, freshLoad: true };
       }
     } catch {

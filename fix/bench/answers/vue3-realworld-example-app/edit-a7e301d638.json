@@ -1,0 +1,1 @@
+{"outcome":"fixed","edits":[{"file":"public/main.css","startLine":114,"endLine":114,"replacement":"  color: var(--brand-dark);"}],"altConfidence":"n/a","explanation":"The shared link rule now uses the existing token --brand-dark (5.67:1 on white) instead of --brand, so the 'Have an account?' link and the other links pass; hover and focus already used this colour."}

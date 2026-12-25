@@ -1,0 +1,1 @@
+{"outcome":"needs-human","edits":[],"altConfidence":"n/a","explanation":"The date must step back beside the title, the only passing colour that does so (#757575) regressed the link-distinguished-by-colour check when applied alone, and the body token --text would remove the step-back, so a person must choose the colour."}
