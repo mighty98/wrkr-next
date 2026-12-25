@@ -1,0 +1,4 @@
+{
+ "belongs": "B",
+ "why": "The active tab is a link, and the existing brand-dark token passes contrast while keeping its green look, so no new colour is needed."
+}

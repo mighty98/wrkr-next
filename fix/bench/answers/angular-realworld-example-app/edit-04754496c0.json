@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "startLine": 12,
+   "endLine": 12,
+   "replacement": "        <img [src]=\"article.author.image | defaultImage\" [alt]=\"article.author.username\" />"
+  }
+ ],
+ "altConfidence": "low",
+ "explanation": "The avatar is the only content of a link to the author's profile, so its alt is bound to the username that names that link target, which fixes the unnamed link."
+}

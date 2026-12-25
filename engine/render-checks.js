@@ -5,16 +5,34 @@
 import { PNG } from 'pngjs';
 import { textLines } from './text-in-pixels.js';
 import { francAll } from 'franc-min';
-import { installIdleTracker, settle, baseline, overBudget, deadline, SETTLE_BUDGET_MS } from './idle.js';
+import { atRest, installIdleTracker, settle, baseline, overBudget, deadline, SETTLE_BUDGET_MS } from './idle.js';
 
 const push = (page, finding, selectorAttr, value) => page.evaluate(([f, attr, v]) => {
   const el = document.querySelector(`[${attr}="${v}"]`);
   if (el) window.__wrkr.findings.push({ ...f, el });
 }, [finding, selectorAttr, value]);
 
+/**
+ * In page: a style attribute that is changed to measure something, and put back as it was: the author's own text, and no attribute
+ * where there was none. (Changed through el.style, Chrome writes the attribute only when somebody asks for it; taking it away before
+ * that leaves style="", which a rule for [style] matches. So it is written first.)
+ */
+const KEEP = () => {
+  const kept = (window.__wrkrKept ??= new Map());
+  window.__wrkrKeep = (el) => { if (!kept.has(el)) kept.set(el, el.getAttribute('style')); };
+  window.__wrkrBack = (el, done = false) => {
+    if (!kept.has(el)) return;
+    const was = kept.get(el);
+    el.setAttribute('style', was ?? '');
+    if (was === null) el.removeAttribute('style');
+    if (done) kept.delete(el);
+  };
+};
+
 // ---------- 1.4.3 contrast over gradients and images, measured on pixels ----------
 // Text whose background isn't one flat colour (an image or gradient behind
-// it). Measured as ACT rule afw4f7 defines it, per visible character:
+// it), and text axe left open for another reason (one character, something
+// lying near it). Measured as ACT rule afw4f7 defines it, per visible character:
 //   foreground colours = the pixels of the character that change colour when
 //     the CSS color property changes (anti-aliased pixels included): the
 //     difference between a capture with the text painted and one with its
@@ -37,10 +55,17 @@ export async function contrastOnPixels(page) {
     const parse = (c) => (c.match(/[\d.]+/g) ?? []).map(Number);
     const out = [];
     let n = 0;
+    const open = new Set((window.__wrkr?.findings ?? []).filter((f) => f.rule === 'axe/color-contrast' && f.kind === 'review').map((f) => f.el));
     for (const el of document.querySelectorAll('body *')) {
       // ACT afw4f7 excepts text that doesn't express anything in human
       // language: nodes with no letter or digit (a lone '.', '|', '-').
-      const texts = [...el.childNodes].filter((t) => t.nodeType === 3 && /[\p{L}\p{N}]/u.test(t.textContent));
+      // (One that axe asks about is measured all the same: a sign that can be read needs nobody to look at it.)
+      const words = [...el.childNodes].filter((t) => t.nodeType === 3 && /[\p{L}\p{N}]/u.test(t.textContent));
+      // A letter that stands for a shape is a sign as well: an X on a button that is read out as "Close". The page says so
+      // itself: the control shows this one letter and gives itself a name without it. (A digit says how many, whatever the name is.)
+      const said = el.textContent.trim(), by = el.closest('a[href], button, summary, [role]'), name = by?.getAttribute('aria-label')?.trim() || (by?.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ').trim();
+      const shape = open.has(el) && /^\p{L}$/u.test(said) && by?.textContent.trim() === said && name && !name.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(said.toLowerCase());
+      const sign = open.has(el) && (!words.length || !!shape), texts = sign ? [...el.childNodes].filter((t) => t.nodeType === 3 && t.textContent.trim()) : words;
       if (!texts.length || !el.checkVisibility?.()) continue;
       // Walk up until an opaque flat background or an image/gradient is found.
       let complex = false;
@@ -50,19 +75,21 @@ export async function contrastOnPixels(page) {
         const bg = parse(cs.backgroundColor);
         if (bg.length >= 3 && (bg[3] ?? 1) === 1) break;
       }
-      if (!complex) continue;
+      if (!complex && !open.has(el)) continue;
       const docW = document.documentElement.scrollWidth, docH = document.documentElement.scrollHeight;
       // One box per visible character, in document coordinates.
       const chars = [];
       const range = document.createRange();
       for (const t of texts) {
         const s = t.textContent;
-        for (let i = 0; i < s.length; i++) {
+        for (let i = 0, next = 0; i < s.length; i = next) {
           // Letters and digits: punctuation glyphs are thin strokes that
           // rasterise to blends of text and background, and carry the
           // text's meaning only with the letters around them.
-          if (!/[\p{L}\p{N}]/u.test(s[i])) continue;
-          range.setStart(t, i); range.setEnd(t, i + 1);
+          const c = String.fromCodePoint(s.codePointAt(i));
+          next = i + c.length;
+          if (sign ? !c.trim() : !/[\p{L}\p{N}]/u.test(c)) continue;
+          range.setStart(t, i); range.setEnd(t, next);
           const q = range.getBoundingClientRect();
           const x = q.left + scrollX - 1, y = q.top + scrollY - 1, w = q.width + 2, h = q.height + 2;
           if (q.width < 1 || q.height < 1 || x < 0 || y < 0 || x + w > docW || y + h > docH) continue;
@@ -87,7 +114,7 @@ export async function contrastOnPixels(page) {
         if (Number(as.opacity) < 1 || as.filter !== 'none' || as.mixBlendMode !== 'normal') plain = 0;
       }
       out.push({
-        id, text: el.textContent.trim().slice(0, 30), large: size >= 24 || (bold && size >= 18.66), color: plain === 1 ? parse(cs.color).slice(0, 3) : null,
+        id, sign, open: open.has(el), text: el.textContent.trim().slice(0, 30), large: size >= 24 || (bold && size >= 18.66), color: plain === 1 ? parse(cs.color).slice(0, 3) : null,
         box: { x: left, y: top, width: right - left, height: bottom - top },
         chars: chars.map((c) => ({ x: Math.round(c.x - left), y: Math.round(c.y - top), w: Math.round(c.w), h: Math.round(c.h) })),
       });
@@ -102,6 +129,7 @@ export async function contrastOnPixels(page) {
   };
   const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(KEEP);
   // Items are measured a viewport at a time: scroll so a group of items is in
   // view, capture the view painted, with the group's text transparent, and
   // painted again (3 captures per viewport instead of per item; capturing
@@ -111,16 +139,23 @@ export async function contrastOnPixels(page) {
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: { ...box, scale: 1 }, captureBeyondViewport: beyond, fromSurface: true });
     return PNG.sync.read(Buffer.from(data, 'base64'));
   };
-  const toggle = (ids, on) => page.evaluate(([ids, on]) => {
-    for (const id of ids) {
-      const el = document.querySelector(`[data-wrkr-px="${id}"]`);
-      if (on) el?.style.setProperty('color', 'transparent', 'important'), el?.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
-      else el?.style.removeProperty('color'), el?.style.removeProperty('-webkit-text-fill-color');
+  // (Without the element's own transitions: a colour that takes 0.2 s to change was caught at its start or at its end, and the
+  // same button was a fault in one measurement and nothing in the next. And the style attribute comes back as the author wrote it:
+  // KEEP, above.)
+  const toggle = (ids, on) => page.evaluate(async ([ids, on]) => {
+    const els = ids.map((id) => document.querySelector(`[data-wrkr-px="${id}"]`)).filter(Boolean), kept = window.__wrkrKept;
+    for (const el of els) {
+      if (on) window.__wrkrKeep(el);
+      if (!kept.has(el)) continue;
+      window.__wrkrBack(el);
+      el.style.setProperty('transition', 'none', 'important');
+      if (on) for (const p of ['color', '-webkit-text-fill-color']) el.style.setProperty(p, 'transparent', 'important');
     }
     // (Painted before the next capture: a capture taken at once showed the frame before the
     // change, so the text hidden in "painted again", and every item over a gradient or an image
     // was refused as "changed between captures", unmeasured: ACT afw4f7's gradient case.)
-    return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (!on) for (const el of els) window.__wrkrBack(el, true);
   }, [ids, on]);
   const view = await page.evaluate(() => ({ w: document.documentElement.clientWidth, h: innerHeight, y: scrollY }));
   // Text decorations (underlines) take the text colour but are not
@@ -192,34 +227,47 @@ export async function contrastOnPixels(page) {
         box = { x: 0, y: Math.min(...ys), width: Math.max(...xe), height: Math.max(...ye) - Math.min(...ys) };
       }
       const t0 = Date.now();
-      let A, B, A2;
-      try {
-        A = await capture(box, beyond);
+      const look = async () => {
+        const A = await capture(box, beyond);
         await toggle(ids, true);
-        B = await capture(box, beyond);
+        const B = await capture(box, beyond);
         await toggle(ids, false);
-        A2 = await capture(box, beyond);
+        const A2 = await capture(box, beyond);
+        return A.width === B.width && A.height === B.height && A.width === A2.width ? new Map(g.items.map((it) => [it.id, measure(it, A, B, A2, box.x, box.y)])) : null;
+      };
+      let got;
+      try {
+        got = await look();
+        // (Text that is there with its colour and without it: it is hidden, or the picture was a frame late. Said only when a second look says the same.)
+        if (got && [...got.values()].includes(Infinity)) { const second = await look(); for (const [id, was] of got) if (was === Infinity && second) got.set(id, second.get(id)); }
       } catch { await toggle(ids, false).catch(() => {}); continue; }
       prof.cap += Date.now() - t0; prof.groups++;
       const t1 = Date.now();
-      if (A.width !== B.width || A.height !== B.height || A.width !== A2.width) continue;
+      if (!got) continue;
       for (const it of g.items) {
-        const worst = measure(it, A, B, A2, box.x, box.y);
+        const worst = got.get(it.id);
         if (process.env.WRKR_DEBUG) console.log('item', JSON.stringify(it.text), worst?.toFixed(2), it.color);
         const need = it.large ? 3 : 4.5;
         // (Enhanced contrast, 1.4.6 AAA, from the same measurement: 7:1, 4.5:1 for large text.
         // Text below the minimum fails both; text between the two fails only the enhanced.)
         const needAAA = it.large ? 4.5 : 7;
-        if (worst !== null && worst < need) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)` }, 'data-wrkr-px', it.id);
-        else if (worst !== null && worst < needAAA) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
-        // Measured and enough: check.js drops axe's "incomplete" (it can't
-        // read text over a background image) for this element.
-        else if (worst !== null && worst !== Infinity) await page.evaluate(([id, w]) => document.querySelector(`[data-wrkr-px="${id}"]`)?.setAttribute('data-wrkr-px-pass', w), [it.id, worst.toFixed(2)]);
+        const was = worst === null || worst === Infinity ? null : Number(worst.toFixed(2));
+        if (was !== null && worst < need && !it.sign) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)`, measure: { what: 'contrast', is: was, needs: need } }, 'data-wrkr-px', it.id);
+        else if (was !== null && worst < needAAA && !it.sign) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
+        // What was measured answers axe's "cannot tell" about this element: check.js drops that. A sign that cannot
+        // be read well is a question still (it may tell something, or only decorate), and so is what could not be measured: said with it.
+        await page.evaluate(([id, open, was, need, asks, why]) => {
+          const el = document.querySelector(`[data-wrkr-px="${id}"]`), f = open && window.__wrkr.findings.find((x) => x.el === el && x.rule === 'axe/color-contrast' && x.kind === 'review');
+          if (!asks) el?.setAttribute('data-wrkr-px-said', was);
+          else if (f && was !== null) Object.assign(f, { detail: `a sign, and no text: ${was}:1 measured on the pixels, where text needs ${need}:1`, measure: { what: 'contrast', is: was, needs: need, sign: true } });
+          else if (f) f.detail = `${f.detail ? `${f.detail} ` : ''}On the pixels it could not be measured either: ${why}`;
+        }, [it.id, it.open, was, need, was === null || (it.sign && worst < need), worst === null ? 'the place changed by itself while it was looked at' : 'nothing of it is painted when the page opens, so something lies on it or it is hidden']);
       }
       prof.px += Date.now() - t1;
     }
   } finally {
-    await page.evaluate(() => document.querySelectorAll('[data-wrkr-nodeco]').forEach((e) => e.remove())).catch(() => {});
+    // (Whatever it stopped at.)
+    await page.evaluate(() => { for (const el of [...window.__wrkrKept.keys()]) window.__wrkrBack(el, true); document.querySelectorAll('[data-wrkr-nodeco]').forEach((e) => e.remove()); }).catch(() => {});
     if (process.env.WRKR_DEBUG) console.log('contrast profile', JSON.stringify(prof));
     await cdp.detach().catch(() => {});
   }
@@ -408,6 +456,7 @@ async function newlyClipped(page, apply, undo, finding) {
       if (!b || b.length !== vis.length || b.some((x, i) => x !== vis[i])) window.__wrkrBefore.delete(node);
     }
   });
+  try {
   await page.evaluate(apply);
   await page.evaluate((f) => {
     const lost = new Map();
@@ -422,7 +471,7 @@ async function newlyClipped(page, apply, undo, finding) {
     }
     for (const [el, n] of lost) window.__wrkr.findings.push({ ...f, el, detail: `${n} character(s) of visible text clipped` });
   }, finding);
-  await page.evaluate(undo);
+  } finally { await page.evaluate(undo).catch(() => {}); }
 }
 
 export async function textSpacing(page) {
@@ -440,18 +489,17 @@ export async function textSpacing(page) {
 // Text-only resize to 200%. Full-page zoom usually reflows fine, which also
 // satisfies 1.4.4, so clipping here is a review item, not a failure.
 export async function textResize(page) {
+  await page.evaluate(KEEP);
   await newlyClipped(page,
     () => {
       for (const el of document.querySelectorAll('body, body *')) {
-        el.dataset.wrkrStyle = el.getAttribute('style') ?? '';
+        if (!el.style) continue;
+        window.__wrkrKeep(el);
         el.style.setProperty('font-size', `${parseFloat(getComputedStyle(el).fontSize) * 2}px`, 'important');
       }
     },
     () => {
-      for (const el of document.querySelectorAll('[data-wrkr-style]')) {
-        if (el.dataset.wrkrStyle) el.setAttribute('style', el.dataset.wrkrStyle); else el.removeAttribute('style');
-        delete el.dataset.wrkrStyle;
-      }
+      for (const el of [...window.__wrkrKept.keys()]) window.__wrkrBack(el, true);
     },
     { rule: 'wrkr/text-resize-clipped', kind: 'review', sc: ['1.4.4'] });
 }
@@ -617,7 +665,7 @@ export async function layerFocus(page) {
       }, id);
       if (!start) continue;
       const startUrl = start.url;
-      P.state.navs = []; P.state.popups = [];
+      P.state.navs = []; P.state.popups = []; P.state.asked.clear();
       await probe.keyboard.press('Enter');
       mark('pre');
       const after = await probe.evaluate(async ([id, cause, budget]) => {
@@ -645,6 +693,7 @@ export async function layerFocus(page) {
           .filter((e) => !e.contains(t));
         if (!layers.length) return { fx, res: null };
         const path = (e) => { const p = []; for (; e && e !== document.body; e = e.parentElement) p.unshift(`${e.tagName.toLowerCase()}:nth-child(${[...e.parentElement.children].indexOf(e) + 1})`); return `body > ${p.join(' > ')}`; };
+        window.__wrkrLayers = layers;
         return { fx, res: { focusInside: layers.some((l) => l.contains(document.activeElement)), trigger: path(t), layer: path(layers[0]), layers: layers.map(path) } };
       }, [id, start.cause, SETTLE_BUDGET_MS]).catch(() => ({ fx: { tokens: ['unknown'] }, res: null }));
       mark('settle');
@@ -652,13 +701,17 @@ export async function layerFocus(page) {
       const changed = fx.tokens.length > 0 || P.state.popups.length > 0;
       const res = after.res;
       mark('res');
-      if (res && !res.focusInside) {
+      // Outside so far. An app moves the focus once its layer is drawn, has slid in, or what it shows is there: looked at in between,
+      // that is a fault that comes and goes. So it is looked at again at rest; a layer that never comes to rest in the time there is, nobody says anything about.
+      const inside = () => probe.evaluate(() => window.__wrkrLayers.some((l) => l.contains(document.activeElement)));
+      const rest = async (cause) => { try { return (await atRest(probe, { cause, asked: P.state.asked, until })) ? { inside: await inside() } : null; } catch { return null; } };
+      const now = res && !res.focusInside ? await rest(start.cause) : null;
+      if (now && !now.inside && await probe.evaluate(() => window.__wrkrLayers.some((l) => l.isConnected && l.checkVisibility?.())).catch(() => false)) {
         // A layer that comes next in the focus order (a disclosure menu right
         // after its button) keeps the order meaningful: one Tab reaches it.
-        const nextInside = await probe.evaluate(() => { window.__wrkrTabFrom = document.activeElement; }).then(async () => {
-          await probe.keyboard.press('Tab');
-          return probe.evaluate((layers) => layers.some((p) => document.querySelector(p)?.contains(document.activeElement)), res.layers);
-        }).catch(() => false);
+        const tab = await baseline(probe);
+        await probe.keyboard.press('Tab');
+        const nextInside = (await rest(tab))?.inside ?? true;
         if (!nextInside) {
           await page.evaluate((r) => {
             const el = document.querySelector(r.trigger);
@@ -791,7 +844,7 @@ export async function layerFocus(page) {
 // recorded and closed.
 export async function openProbe(page) {
   const url = page.url();
-  const state = { navs: [], popups: [], dialogs: [], errors: [], armed: false };
+  const state = { navs: [], popups: [], dialogs: [], errors: [], asked: new Set(), armed: false };
   const P = { state };
   // A page copy, loaded and armed. The events of a copy count only while it
   // is the current probe.
@@ -803,6 +856,9 @@ export async function openProbe(page) {
     pg.on('dialog', (d) => { if (current()) state.dialogs.push(d.type()); d.dismiss().catch(() => {}); });
     pg.on('pageerror', (e) => { if (current()) state.errors.push(String(e.message ?? e).slice(0, 100)); });
     pg.on('popup', (p) => { if (current()) state.popups.push(p.url()); p.close().catch(() => {}); });
+    // (Nobody waits for the answer to a ping, and a stream of events is open for as long as the page is.)
+    pg.on('request', (rq) => { if (current() && !['ping', 'eventsource'].includes(rq.resourceType())) state.asked.add(rq); });
+    for (const e of ['requestfinished', 'requestfailed']) pg.on(e, (rq) => state.asked.delete(rq));
     await pg.route('**/*', (route) => {
       const req = route.request();
       if (me.armed && req.isNavigationRequest() && req.frame() === pg.mainFrame()) {

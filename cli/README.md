@@ -206,12 +206,13 @@ Delta per fingerprint:
 |---|---|
 | new | never seen in this store |
 | persisting | open, and seen again |
-| regressed | marked fixed by an earlier run, seen again |
-| fixed | open, not seen now, **and** a page it was seen on was checked again with every check completing |
+| regressed | not seen again in an earlier run, and there now |
+| not seen again | open, not seen now, **and** a page it was seen on was checked again with every check completing |
 | not re-checked | open, not seen, but none of its pages was checked cleanly this run (not scanned, or a check errored): stays open |
 
-The "fixed" rule means absence is only claimed where it was measured: scanning fewer pages, or a
-check timing out, never turns into a false "fixed".
+Absence is only claimed where it was measured: scanning fewer pages, or a check timing out, never turns into "not seen
+again". And it is not called "fixed", because two scans cannot know that: something can come and go. `wrkr fix` tells the
+two apart, by measuring with and without the change. (Stores and ledger lines of before say `fixed`, and are still read.)
 
 ## Reports
 
@@ -231,7 +232,7 @@ Summary: counts, findings by WCAG criterion and by severity.
 
 ![Report summary](docs/summary.png)
 
-Changes since the last run, with the findings fixed since then.
+Changes since the last run, with the findings not seen again since then (the picture is of before, when they were called fixed).
 
 ![Changes since last run](docs/changes.png)
 
@@ -268,6 +269,7 @@ the per-family rules and the proof: [fix/README.md](../fix/README.md).
 | `--paths LIST` | Comma-separated page paths to start from (default `/`); `--pages N` (default 10) crawls on from there. |
 | `--apply` | Also apply the proven fixes to the working tree. |
 | `--max-isolation N` | When the whole set regresses, measure at most N patch units alone (default 15). |
+| `--max-minutes N` | Start no measurement of a change and no press after N minutes (default: no limit). How long it may take at worst is said at the start, and what was not done because of the limit in the report. |
 | `--keep-work` | Keep the built copies under `<out>/work`. |
 
 ## Proof runs
@@ -283,4 +285,4 @@ node fix/test.mjs
 ```
 
 Locator stability under class/wrapper churn, document-order numbering, delta classification
-(new / persisting / fixed / not re-checked / regressed) and ledger tamper detection.
+(new / persisting / not seen again / not re-checked / regressed) and ledger tamper detection.

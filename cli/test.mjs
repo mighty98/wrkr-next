@@ -62,12 +62,16 @@ assert.equal(new Set(two.map((i) => i.fingerprint)).size, 2);
     } }));
     const d = store.delta(inst, new Set(['/checkout']));
     assert.equal(d.status[inst[0].fingerprint], 'persisting', 'legacy entry recognised');
-    assert.equal(d.fixed.length, 0, 'legacy entry not reported fixed');
+    assert.equal(d.notSeen.length, 0, 'legacy entry not reported as gone');
     store.commit({ runId: '1', date: '2026-10-31', tool: {}, target: 't', pages: ['/checkout'], findings: inst, digest: findingsDigest(inst), delta: d, reportDigest: 'd' });
     const reg = store.registry();
     assert.equal(reg.fingerprints, 'wrkr-fp/2');
     assert.deepEqual(Object.keys(reg.findings), [inst[0].fingerprint]);
     assert.equal(reg.findings[inst[0].fingerprint].firstSeen, '0');
+    // A store of before calls what was not seen again "fixed": it comes back all the same.
+    reg.findings[inst[0].fingerprint].status = 'fixed';
+    writeFileSync(store.registryFile, JSON.stringify(reg));
+    assert.equal(new Store(dir).delta(inst, new Set(['/checkout'])).status[inst[0].fingerprint], 'regressed');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -87,10 +91,10 @@ try {
   };
   let d = run('1', [f('A'), f('B'), f('C', '/q')], ['/p', '/q']);
   assert.deepEqual(d.status, { A: 'new', B: 'new', C: 'new' });
-  // B gone from a re-checked page: fixed. C's page not scanned: not re-checked.
+  // B gone from a re-checked page: not seen again. C's page not scanned: not re-checked.
   d = run('2', [f('A')], ['/p']);
   assert.equal(d.status.A, 'persisting');
-  assert.deepEqual(d.fixed.map((x) => x.fingerprint), ['B']);
+  assert.deepEqual(d.notSeen.map((x) => x.fingerprint), ['B']);
   assert.deepEqual(d.unverified.map((x) => x.fingerprint), ['C']);
   // B back: regressed.
   d = run('3', [f('A'), f('B')], ['/p']);

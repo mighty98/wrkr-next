@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/pages/Register.vue",
+   "startLine": 38,
+   "endLine": 45,
+   "replacement": "              <input\n                type=\"email\"\n                autocomplete=\"email\"\n                class=\"form-control form-control-lg\"\n                aria-label=\"Email\"\n                v-model=\"form.email\"\n                required\n                placeholder=\"Email\"\n              >"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The registration email field asks for the user's own email, so it gets the HTML autocomplete token email; nothing else on the page changes."
+}

@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/lib/ChatOptionMenu.svelte",
+   "startLine": 163,
+   "endLine": 170,
+   "replacement": "    <button class=\"button is-ghost default-text\" aria-haspopup=\"true\" \n      aria-controls=\"chat-option-menu\" \n      on:click|preventDefault|stopPropagation={() => { showChatMenu = !showChatMenu }}\n      >\n      <span class=\"icon \"><Fa icon={faEllipsis}/></span>\n    </button>\n  </div>\n  <div class=\"dropdown-menu\" id=\"chat-option-menu\" role=\"menu\">"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Gives the chat option menu its own id and points its button's aria-controls at it, so the id is no longer shared with the sort menu; Sidebar.svelte is left unchanged."
+}

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openGraph } from './index.mjs';
 import { isConfig, isPage, languageOf } from './load.mjs';
+import { Ours } from './ours.mjs';
 
 const MAX = 1024 * 1024 * 1024;
 /** Longer than anything a person wrote: bundles and data. */
@@ -80,6 +81,25 @@ export function writers(root, ref, words) {
   return out;
 }
 
+/** What git is told of files in .gitattributes, as GitHub reads it too: Map path -> 'generated' or 'vendored'. */
+function marksOf(root, ref, paths, read) {
+  const out = new Map(), says = [...read(paths.filter((p) => /(^|\/)\.gitattributes$/.test(p))).values()].some((t) => /linguist-(generated|vendored)/.test(t));
+  if (!says) return out;
+  let l;
+  try { l = git(root, ['check-attr', '-z', '--stdin', ...(ref === WORKTREE ? [] : ['--source', ref]), 'linguist-generated', 'linguist-vendored'], { input: `${paths.join('\0')}\0` }).toString('utf8').split('\0'); } catch { return out; }
+  for (let i = 0; i + 2 < l.length; i += 3) if (l[i + 2] === 'set' || l[i + 2] === 'true') out.set(l[i], l[i + 1].replace('linguist-', ''));
+  return out;
+}
+const known = new Map();
+/** Which files of a project its people did not write, and why: see ours.mjs. */
+export function oursOf(root, ref) {
+  const id = ref === WORKTREE ? null : treeIdOf(root, ref), key = `${root} ${id}`;
+  if (id && known.has(key)) return known.get(key);
+  const read = ref === WORKTREE ? readNow(root) : (paths) => readMany(root, ref, paths), ours = new Ours(treeOf(root, ref).map((f) => f.path), read, (paths) => marksOf(root, ref, paths, read));
+  if (id) known.set(key, ours);
+  return ours;
+}
+
 /** The folder the facts of a project are kept in. */
 export function storeOf(root) {
   const dir = join(root, '.wrkr', 'graph');
@@ -89,6 +109,6 @@ export function storeOf(root) {
 
 /** Open the graph of a repository at a commit, or of the working copy. */
 export function openProject(root, ref = WORKTREE) {
-  const files = treeOf(root, ref).filter((f) => languageOf(f.path) || isConfig(f.path) || isPage(f.path));
+  const ours = oursOf(root, ref), files = treeOf(root, ref).filter((f) => !ours.not(f.path)).filter((f) => languageOf(f.path) || isConfig(f.path) || isPage(f.path));
   return openGraph(files, { store: storeOf(root), read: ref === WORKTREE ? readNow(root) : (paths) => readMany(root, ref, paths), limit: LONG });
 }

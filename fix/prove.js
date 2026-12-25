@@ -2,7 +2,7 @@
 // is copied, built and served twice or more (as it is, and with fixes
 // applied; copy.js) and checked by the same scanner on the same pages:
 //   - the finding is gone: the delta machinery (cli/store.js) classifies it
-//     "fixed", which it only does when a page it was on was re-checked with
+//     "not seen again", which it only does when a page it was on was re-checked with
 //     every check completing;
 //   - nothing regressed: for every (rule, page) checked cleanly both times,
 //     the number of findings after is at most the number before minus the
@@ -20,7 +20,10 @@ import { chromium } from 'playwright';
 import { launchOptions } from '../engine/browser.js';
 import { scan, pageKey } from '../cli/scan.js';
 import { loadPage, asLoaded, explored } from '../cli/states.js';
+import { ratio, seenOn, toHex } from './color.js';
+import { inPage, MISSING, placeOf } from '../cli/find.js';
 import { run } from './suite.js';
+import { MAIN_NOW } from './agent/parts.js';
 
 export function serveDir(dir, given) {
   if (given) return join(dir, given);
@@ -152,32 +155,19 @@ export async function probeFindings(report, findings, { serverUrl, states = null
         opened = await openKey(browser, serverUrl, key, { viewport: report.run.viewport, states });
         const { page } = opened;
         for (const f of fs) {
-          out[f.fingerprint] = await page.evaluate(([excerpt, isLang]) => {
+          out[f.fingerprint] = await inPage(page, (here, { place, isLang }) => {
             if (isLang) return { text: (document.body?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 5000) };
-            const clean = (html) => html.replace(/\s(data-wrkr[\w-]*)(="[^"]*")?/g, '').replace(/\s+/g, ' ').trim();
-            const open = excerpt.slice(0, excerpt.indexOf('>') + 1);
-            const tag = /^<([\w-]+)/.exec(open)?.[1];
-            const els = tag ? [...document.getElementsByTagName(tag)].filter((e) => clean(e.outerHTML).startsWith(open)) : [];
-            if (!els.length) return { why: 'element not found on a fresh load' };
+            const el = here(place);
+            if (!el) return null;
             const parse = (s) => { const m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(s); return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] == null ? 1 : +m[4] } : null; };
-            const bgs = new Set();
-            for (const el of els) {
-              let bg = null;
-              for (let e = el; e; e = e.parentElement) {
-                const cs = getComputedStyle(e);
-                if (cs.backgroundImage !== 'none') return { why: `a background image or gradient on <${e.tagName.toLowerCase()}>` };
-                const c = parse(cs.backgroundColor);
-                if (c && c.a > 0) {
-                  if (c.a < 1) return { why: `a translucent background on <${e.tagName.toLowerCase()}>` };
-                  bg = c; break;
-                }
-              }
-              bg ??= { r: 255, g: 255, b: 255, a: 1 };
-              bgs.add(JSON.stringify(bg));
+            for (let e = el; e; e = e.parentElement) {
+              const cs = getComputedStyle(e);
+              if (cs.backgroundImage !== 'none') return { why: `a background image or gradient on <${e.tagName.toLowerCase()}>` };
+              const c = parse(cs.backgroundColor);
+              if (c && c.a > 0) return c.a < 1 ? { why: `a translucent background on <${e.tagName.toLowerCase()}>` } : { bg: c };
             }
-            if (bgs.size > 1) return { why: 'the same markup sits on different backgrounds' };
-            return { bg: JSON.parse([...bgs][0]) };
-          }, [f.evidence.excerpt, /lang/.test(f.rule)]);
+            return { bg: { r: 255, g: 255, b: 255, a: 1 } };
+          }, { place: placeOf(f, f.occurrences[0]), isLang: /lang/.test(f.rule) }) ?? { why: MISSING };
         }
       } catch (e) {
         for (const f of fs) out[f.fingerprint] ??= { why: `page did not load for probing: ${e.message.split('\n')[0]}` };
@@ -213,11 +203,10 @@ const cleanPages = (r) => new Set(r.pages.filter((p) => p.status === 'ok' && !p.
 function buckets(r, standard, skip = null) {
   const b = new Map();
   for (const f of r.findings) {
-    if (skip?.(f)) continue;
     // (A finding above the project's conformance target is reported, never a regression: the
     // AAA contrast a darker AA colour still misses must not reject the fix for an AA project.)
     if (standard && !inStandard(f.level, standard)) continue;
-    for (const o of f.occurrences) { const k = `${f.rule}\u0000${o.page}`; b.set(k, (b.get(k) ?? 0) + 1); }
+    for (const o of f.occurrences) { if (skip?.(f, o.page)) continue; const k = `${f.rule}\u0000${o.page}`; b.set(k, (b.get(k) ?? 0) + 1); }
   }
   return b;
 }
@@ -231,20 +220,33 @@ const identity = (f) => {
   return `${f.rule}\u0000${SET_BY_FIXES.reduce((s, a) => s.replace(new RegExp(`\\s${a}="[^"]*"`, 'g'), ''), open)}\u0000${ex.slice(open.length, open.length + 80)}`;
 };
 
+const on = (f, page) => `${identity(f)}\u0000${page}`;
+
+// What two measurements of the same source do not both see on a page they both checked cleanly: it comes and goes by
+// itself (a check that depends on time, a page that shows something else each time). As `evaluate` takes it. Counted, for
+// controls that look the same are the same here: three of four that both say "2" is one that was not seen.
+export function unsteadyIn(a, b, regressions) {
+  const seen = (r) => { const n = new Map(); for (const f of r.findings) for (const o of f.occurrences) n.set(on(f, o.page), (n.get(on(f, o.page)) ?? 0) + 1); return n; }, clean = cleanPages(a), cleanB = cleanPages(b), A = seen(a), B = seen(b), out = new Set();
+  const asked = new Set(regressions.map((r) => `${r.rule}\u0000${r.page}`));
+  for (const k of new Set([...A.keys(), ...B.keys()])) { const p = k.split('\u0000'); if (A.get(k) !== B.get(k) && asked.has(`${p[0]}\u0000${p.at(-1)}`) && clean.has(p.at(-1)) && cleanB.has(p.at(-1))) out.add(k); }
+  return out;
+}
+
 // Compare a measurement with fixes applied against the baseline.
 // A finding is gone when no finding of its rule on its pages is about the
 // same element any more, and one of its pages was re-checked cleanly. (Not
 // by fingerprint alone: a fix may change what the fingerprint is made of,
 // e.g. the accessible name in the locator.)
-export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) {
+// `unsteady` (see unsteadyIn): what comes and goes by itself is neither a regression nor gone.
+export function evaluate(before, after, fixes, { standard = 'wcag22-aa', unsteady = new Set() } = {}) {
   const clean = cleanPages(before);
   const cleanAfter = cleanPages(after);
   const still = new Set();
-  for (const f of after.findings) for (const o of f.occurrences) still.add(`${identity(f)}\u0000${o.page}`);
+  for (const f of after.findings) for (const o of f.occurrences) still.add(on(f, o.page));
   const isGone = (fp) => {
     const f = before.findings.find((x) => x.fingerprint === fp);
     const pages = f.occurrences.map((o) => o.page);
-    return pages.some((p) => cleanAfter.has(p)) && !pages.some((p) => still.has(`${identity(f)}\u0000${p}`));
+    return pages.some((p) => cleanAfter.has(p)) && !pages.some((p) => still.has(on(f, p)) || unsteady.has(on(f, p)));
   };
   const gone = new Set(fixes.filter((fx) => isGone(fx.fingerprint)).map((fx) => fx.fingerprint));
   const claims = new Map();
@@ -256,7 +258,7 @@ export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) 
   // a control the fix made reachable now meets the focus checks' questions, and was worse before.
   const element = (f) => identity(f).slice(f.rule.length + 1);
   const fixed = new Set(before.findings.filter((f) => gone.has(f.fingerprint)).map(element));
-  const b0 = buckets(before, standard), b1 = buckets(after, standard, (f) => f.kind === 'review' && fixed.has(element(f)));
+  const b0 = buckets(before, standard, (f, page) => unsteady.has(on(f, page))), b1 = buckets(after, standard, (f, page) => unsteady.has(on(f, page)) || (f.kind === 'review' && fixed.has(element(f))));
   const regressions = [];
   for (const [k, n1] of b1) {
     const [rule, page] = k.split('\u0000');
@@ -270,4 +272,86 @@ export function evaluate(before, after, fixes, { standard = 'wcag22-aa' } = {}) 
   const asked = after.asked ? new Set(after.asked) : null;
   const lost = [...clean].filter((p) => (!asked || asked.has(p)) && !cleanAfter.has(p));
   return { gone, regressions, lost };
+}
+
+/** What somebody can do with a text without going anywhere: what CSS calls it, for the element and all around it. */
+const TOUCHED = [['under the pointer', ['hover']], ['with the keyboard on it', ['focus', 'focus-visible', 'focus-within']], ['while it is pressed', ['hover', 'active']]];
+
+/** In page, of a marked element: its text's colour and what is behind it, or why that is not one colour. */
+const SEEN = () => {
+  const el = document.querySelector('[data-wrkr-now]'), rgb = (s) => { const m = /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?/.exec(s); return m && { r: +m[1], g: +m[2], b: +m[3], a: m[4] == null ? 1 : +m[4] }; };
+  for (let e = el; e; e = e.parentElement) {
+    const cs = getComputedStyle(e), c = rgb(cs.backgroundColor);
+    if (cs.backgroundImage !== 'none' || (c && c.a > 0 && c.a < 1) || Number(cs.opacity) < 1) return { colour: rgb(getComputedStyle(el).color), behind: null };
+    if (c?.a === 1) return { colour: rgb(getComputedStyle(el).color), behind: c };
+  }
+  return { colour: rgb(getComputedStyle(el).color), behind: { r: 255, g: 255, b: 255, a: 1 } };
+};
+
+/** The pages of a main part ([{ page, held, out }], agent/parts.js), opened as they are now: what is wrong with it on the first that is not right, or null. */
+export async function mainNow(mains, { serverUrl, viewport, states = null }) {
+  const browser = await chromium.launch(launchOptions());
+  try {
+    for (const m of mains) {
+      const { page, close } = await openKey(browser, serverUrl, m.page, { viewport, states });
+      try { const no = await page.evaluate(MAIN_NOW, m); if (no) return `A second reader, who got only what the parts of ${m.page} say, picked other ones: ${no}.`; } finally { await close(); }
+    }
+    return null;
+  } finally { await browser.close(); }
+}
+
+/**
+ * What a repaired colour is on the page now, on the build served at serverUrl. wanted: [{ f, colour, needs }]: the colour that was
+ * promised and the contrast it needs. Returns Map fingerprint -> a text, when it does not have it, or { then }, when it cannot be read
+ * under the pointer, with the keyboard on it, while it is pressed or in the dark colours the page may have. (The browser is told to act as if; nothing is pressed.
+ * keep: a folder for a picture of each of these, for whoever judges. What a visited link looks like no page can ask: named, when the styles give it a colour of its own.)
+ */
+export async function coloursNow(wanted, { serverUrl, viewport, states = null, pages, keep = null }) {
+  const out = new Map(), browser = await chromium.launch(launchOptions());
+  try {
+    for (const [key, list] of Map.groupBy(wanted, ({ f }) => f.occurrences.find((o) => pages.includes(o.page))?.page)) {
+      if (!key) { for (const { f } of list) out.set(f.fingerprint, 'no page it is on was measured after'); continue; }
+      const { page, close } = await openKey(browser, serverUrl, key, { viewport, states });
+      try {
+        await page.addStyleTag({ content: '*,*::before,*::after{transition:none!important;animation:none!important}' });
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
+        for (const { f, colour, needs } of list) {
+          const there = await inPage(page, (here, place) => {
+            for (const e of document.querySelectorAll('[data-wrkr-now], [data-wrkr-around]')) for (const a of ['data-wrkr-now', 'data-wrkr-around']) e.removeAttribute(a);
+            const el = here(place, { built: true });
+            if (!el) return null;
+            el.setAttribute('data-wrkr-now', '');
+            for (let e = el; e; e = e.parentElement) e.setAttribute('data-wrkr-around', '');
+            const visited = [...document.styleSheets].some((sh) => { try { return [...sh.cssRules].some(function has(r) { return (r.selectorText?.includes(':visited') && r.style.color && el.matches(r.selectorText.replace(/:visited/g, ''))) || [...r.cssRules ?? []].some(has); }); } catch { return false; } });
+            return { visited };
+          }, placeOf(f, f.occurrences.find((o) => o.page === key)));
+          if (!there) { out.set(f.fingerprint, 'its text could not be looked at again, so its new colour is not known'); continue; }
+          const rest = await page.evaluate(SEEN);
+          if (!rest.colour || ['r', 'g', 'b'].some((k) => Math.abs(rest.colour[k] - colour[k]) > 1)) { out.set(f.fingerprint, `the edit gives it ${toHex(colour)} and its text has ${rest.colour ? toHex(rest.colour) : 'no plain colour'}: either something else decides its colour here, or another element stands in its place now`); continue; }
+          const { root } = await cdp.send('DOM.getDocument', { depth: 0 }), { nodeIds: nodes } = await cdp.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '[data-wrkr-around]' });
+          const bad = [];
+          for (const [when, classes] of TOUCHED) {
+            for (const nodeId of nodes) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: classes });
+            if (keep) await page.locator('[data-wrkr-now]').first().evaluate((e) => e.scrollIntoView({ block: 'center' })).then(() => page.screenshot({ path: join(keep, `${f.fingerprint}-${when.replace(/\W+/g, '-')}.png`) })).catch(() => {});
+            const now = await page.evaluate(SEEN), r = now.colour && now.behind ? ratio(seenOn(now.colour, now.behind), now.behind) : null;
+            if (r === null) bad.push(`${when} what is behind it is not one colour, so nobody measured whether it can be read`);
+            else if (r < needs) bad.push(`${when} it is ${toHex(now.colour)}, ${r.toFixed(2)}:1, and needs ${needs}:1`);
+          }
+          for (const nodeId of nodes) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+          // (Who asks for dark colours gets them where the project has some: a colour chosen on the light ground can be lost there.)
+          await page.emulateMedia({ colorScheme: 'dark' });
+          const dark = await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); })).then(() => page.evaluate(SEEN)).finally(() => page.emulateMedia({ colorScheme: 'light' }));
+          if (dark.colour && JSON.stringify(dark) !== JSON.stringify(rest)) {
+            const r = dark.behind ? ratio(seenOn(dark.colour, dark.behind), dark.behind) : null;
+            if (r === null) bad.push('in the dark colours of the page what is behind it is not one colour, so nobody measured whether it can be read');
+            else if (r < needs) bad.push(`in the dark colours of the page it is ${toHex(seenOn(dark.colour, dark.behind))} on ${toHex(dark.behind)}, ${r.toFixed(2)}:1, and needs ${needs}:1`);
+          }
+          if (there.visited) bad.push('once visited it has a colour of its own, which no page can be asked for');
+          if (bad.length) out.set(f.fingerprint, { then: `But ${bad.join('; ')}.` });
+        }
+      } finally { await close(); }
+    }
+  } finally { await browser.close(); }
+  return out;
 }
