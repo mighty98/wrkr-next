@@ -117,6 +117,34 @@ export function settleInPage(cause, budget = SETTLE_BUDGET_MS) {
 }
 export { SETTLE_BUDGET_MS };
 
+// In page: movement made in CSS is on the browser's own clock, and where a thing is while it moves depends on when one
+// looks. What moves to an end is there at once, with the events an app waits for; what moves for ever stands at its
+// start. Was there any? (The app is told with the next frame.)
+export const STILL = () => {
+  const moving = document.getAnimations().filter((a) => a.playState === 'running' || a.pending);
+  if (!moving.length) return false;
+  for (const a of moving) try { if (Number.isFinite(Number(a.effect?.getComputedTiming().endTime))) a.finish(); else { a.pause(); a.currentTime = 0; } } catch { a.cancel(); }
+  return true;
+};
+
+/**
+ * Has the page come to rest after an input? Not only that the work the input caused is done (settle): what it asked a server for
+ * is there, what moved has stopped, and after two frames, in which the page is told of all that, there is still nothing.
+ * asked: the requests that are open since the input. false: it was still at work when `until` came, and what it shows is halfway to something.
+ */
+export async function atRest(page, { cause, asked, until }) {
+  const busy = () => page.evaluate((c) => window.__wrkrPending?.(c) ?? 0, cause);
+  const frames = () => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+  await page.evaluate(() => { const t = window.__wrkrIdle; if (t) t.armed = t.open = 0; });
+  while (Date.now() < until) {
+    if (asked.size || await busy()) { await new Promise((ok) => setTimeout(ok, 16)); continue; }
+    const moved = await page.evaluate(STILL);
+    await frames();
+    if (!moved && !asked.size && !(await busy())) return true;
+  }
+  return false;
+}
+
 // Deadline for the check currently running; long loops stop when it passes,
 // so a check over its budget ends cleanly instead of running on in the
 // background while the next check starts. Checks run in two lanes at once

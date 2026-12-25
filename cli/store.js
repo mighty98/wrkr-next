@@ -7,14 +7,25 @@
 // Delta, per fingerprint:
 //   new         never seen before
 //   persisting  open in the registry and seen again
-//   regressed   marked fixed by an earlier run and seen again
-//   fixed       open, not seen, and a page it was seen on was scanned again
-//               without check errors (so its absence is a measurement)
+//   regressed   not seen by an earlier run that looked, and seen again
+//   notSeen     open, not seen, and a page it was seen on was scanned again
+//               without check errors, and its check left nothing out there (so its absence is a measurement). Two scans
+//               do not tell why: repaired, or something that comes and goes. That it was
+//               repaired only wrkr fix can say, which knows what was changed.
+//               (Older stores call it fixed.)
 //   unverified  open, not seen, but none of its pages was re-checked cleanly
 //               (page not scanned this run, or a check errored there)
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha, FINGERPRINT_SCHEME } from './findings.js';
+
+/**
+ * Did the checks run on this page (of a report)? An error of a check that names its rules (it got to nothing it had to try,
+ * engine/render-checks.js tally) speaks for those alone.
+ */
+export const ran = (page, rule = null) => page.status === 'ok' && page.checkErrors.every((e) => e.rules && !(rule && e.rules.includes(rule)));
+/** And did the check of this rule leave nothing out? Only then is a finding that is not there one that is gone. */
+export const wholly = (page, rule) => ran(page, rule) && !page.tried?.some((t) => t.rules.includes(rule));
 
 const canonical = (v) => (Array.isArray(v) ? `[${v.map(canonical).join(',')}]`
   : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
@@ -81,15 +92,15 @@ export class Store {
     const status = {};
     for (const f of findings) {
       const prev = reg.findings[f.fingerprint];
-      status[f.fingerprint] = !prev ? 'new' : prev.status === 'fixed' ? 'regressed' : 'persisting';
+      status[f.fingerprint] = !prev ? 'new' : prev.status !== 'open' ? 'regressed' : 'persisting';
     }
-    const fixed = [], unverified = [];
+    const notSeen = [], unverified = [];
     for (const [fp, r] of Object.entries(reg.findings)) {
       if (r.status !== 'open' || current.has(fp)) continue;
       const item = { fingerprint: fp, rule: r.rule, sc: r.sc, kind: r.kind, locator: r.locator, pages: r.pages };
-      (r.pages.some((p) => cleanPages.has(p)) ? fixed : unverified).push(item);
+      (r.pages.some((p) => cleanPages.has(p, r.rule)) ? notSeen : unverified).push(item);
     }
-    return { status, fixed, unverified, previousRuns: this.ledger().length };
+    return { status, notSeen, unverified, previousRuns: this.ledger().length };
   }
 
   // Record the run: registry update and a ledger line.
@@ -104,10 +115,10 @@ export class Store {
       for (const o of f.occurrences) if (!r.pages.includes(o.page)) r.pages.push(o.page);
       reg.findings[f.fingerprint] = r;
     }
-    for (const x of delta.fixed) {
+    for (const x of delta.notSeen) {
       const r = reg.findings[x.fingerprint];
-      r.status = 'fixed';
-      r.history.push({ run: runId, event: 'fixed' });
+      r.status = 'not-seen';
+      r.history.push({ run: runId, event: 'not-seen' });
     }
     writeFileSync(this.registryFile, JSON.stringify(reg, null, 1));
 
@@ -115,7 +126,7 @@ export class Store {
     const body = {
       seq: entries.length + 1, runId, date, tool, target, pages,
       findings: { total: findings.length, fail: findings.filter((f) => f.kind === 'fail').length, review: findings.filter((f) => f.kind === 'review').length, digest },
-      delta: { new: count(delta, 'new'), persisting: count(delta, 'persisting'), regressed: count(delta, 'regressed'), fixed: delta.fixed.length, unverified: delta.unverified.length },
+      delta: { new: count(delta, 'new'), persisting: count(delta, 'persisting'), regressed: count(delta, 'regressed'), notSeen: delta.notSeen.length, unverified: delta.unverified.length },
       reportDigest,
       prev: entries.at(-1)?.hash ?? GENESIS,
     };

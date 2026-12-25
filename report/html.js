@@ -6,7 +6,7 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const md = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const DELTA_LABEL = { new: 'New', persisting: 'Persisting', regressed: 'Regressed', fixed: 'Fixed', unverified: 'Not re-checked' };
+const DELTA_LABEL = { new: 'New', persisting: 'Persisting', regressed: 'Regressed', notSeen: 'Not seen again', unverified: 'Not re-checked' };
 const LEVEL_LABEL = { A: 'Level A', AA: 'Level AA', AAA: 'Level AAA', 'best-practice': 'Best practice' };
 
 const CSS = `
@@ -41,7 +41,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .b-fail{color:var(--fail);background:var(--fail-bg)}
 .b-review{color:var(--review);background:var(--review-bg)}
 .b-new,.b-regressed{color:var(--new);background:var(--new-bg)}
-.b-fixed,.b-persisting{color:var(--ok);background:var(--ok-bg)}
+.b-persisting{color:var(--ok);background:var(--ok-bg)}
 .b-persisting{color:var(--muted);background:var(--panel)}
 .b-plain{color:var(--muted);background:var(--panel)}
 .rule{border:1px solid var(--line);border-radius:8px;padding:16px;margin:16px 0;background:var(--bg)}
@@ -201,8 +201,8 @@ export function renderHtml(report, shots = {}) {
   const pageOptions = report.pages.filter((p) => p.status === 'ok').map((p) => `<option value="${esc(p.key)}">${esc(p.key)}</option>`).join('');
   const scOptions = s.byCriterion.map((c) => `<option value="${esc(c.sc)}">${c.sc === 'best-practice' ? 'Best practice (no criterion)' : `${esc(c.sc)} ${esc(report.wcag[c.sc]?.handle ?? '')}`}</option>`).join('');
   const sevRows = ['fail', 'review'].flatMap((k) => ['A', 'AA', 'AAA', 'best-practice'].map((l) => [k, l, s.bySeverity[`${k}:${l}`] ?? 0])).filter(([, , n]) => n);
-  const fixedList = report.fixed.length
-    ? `<div class="table-wrap" tabindex="0" role="group" aria-label="Fixed since the previous run (scrolls sideways on small screens)"><table><caption>Fixed since the previous run</caption><thead><tr><th scope="col">Rule</th><th scope="col">Criteria</th><th scope="col">Element</th><th scope="col">Pages</th></tr></thead><tbody>${report.fixed.map((f) => `<tr><td><code>${esc(f.rule)}</code></td><td>${esc(f.sc.join(', ') || 'best practice')}</td><td><code>${esc(f.locator)}</code></td><td>${esc(f.pages.join(', '))}</td></tr>`).join('')}</tbody></table></div>`
+  const goneList = report.notSeen.length
+    ? `<div class="table-wrap" tabindex="0" role="group" aria-label="Not seen again since the previous run (scrolls sideways on small screens)"><table><caption>Not seen again since the previous run</caption><thead><tr><th scope="col">Rule</th><th scope="col">Criteria</th><th scope="col">Element</th><th scope="col">Pages</th></tr></thead><tbody>${report.notSeen.map((f) => `<tr><td><code>${esc(f.rule)}</code></td><td>${esc(f.sc.join(', ') || 'best practice')}</td><td><code>${esc(f.locator)}</code></td><td>${esc(f.pages.join(', '))}</td></tr>`).join('')}</tbody></table></div>`
     : '';
   const failCount = s.fail, reviewCount = s.review;
   return `<!doctype html>
@@ -235,7 +235,7 @@ export function renderHtml(report, shots = {}) {
 <li><strong>${s.components}</strong> distinct components (same markup grouped)</li>
 <li><strong>${report.pages.filter((p) => p.status === 'ok').length}</strong> of ${report.pages.length} pages checked</li>
 <li><strong>${firstRun ? '–' : d.new + d.regressed}</strong> new or regressed${firstRun ? ' (first run)' : ''}</li>
-<li><strong>${firstRun ? '–' : d.fixed}</strong> fixed since last run</li>
+<li><strong>${firstRun ? '–' : d.notSeen}</strong> not seen again since the last run</li>
 </ul>
 <p>A <strong>failure</strong> is a measured violation of a WCAG 2.2 success criterion. An item that <strong>needs review</strong> is something the wrkr detected but cannot decide: a person must judge it. Findings with the same rule and the same markup are grouped as one component. Severity is reported as the outcome and the WCAG conformance level of the criterion (A is the minimum level); the wrkr does not invent impact scores.</p>
 <div class="table-wrap" tabindex="0" role="group" aria-label="Findings by WCAG criterion (scrolls sideways on small screens)"><table>
@@ -253,16 +253,16 @@ export function renderHtml(report, shots = {}) {
 </table></div>
 
 <h2 id="changes">Changes since last run</h2>
-${firstRun ? `<p>This is the first run recorded in the store (<code>${esc(report.run.store)}</code>). The next run will report new, persisting, fixed and regressed findings.</p>`
+${firstRun ? `<p>This is the first run recorded in the store (<code>${esc(report.run.store)}</code>). The next run will report new, persisting and returning findings, and those that were not seen again.</p>`
     : `<ul class="cards">
 <li><strong>${d.new}</strong> new</li>
-<li><strong>${d.regressed}</strong> regressed (fixed before, back now)</li>
+<li><strong>${d.regressed}</strong> regressed (not seen in an earlier run, back now)</li>
 <li><strong>${d.persisting}</strong> persisting</li>
-<li><strong>${d.fixed}</strong> fixed</li>
+<li><strong>${d.notSeen}</strong> not seen again: repaired, or something that comes and goes</li>
 <li><strong>${d.unverified}</strong> not re-checked</li>
 </ul>
 <p>Compared with ${esc(plural(d.previousRuns, 'previous run'))} in <code>${esc(report.run.store)}</code>. “Fixed” means a page where the finding was seen before was checked again, with every check completing, and the finding is gone. “Not re-checked” findings were on pages not scanned this time (or where a check errored) and stay open.</p>
-${fixedList}`}
+${goneList}`}
 
 <form id="filters" class="filters" hidden aria-labelledby="filters-legend">
 <fieldset>
@@ -296,15 +296,15 @@ ${reviewCount ? section('review', report.findings, report, shots) : '<p>Nothing 
 <div class="table-wrap" tabindex="0" role="group" aria-label="Pages and states (scrolls sideways on small screens)"><table>
 <caption>Pages and states</caption>
 <thead><tr><th scope="col">Page</th><th scope="col">State</th><th scope="col">Title</th><th scope="col" class="n">Failures</th><th scope="col" class="n">Review</th><th scope="col">Status</th></tr></thead>
-<tbody>${report.pages.map((p) => `<tr><th scope="row"><a href="${esc(p.url)}">${esc(p.key)}</a></th><td>${esc(p.state.label)}${p.state.id !== 'initial' && p.state.how ? `<br><small>${esc(p.state.how)}</small>` : ''}</td><td>${esc(p.title ?? '')}</td><td class="n">${p.fail}</td><td class="n">${p.review}</td><td>${p.status === 'ok' ? (p.checkErrors.length ? `checked; ${esc(plural(p.checkErrors.length, 'check'))} errored: ${p.checkErrors.map((e) => `${esc(e.check)} (${esc(e.error)})`).join('; ')}` : 'all checks completed') : esc(`${p.status}: ${p.error ?? ''}`)}</td></tr>`).join('')}</tbody>
+<tbody>${report.pages.map((p) => `<tr><th scope="row"><a href="${esc(p.url)}">${esc(p.key)}</a></th><td>${esc(p.state.label)}${p.state.id !== 'initial' && p.state.how ? `<br><small>${esc(p.state.how)}</small>` : ''}</td><td>${esc(p.title ?? '')}</td><td class="n">${p.fail}</td><td class="n">${p.review}</td><td>${p.status === 'ok' ? (p.checkErrors.length ? `checked; ${esc(plural(p.checkErrors.length, 'check'))} errored: ${p.checkErrors.map((e) => `${esc(e.check)} (${esc(e.error)})`).join('; ')}` : 'all checks completed') + (p.tried ?? []).filter((t) => t.tried && t.why && !t.told).map((t) => `; ${esc(t.check)} tried ${t.tried} of ${t.of}: ${esc(t.why)}`).join('') : esc(`${p.status}: ${p.error ?? ''}`)}</td></tr>`).join('')}</tbody>
 </table></div>
 ${interactionsSection(report.interactions)}
 <h2 id="ledger">Run ledger</h2>
 <p>Every run appends a line to <code>ledger.jsonl</code> in the store, holding the run id, date, tool versions, pages and a digest of the findings, plus the hash of the previous line. Changing or removing any past run breaks the chain. Verification of this store: <strong>${report.ledger.verified.ok ? `intact (${esc(plural(report.ledger.verified.entries, 'run'))})` : `BROKEN: ${esc(report.ledger.verified.problems.join('; '))}`}</strong>.</p>
 <div class="table-wrap" tabindex="0" role="group" aria-label="Runs, newest last (scrolls sideways on small screens)"><table>
 <caption>Runs, newest last</caption>
-<thead><tr><th scope="col" class="n">#</th><th scope="col">Date</th><th scope="col" class="n">Failures</th><th scope="col" class="n">Review</th><th scope="col" class="n">New</th><th scope="col" class="n">Fixed</th><th scope="col">Hash</th></tr></thead>
-<tbody>${report.ledger.history.map((e) => `<tr><th scope="row" class="n">${e.seq}</th><td>${esc(e.date)}</td><td class="n">${e.findings.fail}</td><td class="n">${e.findings.review}</td><td class="n">${e.delta.new}</td><td class="n">${e.delta.fixed}</td><td><code>${esc(e.hash.slice(0, 16))}</code></td></tr>`).join('')}</tbody>
+<thead><tr><th scope="col" class="n">#</th><th scope="col">Date</th><th scope="col" class="n">Failures</th><th scope="col" class="n">Review</th><th scope="col" class="n">New</th><th scope="col" class="n">Not seen again</th><th scope="col">Hash</th></tr></thead>
+<tbody>${report.ledger.history.map((e) => `<tr><th scope="row" class="n">${e.seq}</th><td>${esc(e.date)}</td><td class="n">${e.findings.fail}</td><td class="n">${e.findings.review}</td><td class="n">${e.delta.new}</td><td class="n">${(e.delta.notSeen ?? e.delta.fixed)}</td><td><code>${esc(e.hash.slice(0, 16))}</code></td></tr>`).join('')}</tbody>
 </table></div>
 </main>
 <footer>

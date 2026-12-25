@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The email field has only a placeholder and no visible label in the picture, and the same input in auth.component.html serves both /login and /register, so one aria-label=\"Email\" on that input names it in one place without adding visible text.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 30,
+   "endLine": 36,
+   "change": "add aria-label=\"Email\" to the email input, keeping its placeholder"
+  }
+ ],
+ "risk": "low"
+}

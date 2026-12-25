@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The field asks for the user's own email address on both the login and register forms, which share this one input, so it takes the email autocomplete token in one place.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 30,
+   "endLine": 36,
+   "change": "add autocomplete=\"email\" to the email input"
+  }
+ ],
+ "risk": "low"
+}

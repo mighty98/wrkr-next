@@ -45,7 +45,8 @@ function readDecls(src, from, to, base) {
         const pStart = start + m[1].length;
         const vOff = part.indexOf(':') + 1;
         const lead = part.slice(vOff).length - part.slice(vOff).trimStart().length;
-        out.push({ prop: m[2].toLowerCase(), value: m[3], start: base + pStart, vStart: base + start + vOff + lead, vEnd: base + start + vOff + lead + m[3].length, end: base + i });
+        out.push({ prop: m[2].startsWith('--') ? m[2] : m[2].toLowerCase(), // (a name of the project's own is another one in other letters)
+           value: m[3], start: base + pStart, vStart: base + start + vOff + lead, vEnd: base + start + vOff + lead + m[3].length, end: base + i });
       }
       start = i + 1;
     }

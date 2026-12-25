@@ -1,0 +1,25 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/App.tsx",
+   "startLine": 242,
+   "endLine": 242,
+   "replacement": "              disabled={!enabled}\n              aria-label={t('switchTheme')}"
+  },
+  {
+   "file": "src/locales/default/en.ts",
+   "startLine": 23,
+   "endLine": 23,
+   "replacement": "  tryDemo: 'Explore a sample workspace',\n  switchTheme: 'Switch theme',"
+  },
+  {
+   "file": "src/locales/default/zh.ts",
+   "startLine": 24,
+   "endLine": 24,
+   "replacement": "  tryDemo: '体验示例空间',\n  switchTheme: '切换主题',"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Names the moon/sun icon button by what it does, switching the theme, through t() with a new switchTheme key in the English and Chinese locale files."
+}

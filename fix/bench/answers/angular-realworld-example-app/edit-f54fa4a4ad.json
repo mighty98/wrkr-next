@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/index.html",
+   "startLine": 2,
+   "endLine": 2,
+   "replacement": "<html lang=\"en\">"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The page text shown in the screenshots is English, so lang=\"en\" on the html element tells assistive technology the language without changing anything visible."
+}
