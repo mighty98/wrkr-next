@@ -44,6 +44,20 @@ const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 
 export const luminance = ({ r, g, b }) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 export const ratio = (x, y) => { const a = luminance(x), b = luminance(y); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
 
+/**
+ * Two colours that say something by one being darker than the other (a text that steps back further, a button under the pointer):
+ * is that gone when `a`, `b` become `c`, `d`? Gone is that both are the same now, or that the other one is darker now and by
+ * less than before. (A smaller step the same way is no loss anybody could name without looking.)
+ */
+export function stepLost([a, b], [c, d]) {
+  const by = (x, y) => Math.log((luminance(x) + 0.05) / (luminance(y) + 0.05)), was = by(a, b), is = by(c, d);
+  return toHex(a) !== toHex(b) && (toHex(c) === toHex(d) || (was * is < 0 && Math.abs(is) < Math.abs(was)));
+}
+
+/** One colour, so many times darker (or lighter) than it is, as W3C measures it: hue kept. null when there is no such colour. */
+const WHITE = { r: 255, g: 255, b: 255, a: 1 }, BLACK = { r: 0, g: 0, b: 0, a: 1 };
+export const moved = (c, times, darker) => (darker ? nearestPassing(c, WHITE, times * ratio(c, WHITE)) : nearestPassing(c, BLACK, times * ratio(c, BLACK)))?.color ?? null;
+
 export function rgbToHsl({ r, g, b }) {
   r /= 255; g /= 255; b /= 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
@@ -63,12 +77,19 @@ export function hslToRgb(h, s, l) {
 
 export const toHex = ({ r, g, b }) => `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 
+// A translucent colour as it is seen on an opaque one.
+export const seenOn = (c, bg) => (c.a == null || c.a >= 1 ? c : { ...Object.fromEntries(['r', 'g', 'b'].map((k) => [k, Math.round(c[k] * c.a + bg[k] * (1 - c.a))])), a: 1 });
+
+// Is one the other, only lighter or darker? (What moving the lightness of `a` to that of `b` gives, as eight bits can say it.)
+export function sameTint(a, b) {
+  const { h, s } = rgbToHsl(a), c = hslToRgb(h, s, rgbToHsl(b).l);
+  return ['r', 'g', 'b'].every((k) => Math.abs(c[k] - b[k]) <= 1);
+}
+
 // The colour closest to `fg` in lightness, same hue and saturation, whose
-// contrast with `bg` is at least `target` (a small margin is added so
-// rounding and anti-aliasing don't land it back under). null if neither
-// direction gets there.
-export function nearestPassing(fg, bg, target, margin = 0.1) {
-  const want = target + margin;
+// contrast with `bg` is at least `target`, measured on the colour as it is
+// written (rounded to eight bits). null if neither direction gets there.
+export function nearestPassing(fg, bg, want) {
   if (ratio(fg, bg) >= want) return { color: fg, ratio: ratio(fg, bg), delta: 0 };
   const { h, s, l } = rgbToHsl(fg);
   const tries = [];

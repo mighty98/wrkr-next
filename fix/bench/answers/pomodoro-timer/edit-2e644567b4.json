@@ -1,0 +1,25 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/App.tsx",
+   "startLine": 257,
+   "endLine": 257,
+   "replacement": "              className=\"icon-button\"\n              aria-label={t('openSettings')}"
+  },
+  {
+   "file": "src/locales/default/en.ts",
+   "startLine": 25,
+   "endLine": 25,
+   "replacement": "  recovery: 'Your saved data could not be read. It has not been overwritten.',\n  openSettings: 'Open settings',"
+  },
+  {
+   "file": "src/locales/default/zh.ts",
+   "startLine": 26,
+   "endLine": 26,
+   "replacement": "  recovery: '无法读取已有数据，原始内容尚未被覆盖。',\n  openSettings: '打开设置',"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Names the sliders icon button by what it does, opening the settings dialog, through t() with a new openSettings key in the English and Chinese locale files."
+}

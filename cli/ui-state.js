@@ -63,7 +63,7 @@ export function state(root) {
   const writing = new Map(all.filter((j) => j.args[0] === 'fix').reverse().map((j) => [j.args[1], brief(j)]));
   const findings = latestFindings(root).filter((f) => !f.merged_into).map((f) => {
     const fix = readFix(root, f.id);
-    return { ...f, at: last[f.check]?.created_at ?? null, code: f.snippet ?? lineAt(root, f), writing: writing.get(f.id) ?? null, kept: fix && { label: fix.label, why: fix.why ?? null, explanation: fix.explanation ?? null, steps: fix.steps ?? [], diff: fix.diff ?? fix.patch ?? '', taken: fix.taken ?? null } };
+    return { ...f, at: last[f.check]?.created_at ?? null, code: f.snippet ?? lineAt(root, f), writing: writing.get(f.id) ?? null, kept: fix && { label: fix.label, why: fix.why ?? null, explanation: fix.explanation ?? null, steps: [...(fix.backing ? [{ name: 'what stands behind it', result: fix.backing }] : []), ...(fix.steps ?? [])], diff: fix.diff ?? fix.patch ?? '', taken: fix.taken ?? null } };
   });
   return {
     version: VERSION,

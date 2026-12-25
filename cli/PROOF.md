@@ -28,6 +28,8 @@ By criterion (fail / review): 1.1.1 46/0 · 1.3.1 2/50 · 1.4.3 17/7 · 1.4.4 0/
 
 ### Delta, every status
 
+(Measured when "not seen again" was still called "fixed". The numbers and words below are of that run.)
+
 The "fixed" copy (`out/proof/bad-fixed`, made by `proof.sh`) changes only home.html: `lang="en"`,
 alt text on its four nav images, plus a new icon-only close button (a new defect).
 
@@ -126,5 +128,5 @@ false positives on a very tall page (passed to the main session).
 
 `node cli/test.mjs`: locator stability under class and wrapper churn, unnamed-element locators,
 document-order numbering, merging the same rule twice on one element, delta classification
-(new / persisting / fixed / not re-checked / regressed), and ledger tamper detection (an edited
+(new / persisting / not seen again / not re-checked / regressed), and ledger tamper detection (an edited
 entry and a dropped entry).

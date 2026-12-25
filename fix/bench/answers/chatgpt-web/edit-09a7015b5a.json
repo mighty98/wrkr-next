@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app.scss",
+   "startLine": 444,
+   "endLine": 446,
+   "replacement": ".default-text {\n  color: hsl(0, 0%, 21%) !important;\n}\n\n.default-text:focus-visible {\n  outline: 2px solid currentColor;\n  outline-offset: 2px;\n}"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds a :focus-visible rule with a 2px currentColor outline and 2px offset after the .default-text colour rule, so keyboard focus shows on the ellipsis button; the live probe did not find the element on a fresh load, so the finding needs a re-check."
+}

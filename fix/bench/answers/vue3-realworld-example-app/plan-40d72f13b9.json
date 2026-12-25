@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The username field on the registration form asks for the user's own name, so it takes the HTML autocomplete token username on its input; a one-place change.",
+ "sites": [
+  {
+   "file": "src/pages/Register.vue",
+   "startLine": 28,
+   "endLine": 35,
+   "change": "add autocomplete=\"username\" to the username input"
+  }
+ ],
+ "risk": "low"
+}

@@ -78,9 +78,11 @@ export class Ports {
 
   impact(lines, options) {
     const got = impact(this, lines, options), names = new Map(this.of('http').filter((p) => p.handler).map((p) => [p.handler, nameOf(p)]));
+    // each step in the words of the code: who, what it does with the next one, and on which line
+    const told = (way) => way.map(({ f, by, path, line }) => ({ name: f ? names.get(f) && !f.name ? names.get(f) : f.q : '', by, path, line }));
     return {
-      functions: got.functions.map(({ f, far }) => ({ ...this.place(f, names.get(f)), far })),
-      ports: got.ports.map((p) => ({ port: this.view(p), across: this.across(p).map((x) => ({ port: this.view(x.port), how: x.how })) })),
+      functions: got.functions.map(({ f, far, way }) => ({ ...this.place(f, names.get(f)), far, way: told(way) })),
+      ports: got.ports.map(({ port: p, way }) => ({ port: this.view(p), way: told(way), across: this.across(p).map((x) => ({ port: this.view(x.port), how: x.how })) })),
       unseen: { calls: got.unseen.map((u) => ({ path: u.mod.path, line: u.line, name: u.name })), left: got.left, ...this.blind() },
     };
   }
