@@ -2,7 +2,7 @@
 // followed through imports, types and values, never matched by name.
 // Files in a language the graph has no reader for are not covered: `covers` says so.
 import { languageOf } from '../../../graph/index.mjs';
-import { isGenerated, isTest } from '../source/lang.js';
+import { isTest } from '../source/lang.js';
 
 export const bare = (name) => name.split(/[.#]|::/).pop();
 const PLACES = new Set(['line', 'start', 'end', 'l']);   // where something stands says nothing about what it is
@@ -29,7 +29,7 @@ export class Links {
   }
 
   /** Does the graph read this file's language? */
-  static reads(file) { return !!file && !!languageOf(file) && !isGenerated(file); }
+  static reads(file) { return !!file && !!languageOf(file); }
   covers(file) { return Links.reads(file); }
 
   /** The definition a parsed symbol { name, start, end } of a file is. */

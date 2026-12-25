@@ -1,6 +1,6 @@
-// Where the engine binary is: WRKR_SECURITY_BIN, then the prebuilt platform package
-// (@thewrkr/security-<os>-<cpu>, an optional dependency), then a local build (dist/),
-// then wrkr-security on PATH. No Rust needed when the platform package is installed.
+// Where the engine binary is: WRKR_SECURITY_BIN, then the one built from this source, in a checkout that has one,
+// then the prebuilt platform package (@thewrkr/security-<os>-<cpu>, an optional dependency), then a local build
+// (dist/), then wrkr-security on PATH. No Rust needed when the platform package is installed.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -16,6 +16,10 @@ const SUPPORTED = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "wi
 
 export function findBinary() {
   if (process.env.WRKR_SECURITY_BIN) return { bin: process.env.WRKR_SECURITY_BIN, from: "WRKR_SECURITY_BIN" };
+  // a checkout's own `cargo build --release` in crate/ (scripts/ensure-engine.mjs makes one; no package ships it). It
+  // comes before the published package, which is as old as the last release and may not know what this source does.
+  const built = path.join(here, "..", "crate", "target", "release", EXE);
+  if (fs.existsSync(built)) return { bin: built, from: "crate/target" };
   try {
     const dir = path.dirname(require.resolve(`${PLATFORM_PACKAGE}/package.json`));
     const bin = path.join(dir, "bin", EXE);
@@ -28,9 +32,6 @@ export function findBinary() {
   // this repository's layout: packages/security/platforms/security-<os>-<cpu>/bin (staged by scripts/stage.mjs)
   const staged = path.join(here, "..", "platforms", `security-${process.platform}-${process.arch}`, "bin", EXE);
   if (fs.existsSync(staged)) return { bin: staged, from: "staged" };
-  // this repository's layout: a local `cargo build --release` in crate/ (scripts/ensure-engine.mjs makes one)
-  const built = path.join(here, "..", "crate", "target", "release", EXE);
-  if (fs.existsSync(built)) return { bin: built, from: "crate/target" };
   const which = spawnSync(process.platform === "win32" ? "where" : "which", ["wrkr-security"], { encoding: "utf8" });
   if (which.status === 0) {
     // skip npm's own shims for this package (they point back at this wrapper)

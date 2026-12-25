@@ -1,0 +1,9 @@
+{
+ "names": [
+  {
+   "control": 1,
+   "name": "Open janesmith's profile",
+   "why": "Pressed twice, it opens /profile/janesmith and loads that author's profile, and the source binds the link to article.author.username, which tells the avatar apart from the other authors' avatars."
+  }
+ ]
+}

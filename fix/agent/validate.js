@@ -67,12 +67,22 @@ function tagsIn(text) {
 }
 // Text a sighted user reads: markup minus tags, {expressions} and {{ }}.
 function visibleWords(text) {
-  let s = text;
-  for (const t of tagsIn(text).reverse()) s = s.slice(0, t.start) + ' ' + s.slice(t.end);
+  let s = text.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ');
+  for (const t of tagsIn(s).reverse()) s = s.slice(0, t.start) + ' ' + s.slice(t.end);
   s = s.replace(/<\/[\w.:-]+\s*>/g, ' ').replace(/\{\{[\s\S]*?\}\}/g, ' ').replace(/\{[^{}]*\}/g, ' ').replace(/\/\/.*$/gm, ' ');
   return s.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
 }
+/** Does a part of a file lie inside a <style> of it? Nothing there is markup, or text somebody reads. */
+const inStyle = (text, from, to) => [...text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].some((m) => { const a = m.index + m[0].indexOf('>') + 1; return from >= a && to <= a + m[1].length; });
 const attrKey = (a) => a.name ?? a.raw;
+// Lines of a file with the tags they begin or end in: one attribute on a line of its own is no text, and what it belongs to
+// says whether it may change.
+function wholeTags(text, from, to) {
+  let a = from, b = to;
+  for (let i = text.lastIndexOf('<', from - 1); i >= 0 && i > from - 4000; i = i ? text.lastIndexOf('<', i - 1) : -1) { const t = readTag(text, i); if (t && t.end > from) a = i; }
+  for (let i = text.lastIndexOf('<', to - 1); i >= a; i = i ? text.lastIndexOf('<', i - 1) : -1) { const t = readTag(text, i); if (t && t.end > b) b = t.end; }
+  return text.slice(a, b);
+}
 
 function checkMarkup(oldText, newText, { family, conv }) {
   const ow = visibleWords(oldText), nw = visibleWords(newText);
@@ -104,34 +114,6 @@ function checkMarkup(oldText, newText, { family, conv }) {
   }
   return null;
 }
-// The same check on an edit given as offsets (a fix memory template applied to a file).
-export function colourProblemOf(edit) {
-  const text = readFileSync(edit.file, 'utf8');
-  const a = text.lastIndexOf('\n', edit.start - 1) + 1;
-  let b = text.indexOf('\n', edit.end);
-  if (b < 0) b = text.length;
-  const strip = (s) => s.replace(/\r/g, '');
-  return checkColours(strip(text.slice(a, b)), strip(text.slice(a, edit.start) + edit.text + text.slice(edit.end, b)));
-}
-
-// Contrast fixes use the app's tokens: no inline style colour, no bare colour
-// literal in a rule (a new token's definition is the one place for one), no
-// new value for an existing token.
-function checkColours(oldText, newText) {
-  const had = new Set(oldText.split('\n').map((l) => l.trim()));
-  const added = newText.split('\n').filter((l) => !had.has(l.trim()));
-  const defs = (s) => new Map([...s.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)].map((m) => [m[1], m[2].trim()]));
-  const before = defs(oldText);
-  for (const [k, v] of defs(newText)) if (before.has(k) && before.get(k) !== v) return `it gives the existing token ${k} a new value (it changes every use)`;
-  for (const l of added) {
-    if (/^\s*--/.test(l)) continue;
-    if (/\bstyle\s*=\s*["'{][^"'}]*color|\[style\.color\]|\bcolor\s*:\s*['"]/i.test(l)) return 'it sets the colour in an inline style; use a token in a rule';
-    const m = /(?:^|[\s;{])(?:color|background-color|fill)\s*:\s*([^;}]+)/i.exec(l);
-    if (m && !/^\s*var\(/.test(m[1]) && /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(/i.test(m[1])) return `it writes the colour literal "${m[1].trim()}" in a rule; use a token (or define one in the theme block)`;
-  }
-  return null;
-}
-
 // A fix memory template's edit held to the block rule above (templates
 // learned before it: run 3's tagline rule split :root, and came back from
 // memory in slot 71).
@@ -197,6 +179,30 @@ export function plannedProblem(all, mine, { known = new Map(), links = null } = 
   return null;
 }
 
+/** The whole lines an edit changes, as they were and as they are with it. */
+function linesOf(e) {
+  if (e.newLines !== undefined) return [e.oldLines, e.newLines];
+  const text = readFileSync(e.file, 'utf8'), a = text.lastIndexOf('\n', e.start - 1) + 1, n = text.indexOf('\n', e.end), b = n < 0 ? text.length : n;
+  return [text.slice(a, b), text.slice(a, e.start) + e.text + text.slice(e.end, b)];
+}
+/** The attributes edits give, take away or change, by what the lines say before and after. */
+export function changedBy(edits) {
+  const said = (t) => new Map([...t.matchAll(/([\w-]+)\]?(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^{}]*\}))?/g)].map((m) => [m[0], m[1].toLowerCase()]));
+  return [...new Set((edits ?? []).flatMap((e) => { const [a, b] = linesOf(e).map(said); return [...a, ...b].filter(([k]) => !(a.has(k) && b.has(k))).map(([, name]) => name); }))];
+}
+const defsIn = (t) => new Map([...t.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)].map((m) => [m[1], m[2].trim()]));
+
+/**
+ * The text colour a contrast fix ends with: { was, now, plain, renewed }. `now` is null when the edit does not say it plainly; plain: it
+ * is written there itself, not by a name; renewed: names that had another value before the edit.
+ */
+export function newColour(edits, was, known = new Map()) {
+  const lines = edits.map(linesOf), text = lines.map((l) => l[1]).join('\n'), old = defsIn(lines.map((l) => l[0]).join('\n')), given = defsIn(text), defs = new Map([...known, ...given]);
+  const value = (v, n = 0) => { const m = /^var\(\s*(--[\w-]+)/.exec(v); return !m ? v : n < 9 && defs.has(m[1]) ? value(defs.get(m[1]), n + 1) : null; };
+  const set = [...text.matchAll(/(?:^|[\s;{"'])color\s*[:=]\s*["']?([^;}"'\n]+)/g)].map((m) => m[1].replace(/!important/, '').trim()).map((v) => ({ plain: !!parseColor(v), v: value(v) })).find((x) => x.v && parseColor(x.v));
+  return { was, now: set?.v ?? null, plain: !!set?.plain, renewed: [...given].filter(([k, v]) => old.has(k) && old.get(k) !== v).map(([k]) => k) };
+}
+
 // The lowest brace depth reached reading the text (below 0: it closes a block opened before it).
 function lowestDepth(text) {
   let d = 0, low = 0;
@@ -207,27 +213,30 @@ function lowestDepth(text) {
 // Edits from separate tasks may each define the same new token: keep the first
 // definition and drop the repeats. A token defined twice with different values
 // is a conflict (returned, the later edit is not used). `uses`: the earlier
-// edits whose definitions the kept edits now rely on.
+// edits whose definitions the kept edits now rely on. (A name with a value for each theme is
+// defined more than once by the same fix: one of them has to be this one, and all come along.)
 export function dropRepeatedTokens(edits, taken) {
-  const defs = new Map(), by = new Map();
-  for (const x of taken) for (const m of x.text.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)) { defs.set(`${x.rel}\0${m[1]}`, m[2].trim()); by.set(`${x.rel}\0${m[1]}`, x); }
+  const by = new Map();
+  for (const x of taken) for (const m of x.text.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)) { const k = `${x.rel}\0${m[1]}`; by.set(k, [...by.get(k) ?? [], { value: m[2].trim(), edit: x }]); }
+  const defs = new Map();
   const out = [], uses = new Set(), renames = new Map();
   // (A new token with the value of one another fix just added is that token:
   // --text-light-strong and --text-muted-strong, both #757575, in slot 77.)
-  const sameValue = (rel, name, v) => [...by.keys()].map((k) => k.split('\0')).find(([r, n]) => r === rel && n !== name && defs.get(`${r}\0${n}`)?.toLowerCase() === v.toLowerCase())?.[1];
+  const sameValue = (rel, name, v) => [...by.keys()].map((k) => k.split('\0')).find(([r, n]) => r === rel && n !== name && by.get(`${r}\0${n}`).every((d) => d.value.toLowerCase() === v.toLowerCase()))?.[1];
   for (const e of edits) {
     const lines = e.text.split('\n');
     const keep = [];
     for (const l of lines) {
       const m = /^\s*(--[\w-]+)\s*:\s*([^;}\n]+);?\s*$/.exec(l);
-      const had = m ? defs.get(`${e.rel}\0${m[1]}`) : undefined;
-      if (had !== undefined) {
-        if (had !== m[2].trim()) return { conflict: `it defines ${m[1]} as ${m[2].trim()}, another fix as ${had}` };
-        if (by.has(`${e.rel}\0${m[1]}`)) uses.add(by.get(`${e.rel}\0${m[1]}`));
+      const had = m ? by.get(`${e.rel}\0${m[1]}`) : undefined, own = m ? defs.get(`${e.rel}\0${m[1]}`) : undefined;
+      if (had || own !== undefined) {
+        const values = had ? [...new Set(had.map((d) => d.value))] : [own];
+        if (!values.includes(m[2].trim())) return { conflict: `it defines ${m[1]} as ${m[2].trim()}, another fix as ${values.join(' and ')}` };
+        for (const d of had ?? []) uses.add(d.edit);
         continue;
       }
       const twin = m && sameValue(e.rel, m[1], m[2].trim());
-      if (twin) { renames.set(m[1], twin); uses.add(by.get(`${e.rel}\0${twin}`)); continue; }
+      if (twin) { renames.set(m[1], twin); for (const d of by.get(`${e.rel}\0${twin}`)) uses.add(d.edit); continue; }
       keep.push(l);
     }
     const text = keep.join('\n');
@@ -289,12 +298,12 @@ export async function validateChange(changes, sites, windows, { family, conv }) 
       // A new rule goes after the block it is in, not inside it by closing
       // and reopening it (a rule dropped into :root splits the theme in two).
       if ((family === 'contrast' || /\.(css|scss|less|sass)$/.test(rel)) && lowestDepth(repl) < lowestDepth(oldLines)) return { ok: false, why: `${rel}:${c.startLine}: it closes the block it is in to insert a rule; add a new rule after the block` };
-      if (family === 'contrast') {
-        const why = checkColours(oldLines, repl);
-        if (why) return { ok: false, why: `${rel}:${c.startLine}: ${why}` };
-      }
-      if (!/\.(css|scss|less|sass|json|ya?ml)$/.test(rel)) {
-        const why = checkMarkup(oldLines, repl, { family, conv });
+      // (Where the texts are kept a key may be added. What the texts say is not ours to change.)
+      if (windows.find((x) => x.rel === rel && c.startLine >= x.from && c.endLine <= x.to).texts) {
+        const line = (l) => l.trim().replace(/,$/, ''), now = repl.split('\n').map(line), lost = oldLines.split('\n').map(line).find((l) => l && !now.includes(l));
+        if (lost) return { ok: false, why: `${rel}:${c.startLine}: it changes a text that is there: ${lost.slice(0, 80)}` };
+      } else if (!/\.(css|scss|less|sass|json|ya?ml)$/.test(rel) && !inStyle(text, s, e)) {
+        const why = checkMarkup(wholeTags(text, s, e), wholeTags(text.slice(0, s) + repl + text.slice(e), s, s + repl.length), { family, conv });
         if (why) return { ok: false, why: `${rel}:${c.startLine}: ${why}` };
       }
       next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);

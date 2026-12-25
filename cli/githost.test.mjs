@@ -25,7 +25,7 @@ function report({ fail = 2, review = 3, newFail = true } = {}) {
   for (let i = 0; i < fail; i++) findings.push(f(i, 'fail', newFail && i === 0 ? 'new' : 'persisting'));
   for (let i = 0; i < review; i++) findings.push(f(100 + i, 'review', 'persisting'));
   return { schema: 'wrkr/1', pages: [{ status: 'ok' }], findings, wcag: { '1.1.1': { handle: 'Non-text Content', level: 'A' } },
-    summary: { fail, review, byCriterion: [{ sc: '1.1.1', fail, review }], delta: { previousRuns: 1, new: newFail ? 1 : 0, regressed: 0, fixed: 1, persisting: fail + review - 1 } } };
+    summary: { fail, review, byCriterion: [{ sc: '1.1.1', fail, review }], delta: { previousRuns: 1, new: newFail ? 1 : 0, regressed: 0, notSeen: 1, persisting: fail + review - 1 } } };
 }
 
 function reportDir(r) {

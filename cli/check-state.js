@@ -87,6 +87,7 @@ export async function checkState(state, freshContext, { links = null, checkOptio
     if (!raw) throw new Error('page navigated away during the check; its findings were lost');
     out.title = raw.title;
     out.checkErrors = raw.checkErrors;
+    if (raw.tried?.length) out.tried = raw.tried;
     out.raw = raw;
     if (out.replay?.held === false) out.extra = [await stillPass(state, freshContext, out)];
   } catch (e) {
