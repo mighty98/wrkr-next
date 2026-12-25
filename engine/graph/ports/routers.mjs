@@ -162,13 +162,14 @@ export class Routers {
   }
 
   /** The function of the project that answers: what a wrapper is given, not the wrapper. */
-  handler(e, frame, deep = 0) {
-    if (!e || deep > 6) return null;
+  handler(e, frame, on = new Set()) {
+    if (!e || on.has(e)) return null;
+    on.add(e);
     const one = (l) => { const s = [...new Set(l.filter(Boolean))]; return s.length === 1 ? s[0] : null; };
-    if (e.k === 'call') { const inside = one(argsOf(e).map((a) => this.handler(a, frame, deep + 1))); if (inside) return inside; }
+    if (e.k === 'call') { const inside = one(argsOf(e).map((a) => this.handler(a, frame, on))); if (inside) return inside; }
     return one(this.trace.ends(e, frame).map((x) => {
       if (x.k === 'function') return x.f.params ? x.f : null;
-      if (x.k === 'written') return one((x.e.given?.e || []).map((y) => this.handler(y, x.frame, deep + 1)));
+      if (x.k === 'written') return one((x.e.given?.e || []).map((y) => this.handler(y, x.frame, on)));
       if (x.k === 'object' && x.v.k === 'inst') return this.r.held(x.v, 'ServeHTTP').flatMap(([, own]) => own.map((y) => y.f))[0] || null;
       return null;
     }));

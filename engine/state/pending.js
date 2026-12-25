@@ -124,7 +124,7 @@ export function installPending() {
       let done = false;
       const finish = () => { if (!done) { done = true; S.pending.messages = Math.max(0, S.pending.messages - 1); } };
       to.addEventListener('message', finish, { once: true });
-      _setTimeout(finish, SHORT_TIMER_MS);
+      S.own = true; try { _setTimeout(finish, SHORT_TIMER_MS); } finally { S.own = false; }   // (nothing the page set: moment.js)
     }
     return _post.apply(this, a);
   };
@@ -193,7 +193,12 @@ export function installPending() {
   promised(window.FontFace?.prototype, ['load']);
   promised(window.CacheStorage?.prototype, ['open', 'match', 'has', 'delete', 'keys']);
   promised(window.Cache?.prototype, ['match', 'matchAll', 'add', 'addAll', 'put', 'delete', 'keys']);
-  promised(window.ReadableStreamDefaultReader?.prototype, ['read']);
+  // A piece of a stream comes from whoever fills it, a server or the page itself: it is asked for, and the browser is not
+  // at work for it.
+  for (const [on, k] of [[window.ReadableStreamDefaultReader, 'read'], [window.ReadableStreamBYOBReader, 'read'], [window.ReadableStream, 'pipeTo']]) {
+    const f = on?.prototype[k];
+    if (f) on.prototype[k] = function (...a) { S.pending.requests++; const p = f.apply(this, a), over = () => { S.pending.requests--; }; p.then(over, over); return p; };
+  }
   promised(window, ['createImageBitmap']);
   const toBlob = window.HTMLCanvasElement?.prototype.toBlob;
   if (toBlob) window.HTMLCanvasElement.prototype.toBlob = function (told, ...rest) { S.pending.requests++; return toBlob.call(this, (b) => { S.pending.requests--; told(b); }, ...rest); };

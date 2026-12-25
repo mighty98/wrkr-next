@@ -4,7 +4,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { makeTools, resources, defaultDeps } from './mcp-tools.js';
+import { apart } from './verify/watch.js';
+
+const TOOL = fileURLToPath(new URL('./verify/tool.js', import.meta.url));
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -20,12 +24,12 @@ call check_change after editing, fix what it finds, call it again until it says 
 With no AI set up, review comes back as a hand-off pack for you to reason over (no spend).
 Resources: wrkr://runs/latest (the latest run of each check), wrkr://config (the effective .wrkr.yml).`;
 
-export function createServer(deps = { ...defaultDeps(), handToCaller: true }) {
+export function createServer(deps = { ...defaultDeps(), handToCaller: true, apart: true }) {
   const server = new McpServer({ name: 'wrkr', title: 'the wrkr', version: VERSION }, { instructions: INSTRUCTIONS });
   for (const t of makeTools(deps)) {
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.schema }, async (args) => {
       try {
-        return await t.run(args ?? {});
+        return t.name === 'verify_change' && deps.apart ? (await apart(TOOL, [], { given: { args: args ?? {} }, stdio: ['ignore', 2, 2] })).result ?? { content: [{ type: 'text', text: 'Test & verify came to a stop twice and was ended. That is a fault of the wrkr and not of your change; nothing is said about your change.' }], isError: true } : await t.run(args ?? {});
       } catch (e) {
         deps.log?.(`${t.name}: ${e.stack ?? e}`);
         return { content: [{ type: 'text', text: `${t.name} failed: ${e.message ?? e}` }], isError: true };

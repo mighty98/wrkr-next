@@ -126,11 +126,11 @@ export const HANDS = {
  *   LOOKS    functions that say something of a value and do not keep it
  */
 export const LISTS = {
-  ecma: { filter: 'same', slice: 'same', sort: 'same', reverse: 'same', toSorted: 'same', toReversed: 'same', find: 'one', findLast: 'one', at: 'one', pop: 'one', shift: 'one', map: 'each', flatMap: 'each flat', flat: 'flat', reduce: 'all', reduceRight: 'all', concat: 'join', forEach: 'no', some: 'no', every: 'no', findIndex: 'no', findLastIndex: 'no' },
+  ecma: { __proto__: null, filter: 'same', slice: 'same', sort: 'same', reverse: 'same', toSorted: 'same', toReversed: 'same', find: 'one', findLast: 'one', at: 'one', pop: 'one', shift: 'one', map: 'each', flatMap: 'each flat', flat: 'flat', reduce: 'all', reduceRight: 'all', concat: 'join', forEach: 'no', some: 'no', every: 'no', findIndex: 'no', findLastIndex: 'no' },
 };
-export const WAITS = { ecma: { then: 'made', catch: 'same', finally: 'same', toPromise: 'same' } };
+export const WAITS = { ecma: { __proto__: null, then: 'made', catch: 'same', finally: 'same', toPromise: 'same' } };
 /** Methods that put something into a list. */
-export const PUTS = { ecma: { push: true, unshift: true }, python: { append: true } };
+export const PUTS = { ecma: { __proto__: null, push: true, unshift: true }, python: { __proto__: null, append: true } };
 const streams = { map: 'made', mergeMap: 'made', switchMap: 'made', concatMap: 'made', exhaustMap: 'made', tap: 'same', filter: 'same', finalize: 'same', share: 'same', shareReplay: 'same', take: 'same', first: 'same', last: 'same', takeUntil: 'same', takeWhile: 'same', retry: 'same', retryWhen: 'same', delay: 'same', debounceTime: 'same', distinctUntilChanged: 'same', timeout: 'same', catchError: 'same', throwIfEmpty: 'same', observeOn: 'same', subscribeOn: 'same' };
 export const STREAMS = { ecma: { rxjs: streams, 'rxjs/operators': streams } };
 export const STATES = { ecma: { react: { useState: true } } };

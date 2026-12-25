@@ -49,6 +49,7 @@ export function toReport(r, { createdAt = new Date() } = {}) {
       walkthrough: r.summary?.walkthrough || [], files: r.summary?.files || [], assessment: r.summary?.assessment ?? null, incremental: r.incremental ?? null, learnings_applied: r.summary?.learnings_applied ?? 0, files_reviewed: r.summary?.files_reviewed ?? 0, units: r.summary?.units || [],
       less_important: r.summary?.less_important ?? 0, show: r.show, reading: r.summary?.reading ?? null, blast_radius: r.blast_radius || null, tokens: r.cost?.tokens || null,
       stats: r.stats || {},
+      ...(r.unchecked?.length ? { unchecked: r.unchecked } : {}), ...(r.noted?.length ? { noted: r.noted } : {}),
       ...(r.stats?.sides?.failed ? { sides_not_compared: r.stats.sides.failed } : {}),
       ...(r.stats?.sides?.alone ? { others_not_checked: r.stats.sides.alone } : {}),
       ...(r.stats?.early ? { first_look: r.stats.early } : {}),

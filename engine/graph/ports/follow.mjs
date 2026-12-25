@@ -4,7 +4,6 @@
 // Below the call that says the address there is only what a project does with every answer alike: of that, what comes out
 // at the other end counts (`Way.at`, see flow.mjs), once for all requests that go through it. From there on every field
 // that is taken out counts, and every place where the answer goes on to somebody who is not seen.
-import { isTest } from '../kinds.mjs';
 import { lineOf } from './checks.mjs';
 import { around, within } from './callers.mjs';
 import { Flow, HELD, every } from './flow.mjs';
@@ -80,7 +79,7 @@ export class Follow {
       for (const n of got.own) own.add(n);
       for (const f of got.next) queue.push(f);
       if (!fn.params || !(got.ways.length || got.told.length)) continue;
-      const calls = [...this.callers.callsOf(fn), ...this.callers.shownAt(fn)].filter((u) => u.by !== 'type' && !isTest(u.site.mod.path));
+      const calls = [...this.callers.callsOf(fn), ...this.callers.shownAt(fn)].filter((u) => u.by !== 'type' && !this.r.isTest(u.site.mod.path));
       if (!calls.length && got.ways.length) { const o = this.r.owners.get(fn); for (const { of } of got.ways) open.set(`${of} up ${o.mod.path}:${fn.start}`, { names: of, why: `${fn.name || 'a function'} gives it back`, path: o.mod.path, line: fn.start }); }
       for (const u of calls) { this.handOver(flow, { ...u, into: fn }, got); queue.push(this.home(u.site)); for (const x of u.e.told || []) for (const f of this.functions(x.e, x.frame)) queue.push(this.top(f)); }
     }
@@ -168,8 +167,8 @@ class Round {
       for (const w of ways) this.read.push({ names: [...w.of, name], line, path, sure });
     };
     const apart = (to, l, line) => trace.apart(to, l, (t, ends) => { if (t.key) take(ends, t.key, line); });
-    (x.params || []).forEach((p, i) => { if (Array.isArray(p.n) && (at.args?.has(p) || this.hot.gets(p))) apart(p.n, trace.ask(() => trace.param(p, i, at, new Set())), x.line); });
-    for (const b of x.binds || []) if (Array.isArray(b.to) && b.v && this.hot.gives(b)) apart(b.to, trace.ask(() => trace.source(b.v, at, new Set())), lineOf(b.v.e) || x.start || 0);
+    (x.params || []).forEach((p, i) => { if (Array.isArray(p.n) && (at.args?.has(p) || this.hot.gets(p))) apart(p.n, trace.ask((on) => trace.param(p, i, at, on)), x.line); });
+    for (const b of x.binds || []) if (Array.isArray(b.to) && b.v && this.hot.gives(b)) apart(b.to, trace.ask((on) => trace.source(b.v, at, on)), lineOf(b.v.e) || x.start || 0);
     const gone = new Set(), on = (e) => { for (const y of parts(e)) if (!gone.has(y)) { gone.add(y); if (y.k === 'sub') this.byName(y, at, take); } };   // where it is taken on in a way that is looked at
     for (const b of x.binds || []) for (const s of b.v?.of?.length ? b.v.of : [b.v]) on(s?.e);
     for (const e of x.returns || []) on(e);
@@ -182,7 +181,7 @@ class Round {
     }
     for (const e of calls) {
       const all = e.args ? [...e.args, ...Object.values(e.kw || {})] : [e.props];
-      const mine = e.k === 'attr' && e.args?.[0] && e.args[0].k !== 'fn' && this.hot.may(e.o) && trace.ask(() => this.flow.handed(e, at));
+      const mine = e.k === 'attr' && e.args?.[0] && e.args[0].k !== 'fn' && this.hot.may(e.o) && trace.ask((on) => this.flow.handed(e, at, on));
       if (mine) for (const y of trace.ends(e.args[0], at)) if (y.k === 'function' && y.f.params) this.into(y, e, at, mine);
       all.forEach((a, i) => {
         if (!a || a.k === 'fn') return;

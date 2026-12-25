@@ -2,7 +2,6 @@
 //
 // Only what fitted before the change and certainly does not after it (engine/graph/ports/since.mjs), and only at a line
 // this change wrote or took away. A connection that is not certain is not mentioned.
-import { isTest } from '../source/lang.js';
 import { RESOLUTION } from './resolution.js';
 
 const KINDS = { string: 'a text', number: 'a number', boolean: 'true or false', list: 'a list', object: 'an object' };
@@ -54,8 +53,8 @@ const TELL = {
   },
 };
 
-/** @param broken what engine/graph/change.mjs found; @param files the parsed diff */
-export function brokenSides(broken, files) {
+/** @param broken what engine/graph/change.mjs found; @param files the parsed diff; @param isTest (path) => is it one of the project's tests */
+export function brokenSides(broken, files, isTest = () => false) {
   const change = new Changed(files), by = new Map();
   for (const m of broken) {
     const at = change.placeOf(m);
