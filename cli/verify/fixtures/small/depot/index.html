@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><title>Depot</title><meta charset="utf-8">
+<style>section { margin: 12px 0 } #keys button { width: 40px }</style>
+<h1>Depot</h1>
+<nav><button id="help">Help</button> <button id="news">News</button> <button id="hours">Opening hours</button></nav><p id="said"></p>
+<section><h2>Delivery</h2><label>Weight <input id="weight" type="number"></label> <label>Distance <input id="distance" type="number"></label> <p id="price"></p></section>
+<section><h2>Locker</h2><p id="typed"></p><div id="keys"></div><button id="unlock">Unlock</button> <p id="locker"></p></section>
+<section><h2>Parcels</h2><form id="new"><label>Name <input id="name"></label> <label>Pieces <input id="pieces" type="number"></label> <button>Add parcel</button></form><ul id="parcels"></ul></section>
+<section><h2>Booking</h2><label><input id="agree" type="checkbox"> I have read the rules</label> <button id="van">By van</button> <button id="bike">By bike</button> <label>Days ahead <input id="days" type="number"></label> <button id="book">Book</button> <p id="booked"></p></section>
+<script type="module" src="app.js"></script></html>

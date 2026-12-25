@@ -1,0 +1,124 @@
+// The changed lines as places to get to, on the page as it is walked.
+//
+// line.js says which step is the next one to a line; reach.js does steps and knows the states they lead to. Here the two
+// meet: what can be done on the page is put as steps (a form is its fields and its button, for a person fills in one
+// after the other), and what the graph asks is asked of the running page (questions.js).
+import { Pursuit, outcome, partsOf, parting } from './line.js';
+import { alive, keyOf, literal, parts } from './wish.js';
+
+const short = (s, n = 90) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const heard = (ears = []) => ears.map(({ at, to }) => { const [, path, from] = /^(.*):(\d+):\d+$/.exec(at); return { path, from: Number(from), to }; });
+const KEYS = new Set(['keydown', 'keyup', 'keypress', 'submit']);
+// What a page is told as it is left (HTML, "unloading documents"): nobody can ask it anything any more by then.
+const LEFT = new Set(['beforeunload', 'pagehide', 'unload', 'visibilitychange']);
+
+/** An action as a step, whichever of the two versions offers it. */
+export const stepId = (a) => (a.kind === 'form' ? `send ${a.path}` : a.kind === 'type' || (a.kind === 'fill' && a.enter) ? `enter ${a.path}` : a.kind === 'fill' ? `fill ${a.path}` : a.kind === 'choose' ? `choose ${a.path} ${a.value}` : a.kind === 'reload' ? 'open' : `${a.kind} ${a.path}`);
+
+/** What can be done (offers in reach.js) as steps to a line. list.keyboard: what hears keys wherever they
+ * are pressed. samples(field): what is typed there when nothing better is known. */
+export function stepsOf(list, samples) {
+  const out = new Map(), put = (s) => { if (!out.has(s.id)) out.set(s.id, { at: [], reads: [], names: [], text: '', ...s, path: s.path ?? s.id.slice(s.id.indexOf(' ') + 1) }); };
+  const typing = (path, f, more) => put({ id: `fill ${path}`, kind: 'type', text: f.label || f.text || f.name || '', names: [f.id, f.name, f.label, f.text].filter(Boolean), now: f.value ?? '', sample: samples(f), act: (value) => ({ id: `fill ${path} ${value}`, group: `fill ${path}`, kind: 'fill', path, text: f.label || f.text || f.placeholder || f.name || '', value: String(value), about: String(value), shown: true }), ...more });
+  for (const a of list) {
+    if (a.kind === 'reload') put({ id: 'open', kind: 'open', text: 'load the page again', act: () => a });
+    else if (a.kind === 'back') continue;
+    else if (a.kind === 'type') {
+      if (a.about !== undefined) continue;   // the same field with another word in it
+      typing(a.path, { ...a.meta, id: '', name: a.name, text: a.text, value: a.now }, { at: heard(a.ears) });
+      if ((a.ears ?? []).some((e) => KEYS.has(e.event))) put({ id: `enter ${a.path}`, kind: 'press', text: '', at: heard(a.ears.filter((e) => KEYS.has(e.event))), act: () => ({ id: `enter ${a.path}`, group: `enter ${a.path}`, kind: 'fill', path: a.path, text: a.text, enter: true, shown: true }) });
+    } else if (a.kind === 'form') {
+      if (a.about !== undefined) continue;
+      const sent = heard(a.ears), id = stepId(a);
+      // sent as it stands; what is still empty is filled in first, or the browser would not send it
+      put({ id, kind: 'press', text: a.form.submit?.text ?? '', at: sent, fills: a.form.fields.filter((f) => !f.value && typeof a.values[f.path] === 'string').map((f) => [`fill ${f.path}`, a.values[f.path]]),
+        act: () => ({ ...a, id, group: id, values: Object.fromEntries(a.form.fields.map((f) => [f.path, f.type === 'checkbox' || f.type === 'radio' ? (f.checked ? undefined : a.values[f.path] === true ? true : undefined) : f.value ? undefined : a.values[f.path]])) }) });
+      for (const f of a.form.fields) {
+        const at = heard(f.ears);
+        if (f.type === 'checkbox' || f.type === 'radio') put({ id: `click ${f.path}`, kind: 'toggle', text: f.label || f.name || '', names: [f.id, f.name].filter(Boolean), at, reads: sent, act: () => ({ id: `click ${f.path}`, group: `click ${f.path}`, kind: 'click', path: f.path, text: f.label || f.name || '', shown: true }) });
+        else if (f.type === 'select') for (const o of f.options ?? []) { if (!o.disabled && o.value !== f.value) put({ id: `choose ${f.path} ${o.value}`, kind: 'choose', value: o.value, text: o.text, names: [f.id, f.name].filter(Boolean), at, reads: sent, act: () => ({ id: `choose ${f.path} ${o.value}`, group: `choose ${f.path}`, kind: 'choose', path: f.path, text: f.label || f.name || '', value: o.value, about: o.text || o.value, shown: true }) }); }
+        else typing(f.path, f, { at, reads: sent });
+      }
+    } else put({ id: stepId(a), kind: a.kind === 'choose' ? 'choose' : a.choice ? 'toggle' : 'press', text: a.text, at: heard(a.ears), ...(a.kind === 'choose' ? { value: a.value } : {}), act: () => a });
+  }
+  // Whatever the page as a whole hears of the keyboard: any key can be pressed.
+  for (const at of heard(list.keyboard)) put({ id: `key ${at.path}:${at.from}`, kind: 'key', text: 'a key', at: [at], sample: ['a'], act: (k) => ({ id: `keys key ${k}`, group: `keys ${at.path}:${at.from}`, kind: 'keys', path: `key ${k}`, text: k, keys: [k], shown: true }) });
+  return [...out.values()];
+}
+
+/**
+ * Get to the changed lines that have not run yet, one after another.
+ * places: [{ path, line }]; reach: what the graph says of the old version (engine/graph/reaches); questions: what is asked of
+ * the page that runs it. walker: { list(): what can be done now, told(): the answers, as held.js gives them, stood(): the
+ * answers where the last step began, perform(action, why): could it be done, other(): what was done instead that nobody had done yet, or null, ran(place), near(place),
+ * just(place): did it run in the last step, shown(place): was a difference seen that came through it, loaded(path): did a page
+ * use this file, left() }.
+ * further: go on, when the lines have run, for what decides behind them (`behind` of the graph) until it came out both ways;
+ * walker.met(key): how it came out where the versions were compared.
+ * changed: { at(place): what the line says in both versions, or null, questions: what asks the pages of the new version }.
+ * Gives of each line [{ path, line, ran, known, over, acted, begins, needs: [text] }]: did it run, is a way to it known, was there no time
+ * left, was what the way begins with done, what is that, and what stood in the way. And of a line that ran, `unmet`: the
+ * conditions behind it that never came out one way, [{ code, path, line, to, is, over, dear }], over: the walk came to its limit first, dear: what it would take.
+ */
+export async function pursue(places, { reach, questions, changed = null, further = false, walker, samples, log = () => {} }) {
+  const out = [];
+  let list = null, steps = [], told = null, answers = new Map();
+  const offers = () => { const now = walker.list(); if (now !== list) { list = now; steps = stepsOf(now ?? [], samples); } return steps; };
+  const page = {
+    offers, near: walker.near, ran: walker.ran, most: walker.most,
+    typed: () => new Map(offers().filter((s) => s.now !== undefined).map((s) => [s.id, s.now])),
+    asked: () => { const now = walker.told(); if (now && now !== told) { told = now; answers = new Map([...now, ...(walker.toldNow?.() ?? []).map(([k, ...x]) => [`now ${k}`, ...x])].map(([k, value, live, , anew]) => [k, { value, live, anew }])); } return answers; },
+    stood: () => new Map((walker.stood?.() ?? []).map(([k, value]) => [k, { value }])),
+    ask: (nodes) => { questions.add(nodes.filter((n) => !n.now)); changed?.questions.add(nodes.filter((n) => n.now).map(({ now: _, ...n }) => n)); },
+    do: async (step, value, why) => walker.left() && !!step.act && walker.perform(step.act(value), why),
+    other: async () => { const a = walker.left() && await walker.other(); return a ? { id: stepId(a), path: a.path, kind: 'press', text: a.text ?? '', at: [], reads: [], names: [] } : null; },
+  };
+  const known = (n) => literal(n) ?? page.asked().get(keyOf(n)) ?? null;
+  /** Did the line just run with values for which the two are different, or was a difference seen that came through it? */
+  const apart = ([was, now], p) => walker.shown(p) || (walker.just(p) && !!known(was) && !!known(now) && JSON.stringify(known(was).value) !== JSON.stringify(known(now).value));
+  const pursuit = new Pursuit(reach, page, { log });
+  // Everything that is known to be asked is asked from the first page on: what a page had when it opened is seen by then.
+  for (const p of places) { const { inside, ways } = pursuit.ways(p); page.ask([...inside, ...ways.flatMap((w) => w.needs)].flatMap((n) => partsOf(n.test))); }
+  const behind = new Map(further ? places.map((p) => [p, (reach.behind?.(p.path, p.line) ?? []).filter((n) => !n.of).map((n) => ({ ...n, key: keyOf(n.test), test: alive(n.test), whole: n.test }))]) : []);
+  page.ask([...behind.values()].flat().flatMap((n) => [...partsOf(n.whole), ...partsOf(n.test)]));
+  return async () => {
+    const lost = new Set();   // lines of one place ask the same: what did not lead to the first does not lead to the next
+    for (const p of places) {
+      const { ways, inside } = pursuit.ways(p), as = JSON.stringify([p.path, ...ways.map((w) => [keyOf(w.start), w.needs.map(keyOf)]), inside.map(keyOf)]);
+      if (walker.ran(p) > 0 || lost.has(as) || !(ways.length || walker.loaded(p.path))) continue;
+      const r = await pursuit.to(p);
+      if (!r.ran) lost.add(as);
+      out.push({ ...p, ran: r.ran, known: r.known, over: !r.ran && !walker.left(), acted: !!r.acted, ...(!r.ran && ways.length && ways.every((w) => LEFT.has(w.start.event)) ? { leaving: ways[0].start.event } : {}), begins: ways[0] ? `${ways[0].start.event === 'load' ? 'the page being opened' : ways[0].start.event} (${ways[0].start.path}:${ways[0].start.line})` : null, needs: r.ran ? [] : (r.stuck.length ? r.stuck : pursuit.lacks(p)).map((n) => said(n, pursuit)) });
+    }
+    // It ran; but did it run with values for which the old and the new code give something different?
+    const met = new Set();
+    for (const p of changed ? places : []) {
+      const now = walker.ran(p) > 0 && changed.at(p)?.test, k = now && keyOf(now.was), x = now && { was: alive(now.was), now: alive(now.now) };
+      if (!x || met.has(k) || (literal(x.was) && literal(x.now))) continue;   // (two constants are never the same)
+      met.add(k);
+      const pair = [x.was, inNew(x.now)], r = walker.shown(p) ? { ran: true } : await pursuit.to(p, [], null, parting(pair, () => apart(pair, p)));
+      out.push({ ...p, ran: true, apart: r.ran, over: !r.ran && !walker.left(), was: short(x.was.code), now: short(x.now.code), ...(r.ran ? {} : { parts: parts(...pair, known) }), needs: [] });
+    }
+    // What it calls, and what stands on it, asks something: with the one answer it gave the same, with the other nobody knows.
+    const tried = new Set();
+    for (const [p, l] of behind) {
+      if (!(walker.ran(p) > 0) || walker.shown(p)) continue;
+      const unmet = [];
+      for (const n of l) for (const is of [true, false]) {
+        const so = () => !!walker.met(n.key)?.has(is), id = `${n.key} ${is}`;
+        if (!so() && !tried.has(id) && walker.left()) { tried.add(id); await pursuit.to(p, [], null, outcome(n, is, so)); }
+        if (!so()) unmet.push({ code: short(n.code), path: n.path, line: n.line, to: n.endLine, is, ...(walker.left() ? {} : { over: true }), ...(partsOf(n.test).map((x) => pursuit.dear.get(keyOf(x))).find(Boolean) ? { dear: partsOf(n.test).map((x) => pursuit.dear.get(keyOf(x))).find(Boolean) } : {}) });
+      }
+      if (!walker.shown(p)) out.push({ ...p, ran: true, unmet, needs: [] });
+    }
+    return out;
+  };
+}
+/** The same test, its places being those of the new version. */
+const inNew = (n) => (n && typeof n === 'object' ? { ...n, now: true, ...(n.of ? { of: n.of.map(inNew) } : {}), ...(n.means ? { means: inNew(n.means) } : {}) } : n);
+
+/** What a line still needed, and what the page had there instead. */
+function said(need, { know }) {
+  const values = partsOf(need.test).filter((n) => !n.op && !literal(n)).map((n) => [n.code, know(n)]).filter(([, k]) => k).map(([code, k]) => `\`${short(code, 40)}\` was ${short(JSON.stringify(k.value), 40)}`);
+  return `${need.of === 'list' ? `there is something in \`${short(need.code)}\`` : `\`${short(need.code)}\` is ${need.of === 'missing' ? 'missing' : need.is ? 'true' : 'false'}`}${values.length ? ` (${[...new Set(values)].slice(0, 3).join(', ')})` : ''}`;
+}

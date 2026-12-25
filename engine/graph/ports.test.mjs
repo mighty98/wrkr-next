@@ -41,6 +41,29 @@ test('impact goes from a changed line to the other side of every port, inline ha
   assert.equal(got.unseen.left, 0);
 });
 
+test('a route is reached step by step, also through what is made when the server starts', async () => {
+  const way = async (files, path, part) => {
+    const g = await openGraph(Object.entries(files).map(([path, text]) => ({ path, text }))), line = files[path].split('\n').findIndex((l) => l.includes(part)) + 1;
+    return g.impact(new Map([[path, new Set([line])]])).ports.map((p) => [p.port.title, ...p.way.map((s) => `${s.name} ${s.by} ${s.path}:${s.line}`)].join(' | '));
+  };
+  assert.deepEqual(await way({
+    'prices.py': 'PRICES = {"mug": 5}\n\ndef total(n):\n    return PRICES["mug"] * n\n',
+    'app.py': 'from flask import Flask\nfrom prices import total\napp = Flask(__name__)\n@app.get("/t")\ndef t():\n    return str(total(2))\n@app.get("/idle")\ndef idle():\n    return ""\n',
+  }, 'prices.py', 'PRICES ='), ['GET /t | t calls app.py:6 | total reads prices.py:4 | PRICES changed prices.py:1']);
+  assert.deepEqual(await way({
+    'app.js': "const express = require('express');\nconst app = express();\nconst cfg = load();\nfunction load() {\n  return { max: 3 };\n}\napp.get('/t', (req, res) => { res.json(cfg.max); });\napp.get('/idle', (req, res) => { res.json(1); });\n",
+  }, 'app.js', 'max: 3'), ['GET /t | GET /t reads app.js:7 | cfg calls app.js:3 | load changed app.js:5']);
+  assert.deepEqual(await way({
+    'go.mod': 'module a\n',
+    'main.go': 'package main\nimport "net/http"\ntype Desk struct{ rate int }\nfunc newDesk() *Desk { return &Desk{rate: 3} }\nfunc (d *Desk) Pay(w http.ResponseWriter, r *http.Request) { charge(d.rate) }\nfunc (d *Desk) Idle(w http.ResponseWriter, r *http.Request) { charge(1) }\nfunc charge(n int) {}\nfunc main() {\n\td := newDesk()\n\thttp.HandleFunc("/pay", d.Pay)\n\thttp.HandleFunc("/idle", d.Idle)\n}\n',
+  }, 'main.go', 'rate: 3'), ['ANY /pay | Desk.Pay reads main.go:5 | newDesk changed main.go:4']);
+  assert.deepEqual(await way({
+    'a/Conf.java': 'package a;\nimport org.springframework.context.annotation.*;\n@Configuration\nclass Conf { @Bean Rates rates() { return new Rates(3); } }\n',
+    'a/Rates.java': 'package a;\nclass Rates { final int r; Rates(int r) { this.r = r; }\n int of(int n) { return n * r; } }\n',
+    'a/Api.java': 'package a;\nimport org.springframework.web.bind.annotation.*;\n@RestController\nclass Api { private final Rates rates; Api(Rates rates) { this.rates = rates; }\n @GetMapping("/pay") int pay() { return rates.of(2); }\n @GetMapping("/idle") int idle() { return 1; } }\n',
+  }, 'a/Conf.java', 'new Rates(3)'), ['GET /pay | Api.pay calls a/Api.java:5 | Rates.of reads a/Rates.java:3 | Conf.rates changed a/Conf.java:4']);
+});
+
 test('a request belongs where its address is written, however it gets to the library', async () => {
   const g = await graph({
     'client.ts': `import axios from 'axios';

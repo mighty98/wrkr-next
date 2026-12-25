@@ -308,3 +308,9 @@ test('a difference only for arguments the declared types forbid is none; one the
   const [k] = await ts(box('<='), box('<'));
   assert.match(k, /fits\(/);
 });
+
+test('a folder called build is code like any other, unless a tool of the project writes there', async () => {
+  const was = 'export function steps(n) {\n  return n + 1;\n}\n', now = 'export function steps(n) {\n  return n + 2;\n}\n';
+  assert.equal((await changed(was, now, 'build/steps.js')).length, 1);
+  assert.equal((await changed(was, now, 'dist/steps.js', { 'package.json': '{"name":"a","version":"1.0.0","devDependencies":{"vite":"8.0.0"}}' })).length, 0);
+});
