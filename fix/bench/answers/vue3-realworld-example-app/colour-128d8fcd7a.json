@@ -1,0 +1,4 @@
+{
+ "belongs": "C",
+ "why": "It is a navigation link, and C (--brand-dark, used for link hover colour) keeps the green of the links around it while passing contrast."
+}

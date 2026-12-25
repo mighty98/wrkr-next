@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "aria-controls=\"dropdown-menu3\" points at an id that is also used by the sort menu in Sidebar.svelte, so the id is not unique; the menu id and the aria-controls value must both change to one unique id in this component, and the live probe did not find the element on a fresh load, so the finding should be re-checked after the fix.",
+ "sites": [
+  {
+   "file": "src/lib/ChatOptionMenu.svelte",
+   "startLine": 163,
+   "endLine": 170,
+   "change": "unique id for the menu in aria-controls and on the dropdown-menu div"
+  },
+  {
+   "file": "src/lib/Sidebar.svelte",
+   "startLine": 59,
+   "endLine": 63,
+   "change": "keep the sort menu id unique so it no longer clashes with the chat option menu"
+  }
+ ],
+ "risk": "medium"
+}

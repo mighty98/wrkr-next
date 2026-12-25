@@ -268,6 +268,7 @@ the per-family rules and the proof: [fix/README.md](../fix/README.md).
 | `--paths LIST` | Comma-separated page paths to start from (default `/`); `--pages N` (default 10) crawls on from there. |
 | `--apply` | Also apply the proven fixes to the working tree. |
 | `--max-isolation N` | When the whole set regresses, measure at most N patch units alone (default 15). |
+| `--max-minutes N` | Start no measurement of a change and no press after N minutes (default: no limit). How long it may take at worst is said at the start, and what was not done because of the limit in the report. |
 | `--keep-work` | Keep the built copies under `<out>/work`. |
 
 ## Proof runs

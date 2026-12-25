@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The icon-only send button submits the 'Park a thought' form, whose handler is park; the app already has the key 'park' ('Park it' in en, a Chinese equivalent in zh), so the button can be named with aria-label={t('park')} without adding a key. It is one attribute on one line in DeskNotes.tsx, a one-place change.",
+ "sites": [
+  {
+   "file": "src/components/DeskNotes.tsx",
+   "startLine": 70,
+   "endLine": 70,
+   "change": "add aria-label={t('park')} to the submit icon-button"
+  }
+ ],
+ "risk": "low"
+}

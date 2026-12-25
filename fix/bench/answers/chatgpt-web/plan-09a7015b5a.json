@@ -1,0 +1,13 @@
+{
+ "difficulty": "hard",
+ "reason": "No outline:none was found for this button, so a :focus-visible rule with a 2px outline is added in the global stylesheet after the .default-text rule that colours it; the live probe did not find the element on a fresh load, so the finding should be re-checked after the fix.",
+ "sites": [
+  {
+   "file": "src/app.scss",
+   "startLine": 444,
+   "endLine": 446,
+   "change": "keep .default-text rule and add a .default-text:focus-visible rule with a 2px outline and 2px offset"
+  }
+ ],
+ "risk": "low"
+}

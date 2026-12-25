@@ -1,9 +1,10 @@
 // How this repository already does things, read once per run: its component
-// library, its i18n function and locale files, how it writes aria-label, its
+// library, its i18n function and where its texts are kept, how it writes aria-label, its
 // colour tokens, a visually-hidden class. Deterministic (sorted, bounded), so
 // the text is byte-identical run to run and stays in the prompt cache.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { textPlaces } from './texts.js';
 
 const LIBS = ['@mui/material', '@material-ui/core', 'react-admin', 'antd', '@chakra-ui/react', '@mantine/core', 'react-bootstrap', 'bootstrap', 'vuetify', 'element-plus', 'quasar', '@angular/material', 'primeng', 'primevue', 'svelte-material-ui', 'flowbite', '@headlessui/react', '@radix-ui/react-dialog', 'tailwindcss', 'styled-components', '@emotion/react', '@fortawesome/fontawesome-svg-core', 'react-icons', 'lucide-react'];
 
@@ -16,20 +17,6 @@ const I18N = [
   { name: 'react-intl', fn: 'intl.formatMessage / <FormattedMessage>', re: /formatMessage\(|<FormattedMessage\b/g, dep: /react-intl/ },
   { name: 'lingui', fn: 't`…` / <Trans>', re: /\bt`|<Trans\b/g, dep: /@lingui/ },
 ];
-
-function walkJson(root, dir, out, depth = 0) {
-  if (depth > 5 || out.length > 20) return;
-  let names;
-  try { names = readdirSync(dir); } catch { return; }
-  for (const n of names.sort()) {
-    if (/^(node_modules|\.git|dist|build|out|coverage|\.wrkr|wrkr-fix)$/.test(n)) continue;
-    const p = join(dir, n);
-    let st;
-    try { st = statSync(p); } catch { continue; }
-    if (st.isDirectory()) walkJson(root, p, out, depth + 1);
-    else if (/\.(json|ya?ml)$/.test(n) && /(locale|i18n|lang|translation|messages)/i.test(relative(root, p))) out.push(relative(root, p).replace(/\\/g, '/'));
-  }
-}
 
 export function conventions(root, ctx) {
   const pkg = existsSync(join(root, 'package.json')) ? JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) : {};
@@ -50,9 +37,8 @@ export function conventions(root, ctx) {
       c.re.lastIndex = 0;
       if (c.re.test(line) && line.trim().length < 160) i18n.examples.push(`${f.rel}: ${line.trim()}`);
     }
-    const locales = [];
-    walkJson(root, root, locales);
-    i18n.localeFiles = locales.slice(0, 6);
+    i18n.call = new RegExp(c.re);
+    i18n.sets = []; // (textsOf, texts.js: read once per run, and slower than the rest)
   }
 
   const ariaLabels = [];
@@ -74,7 +60,7 @@ export function conventionsText(c) {
   if (c.i18n) {
     L.push(`i18n: ${c.i18n.name}, function ${c.i18n.fn}, ${c.i18n.uses} uses. Every new user-facing string (aria-label, alt, label text) must go through it.`);
     for (const e of c.i18n.examples) L.push(`  e.g. ${e}`);
-    if (c.i18n.localeFiles.length) L.push(`  locale files: ${c.i18n.localeFiles.join(', ')}`);
+    L.push(c.i18n.sets.length ? `  texts under the names it is given stand in (how many of them): ${textPlaces(c.i18n.sets).join('; ')}. A new key goes into every language that is kept up.` : '  where its texts are kept was not found');
   } else L.push('i18n: none detected; new strings are literal, in the language of the page.');
   if (c.ariaLabels.length) { L.push('How this repo writes aria-label:'); for (const a of c.ariaLabels) L.push(`  ${a}`); }
   if (c.tokens.length) L.push(`Colour tokens: ${c.tokens.join('; ')}`);

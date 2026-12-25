@@ -1,0 +1,60 @@
+{
+ "picks": [
+  {
+   "name": 1,
+   "does": "AC"
+  },
+  {
+   "name": 2,
+   "does": "Z"
+  },
+  {
+   "name": 3,
+   "does": "T"
+  },
+  {
+   "name": 4,
+   "does": "U"
+  },
+  {
+   "name": 5,
+   "does": "S"
+  },
+  {
+   "name": 6,
+   "does": "J"
+  },
+  {
+   "name": 7,
+   "does": "B"
+  },
+  {
+   "name": 8,
+   "does": "AE"
+  },
+  {
+   "name": 9,
+   "does": "W"
+  },
+  {
+   "name": 10,
+   "does": "S"
+  },
+  {
+   "name": 11,
+   "does": "none"
+  },
+  {
+   "name": 12,
+   "does": "none"
+  },
+  {
+   "name": 13,
+   "does": "none"
+  },
+  {
+   "name": 14,
+   "does": "none"
+  }
+ ]
+}

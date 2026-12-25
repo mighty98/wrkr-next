@@ -48,6 +48,13 @@ async function runAxe(page, { bestPractice = false } = {}) {
     // with it, and the conformance report keeps a Level AAA table: they run.)
     const r = await window.axe.run(document, { rules: { 'color-contrast-enhanced': { enabled: true }, 'meta-refresh-no-exceptions': { enabled: true }, 'identical-links-same-purpose': { enabled: true } } });
     const out = [];
+    // What the check read off the page and held against a number of the standard. A check that has none says that
+    // something is there or not, never whether it is right (`measure`: fix/ counts only those as proof).
+    const measure = (id, n, el) => {
+      const d = [...n.any, ...n.all, ...n.none].map((c) => c.data).find((x) => x && (x.expectedContrastRatio ?? x.requiredContrastRatio ?? x.minSize) != null);
+      if (id === 'tabindex') return { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } };
+      return !d ? {} : { measure: d.minSize != null ? { what: 'size in px', is: `${d.width} x ${d.height}`, needs: d.minSize } : { what: 'contrast', is: d.contrastRatio, needs: d.expectedContrastRatio ?? d.requiredContrastRatio } };
+    };
     const add = (list, kind) => {
       for (const v of list) {
         if (skip.includes(v.id)) continue;
@@ -58,7 +65,7 @@ async function runAxe(page, { bestPractice = false } = {}) {
         if (!sc.length && !bestPractice) continue;
         for (const n of v.nodes) {
           const el = document.querySelector(n.target[0]);
-          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el });
+          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el, ...measure(v.id, n, el) });
         }
       }
     };
@@ -498,7 +505,7 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     if ((await active()) !== id) await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.focus({ preventScroll: true }), [MARK, id]);
     await resync();
     prof.shots += Date.now() - ts;
-    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'] });
+    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'], measure: { what: 'pixels that change with the focus', is: 0, needs: 'any' } });
     // Measured: focus changes the element's pixels (answers IBM's style_focus_visible review).
     else await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-pass', ''), [MARK, id]).catch(() => {});
   }
