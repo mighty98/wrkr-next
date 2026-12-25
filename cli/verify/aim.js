@@ -12,7 +12,7 @@ import { originalPositionFor } from '@jridgewell/trace-mapping';
 import { languageOf } from '../../engine/graph/index.mjs';
 import { feeds, leads } from '../../engine/graph/feeds.mjs';
 import { Change } from '../../engine/graph/change.mjs';
-import { readMany, treeOf } from '../../engine/graph/project.mjs';
+import { WORKTREE, readMany, readNow, treeOf } from '../../engine/graph/project.mjs';
 import { isServed } from './ran.js';
 
 // Written by the project and read by no language of the graph: what it says is still the project's own words.
@@ -153,12 +153,20 @@ class Texts {
 }
 
 export class Aim {
-  /** lines: Map path -> Set, the changed lines as they are in `rev`. now: the same lines as the change has them, as text. */
-  static async at(root, rev, lines, { now = '', log = () => {} } = {}) {
-    const t0 = Date.now(), change = new Change(root, rev, rev, { say: (s) => log(`  ${s}`) }), graph = await change.graph('base'), { users } = await change.links('base');
-    if (change.unseen) log(`  only the changed files were read, not everything that leads to them: ${change.unseen}`);
+  /** lines: Map path -> Set, the changed lines as they are in `rev`. now: the same lines as the change has them, as text; fresh: as places. `next` is the same for the changed version. */
+  static async at(root, rev, lines, { now = '', fresh = new Map(), log = () => {} } = {}) {
+    const t0 = Date.now(), change = new Change(root, rev, WORKTREE, { say: (s) => log(`  ${s}`) }), graph = await change.graph('base'), { users } = await change.links('base');
     const text = new Texts(root, rev, treeOf(root, rev).map((f) => f.path).filter((p) => languageOf(p) || PAGES.test(p)));
-    const aim = new Aim(leads(graph, lines, { users }), text, graph);
+    const near = leads(graph, lines, { users }), aim = new Aim(near, text, graph);
+    if (near.left) log(`  so much leads to this change that not all of it was followed: ${near.left} lines were left, and what only they lead from is not aimed at`);
+    // (what could not be read is known only when it was asked for)
+    if (change.unseen) log(`  ${change.alone ? 'only the changed files were read, not everything that leads to them' : 'not everything that leads to the changed lines was read'}: ${change.unseen}`);
+    const shut = [...lines.keys()].filter((p) => change.out.has(p));
+    if (shut.length) log(`  no memory was left to open ${shut.slice(0, 5).join(', ')}${shut.length > 5 ? ` and ${shut.length - 5} more` : ''}: what leads to the lines changed there is not known`);
+    aim.change = change;
+    // Of the changed version only where its functions stand is asked, and what it writes there.
+    const texts = new Map(), read = readNow(root);
+    aim.next = new Aim(new Map([...fresh].map(([p, l]) => [p, new Map([...l].map((n) => [n, 0]))])), { paths: treeOf(root, WORKTREE).map((f) => f.path).filter((p) => languageOf(p) || PAGES.test(p)), get: (p) => { if (!texts.has(p)) texts.set(p, read([p]).get(p)); return texts.get(p); } }, await change.graph('head'));
     text.warm([...aim.near.keys(), ...lines.keys()]);
     aim.said = wordsIn([...lines].map(([p, set]) => rowsOf(aim.text.get(p), set)).join('\n') + `\n${now}`);
     const changed = [...lines].map(([p, set]) => rowsOf(aim.text.get(p), set)).join('\n') + `\n${now}`;
@@ -177,7 +185,10 @@ export class Aim {
     return aim;
   }
 
-  constructor(near, text, graph) { this.near = near; this.graph = graph; this.paths = text.paths; this.text = text; this.said = { numbers: [], texts: [] }; this.names = new Map(); this.places = new Map(); this.hung = new Map(); this.own = new Map(); this.cuts = [0, 1]; this.words = []; this.values = new Set(); this.tables = new Set(); }
+  constructor(near, text, graph) { this.near = near; this.graph = graph; this.paths = text.paths; this.text = text; this.said = { numbers: [], texts: [] }; this.names = new Map(); this.places = new Map(); this.hung = new Map(); this.next = null; this.own = new Map(); this.cuts = [0, 1]; this.words = []; this.values = new Set(); this.tables = new Set(); }
+
+  /** What has to be true for a line of one version ('base' or 'head') to run, from what makes it run on (engine/graph/reaches). */
+  reaches(which) { return this.change.reaches(which); }
 
   /** The project's file a script or a mapped source is, or null: a library's, or unknown. */
   file(name) {
@@ -223,7 +234,7 @@ export class Aim {
       const meta = scripts.get(scriptId);
       if (!meta?.url) return null;
       if (/node_modules/.test(meta.url)) return { library: true };
-      const key = `${scriptId}:${line}:${column}`;
+      const key = `${meta.url} ${meta.hash}:${line}:${column}`;
       if (this.places.has(key)) return this.places.get(key);
       const rows = text.split('\n'), last = [line + rows.length - 1, rows.length > 1 ? rows.at(-1).length - 1 : column + text.length - Math.max(0, text.indexOf('(')) - 1];
       const map = await mapOf(meta);
@@ -279,7 +290,7 @@ export class Aim {
       const list = hung?.result?.objectId ? ((await call('Runtime.getProperties', { objectId: hung.result.objectId, ownProperties: true }))?.result ?? []).filter((x) => /^\d+$/.test(x.name) && x.value?.objectId) : [];
       const keys = list.length ? await page.evaluate(() => window.__wrkrKeys) : [];
       await Promise.all(list.map(async (x) => { this.hung.set(keys[Number(x.name)], nearest(await placesOf(x.value.objectId))); }));
-      const whole = await page.evaluate(HEARD, Object.fromEntries([...this.hung].filter(([, n]) => n).map(([k, { far, at }]) => [k, { far, at }])));
+      const whole = await page.evaluate(HEARD, Object.fromEntries([...this.hung].filter(([, n]) => n).map(([k, { far, at, place }]) => [k, { far, at, to: place.to }])));
       return whole.map((k) => ({ event: k.split(' ')[0], ...this.hung.get(k) })).sort((a, b) => (a.far ?? Infinity) - (b.far ?? Infinity));
     } finally { await call('Runtime.releaseObjectGroup', { objectGroup: group }); }
   }

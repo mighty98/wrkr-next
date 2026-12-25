@@ -18,7 +18,7 @@ export function filedRoutes(r, trace) {
     const form = FORMS.find((x) => x.file.test(m.path) && users.some((p) => p.needs?.has(x.needs) && (p.dir === '.' || m.path.startsWith(`${p.dir}/`))));
     if (form) {
       const { path, rest } = addressOf(form.file.exec(m.path)[1]), at = (x) => ({ path, rest, file: m.path, line: x?.f && r.owners.get(x.f).mod === m ? x.f.start : 1, fn: x?.f || null, closure: x?.frame, framework: form.framework });
-      const fnOf = (n) => (trace.ask(() => trace.exported(m, n, false, new Set())) || []).find((x) => x.k === 'function' && x.f.params) || null;
+      const fnOf = (n) => (trace.ask((on) => trace.exported(m, n, false, on)) || []).find((x) => x.k === 'function' && x.f.params) || null;
       if (form.whole) out.push({ method: null, ...at(fnOf('default')) });
       else for (const method of METHODS) if (m.exports.has(method) || r.table(m).has(method)) out.push({ method, ...at(fnOf(method)) });
     }

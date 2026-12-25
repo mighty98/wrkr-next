@@ -1,5 +1,6 @@
 // What names mean where they are written: is there still something behind one, where does an import lead, and
 // where is a value read after it was set.
+import { everybodys, open } from './outside.mjs';
 
 /** Every scope around some code, inside out; the file itself is the last. */
 function* scopes(r, env) { for (let e = env; e; e = e.up) if (e.fn !== e.mod) yield r.table(e.fn); yield r.table(env.mod); }
@@ -16,13 +17,13 @@ function meant(r, e, env) {
   return r.expr(e, env).size > 0 || r.targets(e, env).size > 0;
 }
 
-/** Does `name`, as written on a line of a file, still mean something there? null when the line does not use it. */
+/** Does `name`, as written on a line of a file, still mean something there? true, false, 'unknown' where it may come from a place that is not seen (outside.mjs), null when the line does not use it. */
 export function alive(r, path, line, name) {
   let seen = null;
   for (const site of r.sitesOf(path)) for (const e of site.x.refs || []) {
     if (e.line !== line || e.n !== name) continue;
-    if (meant(r, e, site.env())) return true;
-    seen = false;
+    if (meant(r, e, site.env()) || (e.k !== 'attr' && everybodys(site.mod.lang, name))) return true;
+    seen = seen === 'unknown' || open(r, e, site) ? 'unknown' : false;
   }
   return seen;
 }
@@ -77,8 +78,10 @@ export function takesFrom(r, path) {
   if (!lang?.module) return [];
   const add = (i) => { for (const m of lang.module(r, i, mod) || []) if (m !== mod) out.add(m.path); };
   for (const s of mod.stars || []) add(s);
+  for (const from of mod.loads || []) add({ from, name: '*' });   // `make(() => import('./a'))`
   for (const { x } of r.sitesOf(path)) {
-    for (const i of x.imports || []) add(i);
+    // (Python: `from . import views` takes a file of the folder)
+    for (const i of x.imports || []) { add(i); if (mod.lang === 'python' && i.from && i.name && i.name !== '*') add({ ...i, from: `${i.from}${i.from.endsWith('.') ? '' : '.'}${i.name}`, name: '*' }); }
     // `const { a } = require('./a')`, `(await import('./a')).default`
     for (const b of x.binds || []) for (let v = b.v; v && typeof v === 'object'; v = v.e ?? v.of ?? v.o ?? v.f) if (v.k === 'call' && v.from) { add({ from: v.from, name: '*' }); break; }
   }

@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "The date span is var(--text-light) #bbb (1.9:1) from the rule .article-meta .info .date. Add one new token --text-light-strong #757575 (4.61:1, same neutral hue) in the theme block after --text-light, and point that rule at it. The span has no link, so no underline change is needed. Reuse the token if an earlier footer or preview fix already added it.",
+ "sites": [
+  {
+   "file": "public/main.css",
+   "startLine": 45,
+   "endLine": 45,
+   "change": "keep --text-light; add new token --text-light-strong: #757575"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1185,
+   "endLine": 1185,
+   "change": "color var(--text-light) to var(--text-light-strong)"
+  }
+ ],
+ "risk": "low"
+}

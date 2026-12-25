@@ -1,6 +1,7 @@
 // What changed: the base the change is compared with, the files and the diff; and a checkout of
 // the base in its own git worktree (so base and head run side by side).
 import { spawnSync } from 'node:child_process';
+import { tell } from './watch.js';
 import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, symlinkSync, mkdirSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
@@ -133,7 +134,7 @@ function fillSubmodules(root, dir, log) {
  * are installed with the lockfile's tool (`install` runs a shell command). Returns { dir, linked, installed, remove }.
  */
 export function checkoutBase(root, sha, dir, { install = null, log = () => {} } = {}) {
-  mkdirSync(join(dir, '..'), { recursive: true });
+  mkdirSync(join(dir, '..'), { recursive: true }); tell({ made: { root, dir } });
   const r = spawnSync('git', ['worktree', 'add', '--detach', '--force', dir, sha], { cwd: root, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw new Error(`could not check the base out: ${(r.stderr || r.stdout).trim().split('\n').pop()}`);
   fillSubmodules(root, dir, log);
@@ -159,7 +160,7 @@ export function checkoutBase(root, sha, dir, { install = null, log = () => {} } 
  * app that runs there writes nothing into the user's. Returns { dir, remove }.
  */
 export function checkoutNow(root, dir, { log = () => {} } = {}) {
-  mkdirSync(join(dir, '..'), { recursive: true });
+  mkdirSync(join(dir, '..'), { recursive: true }); tell({ made: { root, dir } });
   const r = spawnSync('git', ['worktree', 'add', '--detach', '--force', dir, 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw new Error(`could not copy the project: ${(r.stderr || r.stdout).trim().split('\n').pop()}`);
   fillSubmodules(root, dir, log);
