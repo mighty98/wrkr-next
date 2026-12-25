@@ -18,7 +18,7 @@ What a review gives you:
 npm i -g thewrkr
 wrkr review --ai agent:claude   # no key: Claude Code on your computer runs the AI (also codex, gemini, copilot, opencode)
 ANTHROPIC_API_KEY=... wrkr review --ai key
-wrkr review --ai none           # no AI: what changed, for secrets, eval, and calls and requests it breaks
+wrkr review --ai none           # no AI: what changed, for published key formats, eval, and calls and requests it breaks
 wrkr review --pr 123            # fetch pull request 123 from origin and review it
 ```
 
@@ -81,7 +81,7 @@ It prints one `wrkr.report/v1` report (the envelope every check of the wrkr prin
   "blast_radius": {
     "changed_symbols": [{ "name": "", "file": "", "line": 1, "kind": "function|method|type", "change": "added|body|signature|removed" }],
     "callers": [{ "symbol": "", "file": "", "line": 1, "caller": "", "in_pr": false, "test": false }],
-    "second_hop": [], "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
+    "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
     "cochange_missing": [{ "file": "", "with": "", "count": 3 }]
   },
   "cost": { "total_usd": 0.21, "tokens": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 0 }, "calls": [{ "stage": "read|join|settle|same|summary", "model": "", "usd": 0 }] }
@@ -106,7 +106,7 @@ question about the change (explain, fix, ask, describe).
 4. **Settling.** Each suspicion comes with a test in words. A reader who may look things up in the whole project (read any file, search, ask who uses something and where it is defined) walks that test through the code. What does not happen is dropped, whatever it would have cost; what does is sorted by who pays for it, when, and how one gets there: what people run into in ordinary use, or what a run showed, *breaks*; what only an odd case reaches is *less important*; where no way was found it is not proven and not shown. How bad it is only sorts the list. What was held back is kept in the report with the reason.
 5. **Placing.** Findings are put on the lines of the change and ranked.
 
-**Secrets stay here.** Before anything goes to an AI, keys, tokens, passwords in addresses, private keys and the values of `.env` files are replaced by a word that says what stood there (`[a GitHub token]`), in the change, in what readers look up and in commit messages; reports have no secret in them either (`engine/secrets`). What a value is cannot be known when neither its form nor its name says so, and a coding agent that opens files with its own tools sees them as they are.
+**Secrets stay here.** Before anything goes to an AI, every text in it is hidden: what stands in quotes, in settings, and the words of comments and messages that are no names of your project. The AI is first asked which of these gaps can be a secret, by their place alone, and is then shown only the others. A secret stays a word like `[a secret]` in the change, in what readers look up and in commit messages; reports have none in them either. When the AI does not answer that question, nothing is sent. A word in a comment is shown only when the AI can guess it from its place. It can be wrong: `docs/HEURISTICS.md` has the numbers. A coding agent that opens files with its own tools sees them as they are.
 
 The review never runs the project's code. `wrkr verify` does: it takes the same reading and runs its tests.
 

@@ -22,7 +22,7 @@ export function closed(schema) {
 // A mock provider answers from a function, for tests and dry runs, and
 // reports the usage the same request would have had.
 
-import { sending } from '../../engine/secrets/index.js';
+import { all, ours, own, sending, written } from '../../engine/secrets/index.js';
 
 export class ProviderError extends Error {
   constructor(message, { kind, provider, cause } = {}) { super(message); this.kind = kind; this.provider = provider; this.cause = cause; }
@@ -31,8 +31,10 @@ export class ProviderError extends Error {
 // 'refusal' fall back to the backup; 'invalid' (bad request, unparsable
 // answer) does not.
 
+/** What a model answered: it was shown what went through the door and nothing else, so its words can be shown as ours. Not so once it was given a picture, which nobody looks at for secrets. */
+export const answered = (data, pictures) => (pictures ? data : written(data));
 const parseJson = (text, provider) => {
-  try { return JSON.parse(text); } catch { throw new ProviderError(`${provider}: the answer is not JSON: ${text.slice(0, 200)}`, { kind: 'invalid', provider }); }
+  try { return JSON.parse(text); } catch { throw new ProviderError(ours`${provider}: the answer is not JSON: ${text.slice(0, 200)}`, { kind: 'invalid', provider }); }
 };
 
 // Server-side refusal fallback: on Sonnet/Opus a declined request is re-run
@@ -59,17 +61,17 @@ export class AnthropicProvider {
       max_tokens: req.maxTokens ?? 4000,
       system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content: [...(req.images ?? []).map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType ?? 'image/jpeg', data: im.data } })), { type: 'text', text: req.user }] }],
-      output_config: { ...(req.effort ? { effort: req.effort } : {}), format: { type: 'json_schema', schema: closed(req.schema) } },
+      output_config: { ...(req.effort ? { effort: req.effort } : {}), format: { type: 'json_schema', schema: all(closed(req.schema)) } },
     };
   }
 
-  read(msg, batch) {
-    if (msg.stop_reason === 'refusal') throw new ProviderError(`anthropic refused (${msg.stop_details?.category ?? 'no category'})`, { kind: 'refusal', provider: 'anthropic' });
-    if (msg.stop_reason === 'max_tokens') throw new ProviderError('anthropic: the answer hit max_tokens', { kind: 'invalid', provider: 'anthropic' });
+  read(msg, batch, saw) {
+    if (msg.stop_reason === 'refusal') throw new ProviderError(ours`anthropic refused (${msg.stop_details?.category ?? own('no category')})`, { kind: 'refusal', provider: 'anthropic' });
+    if (msg.stop_reason === 'max_tokens') throw new ProviderError(ours('anthropic: the answer hit max_tokens'), { kind: 'invalid', provider: 'anthropic' });
     const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
     const u = msg.usage ?? {};
     return {
-      data: parseJson(text, 'anthropic'),
+      data: answered(parseJson(text, 'anthropic'), saw),
       usage: { input: u.input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0 },
       model: msg.model ?? null, provider: 'anthropic', batch,
     };
@@ -78,8 +80,8 @@ export class AnthropicProvider {
   classify(e) {
     const s = this.sdk;
     if (e instanceof ProviderError) return e;
-    if (s && (e instanceof s.APIConnectionError || e instanceof s.InternalServerError || e instanceof s.RateLimitError || (e instanceof s.APIError && (e.status === 529 || e.status >= 500)))) return new ProviderError(`anthropic unavailable: ${e.message}`, { kind: 'outage', provider: 'anthropic', cause: e });
-    return new ProviderError(`anthropic: ${e.message}`, { kind: 'invalid', provider: 'anthropic', cause: e });
+    if (s && (e instanceof s.APIConnectionError || e instanceof s.InternalServerError || e instanceof s.RateLimitError || (e instanceof s.APIError && (e.status === 529 || e.status >= 500)))) return new ProviderError(ours`anthropic unavailable: ${e.message}`, { kind: 'outage', provider: 'anthropic', cause: e });
+    return new ProviderError(ours`anthropic: ${e.message}`, { kind: 'invalid', provider: 'anthropic', cause: e });
   }
 
   async call(req) {
@@ -89,7 +91,7 @@ export class AnthropicProvider {
       if (this.serverFallback && SERVER_FALLBACK.test(req.model)) {
         try {
           const msg = await client.beta.messages.create({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
-          return { ...this.read(msg, false), model: msg.model ?? req.model };
+          return { ...this.read(msg, false, req.images?.length), model: msg.model ?? req.model };
         } catch (e) {
           // An account without the beta: carry on without it.
           if (!(e instanceof this.sdk.BadRequestError && /fallback/i.test(e.message))) throw e;
@@ -97,7 +99,7 @@ export class AnthropicProvider {
         }
       }
       const msg = await client.messages.create(params);
-      return { ...this.read(msg, false), model: msg.model ?? req.model };
+      return { ...this.read(msg, false, req.images?.length), model: msg.model ?? req.model };
     } catch (e) { throw this.classify(e); }
   }
 
@@ -124,10 +126,10 @@ export class AnthropicProvider {
     for await (const r of await client.messages.batches.results(b.id)) {
       const i = Number(r.custom_id.slice(1));
       if (r.result.type === 'succeeded') {
-        try { out[i] = { ...this.read(r.result.message, true), model: r.result.message.model ?? reqs[i].model }; } catch (e) { out[i] = { error: e }; }
-      } else out[i] = { error: new ProviderError(`batch request ${r.result.type}${r.result.error ? `: ${r.result.error.type}` : ''}`, { kind: r.result.type === 'errored' && r.result.error?.type !== 'invalid_request' ? 'outage' : 'invalid', provider: 'anthropic' }) };
+        try { out[i] = { ...this.read(r.result.message, true, reqs[i].images?.length), model: r.result.message.model ?? reqs[i].model }; } catch (e) { out[i] = { error: e }; }
+      } else out[i] = { error: new ProviderError(ours`batch request ${r.result.type}${r.result.error ? ours`: ${r.result.error.type}` : ''}`, { kind: r.result.type === 'errored' && r.result.error?.type !== 'invalid_request' ? 'outage' : 'invalid', provider: 'anthropic' }) };
     }
-    for (let i = 0; i < out.length; i++) out[i] ??= { error: new ProviderError('batch request missing from results', { kind: 'outage', provider: 'anthropic' }) };
+    for (let i = 0; i < out.length; i++) out[i] ??= { error: new ProviderError(ours('batch request missing from results'), { kind: 'outage', provider: 'anthropic' }) };
     return out;
   }
 }
@@ -158,18 +160,18 @@ export class OpenAIProvider {
           { role: 'system', content: req.system },
           { role: 'user', content: [{ type: 'text', text: req.user }, ...(req.images ?? []).map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mediaType ?? 'image/jpeg'};base64,${im.data}` } }))] },
         ],
-        response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: closed(req.schema), strict: true } },
+        response_format: { type: 'json_schema', json_schema: { name: 'answer', schema: all(closed(req.schema)), strict: true } },
       });
       const c = r.choices[0];
-      if (c.message.refusal) throw new ProviderError(`openai refused: ${c.message.refusal}`, { kind: 'refusal', provider: 'openai' });
-      if (c.finish_reason === 'length') throw new ProviderError('openai: the answer hit the token limit', { kind: 'invalid', provider: 'openai' });
+      if (c.message.refusal) throw new ProviderError(ours`openai refused: ${c.message.refusal}`, { kind: 'refusal', provider: 'openai' });
+      if (c.finish_reason === 'length') throw new ProviderError(ours('openai: the answer hit the token limit'), { kind: 'invalid', provider: 'openai' });
       const cached = r.usage?.prompt_tokens_details?.cached_tokens ?? 0;
-      return { data: parseJson(c.message.content, 'openai'), usage: { input: (r.usage?.prompt_tokens ?? 0) - cached, cacheWrite: 0, cacheRead: cached, output: r.usage?.completion_tokens ?? 0 }, model, provider: 'openai', batch: false };
+      return { data: answered(parseJson(c.message.content, 'openai'), req.images?.length), usage: { input: (r.usage?.prompt_tokens ?? 0) - cached, cacheWrite: 0, cacheRead: cached, output: r.usage?.completion_tokens ?? 0 }, model, provider: 'openai', batch: false };
     } catch (e) {
       if (e instanceof ProviderError) throw e;
       const s = this.sdk;
       const outage = s && (e instanceof s.APIConnectionError || e instanceof s.InternalServerError || e instanceof s.RateLimitError);
-      throw new ProviderError(`openai: ${e.message}`, { kind: outage ? 'outage' : 'invalid', provider: 'openai', cause: e });
+      throw new ProviderError(ours`openai: ${e.message}`, { kind: outage ? 'outage' : 'invalid', provider: 'openai', cause: e });
     }
   }
 
@@ -184,7 +186,7 @@ export class FallbackProvider {
     try { return await this.primary.call(req); } catch (e) {
       if (!this.backup || !(e instanceof ProviderError) || !['outage', 'refusal'].includes(e.kind)) throw e;
       const r = await this.backup.call(req);
-      return { ...r, fellBack: `${e.kind}: ${e.message.slice(0, 160)}` };
+      return { ...r, fellBack: ours`${e.kind}: ${e.message.slice(0, 160)}` };
     }
   }
 
@@ -196,7 +198,7 @@ export class FallbackProvider {
     }
     return Promise.all(out.map(async (r, i) => {
       if (!r.error || !this.backup || !['outage', 'refusal'].includes(r.error.kind)) return r;
-      try { return { ...(await this.backup.call(reqs[i])), fellBack: `${r.error.kind}: ${r.error.message.slice(0, 160)}` }; } catch (e) { return { error: e }; }
+      try { return { ...(await this.backup.call(reqs[i])), fellBack: ours`${r.error.kind}: ${r.error.message.slice(0, 160)}` }; } catch (e) { return { error: e }; }
     }));
   }
 }

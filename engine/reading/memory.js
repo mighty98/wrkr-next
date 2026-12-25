@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { written } from '../secrets/said.js';
 import { moved, placed } from './places.js';
 
 const KEPT_MS = 30 * 24 * 60 * 60_000; // what nobody needed for a month makes room
@@ -29,10 +30,10 @@ export class Memory {
     if (json) {
       this.kept++;
       try { utimesSync(file, new Date(), new Date()); } catch { /* a read-only folder */ }
-      return { json, looked: last.looked.length };
+      return { json: last.ours ? written(json) : json, looked: last.looked.length };
     }
     const got = await ask(run && (async (name, input) => { const text = String(await run(name, input)); said.push([name, input, hash(text)]); return text; }));
-    if (file && got?.json) try { mkdirSync(this.dir, { recursive: true }); writeFileSync(file, JSON.stringify({ json: got.json, at, looked: said })); } catch { /* a read-only folder */ }
+    if (file && got?.json) try { mkdirSync(this.dir, { recursive: true }); writeFileSync(file, JSON.stringify({ json: got.json, at, looked: said, ...(got.ours ? { ours: true } : {}) })); } catch { /* a read-only folder */ }
     return got;
   }
 

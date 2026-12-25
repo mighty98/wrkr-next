@@ -127,8 +127,12 @@ test('check_change returns findings with file and line; with no AI the review is
   assert.equal(data.clean, false);
   source = 'none';
   const h = await t.run({});
-  const hd = JSON.parse(h.content[1].text);
-  assert.equal(hd.handoff.prompt, 'the diff');
+  // (first it is asked which texts it may be shown)
+  const asks = JSON.parse(h.content[1].text);
+  assert.ok(asks.handoff.step === 'texts' && asks.handoff.questions.length === 1 && !asks.handoff.prompt);
+  assert.match(h.content[0].text, /clear_texts/);
+  const hd = JSON.parse((await t.run({})).content[1].text);
+  assert.match(hd.handoff.prompt, /^\[a hidden text of 3 characters\]/);
   assert.equal(hd.checks.review.status, 'handed to you');
 });
 

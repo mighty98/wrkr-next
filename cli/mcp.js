@@ -4,7 +4,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readFileSync } from 'node:fs';
-import { makeTools, resources, defaultDeps } from './mcp-tools.js';
+import { door, makeTools, resources, defaultDeps } from './mcp-tools.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -22,31 +22,35 @@ Resources: wrkr://runs/latest (the latest run of each check), wrkr://config (the
 
 export function createServer(deps = { ...defaultDeps(), handToCaller: true }) {
   const server = new McpServer({ name: 'wrkr', title: 'the wrkr', version: VERSION }, { instructions: INSTRUCTIONS });
+  // (every answer goes through the door: cli/mcp-tools.js)
+  const out = door(deps);
   for (const t of makeTools(deps)) {
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.schema }, async (args) => {
+      let r;
       try {
-        return await t.run(args ?? {});
+        r = await t.run(args ?? {});
       } catch (e) {
         deps.log?.(`${t.name}: ${e.stack ?? e}`);
-        return { content: [{ type: 'text', text: `${t.name} failed: ${e.message ?? e}` }], isError: true };
+        r = { content: [{ type: 'text', text: `${t.name} failed: ${e.message ?? e}` }], isError: true };
       }
+      return out.answer(t.name, args ?? {}, r);
     });
   }
   for (const r of resources(deps)) {
     server.registerResource(r.name, r.uri, { title: r.title, description: r.description, mimeType: 'application/json' }, async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(r.read(), null, 1) }],
+      contents: [{ uri: uri.href, mimeType: 'application/json', text: await out.resource(r.read()) }],
     }));
   }
   server.registerResource('runs-latest', 'wrkr://runs/latest', { title: 'Latest runs', description: 'The latest run of each check in this project (.wrkr/runs, wrkr.report/v1)', mimeType: 'application/json' }, async (uri) => {
     const { listRuns } = await import('./runs.js');
     const latest = {};
     for (const r of listRuns(deps.root)) latest[r.check] = r;
-    return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(latest, null, 1) }] };
+    return { contents: [{ uri: uri.href, mimeType: 'application/json', text: await out.resource(latest) }] };
   });
   server.registerResource('config', 'wrkr://config', { title: 'Effective config', description: 'The .wrkr.yml of this project with the defaults, and any problems in it', mimeType: 'application/json' }, async (uri) => {
     const { loadConfig } = await import('#config');
     const c = loadConfig(deps.root);
-    return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify({ file: c.file, dialect: c.dialect, effective: c.effective, warnings: c.warnings, errors: c.errors }, null, 1) }] };
+    return { contents: [{ uri: uri.href, mimeType: 'application/json', text: await out.resource({ file: c.file, dialect: c.dialect, effective: c.effective, warnings: c.warnings, errors: c.errors }) }] };
   });
   return server;
 }

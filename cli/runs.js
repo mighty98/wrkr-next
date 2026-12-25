@@ -1,7 +1,7 @@
 // Every check's result as one envelope, wrkr.report/v1, kept in .wrkr/runs/<id>.json.
 // Findings carry file, line, severity, how it was checked
 // and a fix when there is one; snippets are cut to 5 lines and whole files are never included.
-import { hide } from '../engine/secrets/index.js';
+import { hide, its, opened, ours, own, sealed, vouch, vouched, together } from '../engine/secrets/index.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
@@ -24,7 +24,7 @@ const IMPACT = { critical: 'critical', serious: 'high', moderate: 'medium', mino
 function repoInfo(root) {
   const g = (a) => { const r = spawnSync('git', a, { cwd: root, encoding: 'utf8', windowsHide: true }); return r.status === 0 ? r.stdout.trim() || null : null; };
   const remote = g(['remote', 'get-url', 'origin']);
-  return { remote: remote?.replace(/\/\/[^@/]+@/, '//') ?? null, sha: g(['rev-parse', 'HEAD']), branch: g(['rev-parse', '--abbrev-ref', 'HEAD']) };
+  return { remote: remote?.replace(/\/\/[^@/]+@/, '//') ?? null, sha: ours(g(['rev-parse', 'HEAD'])), branch: g(['rev-parse', '--abbrev-ref', 'HEAD']) };
 }
 
 /** Findings of a review / security tool JSON (docs/MCP.md) in the envelope's shape. */
@@ -33,8 +33,8 @@ export const prefixed = (check, id) => (new RegExp(`^${check}:`).test(String(id)
 
 function codeFindings(check, data) {
   return (data?.findings ?? []).map((f) => ({
-    id: prefixed(check, f.id ?? f.fingerprint ?? createHash('sha1').update(JSON.stringify([f.file, f.line, f.title])).digest('hex').slice(0, 12)),
-    tool_id: f.id ?? null,
+    id: vouched(f, 'id', prefixed(check, f.id ?? f.fingerprint ?? createHash('sha1').update(JSON.stringify([f.file, f.line, f.title])).digest('hex').slice(0, 12))),
+    tool_id: vouched(f, 'id', f.id ?? null, 'tool_id'),
     check,
     ...((f.file ?? f.path) ? { file: f.file ?? f.path } : {}),
     ...(Number.isInteger(f.line ?? f.start_line) && (f.line ?? f.start_line) > 0 ? { line: f.line ?? f.start_line } : {}),
@@ -55,8 +55,8 @@ function codeFindings(check, data) {
 
 function a11yFindings(report, standard) {
   return (report?.findings ?? []).map((f) => ({
-    id: prefixed('accessibility', f.fingerprint),
-    tool_id: f.fingerprint,
+    id: vouched(f, 'fingerprint', prefixed('accessibility', f.fingerprint), 'id'),
+    tool_id: vouched(f, 'fingerprint', f.fingerprint, 'tool_id'),
     check: 'accessibility',
     ...(f.source?.file ? { file: f.source.file } : {}),
     ...(f.source?.line > 0 ? { line: f.source.line } : {}),
@@ -64,8 +64,8 @@ function a11yFindings(report, standard) {
     rule: f.rule,
     severity: IMPACT[f.impact] ?? (f.kind === 'fail' ? 'high' : 'low'),
     title: f.explanation?.title ?? f.rule,
-    message: `${f.kind === 'fail' ? 'Fails' : 'Review against'} WCAG ${(f.sc ?? []).join(', ') || '(best practice)'}: ${f.locator}`,
-    how_checked: f.kind === 'fail' ? 'measured in a browser' : 'needs a person to confirm',
+    message: ours`${f.kind === 'fail' ? own('Fails') : own('Review against')} WCAG ${(f.sc ?? []).join(', ') || own('(best practice)')}: ${f.locator}`,
+    how_checked: f.kind === 'fail' ? ours('measured in a browser') : ours('needs a person to confirm'),
     kind: f.kind,
     ...(f.level ? { level: f.level } : {}),
     ...(inStandard(f.level, standard) ? {} : { above_standard: true }),
@@ -75,55 +75,59 @@ function a11yFindings(report, standard) {
 
 function agentFindings(r) {
   return [...(r?.site ?? []), ...(r?.operability ?? [])].filter((c) => c.status === 'fail' || c.status === 'partial').map((c) => ({
-    id: prefixed('agent-readiness', c.id), tool_id: `agent:${c.id}`, check: 'agent-readiness',
-    severity: c.status === 'fail' ? 'medium' : 'low', title: c.title ?? c.id, message: c.fix ?? '', how_checked: 'checked on the live site',
+    id: vouched(c, 'id', prefixed('agent-readiness', c.id)), tool_id: vouched(c, 'id', `agent:${c.id}`, 'tool_id'), check: 'agent-readiness',
+    severity: c.status === 'fail' ? 'medium' : 'low', title: c.title ?? c.id, message: c.fix ?? '', how_checked: ours('checked on the live site'),
   }));
 }
 
 const rank = (s) => SEVERITIES.indexOf(s);
 
 /**
- * What the security check could not look at (details.unchecked of its report: { file, ecosystem,
+ * What the security check or the review did not look at (details.unchecked of its report: { file, ecosystem,
  * reason, packages }), one line per reason. Nothing found and nothing looked at are not the same.
  */
 export function uncheckedLines(list) {
-  const some = (v, n) => (v.length > n ? `${v.slice(0, n).join(', ')} and ${v.length - n} more` : v.join(', '));
+  const some = (v, n) => (v.length > n ? ours`${v.slice(0, n).join(', ')} and ${own(v.length - n)} more` : v.join(', '));
   const by = new Map();
   for (const u of Array.isArray(list) ? list : []) {
     const e = by.get(u.reason) ?? by.set(u.reason, { files: new Set(), packages: new Set() }).get(u.reason);
     e.files.add(u.file);
     for (const p of u.packages ?? []) e.packages.add(p);
   }
-  return [...by].map(([why, e]) => `${some([...e.files], 3)}: ${why}${e.packages.size ? ` (${e.packages.size} package${e.packages.size === 1 ? '' : 's'}: ${some([...e.packages].sort(), 8)})` : ''}`);
+  return [...by].map(([why, e]) => ours`${some([...e.files], 3)}: ${why}${e.packages.size ? ours` (${own(e.packages.size)} package${e.packages.size === 1 ? '' : own('s')}: ${some([...e.packages].sort(), 8)})` : ''}`);
 }
 
+/** The same of several runs, each check under a title of its own: [title, lines]. */
+export const gapsOf = (runs) => [['Dependencies not checked for known vulnerabilities', 'security'], ['What the review did not look at, or not to the end', 'review']]
+  .map(([title, check]) => [title, runs.filter((r) => r.check === check).flatMap((r) => uncheckedLines(r.details?.unchecked))]).filter(([, l]) => l.length);
+
 /** Some of the review's AI calls failed (when all did, there is no review: cli/mcp-tools.js). */
-export const notListedLine = (n) => `${n} less important thing${n === 1 ? '' : 's'} in the review ${n === 1 ? 'is' : 'are'} not listed: nothing breaks. See ${n === 1 ? 'it' : 'them'} with --show all, or "show: all" under review in .wrkr.yml.`;
-export const aiFailedLine = (f) => `${f.failed} of ${f.calls} AI calls failed (${f.error}): part of the change may not have been reviewed.`;
+export const notListedLine = (n) => ours`${own(n)} less important thing${n === 1 ? '' : own('s')} in the review ${n === 1 ? own('is') : own('are')} not listed: nothing breaks. See ${n === 1 ? own('it') : own('them')} with --show all, or "show: all" under review in .wrkr.yml.`;
+export const aiFailedLine = (f) => ours`${its(f, 'failed')} of ${its(f, 'calls')} AI calls failed (${f.error}): part of the change may not have been reviewed.`;
 
 /** Known vulnerabilities in packages the code never imports: not problems, but not hidden either. '' when none. */
 export function unusedLine(list) {
   const n = Array.isArray(list) ? list.length : 0;
   if (!n) return '';
   const packages = [...new Set(list.map((f) => String(f.title).split(':')[0]))];
-  return `Not counted: ${n} known vulnerabilit${n === 1 ? 'y' : 'ies'} in packages your code never imports (${packages.slice(0, 5).join(', ')}${packages.length > 5 ? `, and ${packages.length - 5} more` : ''}). --json lists them.`;
+  return ours`Not counted: ${own(n)} known vulnerabilit${n === 1 ? own('y') : own('ies')} in packages your code never imports (${packages.slice(0, 5).join(', ')}${packages.length > 5 ? ours`, and ${own(packages.length - 5)} more` : ''}). --json lists them.`;
 }
 
-const at = (f) => (f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : '');
+const at = (f) => (f.file ? ours` (${f.file}${f.line ? ours`:${its(f, 'line')}` : ''})` : '');
 /** What neither the reading of the code nor a run settled, each with why: for a person to look at, never findings. */
-export const questionLines = (list) => (list ?? []).map((q) => `${q.title}${at(q)}: ${q.message}`);
-export const QUESTIONS = 'Not settled (nobody could tell from the code or a run; please look)';
+export const questionLines = (list) => (list ?? []).map((q) => ours`${q.title}${at(q)}: ${q.message}`);
+export const QUESTIONS = ours('Not settled (nobody could tell from the code or a run; please look)');
 /** Settings that would make an attack harder: advice, not problems. One line per kind. */
 export function adviceLines(list) {
   const by = new Map();
-  for (const f of list ?? []) by.set(f.title, [...(by.get(f.title) ?? []), `${f.file}${f.line ? `:${f.line}` : ''}`]);
-  return [...by].map(([title, places]) => `${title} (${places.slice(0, 3).join(', ')}${places.length > 3 ? ` and ${places.length - 3} more` : ''})`);
+  for (const f of list ?? []) by.set(f.title, [...(by.get(f.title) ?? []), ours`${f.file}${f.line ? ours`:${its(f, 'line')}` : ''}`]);
+  return [...by].map(([title, places]) => ours`${title} (${together(places.slice(0, 3), ', ')}${places.length > 3 ? ours` and ${own(places.length - 3)} more` : ''})`);
 }
-export const ADVICE = 'Advice (hardening; not counted as problems)';
+export const ADVICE = ours('Advice (hardening; not counted as problems)');
 /** What the reading dropped, so that nothing is gone without a word. '' when nothing was. */
-export const droppedLine = (list) => (list?.length ? `Dropped: ${list.length} the engine named and the reading of the code found harmless (${[...new Set(list.map((f) => f.title))].slice(0, 4).join(', ')}). --json says why for each.` : '');
+export const droppedLine = (list) => (list?.length ? ours`Dropped: ${own(list.length)} the engine named and the reading of the code found harmless (${[...new Set(list.map((f) => f.title))].slice(0, 4).join(', ')}). --json says why for each.` : '');
 /** What an AI did with the findings, and how far its reading of the request handlers got; '' when there was none. */
-export const accessLine = (details) => (details?.notes ?? []).filter((n) => /^(findings:|access:|AI triage stopped)/.test(n)).join('\n');
+export const accessLine = (details) => (details?.notes ?? []).filter((n) => /^(findings:|access:|secrets:|AI triage stopped)/.test(n)).join('\n');
 
 /** Is a finding blocking under this check's fail_on (from .wrkr.yml)? */
 export function blocks(f, failOn) {
@@ -145,7 +149,7 @@ export function blocks(f, failOn) {
  * status (internal): pass | fail | skipped | error; result: pass | fail | neutral.
  */
 export function makeRun({ root, check, raw, ai = { source: 'none' }, where = process.env.CI ? 'ci' : 'laptop', failOn = 'never', standard = 'wcag22-aa', pr = null, base = null, url = null, cost = null, status, note: note0, noAi = false }) {
-  const note = note0 ?? (noAi ? 'AI review not run (no AI); only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks' : undefined);
+  const note = note0 ?? (noAi ? ours('AI review not run (no AI); only what needs no AI was checked: published key formats, eval, and calls and requests that this change breaks') : undefined);
   const name = check === 'agent_readiness' ? 'agent-readiness' : check;
   let findings = [];
   if (name === 'review' || name === 'security' || name === 'verify') findings = codeFindings(name, raw);
@@ -167,26 +171,26 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     dropped: (raw?.details?.dismissed ?? []).map((f) => ({ ...place(f), why: f.ai?.run ?? f.ai?.reason ?? null, ...(f.ai?.stopped_by ? { stopped_by: f.ai.stopped_by } : {}) })), notes: raw?.details?.notes ?? [],
   } : {};
   const kept = Object.fromEntries(Object.entries(security).filter(([, v]) => v.length));
-  const unchecked = name === 'security' ? raw?.details?.unchecked ?? [] : [];
+  const unchecked = name === 'security' || name === 'review' ? raw?.details?.unchecked ?? [] : [];
   const aiFailed = name === 'review' ? raw?.details?.ai_failed ?? null : null;
   const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = (name === 'review' ? raw?.details?.first_look : name === 'verify' ? raw?.first_look : null) ?? null;
   const unused = name === 'security' ? (raw?.details?.unreachable ?? []).map((f) => ({ id: f.id, title: f.title, file: f.file ?? null, severity: f.severity })) : [];
   // verify that never ran the change has not verified it: say so wherever "nothing found" would stand
-  const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': 'your change was never run by this check', unseen: 'your change was not seen running in the browser' }[raw?.exercised?.state] ?? (raw?.read_only ? `checked read only: ${raw.read_only}` : undefined) : undefined;
+  const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': ours('your change was never run by this check'), unseen: ours('your change was not seen running in the browser') }[raw?.exercised?.state] ?? (raw?.read_only ? ours`checked read only: ${raw.read_only}` : undefined) : undefined;
   const st = status ?? (blocking ? 'fail' : noAi ? 'skipped' : 'pass');
-  const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${name}-${randomBytes(3).toString('hex')}`;
+  const id = ours`${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${own(name)}-${randomBytes(3).toString('hex')}`;
   const repo = repoInfo(root);
   const src = SOURCES.includes(ai.source) ? ai.source : 'none';
   const score = name === 'agent-readiness' ? (raw?.result?.score ?? raw?.score) : undefined;
   // kept, posted and sent to a server: no secret of the code or of a page in it
-  return hide({
+  const run = hide({
     schema: SCHEMA, id, check: name,
     tool: { name: 'thewrkr', version: VERSION },
     target: { path: root, repo: repo.remote, base: base ?? raw?.target?.base ?? null, head: repo.sha, pr: pr ?? null, url: url ?? raw?.target?.url ?? null },
     created_at: new Date().toISOString(),
     result: unproven ? 'neutral' : st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
     summary: {
-      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${name === 'verify' && raw?.read_only ? ', checked read only' : ''}` : unproven ? `nothing found, but ${unproven}` : 'nothing found'),
+      headline: note ?? (open.length ? ours`${own(open.length)} finding${open.length === 1 ? '' : own('s')}${blocking ? ours`, ${own(blocking)} blocking` : ''}${name === 'verify' && raw?.read_only ? own(', checked read only') : ''}` : unproven ? ours`nothing found, but ${unproven}` : ours('nothing found')),
       findings: open.length, bySeverity: by, blocking, fail_on: failOn, status: st,
       ...(note ? { note } : {}), ...(unproven ? { unproven } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(notListed ? { less_important: notListed } : {}),
     },
@@ -195,17 +199,20 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     ...(walkthrough ? { walkthrough } : {}),
     ...(assessment ? { assessment } : {}),
     ...(unchecked.length || unused.length || aiFailed || apart || alone || first || raw?.screens_not_checked || Object.keys(kept).length ? { details: { ...kept, ...(aiFailed ? { ai_failed: aiFailed } : {}), ...(apart ? { sides_not_compared: apart } : {}), ...(alone ? { others_not_checked: alone } : {}), ...(first ? { first_look: first } : {}), ...(unchecked.length ? { unchecked } : {}), ...(unused.length ? { unreachable: unused } : {}), ...(raw?.screens_not_checked ? { screens_not_checked: raw.screens_not_checked } : {}) } } : {}),
-    ai: { source: src, agent: ai.agent ?? null, model: ai.model ?? null, label: ai.label ?? (src === 'none' ? 'no AI' : src) },
-    cost: { usd: cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0, paid_by: src === 'agent' ? 'your plan' : src === 'key' || src === 'endpoint' ? 'your key' : 'nobody' },
+    ai: { source: src, agent: ai.agent ?? null, model: ai.model ?? null, label: ai.label ?? (src === 'none' ? ours('no AI') : src) },
+    cost: { usd: cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0, paid_by: src === 'agent' ? ours('your plan') : src === 'key' || src === 'endpoint' ? ours('your key') : 'nobody' },
     provenance: { where, branch: repo.branch },
   });
+  // (its findings are as they were given: which of their fields a check wrote itself, it said)
+  vouch({ ...run, findings: [], less: [], details: {}, ai: { source: src }, target: {} });
+  return run;
 }
 const SOURCES = ['agent', 'key', 'endpoint', 'none'];
 
 export function saveRun(root, run, raw) {
   ensureWrkrIgnore(root);
   mkdirSync(runsDir(root), { recursive: true });
-  writeFileSync(join(runsDir(root), `${run.id}.json`), JSON.stringify(run, null, 1));
+  writeFileSync(join(runsDir(root), `${run.id}.json`), JSON.stringify(sealed(run, true), null, 1));
   if (raw !== undefined) { mkdirSync(join(root, '.wrkr', 'raw'), { recursive: true }); writeFileSync(join(root, '.wrkr', 'raw', `${run.id}.json`), JSON.stringify(hide(raw))); }
   return run;
 }
@@ -213,7 +220,7 @@ export function saveRun(root, run, raw) {
 export function listRuns(root) {
   const d = runsDir(root);
   if (!existsSync(d)) return [];
-  return readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => { try { return JSON.parse(readFileSync(join(d, f), 'utf8')); } catch { return null; } }).filter((r) => r?.schema === SCHEMA);
+  return readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => { try { return opened(JSON.parse(readFileSync(join(d, f), 'utf8'))); } catch { return null; } }).filter((r) => r?.schema === SCHEMA);
 }
 
 /** Findings of the latest run of each check, dismissed ones marked. */
@@ -223,7 +230,7 @@ export function latestFindings(root) {
   const dismissed = readDismissed(root), known = new Set(readLearnings(root).map((l) => l.id));
   // (Dismissed because of a learning that somebody took back since: open again.)
   const off = (f) => dismissed[f.id] || (f.dismissed && !(f.learned && !known.has(f.learned.id)));
-  return Object.values(latest).flatMap((r) => r.findings.map((f) => ({ check: r.check, ...f, run: r.id, state: off(f) ? 'dismissed' : 'open', ...(dismissed[f.id] ? { dismissed: dismissed[f.id] } : {}) })));
+  return Object.values(latest).flatMap((r) => r.findings.map((f) => ({ check: r.check, ...f, run: vouched(r, 'id', r.id, 'run'), state: off(f) ? 'dismissed' : 'open', ...(dismissed[f.id] ? { dismissed: dismissed[f.id] } : {}) })));
 }
 
 // The findings a person was just shown, in order, so `wrkr fix 2` means the second one on screen.
@@ -276,6 +283,6 @@ export function runLine(r) {
   const joined = all && mine.length < all.length, n = joined ? mine.length : r.summary.findings, count = joined ? Object.groupBy(mine, (f) => f.severity) : r.summary.bySeverity;
   const by = SEVERITIES.slice().reverse().filter((s) => count[s]).map((s) => `${count[s].length ?? count[s]} ${s}`).join(', ');
   const found = [n ? `${n} problem${n === 1 ? '' : 's'} (${by})` : '', away ? `${away} ${n ? 'more' : `problem${away === 1 ? '' : 's'}`} joined to what another check found` : ''].filter(Boolean).join(', ');
-  const gaps = r.details?.unchecked?.length ? ', some dependencies not checked' : '';
+  const gaps = r.check === 'security' && r.details?.unchecked?.length ? ', some dependencies not checked' : '';
   return `${name}: ${found ? found : r.summary.unproven ? `nothing found, but ${r.summary.unproven}` : 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
 }

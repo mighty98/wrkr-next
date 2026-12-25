@@ -66,7 +66,7 @@ fn wants(pkg: &Value) -> Vec<Want> {
 }
 
 fn json(text: &str) -> Result<Value, String> {
-    serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))
+    serde_json::from_str(text).map_err(|e| ours!("not valid JSON ({})", e))
 }
 
 fn package_json(repo: &Repo, folder: &str) -> Option<Value> {
@@ -87,7 +87,7 @@ fn cover(repo: &Repo, lock: &str, folder: &str, known: &BTreeSet<String>, out: &
     let Some(pkg) = package_json(repo, folder) else { return };
     let missing: Vec<String> = wants(&pkg).into_iter().filter(|w| w.at != At::Own).filter_map(|w| w.used_as).filter(|n| !known.contains(n)).collect();
     if !missing.is_empty() {
-        out.unchecked(&path, NPM, format!("declared here but not in {lock}, which is out of date"), missing);
+        out.unchecked(&path, NPM, ours!("declared here but not in {}, which is out of date", lock), missing);
     }
 }
 
@@ -151,7 +151,7 @@ pub fn npm_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<
         }
         at.insert(String::new(), package_json(repo, here).unwrap_or(json!({})));
     } else {
-        return Err("no lockfileVersion in it".into());
+        return Err(said("no lockfileVersion in it"));
     }
     let ids: BTreeMap<&str, usize> = at.keys().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
     // Node's own lookup: the nearest node_modules on the way up
@@ -252,7 +252,7 @@ fn classic_token(s: &str) -> Result<(String, &str), String> {
         return Ok((t, &s[n..]));
     }
     let n = s.find([' ', ',', ':']).unwrap_or(s.len());
-    if n == 0 { Err("a name is missing".into()) } else { Ok((s[..n].into(), &s[n..])) }
+    if n == 0 { Err(said("a name is missing")) } else { Ok((s[..n].into(), &s[n..])) }
 }
 
 /// The yarn v1 format: two-space indents, `key, key:` headers, `name value` pairs, one nested level.
@@ -265,7 +265,7 @@ fn parse_classic(text: &str) -> Result<Vec<Classic>, String> {
         if body.is_empty() || body.starts_with('#') {
             continue;
         }
-        let bad = |why: &str| format!("line {}: {why}", i + 1);
+        let bad = |why: &str| ours!("line {}: {}", own(i + 1), why);
         let (mut tok, mut rest) = classic_token(body).map_err(|e| bad(&e))?;
         match line.len() - body.len() {
             0 => {
@@ -278,17 +278,17 @@ fn parse_classic(text: &str) -> Result<Vec<Classic>, String> {
                     }
                 }
                 if rest != ":" {
-                    return Err(bad("not a yarn v1 entry"));
+                    return Err(bad(&said("not a yarn v1 entry")));
                 }
                 section.clear();
                 out.push(e);
             }
             2 if rest == ":" => section = tok,
             n @ (2 | 4) => {
-                let e = out.last_mut().ok_or_else(|| bad("a value outside an entry"))?;
+                let e = out.last_mut().ok_or_else(|| bad(&said("a value outside an entry")))?;
                 let (value, end) = classic_token(rest.trim_start()).map_err(|e| bad(&e))?;
                 if !end.is_empty() {
-                    return Err(bad("more than one value"));
+                    return Err(bad(&said("more than one value")));
                 }
                 if n == 2 {
                     section.clear();
@@ -298,10 +298,10 @@ fn parse_classic(text: &str) -> Result<Vec<Classic>, String> {
                 } else if matches!(section.as_str(), "dependencies" | "optionalDependencies") {
                     e.deps.push((tok, value));
                 } else if section.is_empty() {
-                    return Err(bad("a nested value outside a section"));
+                    return Err(bad(&said("a nested value outside a section")));
                 }
             }
-            _ => return Err(bad("unexpected indentation")),
+            _ => return Err(bad(&said("unexpected indentation"))),
         }
     }
     Ok(out)
@@ -408,8 +408,8 @@ fn yarn_berry(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<()
     let mut g = Graph::default();
     let mut own: Vec<(String, BTreeSet<String>)> = vec![];
     for (key, e) in &entries {
-        let res = e["resolution"].as_str().ok_or_else(|| format!("{key} has no resolution"))?;
-        let (name, at) = locator(res).ok_or_else(|| format!("{res} is not a yarn locator"))?;
+        let res = e["resolution"].as_str().ok_or_else(|| ours!("{} has no resolution", key))?;
+        let (name, at) = locator(res).ok_or_else(|| ours!("{} is not a yarn locator", res))?;
         let mut deps: Vec<(&str, usize)> = vec![];
         for table in ["dependencies", "optionalDependencies"] {
             for (n, r) in e[table].as_hash().into_iter().flatten() {
@@ -449,11 +449,11 @@ impl MarkedEventReceiver for Aliases {
 
 fn yaml(text: &str) -> Result<Vec<Yaml>, String> {
     let mut seen = Aliases(false);
-    Parser::new_from_str(text).load(&mut seen, true).map_err(|e| format!("not valid YAML ({e})"))?;
+    Parser::new_from_str(text).load(&mut seen, true).map_err(|e| ours!("not valid YAML ({})", e))?;
     if seen.0 {
-        return Err("it uses YAML aliases, which no package manager writes".into());
+        return Err(said("it uses YAML aliases, which no package manager writes"));
     }
-    YamlLoader::load_from_str(text).map_err(|e| format!("not valid YAML ({e})"))
+    YamlLoader::load_from_str(text).map_err(|e| ours!("not valid YAML ({})", e))
 }
 
 /// A scalar as it is written: 5.4 is a version here, not a number.
@@ -509,7 +509,7 @@ pub fn pnpm_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result
         let version = word(&doc["lockfileVersion"]).ok_or("no lockfileVersion in it")?;
         let major: u32 = version.split(['.', '-']).next().and_then(|m| m.parse().ok()).unwrap_or(0);
         if !(5..=9).contains(&major) {
-            return Err(format!("pnpm lockfileVersion {version} is not known here"));
+            return Err(ours!("pnpm lockfileVersion {} is not known here", version));
         }
         read += 1;
         // 9 splits what a package is (packages) from what it was installed with (snapshots)
@@ -557,7 +557,7 @@ pub fn pnpm_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result
         g.emit(NPM, path, &mut found);
     }
     if read == 0 {
-        return Err("it is empty".into());
+        return Err(said("it is empty"));
     }
     out.deps.append(&mut found.deps);
     out.unchecked.append(&mut found.unchecked);
@@ -638,8 +638,8 @@ pub fn bun_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<
     };
     let mut g = Graph::default();
     for (key, e) in pk {
-        let id = e.get(0).and_then(|x| x.as_str()).ok_or_else(|| format!("{key} has no version"))?;
-        let (name, reference) = split_at(id).ok_or_else(|| format!("{id} is not name@version"))?;
+        let id = e.get(0).and_then(|x| x.as_str()).ok_or_else(|| ours!("{} has no version", key))?;
+        let (name, reference) = split_at(id).ok_or_else(|| ours!("{} is not name@version", id))?;
         let at = match spec(name, reference).1 {
             At::Exact(v) => At::Exact(v),
             At::Own => At::Own,

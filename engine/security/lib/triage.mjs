@@ -10,7 +10,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { alike, runnable, settle, sorted } from "../../reading/index.js";
-import { proving } from "../../secrets/index.js";
+import { all, hide, ours, own, project, proving, ready, secretsIn, together, written } from "../../secrets/index.js";
+import { QUESTION, SCHEMA } from "../../secrets/judge.js";
 import { REQUEST_IS, REQUEST_RUN } from "../../reading/prompts.js";
 import { LOOKUPS, lookUp } from "../../reading/lookup.js";
 import { git, revParse } from "../../review/src/source/git.js";
@@ -88,13 +89,13 @@ function spans(root, findings, budget = PAGE) {
       continue;
     }
     list.sort((a, b) => a[0] - b[0]);
-    out += `\n=== ${file}\n`;
+    out += ours`\n=== ${file}\n`;
     let last = 0;
     for (const [a, b, why] of list) {
       const from = Math.max(a, last + 1);
       if (from > b) continue;
-      if (from > last + 1 || !last) out += `  ... (${why})\n`;
-      for (let i = from; i <= b && budget > 0; i++, budget--) out += `${String(i).padStart(5)}| ${text[i - 1] ?? ""}\n`;
+      if (from > last + 1 || !last) out += ours`  ... (${why})\n`;
+      for (let i = from; i <= b && budget > 0; i++, budget--) out += ours`${own(String(i).padStart(5))}| ${text[i - 1] ?? ""}\n`;
       last = b;
     }
   }
@@ -107,11 +108,11 @@ export function pages(questions) {
   let page = null;
   let lines = null;
   for (const q of questions) {
-    const own = new Set((q.context || []).flatMap((s) => Array.from({ length: s.end - s.start + 1 }, (_, i) => `${s.file}:${s.start + i}`)));
-    const joined = page && new Set([...lines, ...own]);
+    const here = new Set((q.context || []).flatMap((s) => Array.from({ length: s.end - s.start + 1 }, (_, i) => `${s.file}:${s.start + i}`)));
+    const joined = page && new Set([...lines, ...here]);
     if (!page || joined.size > PAGE) {
       page = [];
-      lines = own;
+      lines = here;
       out.push(page);
     } else lines = joined;
     page.push(q);
@@ -121,8 +122,8 @@ export function pages(questions) {
 
 /** The prompt for one page. */
 export function pagePrompt(root, page) {
-  const list = page.map((q, i) => `${i + 1}. ${q.file}:${q.line}-${q.end_line} ${q.message}`).join("\n");
-  return `Handlers:\n${list}\n\nCode:\n${spans(root, page)}`;
+  const list = page.map((q, i) => ours`${own(i + 1)}. ${q.file}:${own(q.line)}-${own(q.end_line)} ${q.message}`).join("\n");
+  return ours`Handlers:\n${list}\n\nCode:\n${spans(root, page)}`;
 }
 
 function excerpt(root, finding) {
@@ -154,9 +155,9 @@ function excerpt(root, finding) {
       if (last && r[0] <= last[1] + 3) last[1] = Math.max(last[1], r[1]);
       else merged.push([...r]);
     }
-    out += `\n=== ${file}\n`;
+    out += ours`\n=== ${file}\n`;
     for (const [a, b] of merged) {
-      for (let i = a; i <= b && budget > 0; i++, budget--) out += `${String(i).padStart(5)}| ${text[i - 1]}\n`;
+      for (let i = a; i <= b && budget > 0; i++, budget--) out += ours`${own(String(i).padStart(5))}| ${text[i - 1]}\n`;
       out += "  ...\n";
     }
   }
@@ -181,11 +182,11 @@ ${ENGINE}`;
 
 /** A finding of the engine in the words of a suspicion: where the value begins, what is sent, the way it takes. */
 export function suspicion(f) {
-  const at = (s) => `${s.note} (${s.file}:${s.line})`;
+  const at = (s) => ours`${s.note} (${s.file}:${own(s.line)})`;
   return {
-    file: f.file, line: f.line, wrong: `${f.title}. ${f.message}`,
-    test: { start: f.source ? at(f.source) : "the project as it is", do: f.attack || "use it as it is", must: "nothing of that works", gets: (f.trace || []).map(at).join("; ") || f.snippet },
-    look_up: f.trace?.length ? "anything on the way that checks, limits, converts or fixes the value, and who can send it" : "",
+    file: f.file, line: f.line, wrong: ours`${f.title}. ${f.message}`,
+    test: { start: f.source ? at(f.source) : ours("the project as it is"), do: f.attack || ours("use it as it is"), must: ours("nothing of that works"), gets: together((f.trace || []).map(at), "; ") || f.snippet },
+    look_up: f.trace?.length ? ours("anything on the way that checks, limits, converts or fixes the value, and who can send it") : "",
   };
 }
 
@@ -208,6 +209,8 @@ Take requests that only read where one shows the problem. Never guess an account
 
 const AGAIN = `You wrote these tests once before. They ran, and those below did not get to the question: something that had to be so was not. Below is each request as you wrote it, and what came back: the answer to it, and under "before" the answers to the requests before it, in order. A run is right about what happens. A 405 says that the address takes no such request: a form can be sent elsewhere than its page suggests (in Remix and React Router the action of an index route answers at ?index). A redirect is no success by itself: it can lead to the sign-in page. Find out why, in the project, and write the tests anew; or say in "untested" what is missing. You have this one try.`;
 
+ours(ENGINE, AS_IT_IS, ON_A_CHANGE, QUESTION_SYSTEM, TEST_SYSTEM, AGAIN, ...Object.values(ISSUES).map((x) => x.title));
+
 const orNull = (schema) => ({ anyOf: [schema, { type: "null" }] });
 export const TEST_SCHEMA = {
   type: "object",
@@ -225,6 +228,7 @@ export const TEST_SCHEMA = {
     },
   },
 };
+all(QUESTION_SCHEMA); all(TEST_SCHEMA);
 
 /**
  * What the run says of a suspicion: { says: "breaks" | "cleared" | "open", why }. The refusal only means something when
@@ -232,15 +236,15 @@ export const TEST_SCHEMA = {
  */
 export function decided({ owner, other, run, given, idle }) {
   const held = (t) => t?.proof?.verdict === "cleared";
-  const told = (t) => t?.proof?.head?.why || t?.untested || (t?.proof?.head?.value ? `it answered ${t.proof.head.value.status}${t.proof.head.before ? `, after ${t.proof.head.before.map((b) => b.status).join(", ")}` : ""}` : "it was not run");
-  if (!owner || !run) return { says: "open", why: "no test was written" };
-  if (!held(owner)) return { says: "open", why: `the test did not get there: "${owner.test.must}" is not so (${told(owner)})` };
-  if (run.test.before?.length && !other) return { says: "open", why: "the test does not show that the one who asks is signed in" };
-  if (other && !held(other)) return { says: "open", why: `the test did not get there: "${other.test.must}" is not so (${told(other)})` };
-  if (held(run) && !held(given)) return { says: "cleared", why: `on a running copy it is refused (${run.proof.head.value.status})` };
-  if (held(given) && held(idle)) return { says: "open", why: "what the test looks for was there before anybody did anything" };
-  if (!held(run) && held(given)) return { says: "breaks", why: `on a running copy it is given: ${run.test.method} ${run.test.path} answered ${run.proof.head.value.status}` };
-  return { says: "open", why: `it was neither refused nor plainly given (${told(run)})` };
+  const told = (t) => t?.proof?.head?.why || t?.untested || (t?.proof?.head?.value ? ours`it answered ${t.proof.head.value.status}${t.proof.head.before ? ours`, after ${t.proof.head.before.map((b) => b.status).join(", ")}` : ""}` : ours("it was not run"));
+  if (!owner || !run) return { says: "open", why: ours("no test was written") };
+  if (!held(owner)) return { says: "open", why: ours`the test did not get there: "${owner.test.must}" is not so (${told(owner)})` };
+  if (run.test.before?.length && !other) return { says: "open", why: ours("the test does not show that the one who asks is signed in") };
+  if (other && !held(other)) return { says: "open", why: ours`the test did not get there: "${other.test.must}" is not so (${told(other)})` };
+  if (held(run) && !held(given)) return { says: "cleared", why: ours`on a running copy it is refused (${run.proof.head.value.status})` };
+  if (held(given) && held(idle)) return { says: "open", why: ours("what the test looks for was there before anybody did anything") };
+  if (!held(run) && held(given)) return { says: "breaks", why: ours`on a running copy it is given: ${run.test.method} ${run.test.path} answered ${run.proof.head.value.status}` };
+  return { says: "open", why: ours`it was neither refused nor plainly given (${told(run)})` };
 }
 
 /** A page's answer as things to check, each on its handler. */
@@ -260,8 +264,8 @@ export function broken(page, answer) {
  */
 export function weighed(s) {
   const ran = s.proof?.verdict;
-  if (!ran || ran === "broken") return ran ? { ...s, says: "breaks", ran: `Tried on both versions: ${s.test.must} It was so before the change and is not now.` } : s;
-  if (ran === "cleared" && !s.stopped) return { ...s, says: "open", ran: `A request that was to show it did not: ${s.test.must}` };
+  if (!ran || ran === "broken") return ran ? { ...s, says: "breaks", ran: ours`Tried on both versions: ${s.test.must} It was so before the change and is not now.` } : s;
+  if (ran === "cleared" && !s.stopped) return { ...s, says: "open", ran: ours`A request that was to show it did not: ${s.test.must}` };
   return { ...s, says: sorted({ ...s, proof: null }) };
 }
 
@@ -270,6 +274,17 @@ const byFile = (list) => {
   for (const x of list) files.set(x.file, [...(files.get(x.file) ?? []), x]);
   return [...files.values()];
 };
+
+const LONGEST = 400_000; // letters of one file
+/** The text of a file; null when it is none, undefined when it is too long to be read. */
+function readText(file) {
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    return text.includes("\0") ? null : text.length > LONGEST ? undefined : text.replaceAll("\r\n", "\n");
+  } catch {
+    return null;
+  }
+}
 
 /** Run fn over a list, n at a time. */
 async function each(list, n, fn) {
@@ -314,7 +329,7 @@ export class Triage {
     const call = { ledger: this.ledger, stage, model: this.model, system: [system], user, schema };
     if (looks) return (await lookJSON({ ...call, tools: LOOKUPS, run: (name, input) => lookUp(this.repo, name, input), maxTokens: 32000, turns: 12 })).json;
     const cp = path.join(cacheDir(), `${createHash("sha256").update(JSON.stringify([agentMode() ? process.env.WRKR_AGENT || process.env.WRKR_AGENT_CMD : this.model, system, user])).digest("hex")}.json`);
-    if (fs.existsSync(cp)) return JSON.parse(fs.readFileSync(cp, "utf8"));
+    if (fs.existsSync(cp)) return written(JSON.parse(fs.readFileSync(cp, "utf8")));
     const { json } = await callJSON({ ...call, effort: "low", maxTokens: 8000 });
     if (json) fs.writeFileSync(cp, JSON.stringify(json));
     return json;
@@ -333,7 +348,7 @@ export class Triage {
       if (this.spent) return;
       try {
         const code = spans(this.root, list) || list.map((f) => excerpt(this.root, f)).join("\n");
-        const saw = () => (this.base ? `${code}\n\n# HOW THE FILE WAS CHANGED\n${git(this.root, ["diff", "--unified=3", this.base, "--", list[0].file], { allowFail: true }) || "(it is new)"}` : code);
+        const saw = () => (this.base ? ours`${code}\n\n# HOW THE FILE WAS CHANGED\n${git(this.root, ["diff", "--unified=3", this.base, "--", list[0].file], { allowFail: true }) || own("(it is new)")}` : code);
         const { settled } = await settle({
           repo: this.repo, suspicions: list.map(suspicion), told: this.base ? ON_A_CHANGE : AS_IT_IS, saw, models: { judge: this.model }, ledger: this.ledger, concurrency: 1,
           // (No runs without a version before: a test that fails for another reason, a sign-in that did not work, would
@@ -343,7 +358,7 @@ export class Triage {
         });
         const read = settled.map(weighed);
         for (const [first, later] of alike(read)) {
-          (read[first - 1].also ??= []).push(`${list[later - 1].title} (${list[later - 1].file}:${list[later - 1].line})`);
+          (read[first - 1].also ??= []).push(ours`${list[later - 1].title} (${list[later - 1].file}:${own(list[later - 1].line)})`);
           read[later - 1].told = true;
         }
         list.forEach((f, i) => { if (!read[i].unsettled) out.set(f, { ...f, reading: read[i] }); });
@@ -362,8 +377,8 @@ export class Triage {
 
   /** The tests of these suspicions, written by a reader who may look anything up in the project. */
   async tests(list, came = []) {
-    const again = came.length ? `\n\n# YOUR FIRST TESTS\n${AGAIN}\n\n${came.map((x, i) => `${i + 1}. ${JSON.stringify(x, null, 1)}`).join("\n\n")}` : "";
-    const user = `# THE SUSPICIONS\n${list.map((q, i) => `${i + 1}. ${q.file}:${q.line} ${q.title}\n   ${q.ai.reason}\n   Rule: ${q.ai.rule}\n   Request: ${q.ai.exploit}`).join("\n\n")}\n\n# WHAT THE READER SAW\n${spans(this.root, list)}${again}`;
+    const again = came.length ? ours`\n\n# YOUR FIRST TESTS\n${own(AGAIN)}\n\n${came.map((x, i) => ours`${own(i + 1)}. ${JSON.stringify(x, null, 1)}`).join("\n\n")}` : "";
+    const user = ours`# THE SUSPICIONS\n${list.map((q, i) => ours`${own(i + 1)}. ${q.file}:${own(q.line)} ${q.title}\n   ${q.ai.reason}\n   Rule: ${q.ai.rule}\n   Request: ${q.ai.exploit}`).join("\n\n")}\n\n# WHAT THE READER SAW\n${spans(this.root, list)}${again}`;
     return (await this.ask("access test", TEST_SYSTEM, user, TEST_SCHEMA, true))?.tests ?? [];
   }
 
@@ -386,29 +401,83 @@ export class Triage {
     try {
       tests = this.prove ? await this.tests(list, came) : [];
     } catch (e) {
-      this.failed(`a test for ${list[0].file}`, e);
+      this.failed(ours`a test for ${list[0].file}`, e);
     }
     const out = [];
     for (const [i, q] of list.entries()) {
       const t = tests.find((x) => x.n === i + 1);
       const test = Object.fromEntries(["owner", "other", "run"].filter((k) => t?.owner && t.run && t[k]).map((k) => [k, { test: runnable(t[k]), written: t[k] }]));
       // (asked of an answer of its own: the same request once more)
-      if (test.run && t.given) test.given = { test: { ...test.run.test, must: "it was given", holds: t.given }, written: { given: t.given } };
+      if (test.run && t.given) test.given = { test: { ...test.run.test, must: ours("it was given"), holds: t.given }, written: { given: t.given } };
       // Somebody signed in and then did something: without that last step, what it brought must not be there.
       const did = test.given?.test.before ?? [], last = did.at(-1);
-      if (last && did.slice(0, -1).some((r) => (r.as ?? "") === (last.as ?? ""))) test.idle = { test: { ...test.given.test, before: did.slice(0, -1), must: "it was so already" }, written: { without: "the last request before run" } };
+      if (last && did.slice(0, -1).some((r) => (r.as ?? "") === (last.as ?? ""))) test.idle = { test: { ...test.given.test, before: did.slice(0, -1), must: ours("it was so already") }, written: { without: ours("the last request before run") } };
       const keys = Object.keys(test);
       // (one at a time: each is sent to a project that nobody has changed anything on)
       for (const k of keys) [test[k]] = await this.prove([test[k]]);
-      out.push({ ...q, ...(keys.length ? decided(test) : { says: "open", why: t?.untested || (this.prove ? "no test was written" : "nothing here can run the project") }), test });
+      // (a copy that nothing may be sent to: that is what came of it, not a test that failed)
+      const said = keys.length ? decided(test) : null, held = said?.says === "open" && Object.values(test).find((x) => x.refused)?.untested;
+      if (held) this.heldBack = [held, (this.heldBack?.[1] ?? 0) + 1];
+      out.push({ ...q, ...(held ? { says: "open", why: held } : said ?? { says: "open", why: t?.untested || (this.prove ? ours("no test was written") : ours("nothing here can run the project")) }), test });
     }
     return out;
   }
 
   /** Triage a report in place. onlyIds: only these findings and questions. */
+  /**
+   * Texts that are used as a secret, whatever they are called and whatever they look like: a reader is asked by the place
+   * alone, without the text. In a change only those on lines it wrote. What it takes for one is a suspicion like any other.
+   */
+  async secrets(report) {
+    project(this.root);
+    const diff = this.base ? git(this.root, ["diff", "--no-color", "-U0", this.base]) : null, wrote = new Map();
+    let file = null;
+    for (const l of diff?.split("\n") ?? []) {
+      if (l.startsWith("+++ ")) file = l === "+++ /dev/null" ? null : l.slice(6);
+      const at = file && /^@@ -\S+ \+(\d+)(?:,(\d+))? /.exec(l);
+      if (at) wrote.set(file, [...(wrote.get(file) ?? []), [Number(at[1]), Number(at[1]) + Number(at[2] ?? 1)]]);
+    }
+    const files = (diff === null ? (git(this.root, ["ls-files", "-z"], { allowFail: true })?.split("\0") ?? fs.readdirSync(this.root, { recursive: true }).map((x) => x.replaceAll("\\", "/")).filter((x) => !/(^|\/)(node_modules|\.git)\//.test(x))).filter(Boolean) : [...wrote.keys()])
+      .map((name) => ({ path: name, content: readText(path.join(this.root, name)) })).filter((f) => f.content !== null);
+    const long = files.filter((f) => f.content === undefined).map((f) => f.path);
+    let unsure = 0;
+    // one secret is one thing to change, wherever it stands: it is told where the code uses it, the other places under it
+    const had = new Set(report.findings.filter((f) => f.kind === "secret" || /^hardcoded-/.test(f.rule)).map((f) => `${f.file}:${f.line}`)), found = new Map();
+    // (some at a time, so that what is over the budget is not asked about)
+    let read = 0;
+    for (let i = 0; i < files.length && !this.spent; i += 40) {
+      const some = files.slice(i, i + 40).filter((f) => f.content !== undefined);
+      await ready(some, async (text) => ({ json: await this.ask("texts", QUESTION, text, SCHEMA) }));
+      read += some.length;
+      for (const f of some) for (const s of secretsIn(f.path, f.content)) {
+        if (diff !== null && !wrote.get(f.path).some(([from, to]) => s.line >= from && s.line < to)) continue;
+        if (s.says === "unsure") { unsure++; continue; }
+        found.set(s.value, [...(found.get(s.value) ?? []), { ...s, file: f.path, text: f.content.split("\n")[s.line - 1] }]);
+      }
+    }
+    const out = [];
+    for (const [value, places] of found) {
+      if (places.some((p) => had.has(`${p.file}:${p.line}`))) continue;
+      // (in the code before a comment or a page that speaks of it)
+      const [first, ...others] = places.sort((x, y) => x.prose - y.prose);
+      const also = [...new Set(others.map((p) => `${p.file}:${p.line}`))].filter((p) => p !== `${first.file}:${first.line}`);
+      out.push({
+        id: createHash("sha256").update(`secret\n${first.file}\n${value}`).digest("hex").slice(0, 16), rule: "hardcoded-secret", cwe: 798, kind: "secret", title: ours("A secret is written in the code"), severity: first.says === "real" ? "medium" : "low", confidence: "suspected", risk: 0,
+        file: first.file, line: first.line, column: first.column, end_line: first.line, snippet: hide(first.text.replaceAll(value, "[a secret]").trim()).slice(0, 200),
+        message: ours`A text of ${own(value.length)} characters is written here and used as this: ${first.is || own("a secret")}. That is judged by its place, nobody was shown it.${first.says === "example" ? own(" It looks made up for a test or a document.") : ""}${also.length ? ours` The same text stands in ${together(also.map((p) => { const at = p.lastIndexOf(":"); return ours`${p.slice(0, at)}:${own(p.slice(at + 1))}`; }), ", ")}.` : ""}`,
+        attack: ours("Anyone who can read the repository, a copy of it or what is built from it can use it."), fix: ours("Take it out of the code: read it from the environment or a secret store, and change it, as it is in the history."), source: null, trace: [], context: [],
+      });
+    }
+    // (what the engine says of itself, without an AI)
+    report.notes.splice(0, Infinity, ...report.notes.filter((n) => !n.startsWith("secrets: ")));
+    report.notes.push(ours`secrets: ${own(read)} of ${own(files.length)} files read for texts that are used as one; ${own(out.length)} found${unsure ? ours`; of ${own(unsure)} more texts nobody could tell` : ""}${long.length ? ours`; not read, longer than ${own(LONGEST / 1000)} KB: ${long.join(", ")}` : ""}`);
+    return out;
+  }
+
   async run(report, { onlyIds = null } = {}) {
     const mine = (x) => !onlyIds || onlyIds.includes(x.id);
     const notes = report.notes, dismissed = [...(report.dismissed || [])], questions = [];
+    if (!onlyIds) try { report.findings.push(...await this.secrets(report)); } catch (e) { this.failed(ours("texts that are secrets"), e); notes.push(ours("secrets: nobody said which texts of the code are one; only published key formats are looked for")); }
 
     // Dependencies are facts, and so is a key of a known format: nothing to settle, and such a key is not sent anywhere.
     const open = report.findings.filter((f) => mine(f) && (f.kind === "code" || (f.kind === "secret" && f.confidence === "suspected")));
@@ -418,11 +487,11 @@ export class Triage {
       if (!r) { report.findings.push(f); continue; }
       if (r.told) continue; // (it stands under the first one that tells of the same mistake)
       const verdict = { breaks: "true_positive", less: "true_positive", open: "uncertain" }[r.says] ?? "false_positive";
-      const x = { ...f, severity: r.severity, message: [f.message, r.why, r.ran, r.also && `The same mistake: ${r.also.join(", ")}.`].filter(Boolean).join(" "), ...(r.proof?.verdict === "broken" ? { confidence: "verified" } : {}), ...(r.change ? { fix: r.change } : {}), ai: { verdict, reason: r.why, walk: r.walk, who: r.who, when: r.when, ...(r.also ? { also: r.also } : {}), ...(r.stopped ? { stopped_by: r.stopped } : {}) } };
+      const x = { ...f, severity: r.severity, message: together([f.message, r.why, r.ran, r.also && ours`The same mistake: ${together(r.also, ", ")}.`].filter(Boolean), " "), ...(r.proof?.verdict === "broken" ? { confidence: "verified" } : {}), ...(r.change ? { fix: r.change } : {}), ai: { verdict, reason: r.why, walk: r.walk, who: r.who, when: r.when, ...(r.also ? { also: r.also } : {}), ...(r.stopped ? { stopped_by: r.stopped } : {}) } };
       (r.says === "breaks" ? report.findings : r.says === "less" ? (report.hardening ||= []) : r.says === "open" ? questions : dismissed).push(x);
     }
     const n = (says) => settled.filter((f) => f.reading?.says === says && !f.reading.told).length, again = settled.filter((f) => f.reading?.told).length, left = settled.filter((f) => !f.reading).length;
-    if (open.length) notes.push(`findings: ${open.length - left} of ${open.length} followed through the code: ${n("breaks")} do harm, ${n("less")} are advice, ${n("cleared") + n("noise")} dropped, ${n("open")} not settled${again ? `, ${again} tell of one of these again and stand under it` : ""}${left ? `; ${left} nobody answered for, left as the engine told them` : ""}`);
+    if (open.length) notes.push(ours`findings: ${own(open.length - left)} of ${own(open.length)} followed through the code: ${own(n("breaks"))} do harm, ${own(n("less"))} are advice, ${own(n("cleared") + n("noise"))} dropped, ${own(n("open"))} not settled${again ? ours`, ${own(again)} tell of one of these again and stand under it` : ""}${left ? ours`; ${own(left)} nobody answered for, left as the engine told them` : ""}`);
 
     // Who may use each handler, and on whose record? The reader names what looks wrong, a run on a copy decides; what
     // could not be run stays a question for a person, with why; a page nobody answered is said so.
@@ -434,23 +503,24 @@ export class Triage {
       try {
         v = await this.answer(page);
       } catch (e) {
-        this.failed(`access of ${page[0].file}`, e);
+        this.failed(ours`access of ${page[0].file}`, e);
       }
       if (v) named.push(...v);
       else unanswered += page.length;
     });
     const asked = all.reduce((k, p) => k + p.length, 0);
     const tried = await this.settle(named);
-    const says = (what) => tried.filter((q) => q.says === what).map(({ says: _, test: _t, why, ...q }) => ({ ...q, ai: { ...q.ai, run: why }, message: `${q.message} ${what === "open" ? "Not settled by a run" : "Tried"}: ${why}.`, ...(what === "breaks" ? { confidence: "verified" } : {}) }));
+    const says = (what) => tried.filter((q) => q.says === what).map(({ says: _, test: _t, why, ...q }) => ({ ...q, ai: { ...q.ai, run: why }, message: ours`${q.message} ${what === "open" ? own("Not settled by a run") : own("Tried")}: ${why}.`, ...(what === "breaks" ? { confidence: "verified" } : {}) }));
     const [shown, cleared, unsure] = ["breaks", "cleared", "open"].map(says);
-    if (asked) notes.push(`access: ${asked - unanswered} of ${asked} request handlers read for who may call them; ${named.length} looked wrong: ${shown.length} shown on a running copy, ${cleared.length} cleared by it, ${unsure.length} to ask a person about`);
+    if (asked) notes.push(ours`access: ${own(asked - unanswered)} of ${own(asked)} request handlers read for who may call them; ${own(named.length)} looked wrong: ${own(shown.length)} shown on a running copy, ${own(cleared.length)} cleared by it, ${own(unsure.length)} to ask a person about`);
+    if (this.heldBack) notes.push(ours`access: NOT TRIED: ${own(this.heldBack[1])} suspicion${this.heldBack[1] === 1 ? own(" was") : own("s were")} not tried on a running copy and could not be settled: ${this.heldBack[0]}`);
     report.findings.push(...shown);
     report.questions = [...questions, ...unsure.sort((a, b) => b.ai.confidence - a.ai.confidence)];
     report.dismissed = [...dismissed, ...cleared];
 
     const calls = this.ledger.calls, sum = (k) => calls.reduce((s, c) => s + (c[k] || 0), 0);
     report.cost = { ...report.cost, usd: Math.round(this.ledger.total * 1e6) / 1e6, model_calls: calls.length, input_tokens: sum("input") + sum("cache_read") + sum("cache_write"), output_tokens: sum("output") };
-    if (this.spent) notes.push(`AI triage stopped at the $${this.maxUsd} budget (WRKR_AI_MAX_USD): what it did not get to is as the engine told it.`);
+    if (this.spent) notes.push(ours`AI triage stopped at the $${this.maxUsd} budget (WRKR_AI_MAX_USD): what it did not get to is as the engine told it.`);
     return report;
   }
 

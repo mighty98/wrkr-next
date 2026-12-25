@@ -7,6 +7,7 @@
 use crate::lang::Lang;
 use crate::model::{fingerprint, Confidence, Finding, Kind, Span};
 use crate::rules;
+use crate::{ours, said::{own, said}};
 use crate::taint::{collect_functions, find_fn_node, function_name, function_params, function_spans, java_route, python_route, text, Program, SourceFile};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -71,7 +72,7 @@ fn registrations(prog: &Program) -> HashMap<String, Vec<Span>> {
             if !js && !py || t.len() > 400 {
                 continue;
             }
-            let span = Span { file: f.path.clone(), start: i as u32 + 1, end: i as u32 + 1, why: "where a handler of this name is attached to its route".into() };
+            let span = Span { file: f.path.clone(), start: i as u32 + 1, end: i as u32 + 1, why: said("where a handler of this name is attached to its route") };
             for w in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$')).filter(|w| w.len() >= 4) {
                 let v = out.entry(w.to_string()).or_default();
                 if v.last() != Some(&span) {
@@ -118,7 +119,7 @@ fn neighbours(f: &SourceFile, n: Node, all: &[(Node, String)]) -> Vec<Span> {
                 s = s.min(d.start_position().row as u32 + 1);
             }
             let e = x.child_by_field_name("body").map(|b| b.start_position().row as u32 + 1).unwrap_or(s);
-            Span { file: f.path.clone(), start: s, end: e.max(s).min(s + 7), why: "another handler here, signature only".into() }
+            Span { file: f.path.clone(), start: s, end: e.max(s).min(s + 7), why: said("another handler here, signature only") }
         })
         .collect()
 }
@@ -152,7 +153,7 @@ fn app_rules(prog: &Program) -> Vec<Span> {
             let end = (i + more).min(total).min(i + left - 1);
             left -= end - i + 1;
             last = end;
-            out.push(Span { file: f.path.clone(), start: i, end, why: "a rule the app sets for many routes".into() });
+            out.push(Span { file: f.path.clone(), start: i, end, why: said("a rule the app sets for many routes") });
         }
     }
     out
@@ -268,7 +269,7 @@ fn question(prog: &Program, fi: usize, n: Node, route: &str) -> Option<Finding> 
         rule: rule.id.into(),
         cwe: Some(rule.cwe),
         kind: Kind::Code,
-        title: "Who may do this, and to whose record?".into(),
+        title: said("Who may do this, and to whose record?"),
         severity: rule.severity,
         confidence: Confidence::Suspected,
         risk: 0,
@@ -277,7 +278,7 @@ fn question(prog: &Program, fi: usize, n: Node, route: &str) -> Option<Finding> 
         column: n.start_position().column as u32 + 1,
         end_line: n.end_position().row as u32 + 1,
         snippet: head,
-        message: format!("`{}` {}.{}", if name.is_empty() { "This handler" } else { &name }, if changes { "changes state on a client's request" } else { "returns data to whoever asks" }, if unseen.is_empty() { String::new() } else { format!(" Called but not shown: {}.", unseen.join(", ")) }),
+        message: ours!("`{}` {}.{}", if name.is_empty() { "This handler" } else { &name }, own(if changes { "changes state on a client's request" } else { "returns data to whoever asks" }), if unseen.is_empty() { String::new() } else { ours!(" Called but not shown: {}.", unseen.join(", ")) }),
         source: None,
         trace: vec![],
         attack: rule.payload.into(),
@@ -357,7 +358,7 @@ fn helpers(prog: &Program, fi: usize, n: Node, context: &mut Vec<Span>) -> Vec<S
         let e = e.min(s + 69).min(s + BUDGET - used - 1);
         used += e - s + 1;
         taken += 1;
-        context.push(Span { file: file.clone(), start: s, end: e, why: format!("`{}`, called by the handler", key.0) });
+        context.push(Span { file: file.clone(), start: s, end: e, why: ours!("`{}`, called by the handler", key.0) });
     }
     unseen
 }

@@ -60,7 +60,7 @@ pub fn manifest(_: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(),
         }
     }
     if !text.lines().any(|l| words(l).first().is_some_and(|w| w == "module")) {
-        return Err("no module line in it".into());
+        return Err(said("no module line in it"));
     }
     let any = !require.is_empty();
     for (m, v, indirect) in require {

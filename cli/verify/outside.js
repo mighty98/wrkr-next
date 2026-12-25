@@ -4,6 +4,7 @@
 // there is fetched once and given to both versions, so that data that moves meanwhile is not taken for a difference.
 
 import { blankText } from './own-address.js';
+import { ours, own as fixed } from '../../engine/secrets/index.js';
 
 /** A server on this machine: the user's own, started for development. */
 const NEAR = /^(localhost|.+\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1\]|::1)$/i;
@@ -138,7 +139,7 @@ export class Outside {
    * not among them, and an app that never tried to save anything was checked in full: then there is nobody.
    */
   readOnly(places = []) {
-    const kept = [...this.held.keys()].filter((h) => h === 'app' || this.beside.has(`http://${h}`) || this.beside.has(`https://${h}`) || this.asked.has(h));
+    const kept = [...this.held.keys()].filter((h) => h === 'app' || this.beside.has(ours`http://${h}`) || this.beside.has(ours`https://${h}`) || this.asked.has(h));
     return kept.length && places.length ? places : kept;
   }
 
@@ -147,6 +148,6 @@ export class Outside {
     if (!this.held.size) return null;
     const n = [...this.held.values()].flat().length, some = [...new Set([...this.held.values()].flat())].slice(0, 4);
     const far = [...this.held.keys()].filter((h) => h !== 'app');
-    return `${far.length ? `Your app talks to ${far.join(', ')}. ` : ''}${this.held.has('app') ? this.why ?? 'This app was not started by the wrkr, so nothing on it was changed. ' : ''}${n === 1 ? 'One request that does more than read was' : `${n} requests that do more than read were`} not sent (${some.join(', ')}); what the two versions tried to send was compared. What only shows after such a request goes through was not checked.${this.beside.size ? ` ${allowing([...this.beside])}` : ''}`;
+    return ours`${far.length ? ours`Your app talks to ${far.join(', ')}. ` : ''}${this.held.has('app') ? this.why ?? fixed('This app was not started by the wrkr, so nothing on it was changed. ') : ''}${n === 1 ? fixed('One request that does more than read was') : ours`${n} requests that do more than read were`} not sent (${some.join(', ')}); what the two versions tried to send was compared. What only shows after such a request goes through was not checked.${this.beside.size ? ours` ${allowing([...this.beside])}` : ''}`;
   }
 }

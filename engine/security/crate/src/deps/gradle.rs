@@ -18,7 +18,7 @@ pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), 
             continue;
         }
         let (id, uses) = l.split_once('=').unwrap_or((l, base(path).trim_end_matches(".lockfile")));
-        let [group, artifact, version] = id.split(':').collect::<Vec<_>>()[..] else { return Err(format!("line {}: not group:artifact:version", i + 1)) };
+        let [group, artifact, version] = id.split(':').collect::<Vec<_>>()[..] else { return Err(ours!("line {}: not group:artifact:version", own(i + 1))) };
         let dev = build || uses.split(',').all(for_tests);
         out.deps.push(Dep { dev, ..Dep::new(MAVEN, &format!("{group}:{artifact}"), version, path) });
     }
@@ -59,7 +59,7 @@ fn accessor(alias: &str) -> String {
 }
 
 fn catalog(text: &str, file: &str) -> Result<Catalog, String> {
-    let t: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("not valid TOML ({})", e.message()))?;
+    let t: toml::Table = text.parse().map_err(|e: toml::de::Error| ours!("not valid TOML ({})", e.message()))?;
     let versions = t.get("versions").and_then(|v| v.as_table());
     // "1.2.3", or a rich version: strictly / require / prefer
     let version = |v: &toml::Value| -> At {
@@ -298,7 +298,7 @@ pub fn read(repo: &Repo, covered: &BTreeSet<String>, out: &mut Found) {
     for f in repo.files.iter().filter(|f| f.ends_with(".versions.toml")) {
         match repo.read(f).and_then(|t| catalog(&t, f)) {
             Ok(c) => catalogs.push(c),
-            Err(why) => out.unchecked(f, MAVEN, format!("cannot be read: {why}"), []),
+            Err(why) => out.unchecked(f, MAVEN, ours!("cannot be read: {}", why), []),
         }
     }
     let script = |f: &str| (f.ends_with(".gradle") || f.ends_with(".gradle.kts")) && !base(f).starts_with("settings.");
@@ -307,7 +307,7 @@ pub fn read(repo: &Repo, covered: &BTreeSet<String>, out: &mut Found) {
         let text = match repo.read(f) {
             Ok(t) => t,
             Err(why) => {
-                out.unchecked(f, MAVEN, format!("cannot be read: {why}"), []);
+                out.unchecked(f, MAVEN, ours!("cannot be read: {}", why), []);
                 continue;
             }
         };

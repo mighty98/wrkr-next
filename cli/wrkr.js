@@ -352,7 +352,7 @@ async function hookCommand(rest, opts) {
       const only = opts['pre-commit'] ? ['pre-commit'] : opts['pre-push'] ? ['pre-push'] : h.HOOKS;
       const r = h.install(process.cwd(), { hooks: only });
       for (const x of r.hooks) out(`Installed ${x.hook}${x.kept ? ' (your own hook is kept and runs first)' : ''}: ${x.path}`);
-      out('On commit: secrets in what is staged. On push: secrets in every pushed commit, then review + security of the pushed range.');
+      out('On commit: published key formats in what is staged. On push: the same in every pushed commit, then review + security of the pushed range.');
       out('Skip once: --no-verify. Turn off: wrkr hook uninstall.');
       return;
     }
@@ -411,14 +411,13 @@ function printRuns(rs, opts, ai) {
   const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : 'Nothing found.';
   out(head);
   const noAiReview = rs.some((r) => r.check === 'review' && r.ai?.source === 'none' && !notRun.includes(r));
-  if (noAiReview) out('Not run: AI review (no AI): only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.');
+  if (noAiReview) out('Not run: AI review (no AI): only what needs no AI was checked: published key formats, eval, and calls and requests that this change breaks.');
   if (notRun.length) out(`${ran.length ? `Checked: ${ran.map((r) => NAMES[r.check] ?? r.check).join(', ')}. ` : ''}Not run: ${notRun.map((r) => `${NAMES[r.check] ?? r.check} (${why(r)})`).join('; ')}.`);
   for (const r of rs) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);
@@ -870,8 +869,9 @@ export async function run(argv = process.argv.slice(2)) {
   const rest = opts._.slice(1);
   if (opts.help && cmd) { out(HELP); return; }
   if (!opts.json && !opts.sarif && !opts.quiet && !opts.hookRun && cmd !== 'init' && existsSync(join(process.cwd(), '.wrkr', 'graph', 'looking.json'))) {
-    const { looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd());
+    const { fell, looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd()), no = !now && fell(process.cwd());
     if (now) err(`The first look at this project goes on in the background: ${told(now)}.`);
+    if (no) err(`The first look at this project ended: ${no.why}. ${no.again === null ? 'The next check tries it again' : 'It is tried again when more memory is free'}.`);
   }
   // --background: the same command, run without the terminal (cli/jobs.js).
   if (opts.background && ['check', 'review', 'security', 'verify'].includes(cmd)) {

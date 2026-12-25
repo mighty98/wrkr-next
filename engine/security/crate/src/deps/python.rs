@@ -8,7 +8,7 @@ const PYPI: &str = "PyPI";
 // Lock files
 
 fn toml(text: &str) -> Result<toml::Table, String> {
-    text.parse::<toml::Table>().map_err(|e| format!("not valid TOML ({})", e.message()))
+    text.parse::<toml::Table>().map_err(|e| ours!("not valid TOML ({})", e.message()))
 }
 
 /// poetry.lock, uv.lock, pdm.lock and pylock.toml: an array of packages, each with its source.
@@ -16,7 +16,7 @@ pub fn toml_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result
     let t = toml(text)?;
     let list = t.get("package").or(t.get("packages")).and_then(|p| p.as_array());
     if list.is_none() && t.get("metadata").is_none() && t.get("version").is_none() && t.get("lock-version").is_none() {
-        return Err("no packages in it".into());
+        return Err(said("no packages in it"));
     }
     let list: Vec<&toml::Value> = list.into_iter().flatten().collect();
     let text_of = |p: &toml::Value, k: &str| p.get(k).and_then(|x| x.as_str()).map(String::from);
@@ -77,7 +77,7 @@ pub fn toml_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result
 }
 
 pub fn pipfile_lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))?;
+    let v: Value = serde_json::from_str(text).map_err(|e| ours!("not valid JSON ({})", e))?;
     let mut elsewhere = vec![];
     for (name, info, dev) in v.as_object().into_iter().flatten().filter(|(section, _)| *section != "_meta").flat_map(|(section, pk)| pk.as_object().into_iter().flatten().map(move |(n, i)| (n, i, section != "default"))) {
         match info.get("version").and_then(|x| x.as_str()).and_then(|v| v.strip_prefix("==")) {

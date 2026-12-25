@@ -12,6 +12,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer } from './mcp.js';
 import { defaultDeps, readLatest } from './mcp-tools.js';
+import { ours, sealed, vouch } from '../engine/secrets/index.js';
+import { texts } from '../engine/secrets/stand-in.mjs';
 import { detect, init, readConfig } from './start.js';
 
 const FIXTURE = fileURLToPath(new URL('../engine/agent/fixtures/bad/', import.meta.url));
@@ -28,16 +30,17 @@ const call = (client, name, args = {}) => client.callTool({ name, arguments: arg
 const textOf = (r) => r.content.map((c) => c.text).join('\n');
 
 // A fake report as cli/scan.js returns it (only the fields the tools read).
-const fakeReport = (url) => ({
+// (built as the engines build them: they say which words are their own)
+const fakeReport = (url) => vouch({
   summary: { fail: 1, review: 1, components: 1, delta: { previousRuns: 0 } },
   pages: [{ key: '/', url, status: 'ok', fail: 1, review: 1 }],
   findings: [
-    { fingerprint: 'abcdef0123456789aa', rule: 'axe/button-name', kind: 'fail', level: 'A', sc: ['4.1.2'], locator: 'button', states: ['/'], occurrences: [{ page: '/' }], explanation: { title: 'Buttons must have discernible text', why: 'Screen readers announce nothing.', fix: 'Give the button a name.', url: 'https://example.test/rule' }, evidence: { excerpt: '<button class="icon">' }, delta: 'new' },
+    { fingerprint: 'abcdef0123456789aa', rule: 'axe/button-name', kind: 'fail', level: 'A', sc: ['4.1.2'], locator: 'button', states: ['/'], occurrences: [{ page: '/' }], explanation: { title: ours('Buttons must have discernible text'), why: ours('Screen readers announce nothing.'), fix: ours('Give the button a name.'), url: 'https://example.test/rule' }, evidence: { excerpt: '<button class="icon">' }, delta: 'new' },
     { fingerprint: '99ffee0123456789bb', rule: 'wrkr/x', kind: 'review', level: 'AA', sc: ['1.4.3'], locator: 'p', states: ['/'], occurrences: [{ page: '/' }], explanation: { title: 'Check contrast' }, evidence: {} },
   ],
 });
-const fakeAgent = () => ({ app: 'https://site.test', score: 42, grade: 'D', uncapped: 42, caps: [], parts: [{ part: 'site', earned: 10, max: 40 }], site: [{ id: 'llms-txt', status: 'fail', title: 'llms.txt', points: { earned: 0, max: 6 }, evidence: ['GET /llms.txt: 404'], fix: 'Publish /llms.txt.' }], operability: [], next: [{ where: 'site', check: 'llms-txt', gain: 6, fix: 'Publish /llms.txt.' }] });
-const codeReport = (schema) => ({ schema, tool: { name: 'wrkr-x', version: '0.1.0' }, target: { path: '.', base: 'main' }, summary: { findings: 1 }, findings: [{ id: `${schema.split('/')[0]}:1`, severity: 'high', title: 'SQL built from input', message: 'User input reaches a query.', file: 'src/db.js', line: 12, rule: 'sql-injection', fix: { description: 'Use a parameter.', patch: '--- a/src/db.js\n+++ b/src/db.js\n@@ -12 +12 @@\n-q(`x ${a}`)\n+q("x ?", [a])\n' } }] });
+const fakeAgent = () => vouch({ app: 'https://site.test', score: 42, grade: 'D', uncapped: 42, caps: [], parts: [{ part: 'site', earned: 10, max: 40 }], site: [{ id: 'llms-txt', status: 'fail', title: 'llms.txt', points: { earned: 0, max: 6 }, evidence: ['GET /llms.txt: 404'], fix: ours('Publish /llms.txt.') }], operability: [], next: [{ where: 'site', check: 'llms-txt', gain: 6, fix: 'Publish /llms.txt.' }] });
+const codeReport = (schema) => sealed(vouch({ schema, tool: { name: 'wrkr-x', version: '0.1.0' }, target: { path: '.', base: 'main' }, summary: { findings: 1 }, findings: [{ id: `${schema.split('/')[0]}:1`, severity: 'high', title: ours('SQL built from input'), message: ours('User input reaches a query.'), file: 'src/db.js', line: 12, rule: 'sql-injection', fix: { description: ours('Use a parameter.'), patch: '--- a/src/db.js\n+++ b/src/db.js\n@@ -12 +12 @@\n-q(`x ${a}`)\n+q("x ?", [a])\n' } }] }), true);
 
 function fakeDeps(root, over = {}) {
   const calls = { exec: [], scan: [], agent: [], fetch: [] };
@@ -61,7 +64,7 @@ test('lists every tool and resource', async () => {
   try {
     const { client, close } = await connect(fakeDeps(root).deps);
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['background_runs', 'check_accessibility', 'check_agent_readiness', 'check_change', 'dismiss_finding', 'explain_finding', 'fix', 'fix_finding', 'list_findings', 'review_change', 'scan_security', 'verify_change']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['background_runs', 'check_accessibility', 'check_agent_readiness', 'check_change', 'clear_texts', 'dismiss_finding', 'explain_finding', 'fix', 'fix_finding', 'list_findings', 'review_change', 'scan_security', 'verify_change']);
     for (const t of tools) { assert.ok(t.description.length > 40, t.name); assert.equal(t.inputSchema.type, 'object'); }
     const { resources } = await client.listResources();
     assert.deepEqual(resources.map((r) => r.uri).sort(), ['wrkr://config', 'wrkr://report/accessibility', 'wrkr://report/agent-readiness', 'wrkr://report/review', 'wrkr://report/security', 'wrkr://report/verify', 'wrkr://runs/latest']);
@@ -121,6 +124,7 @@ test('check_agent_readiness and fix_finding on its check', async () => {
 test('review_change and scan_security shell out to the binaries', async () => {
   const root = tmp();
   try {
+    mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src', 'db.js'), 'export const a = 1;\n');
     const { deps, calls } = fakeDeps(root);
     const { client, close } = await connect(deps);
     const r = await call(client, 'review_change', { base: 'main' });
@@ -148,7 +152,7 @@ test('review_change and scan_security shell out to the binaries', async () => {
     deps.exec = async () => ({ code: 2, stdout: 'oops', stderr: 'bad flag' });
     const bad = await call(client, 'review_change', {});
     assert.ok(bad.isError);
-    assert.match(textOf(bad), /exited 2 without a JSON report.*bad flag/s);
+    assert.match(textOf(bad), /exited 2 without a JSON report: \[a hidden text of 3 characters\]/);
     await close();
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -157,13 +161,13 @@ test('review_change: agent runs the AI on a coding agent; with no AI at all the 
   const root = tmp();
   try {
     let source = 'none';
-    const pack = { schema: 'wrkr.context/v1', instructions: 'Review this.', output_schema: { type: 'object' }, prompt: 'the packed diff', units: [], static: { findings: [] } };
+    const pack = { schema: 'wrkr.context/v1', instructions: ours('Review this.'), output_schema: { type: 'object' }, prompt: ours('the packed diff'), units: [], static: { findings: [] } }, first = pack.prompt;
     const { deps, calls } = fakeDeps(root, {
       handToCaller: true,
-      resolveAi: async ({ flag }) => (flag || source !== 'none' ? { source: 'agent', agent: 'claude', label: 'Claude Code', env: { WRKR_AI: 'agent', WRKR_AGENT: 'claude' } } : { source: 'none', label: 'no AI', env: { WRKR_AI: 'none' } }),
+      resolveAi: async ({ flag }) => (flag || source !== 'none' ? { source: 'agent', agent: 'claude', label: ours('Claude Code'), env: { WRKR_AI: 'agent', WRKR_AGENT: 'claude' } } : { source: 'none', label: 'no AI', env: { WRKR_AI: 'none' } }),
       exec: async (bin, args, o) => {
         calls.exec.push({ bin, args, ...o });
-        if (args[0] === 'context') return { code: 0, stdout: JSON.stringify(pack), stderr: '' };
+        if (args[0] === 'context') return { code: 0, stdout: JSON.stringify(sealed(vouch(pack), true)), stderr: '' };
         return { code: 0, stdout: JSON.stringify(codeReport('wrkr-review/1')), stderr: '' };
       },
     });
@@ -174,8 +178,22 @@ test('review_change: agent runs the AI on a coding agent; with no AI at all the 
     assert.deepEqual(calls.exec.at(-1).args, ['--json', '--path', root, '--base', 'main']);
     assert.equal(calls.exec.at(-1).env.WRKR_AGENT, 'claude');
     assert.match(textOf(a), /AI: Claude Code/);
-    // No AI anywhere: the calling agent is handed the pack to do the review itself.
+    // No AI anywhere: the calling agent does the review itself. It is an AI too: first it says, without seeing them,
+    // which texts of the code it may be shown.
+    const pass = 'velvet' + '-41';
+    writeFileSync(join(root, 'db.js'), `connect('app', '${pass}');\nlog('ready');\n`);
+    pack.prompt = `${first}\nFILE db.js (M) changed code\n    1+connect('app', '${pass}');\n    2+log('ready');\n`;
+    const q = await call(client, 'review_change', { base: 'main' }), { questions, instructions, prompt } = JSON.parse(q.content[1].text);
+    assert.match(textOf(q), /First, before you get the code/);
+    assert.ok(questions.length === 1 && !prompt && instructions.length > 500 && !textOf(q).includes(pass));
+    // called again without an answer it gets the code with every text hidden
+    const none = await call(client, 'review_change', { base: 'main' });
+    assert.ok(textOf(none).includes('please do the review yourself') && !textOf(none).includes(pass) && !textOf(none).includes("'ready'"));
+    const said = JSON.parse(texts({ system: instructions, messages: [{ role: 'user', content: `\n${questions[0].text}` }] }, (l) => (/connect/.test(l) ? [Number(/\[(\d+): \d+\]'\)/.exec(l)[1])] : [])));
+    assert.match(textOf(await call(client, 'clear_texts', { answers: [{ id: questions[0].id, ...said }] })), /1 answered\. Now make the call again/);
+    assert.ok((await call(client, 'clear_texts', { answers: [{ id: 'nothing', clear: '1' }] })).isError);
     const p = await call(client, 'review_change', { base: 'main' });
+    assert.ok(JSON.parse(p.content[1].text).prompt.includes("connect('app', '[a secret]');\n    2+log('ready');"), textOf(p));
     assert.ok(!p.isError, textOf(p));
     assert.match(textOf(p), /please do the review yourself/);
     assert.match(p.content.map((c) => c.text).join('\n'), /the packed diff/);
@@ -215,7 +233,7 @@ test('zero-config: detect and init', () => {
 test('an OpenAI key alone: code review says it needs another AI, and does not claim one ran', async () => {
   const root = tmp();
   try {
-    const { deps, calls } = fakeDeps(root, { env: { OPENAI_API_KEY: 'x' }, resolveAi: async () => ({ source: 'key', label: 'your OpenAI key', env: { WRKR_AI: 'key' } }) });
+    const { deps, calls } = fakeDeps(root, { env: { OPENAI_API_KEY: 'x' }, resolveAi: async () => ({ source: 'key', label: ours('your OpenAI key'), env: { WRKR_AI: 'key' } }) });
     const { client, close } = await connect(deps);
     const r = await call(client, 'review_change', { base: 'main' });
     assert.ok(calls.exec[0].args.includes('--no-llm'));
@@ -229,13 +247,14 @@ test('an AI that answered nothing is not a review; a part of its calls failing i
   try {
     let failed = 3;
     const { deps } = fakeDeps(root, {
-      resolveAi: async () => ({ source: 'key', label: 'your Anthropic key', env: {} }), env: { ANTHROPIC_API_KEY: 'x' },
-      exec: async () => ({ code: 0, stdout: JSON.stringify({ schema: 'wrkr.report/v1', check: 'review', findings: [], details: { ai_failed: { failed, calls: 3, error: '401 invalid x-api-key' } } }), stderr: '' }),
+      resolveAi: async () => ({ source: 'key', label: ours('your Anthropic key'), env: {} }), env: { ANTHROPIC_API_KEY: 'x' },
+      exec: async () => ({ code: 0, stdout: JSON.stringify(sealed(vouch({ schema: 'wrkr.report/v1', check: 'review', findings: [], details: { ai_failed: { failed, calls: 3, error: '401 invalid x-api-key' } } }), true)), stderr: '' }),
     });
     const { client, close } = await connect(deps);
     const r = await call(client, 'review_change', { base: 'main' });
     assert.ok(r.isError);
-    assert.match(textOf(r), /the AI did not answer \(your Anthropic key\): 401 invalid x-api-key\. The change was not reviewed\./);
+    // (the provider's own words can repeat a piece of the key: shown once somebody cleared them)
+    assert.match(textOf(r), /the AI did not answer \(your Anthropic key\): \[a hidden text of 3 characters\].*\. The change was not reviewed\./);
     failed = 1;
     const part = await call(client, 'review_change', { base: 'main' });
     assert.ok(!part.isError);

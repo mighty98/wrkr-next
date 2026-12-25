@@ -81,7 +81,6 @@ fn langs_fixtures() {
         ("Reports/Export.fs", "sql-injection", "sprintf \"SELECT"),
         ("infra/main.tf", "iac-public-exposure", "cidr_blocks = [\"0.0.0.0/0\"]"),
         ("infra/main.tf", "iac-unencrypted-storage", "storage_encrypted = false"),
-        ("infra/main.tf", "hardcoded-secret", "password          ="),
         ("Dockerfile", "remote-script-exec", "curl -fsSL"),
         ("Dockerfile", "container-runs-as-root", "FROM node:20-alpine\n"),
         (".github/workflows/triage.yml", "ci-script-injection", "reporting: ${{ github.event.issue.title }}"),

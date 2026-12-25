@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { ours, own } from '../engine/secrets/index.js';
 
 const TIMEOUT = 90_000;
 const git = (cwd, args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 128 * 1024 * 1024 }); return r.status === 0 ? r.stdout : ''; };
@@ -93,10 +94,10 @@ export function lintChange(root, { base = null, review = [], bins = findLinters(
     const files = t.files(changed);
     if (!files.length) continue;
     const b = bins[tool];
-    if (!b) { skipped.push({ tool, why: tool === 'eslint' ? 'no ESLint config with eslint installed in the project' : `${tool} is not installed` }); continue; }
+    if (!b) { skipped.push({ tool, why: tool === 'eslint' ? ours('no ESLint config with eslint installed in the project') : ours`${tool} is not installed` }); continue; }
     const r = run(b, t.args(files, mergeBase), root);
     const j = parse(r.out);
-    if (r.timedOut || (j === null && r.out.trim())) { skipped.push({ tool, why: r.timedOut ? `took over ${TIMEOUT / 1000} s` : `its output was not JSON: ${(r.err || r.out).trim().slice(0, 160)}` }); continue; }
+    if (r.timedOut || (j === null && r.out.trim())) { skipped.push({ tool, why: r.timedOut ? ours`took over ${own(TIMEOUT / 1000)} s` : ours`its output was not JSON: ${(r.err || r.out).trim().slice(0, 160)}` }); continue; }
     const all = t.read(j, root).filter((x) => x.file && Number.isInteger(x.line));
     const kept = tool === 'gitleaks' ? all : all.filter(onChanged);
     raw.push(...kept.map((x) => ({ ...x, tool })));
@@ -112,8 +113,8 @@ export function lintChange(root, { base = null, review = [], bins = findLinters(
     findings.push({
       id: `lint-${createHash('sha1').update([x.tool, x.rule, x.file, x.line, x.message].join('\u0000')).digest('hex').slice(0, 12)}`,
       file: x.file, line: x.line, severity: x.severity, rule: `${x.tool}/${x.rule}`,
-      title: `${x.tool} ${x.rule}: ${x.message}`.slice(0, 200), message: x.message,
-      how_checked: `${x.tool}, run here on the changed lines`, source: 'linter',
+      title: ours`${x.tool} ${x.rule}: ${x.message}`.slice(0, 200), message: x.message,
+      how_checked: ours`${x.tool}, run here on the changed lines`, source: 'linter',
     });
   }
   return { findings, ran, skipped };

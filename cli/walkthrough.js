@@ -2,6 +2,8 @@
 // does in 2-4 plain sentences, a per-file table of what changed and why (collapsed beyond 10 files) and the risk areas from the
 // blast radius. All of it comes from the code review's own model call (engine/review writes
 // summary.walkthrough per reviewed part), so it costs nothing extra.
+import { ours, own } from '../engine/secrets/index.js';
+
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
 const arr = (v) => (Array.isArray(v) ? v : []);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -33,12 +35,12 @@ export function risksOf(blast) {
   }
   for (const [s, fs] of [...files].sort((x, y) => sites.get(y[0]) - sites.get(x[0])).slice(0, 3)) {
     const n = sites.get(s);
-    risks.push(`${code(s)} changed and is called from ${n} ${n === 1 ? 'place' : 'places'} outside this change, in ${listed([...fs], 3)}.`);
+    risks.push(ours`${code(s)} changed and is called from ${own(n)} ${n === 1 ? own('place') : own('places')} outside this change, in ${listed([...fs], 3)}.`);
   }
   const routes = [...new Set(arr(b.routes).map((r) => str(obj(r)?.route) || str(r)).filter(Boolean))];
-  if (routes.length) risks.push(`Changed code serves ${routes.length === 1 ? 'a route' : 'routes'}: ${listed(routes, 4)}.`);
-  for (const c of arr(b.cochange_missing).slice(0, 2).map(obj)) if (str(c?.with)) risks.push(`${str(c.file) ? `${code(c.file)} usually changes` : 'These files usually change'} together with ${code(c.with)}, which this change does not touch.`);
-  if (arr(b.changed_symbols).length && !arr(b.tests).length) risks.push('No tests cover the changed code.');
+  if (routes.length) risks.push(ours`Changed code serves ${routes.length === 1 ? own('a route') : own('routes')}: ${listed(routes, 4)}.`);
+  for (const c of arr(b.cochange_missing).slice(0, 2).map(obj)) if (str(c?.with)) risks.push(ours`${str(c.file) ? ours`${code(c.file)} usually changes` : own('These files usually change')} together with ${code(c.with)}, which this change does not touch.`);
+  if (arr(b.changed_symbols).length && !arr(b.tests).length) risks.push(ours('No tests cover the changed code.'));
   return risks.slice(0, 5);
 }
 
@@ -58,7 +60,7 @@ export function walkthroughOf(report) {
     if (fs.length === 1 && !change.has(fs[0]) && str(p.summary)) change.set(fs[0], sentences(str(p.summary))[0] ?? str(p.summary));
   }
   const byPath = new Map();
-  for (const f of arr(s?.files).map(obj)) if (str(f?.path)) byPath.set(f.path, { path: f.path, added: num(f.added), removed: num(f.removed), status: str(f.status) || null, change: f.tier === 'skip' ? 'Not reviewed: generated, vendored or a lockfile.' : null });
+  for (const f of arr(s?.files).map(obj)) if (str(f?.path)) byPath.set(f.path, { path: f.path, added: num(f.added), removed: num(f.removed), status: str(f.status) || null, change: f.tier === 'skip' ? ours('Not reviewed: generated, vendored or a lockfile.') : null });
   for (const p of parts) for (const path of arr(p.files).map(str).filter(Boolean)) if (!byPath.has(path)) byPath.set(path, { path, added: null, removed: null, status: null, change: null });
   const files = [...byPath.values()].map((f) => ({ ...f, change: change.get(f.path) ?? f.change }));
   const risks = risksOf(r.blast_radius ?? d?.blast_radius);

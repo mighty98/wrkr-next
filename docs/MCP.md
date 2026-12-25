@@ -10,7 +10,8 @@ Code: [cli/mcp.js](../cli/mcp.js) (transport), [cli/mcp-tools.js](../cli/mcp-too
 | Tool | Input | What it does |
 |---|---|---|
 | `check_change` | `path`, `base`, `pr`, `agent` | review and security on the current change: the one call for an agent loop |
-| `review_change` | `path`, `base`, `pr`, `whole` (files as they are, not a change), `files`, `agent` | code review (engine/review). With no AI set up it returns the packed context, so the calling agent writes the review itself |
+| `review_change` | `path`, `base`, `pr`, `whole` (files as they are, not a change), `files`, `agent` | code review (engine/review). With no AI set up it returns the packed context, so the calling agent writes the review itself: first it gets questions instead of the code |
+| `clear_texts` | `answers` | the calling agent's answers to those questions: which texts of the code may be shown to it, judged by their place, without seeing them. Then it makes its call again and gets the code; what it did not clear stays hidden. Without `answers`: the questions about what the last answer held back. A range over every number is not taken |
 | `scan_security` | `path`, `diff`, `base`, `pr`, `files` | security (engine/security) |
 | `verify_change` | `start` (command that runs the app) or `url`, `base`, `base_url`, `goal`, `path`, `agent`, `ai` | runs the change and its base side by side and reports the flows that broke |
 | `check_accessibility` | `url` or `app` (folder with a built site), `pages`, `routes` | WCAG 2.2 failures, each with an id |
@@ -22,6 +23,12 @@ Code: [cli/mcp.js](../cli/mcp.js) (transport), [cli/mcp-tools.js](../cli/mcp-too
 
 Every result is two text blocks: a plain-words summary (counts, the top findings with their ids),
 then the JSON. Errors are `isError: true` and say what to do. Defaults come from `.wrkr.yml`.
+
+**Texts of the project** in any answer (a line of code, a message of a tool, an error) are hidden until somebody said that they
+are no secret: `[a hidden text of 13 characters]`. The answer says how many there are. The caller can clear them with
+`clear_texts`; that counts for this caller until the server stops, for nobody else, and is not written down. What the wrkr says
+itself is shown. A name of the project and a word the caller sent first are shown too, also where one of them is a secret that
+nobody knows of. What the caller reads with its own tools does not pass here.
 
 **Resources:** `wrkr://runs/latest` (the latest run of each check, `wrkr.report/v1`, from
 `.wrkr/runs/`), `wrkr://config` (the effective `.wrkr.yml` with defaults and any problems in it), and

@@ -7,6 +7,7 @@
 
 use crate::lang::Lang;
 use crate::model::Severity;
+use crate::{ours, said::{own, said}};
 
 pub mod class {
     pub const SQL: u32 = 1 << 0;
@@ -392,6 +393,8 @@ pub fn hardening(id: &str) -> bool {
 }
 
 pub fn rule(id: &str) -> &'static RuleInfo {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| RULES.iter().for_each(|r| [r.title, r.what, r.payload, r.impact, r.fix].into_iter().for_each(|t| drop(said(t)))));
     RULES.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("unknown rule {id}"))
 }
 
@@ -876,46 +879,46 @@ pub struct SourceHit {
 
 pub fn source_call(ci: &CallInfo, first_arg_lit: Option<&str>) -> Option<SourceHit> {
     let n = ci.name;
-    let lit = |what: &str| match first_arg_lit {
-        Some(l) => format!("the `{l}` {what}"),
-        None => format!("a {what}"),
+    let lit = |what: &'static str| match first_arg_lit {
+        Some(l) => ours!("the `{}` {}", l, own(what)),
+        None => ours!("a {}", own(what)),
     };
     match ci.lang {
         Lang::Java => {
             if ci.is_new {
                 return match n {
-                    "Random" => Some(SourceHit { channel: "java.util.Random".into(), weak_random: true }),
+                    "Random" => Some(SourceHit { channel: said("java.util.Random"), weak_random: true }),
                     _ => None,
                 };
             }
             let req = || ci.recv_is(&["HttpServletRequest", "ServletRequest", "HttpServletRequestWrapper"], &["request", "req", "httprequest", "servletrequest"]);
             match n {
                 "getParameter" if req() => Some(SourceHit { channel: lit("request parameter"), weak_random: false }),
-                "getParameterValues" | "getParameterMap" | "getParameterNames" if req() => Some(SourceHit { channel: "request parameters".into(), weak_random: false }),
+                "getParameterValues" | "getParameterMap" | "getParameterNames" if req() => Some(SourceHit { channel: said("request parameters"), weak_random: false }),
                 "getHeader" | "getHeaders" if req() => Some(SourceHit { channel: lit("HTTP header"), weak_random: false }),
-                "getHeaderNames" if req() => Some(SourceHit { channel: "HTTP header names".into(), weak_random: false }),
-                "getCookies" if req() => Some(SourceHit { channel: "a cookie".into(), weak_random: false }),
-                "getQueryString" if req() => Some(SourceHit { channel: "the query string".into(), weak_random: false }),
-                "getInputStream" | "getReader" | "getPart" | "getParts" if req() => Some(SourceHit { channel: "the request body".into(), weak_random: false }),
-                "getPathInfo" | "getRequestURI" | "getRequestURL" | "getServletPath" if req() => Some(SourceHit { channel: "the request path".into(), weak_random: false }),
+                "getHeaderNames" if req() => Some(SourceHit { channel: said("HTTP header names"), weak_random: false }),
+                "getCookies" if req() => Some(SourceHit { channel: said("a cookie"), weak_random: false }),
+                "getQueryString" if req() => Some(SourceHit { channel: said("the query string"), weak_random: false }),
+                "getInputStream" | "getReader" | "getPart" | "getParts" if req() => Some(SourceHit { channel: said("the request body"), weak_random: false }),
+                "getPathInfo" | "getRequestURI" | "getRequestURL" | "getServletPath" if req() => Some(SourceHit { channel: said("the request path"), weak_random: false }),
                 // WebFlux: the request off the exchange; a functional handler's request
-                "getQueryParams" | "getURI" | "getPath" if ci.recv.ends_with("getRequest()") && ci.file.contains("ServerWebExchange") => Some(SourceHit { channel: "request parameters".into(), weak_random: false }),
+                "getQueryParams" | "getURI" | "getPath" if ci.recv.ends_with("getRequest()") && ci.file.contains("ServerWebExchange") => Some(SourceHit { channel: said("request parameters"), weak_random: false }),
                 "queryParam" | "pathVariable" | "bodyToMono" | "formData" if ci.recv_is(&["ServerRequest"], &[]) => Some(SourceHit { channel: lit("request parameter"), weak_random: false }),
                 // Vaadin: what the user typed; the parameters of the address
                 "getValue" if ci.file.contains("com.vaadin.flow.component") && ci.recv_is(&["TextField", "TextArea", "EmailField", "PasswordField", "ComboBox", "Input", "ComponentValueChangeEvent"], &[]) => {
-                    Some(SourceHit { channel: "a form field".into(), weak_random: false })
+                    Some(SourceHit { channel: said("a form field"), weak_random: false })
                 }
-                "getQueryParameters" | "getRouteParameters" if ci.file.contains("com.vaadin.flow.router") => Some(SourceHit { channel: "the page address".into(), weak_random: false }),
+                "getQueryParameters" | "getRouteParameters" if ci.file.contains("com.vaadin.flow.router") => Some(SourceHit { channel: said("the page address"), weak_random: false }),
                 // predictable numbers: commons-lang's RandomStringUtils, ThreadLocalRandom
-                "randomAlphanumeric" | "randomNumeric" | "randomAlphabetic" if ci.recv.ends_with("RandomStringUtils") => Some(SourceHit { channel: format!("RandomStringUtils.{n}()"), weak_random: true }),
-                "nextInt" | "nextLong" | "ints" if ci.recv.ends_with("ThreadLocalRandom.current()") => Some(SourceHit { channel: "ThreadLocalRandom".into(), weak_random: true }),
-                "incrementAndGet" | "getAndIncrement" | "addAndGet" if ci.recv_is(&["AtomicLong", "AtomicInteger", "LongAdder"], &[]) => Some(SourceHit { channel: "a counter".into(), weak_random: true }),
-                "random" if ci.full_is(&["Math.random"]) => Some(SourceHit { channel: "Math.random()".into(), weak_random: true }),
+                "randomAlphanumeric" | "randomNumeric" | "randomAlphabetic" if ci.recv.ends_with("RandomStringUtils") => Some(SourceHit { channel: ours!("RandomStringUtils.{}()", n), weak_random: true }),
+                "nextInt" | "nextLong" | "ints" if ci.recv.ends_with("ThreadLocalRandom.current()") => Some(SourceHit { channel: said("ThreadLocalRandom"), weak_random: true }),
+                "incrementAndGet" | "getAndIncrement" | "addAndGet" if ci.recv_is(&["AtomicLong", "AtomicInteger", "LongAdder"], &[]) => Some(SourceHit { channel: said("a counter"), weak_random: true }),
+                "random" if ci.full_is(&["Math.random"]) => Some(SourceHit { channel: said("Math.random()"), weak_random: true }),
                 // an archive entry's name is whatever the archive's author wrote (`../../etc/cron.d/x`)
                 "getName" if ci.recv_ty.map_or(false, |t| t.contains("ZipEntry") || t.contains("ArchiveEntry") || t.contains("JarEntry") || t.contains("TarArchiveEntry"))
                     || ci.recv.to_ascii_lowercase().ends_with("entry") || ci.recv == "e" && ci.file.contains("ZipEntry") =>
                 {
-                    Some(SourceHit { channel: "an archive entry name".into(), weak_random: false })
+                    Some(SourceHit { channel: said("an archive entry name"), weak_random: false })
                 }
                 _ => None,
             }
@@ -928,12 +931,12 @@ pub fn source_call(ci: &CallInfo, first_arg_lit: Option<&str>) -> Option<SourceH
                 "get_argument" | "get_arguments" | "get_body_argument" | "get_body_arguments" | "get_query_argument" | "get_query_arguments" | "get_cookie"
                     if ci.recv == "self" && ci.file.contains("tornado") =>
                 {
-                    Some(SourceHit { channel: format!("a request argument ({n}())"), weak_random: false })
+                    Some(SourceHit { channel: ours!("a request argument ({}())", n), weak_random: false })
                 }
                 "input" if ci.full == "input" => None,
                 // every module-level function of `random` is the Mersenne Twister (not `random.SystemRandom()`)
             _ if ci.recv == "random" && !matches!(n, "seed" | "SystemRandom" | "getstate" | "setstate" | "Random") => {
-                    Some(SourceHit { channel: format!("random.{n}()"), weak_random: true })
+                    Some(SourceHit { channel: ours!("random.{}()", n), weak_random: true })
                 }
                 _ => None,
             }
@@ -944,18 +947,18 @@ pub fn source_call(ci: &CallInfo, first_arg_lit: Option<&str>) -> Option<SourceH
                 "get" | "header" | "param" if reqish && ci.recv != "request" => Some(SourceHit { channel: lit("request field"), weak_random: false }),
                 // the Fetch API Request (Next.js, Remix, Hono, workers): await request.json() / formData() / text()
                 "json" | "formData" | "text" | "arrayBuffer" | "blob" if ci.recv_is(&[], &["req", "request", "c.req", "ctx.req"]) => {
-                    Some(SourceHit { channel: format!("the request body ({n}())"), weak_random: false })
+                    Some(SourceHit { channel: ours!("the request body ({}())", n), weak_random: false })
                 }
                 // Next.js: (await cookies()).get('name'), (await headers()).get('name')
                 "get" | "getAll" if ci.file.contains("next/headers") && { let r = ci.recv.to_ascii_lowercase(); r.contains("cookie") || r.contains("header") } => {
                     let r = ci.recv.to_ascii_lowercase();
-                    Some(SourceHit { channel: if r.contains("cookie") { "a cookie (cookies())".into() } else { "an HTTP header (headers())".into() }, weak_random: false })
+                    Some(SourceHit { channel: if r.contains("cookie") { said("a cookie (cookies())") } else { said("an HTTP header (headers())") }, weak_random: false })
                 }
                 // Fastify multipart: await req.file() (its fields, filename, stream), req.files(), req.parts(), req.saveRequestFiles()
                 "file" | "files" | "parts" | "saveRequestFiles" if ci.recv_is(&[], &["req", "request"]) => {
-                    Some(SourceHit { channel: format!("an uploaded form ({n}())"), weak_random: false })
+                    Some(SourceHit { channel: ours!("an uploaded form ({}())", n), weak_random: false })
                 }
-                "random" if ci.full == "Math.random" => Some(SourceHit { channel: "Math.random()".into(), weak_random: true }),
+                "random" if ci.full == "Math.random" => Some(SourceHit { channel: said("Math.random()"), weak_random: true }),
                 _ => None,
             }
         }
@@ -1004,7 +1007,7 @@ pub fn source_member(lang: Lang, text: &str) -> Option<String> {
                 ("request.path_qs", "the request path"),
             ] {
                 if t == p || t.starts_with(&format!("{p}.")) || t.starts_with(&format!("{p}[")) {
-                    return Some(what.to_string());
+                    return Some(said(what));
                 }
             }
             None
@@ -1032,11 +1035,11 @@ pub fn source_member(lang: Lang, text: &str) -> Option<String> {
                         let field = t[pre.len()..].trim_start_matches('.').trim_start_matches('[').trim_end_matches(']').trim_matches('\'').trim_matches('"');
                         let field = field.split(['.', '[']).next().unwrap_or("");
                         return Some(if field.is_empty() {
-                            what.to_string()
+                            said(what)
                         } else if what.starts_with("the ") {
-                            format!("{what} (`{field}`)")
+                            ours!("{} (`{}`)", own(what), field)
                         } else {
-                            format!("the `{field}` {what}")
+                            ours!("the `{}` {}", field, own(what))
                         });
                     }
                 }
@@ -1052,7 +1055,7 @@ pub fn source_member(lang: Lang, text: &str) -> Option<String> {
                 ("window.name", "window.name"),
             ] {
                 if t == p || t.starts_with(&format!("{p}.")) {
-                    return Some(what.to_string());
+                    return Some(said(what));
                 }
             }
             None

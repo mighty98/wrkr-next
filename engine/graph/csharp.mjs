@@ -1,5 +1,5 @@
 // C# files to facts, and what C# needs from the resolver.
-import { endOf, errors, field, grammar, hasError, joined, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, errors, field, grammar, hasError, joined, kids, lineOf, noted, text } from './parse.mjs';
 
 export const extensions = ['.cs'];
 
@@ -154,7 +154,7 @@ function params(ps, at) {
     if (p.type === 'identifier') { out.push({ n: p.text }); continue; }
     if (p.type !== 'parameter') continue;
     const d = kids(p).find((x) => x.type === 'equals_value_clause'), w = kids(p).filter((x) => x.type === 'parameter_modifier' || x.type === 'modifier').map((x) => x.text);
-    out.push({ n: field(p, 'name')?.text, t: type(field(p, 'type')), d: d && at ? expr(kids(d)[0], at) : null, opt: !!d, ...(w.includes('this') ? { self: 'ext' } : {}) });
+    out.push({ n: field(p, 'name')?.text, t: type(field(p, 'type')), d: d && at ? expr(kids(d)[0], at) : null, opt: !!d, ...(w.includes('this') ? { self: 'ext' } : {}), ...noted(kids(p).filter((x) => x.type === 'attribute_list').flatMap((x) => kids(x))) });
   }
   return out;
 }
@@ -210,7 +210,7 @@ function pattern(p, at, e) {
 
 function args(list, at) {
   const a = [], kw = {};
-  for (const x of list ? kids(list) : []) { const l = kids(x), nm = l.find((y) => y.type === 'name_colon'), e = expr(l.filter((y) => y !== nm && !/modifier$/.test(y.type)).at(-1), at); if (nm) kw[kids(nm)[0].text] = e; a.push(e); }
+  for (const x of list ? kids(list) : []) { const l = kids(x), nm = l.find((y) => y.type === 'name_colon'), e = expr(l.filter((y) => y !== nm && !/modifier$/.test(y.type)).at(-1), at); if (nm) kw[kids(nm)[0].text] = e; else (a.free ||= []).push(a.length); a.push(e); }   // (`free`: an unnamed one stands for the parameter at its place, also behind named ones)
   return { a, kw: Object.keys(kw).length ? kw : null };
 }
 function lambda(n, at, want) {
@@ -248,7 +248,7 @@ function expr(n, at, want) {
       const f = expr(fn, at), a = [], e = { k: 'call', f, a, line: lineOf(n), ...(f?.targs ? { targs: f.targs } : {}) }, hold = { ...at, bind: null };
       if (f?.k === 'name' || f?.k === 'attr') { f.call = true; f.args = a; }
       const got = args(list, hold);
-      a.push(...got.a); if (got.kw && f) f.kw = got.kw;
+      a.push(...got.a); if (got.kw && f) f.kw = got.kw; if (got.a.free) a.free = got.a.free;
       a.forEach((x, i) => { if (x?.k === 'fn') x.fn.arg = { call: e, i }; });
       return e;
     }
@@ -261,7 +261,7 @@ function expr(n, at, want) {
       const path = bare.n.split('.');
       let f = { k: 'name', n: path[0] };
       for (const p of path.slice(1)) f = { k: 'attr', o: f, n: p };
-      Object.assign(f, { line: lineOf(n), call: true, args: got.a, full: bare.n }); if (got.kw) f.kw = got.kw;
+      Object.assign(f, { line: lineOf(n), call: true, made: true, args: got.a, full: bare.n }); if (got.kw) f.kw = got.kw;
       at.fn.refs.push(f);
       if (t.as) return { k: 'cast', t, e: null };
       return { k: 'call', f, a: got.a, made: true, line: lineOf(n), targs: bare.a };
@@ -277,7 +277,7 @@ function expr(n, at, want) {
       const left = field(n, 'left'), e = expr(field(n, 'right'), at);
       if (left.type === 'identifier') { const f = { k: 'name', n: left.text, line: lineOf(left), store: true }; at.fn.refs.push(f); at.fn.binds.push({ to: left.text, v: { k: 'expr', e, set: true } }); }
       else if (left.type === 'tuple_expression') { const to = kids(left).map((x) => { const y = kids(x).at(-1); if (y?.type === 'declaration_expression') { const t = type(field(y, 'type')); if (t) { at.fn.binds.push({ to: field(y, 'name').text, v: { k: 'type', t } }); return null; } return field(y, 'name')?.text; } return y?.type === 'identifier' ? y.text : (y && expr(y, at), null); }); at.fn.binds.push({ to, v: { k: 'expr', e } }); }
-      else { const v = expr(left, at); if (v?.k === 'attr') v.store = true; }
+      else { const v = expr(left, at); if (v?.k === 'attr') v.store = true; if (v?.k === 'attr' && e) (at.fn.stores ||= []).push({ to: v, e }); }
       return e;
     }
     case 'await_expression': return { k: 'wait', e: expr(kids(n)[0], at) };
@@ -288,7 +288,7 @@ function expr(n, at, want) {
     case 'case_pattern_switch_label': case 'switch_expression_arm': { for (const x of kids(n)) if (/pattern$|^discard$/.test(x.type)) pattern(x, at, at.subject); else if (x.type === 'when_clause') many(kids(x)); return n.type === 'switch_expression_arm' ? expr(kids(n).at(-1), at) : null; }
     case 'switch_expression': { const l = kids(n), e = expr(l[0], at), arms = l.flatMap((x) => (x.type === 'switch_expression_arm' ? [x] : x.type === 'switch_expression_body' ? kids(x) : [])); return any(arms.map((x) => expr(x, { ...at, subject: e }))); }
     case 'conditional_expression': { expr(field(n, 'condition'), at); return any([expr(field(n, 'consequence'), at, want), expr(field(n, 'alternative'), at, want)]); }
-    case 'binary_expression': { const op = n.text.slice(field(n, 'left').text.length).trim().slice(0, 2), l = expr(field(n, 'left'), at), r = field(n, 'right'), e = expr(r, at); return op === '??' ? any([l, e]) : /^[+\-*/%&|^](?![&|])/.test(op) ? (op[0] === '+' && joined(l, e)) || { k: 'any', e: [l, e].filter(Boolean) } : { k: 'lit', t: 'bool' }; }
+    case 'binary_expression': { const op = n.text.slice(field(n, 'left').text.length).trim().slice(0, 2), l = expr(field(n, 'left'), at), r = field(n, 'right'), e = expr(r, at); compared(at, op, l, e, n); return op === '??' ? any([l, e]) : /^[+\-*/%&|^](?![&|])/.test(op) ? (op[0] === '+' && joined(l, e)) || { k: 'any', e: [l, e].filter(Boolean) } : { k: 'lit', t: 'bool' }; }
     case 'cast_expression': { const e = expr(field(n, 'value'), at); return { k: 'cast', t: type(field(n, 'type')), e }; }
     case 'as_expression': { const e = expr(field(n, 'left'), at); return { k: 'cast', t: type(field(n, 'right')), e }; }
     case 'default_expression': return { k: 'cast', t: type(field(n, 'type') || kids(n)[0]), e: null };
@@ -364,9 +364,11 @@ export const policy = {
     }
     for (const t of [r.csTypes, ...r.csSpaces.values()]) for (const [n, c] of [...t]) { const plain = n.replace(/`\d+$/, ''); if (!t.has(plain)) t.set(plain, c); }
     // `<Using Include="App.Models" />` in a project file: a using in every file under it
-    const projects = config.filter((c) => /\.(csproj|props|targets)$/.test(c.path)).map((c) => ({ dir: c.path.includes('/') ? c.path.slice(0, c.path.lastIndexOf('/') + 1) : '', wide: [...c.text.matchAll(/<Using\s+Include="([\w.]+)"(\s+Static="true")?/g)].map((x) => ({ from: x[1], fixed: !!x[2] })) })).filter((p) => p.wide.length);
-    for (const m of mods2) m.reach = [...m.wide, ...r.csEvery.wide, ...projects.filter((p) => m.path.startsWith(p.dir)).flatMap((p) => p.wide)];
+    r.csProjects = config.filter((c) => /\.(csproj|props|targets)$/.test(c.path)).map((c) => ({ dir: c.path.includes('/') ? c.path.slice(0, c.path.lastIndexOf('/') + 1) : '', wide: [...c.text.matchAll(/<Using\s+Include="([\w.]+)"(\s+Static="true")?/g)].map((x) => ({ from: x[1], fixed: !!x[2] })) })).filter((p) => p.wide.length);
+    this.admit(r, mods2);
   },
+  /** The namespaces a file uses, also those that others name for it. */
+  admit(r, mods) { for (const m of mods) m.reach = [...m.wide, ...r.csEvery.wide, ...r.csProjects.filter((p) => m.path.startsWith(p.dir)).flatMap((p) => p.wide)]; },
   module: () => [],
   /** Of classes with one full name in several projects, the one nearest to this file. */
   pick(r, c, env) {

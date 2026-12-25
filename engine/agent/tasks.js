@@ -20,7 +20,7 @@
 //           (ANTHROPIC_API_KEY, BYOK; WRKR_AGENT_MODEL).
 // Safety: a task never types into a password field, and runs only on mocked
 // states (explored worlds) or a local address unless --allow-live is given.
-import { sending } from '../secrets/index.js';
+import { all, ours, own, sending } from '../secrets/index.js';
 import { agentFacts } from './facts.js';
 
 export const MAX_STEPS = 12;
@@ -156,11 +156,13 @@ const TOOLS = [
   { name: 'finish', description: 'Stop: the goal is done, or cannot be done here.', input_schema: { type: 'object', properties: { done: { type: 'boolean' }, why: { type: 'string' } }, required: ['done'] } },
 ];
 
-const table = (snap) => [`Address: ${snap.url}`, `Title: ${snap.title}`, 'Controls (ref | role | name | context):', ...snap.controls.map((c) => `${c.i} | ${c.role} | ${c.name || '(no name)'} | ${c.context}`), 'Page text:', snap.text.slice(0, 80).join('\n')].join('\n');
+all(TOOLS);
+
+const table = (snap) => [ours`Address: ${snap.url}`, ours`Title: ${snap.title}`, ours('Controls (ref | role | name | context):'), ...snap.controls.map((c) => ours`${own(c.i)} | ${c.role} | ${c.name || own('(no name)')} | ${c.context}`), ours('Page text:'), snap.text.slice(0, 80).join('\n')].join('\n');
 
 async function runClaude(page, task) {
   const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return { status: 'skipped', why: 'no ANTHROPIC_API_KEY in .env (BYOK)' };
+  if (!key) return { status: 'skipped', why: ours('no ANTHROPIC_API_KEY in .env (BYOK)') };
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
   const client = new Anthropic({ apiKey: key, fetch: sending });
   const model = process.env.WRKR_AGENT_MODEL || 'claude-haiku-5-5';
@@ -172,7 +174,7 @@ async function runClaude(page, task) {
   // (Current models refuse a forced tool_choice (any/tool): auto, one call per turn, and a
   // nudge when the answer is text. The history is cached: each turn pays for its new view.)
   const ask = async () => {
-    const r = await client.messages.create({ model, max_tokens: 4096, output_config: { effort: process.env.WRKR_AGENT_EFFORT || 'medium' }, cache_control: { type: 'ephemeral' }, system: 'You operate a web page only through its controls, by ref. Take one action per turn; call finish when the goal is done or cannot be done. Never type passwords.', tools: TOOLS, tool_choice: { type: 'auto', disable_parallel_tool_use: true }, messages });
+    const r = await client.messages.create({ model, max_tokens: 4096, output_config: { effort: process.env.WRKR_AGENT_EFFORT || 'medium' }, cache_control: { type: 'ephemeral' }, system: ours('You operate a web page only through its controls, by ref. Take one action per turn; call finish when the goal is done or cannot be done. Never type passwords.'), tools: TOOLS, tool_choice: { type: 'auto', disable_parallel_tool_use: true }, messages });
     usage.calls++; usage.input += r.usage?.input_tokens ?? 0; usage.output += r.usage?.output_tokens ?? 0;
     usage.cacheWrite += r.usage?.cache_creation_input_tokens ?? 0; usage.cacheRead += r.usage?.cache_read_input_tokens ?? 0;
     messages.push({ role: 'assistant', content: r.content });
@@ -180,23 +182,23 @@ async function runClaude(page, task) {
   };
   for (let n = 0; n < (task.maxSteps ?? MAX_STEPS); n++) {
     const snap = await snapshot(page);
-    const view = { type: 'text', text: n === 0 ? `Goal: ${task.goal}\n\n${table(snap)}` : `The page now:\n${table(snap)}` };
+    const view = { type: 'text', text: n === 0 ? ours`Goal: ${task.goal}\n\n${table(snap)}` : ours`The page now:\n${table(snap)}` };
     messages.push({ role: 'user', content: pending ? [pending, view] : [view] });
     let r = await ask();
     let call = r.content.find((b) => b.type === 'tool_use');
-    if (!call && !nudged && r.stop_reason !== 'refusal') { nudged = true; messages.push({ role: 'user', content: 'Act through one of the tools (click, type, select, press), or call finish.' }); r = await ask(); call = r.content.find((b) => b.type === 'tool_use'); }
-    if (!call) { steps.push({ error: `no action: ${r.stop_reason}${r.content.find((b) => b.type === 'text')?.text ? `: ${r.content.find((b) => b.type === 'text').text.slice(0, 200)}` : ''}` }); return { status: 'stuck', steps, model, usage }; }
-    if (call.name === 'finish') { steps.push({ did: `finish (${call.input.done ? 'done' : 'gave up'}): ${call.input.why ?? ''}` }); return { status: call.input.done ? 'done' : 'incomplete', steps, model, usage }; }
+    if (!call && !nudged && r.stop_reason !== 'refusal') { nudged = true; messages.push({ role: 'user', content: ours('Act through one of the tools (click, type, select, press), or call finish.') }); r = await ask(); call = r.content.find((b) => b.type === 'tool_use'); }
+    if (!call) { steps.push({ error: ours`no action: ${r.stop_reason}${r.content.find((b) => b.type === 'text')?.text ? ours`: ${r.content.find((b) => b.type === 'text').text.slice(0, 200)}` : ''}` }); return { status: 'stuck', steps, model, usage }; }
+    if (call.name === 'finish') { steps.push({ did: ours`finish (${call.input.done ? own('done') : own('gave up')}): ${call.input.why ?? ''}` }); return { status: call.input.done ? 'done' : 'incomplete', steps, model, usage }; }
     const c = snap.controls.find((x) => x.i === call.input.ref);
     let res;
     try {
       if (call.name === 'press') res = await act(page, snap.controls, { press: call.input.key });
       else if (call.name === 'wait') res = await act(page, snap.controls, { wait: (call.input.seconds ?? 2) * 1000 });
-      else if (!c) res = { error: `no control with ref ${call.input.ref}` };
-      else if (call.name === 'click') { const how = await clickControl(page, c); res = { did: `click ${c.role} "${c.name}"${how}` }; }
-      else if (call.name === 'type') res = /type="password"/i.test(c.excerpt) ? { error: 'refused: password field' } : (await locate(page, c).fill(String(call.input.text), { timeout: 5000 }), { did: `type "${call.input.text}" into ${c.role} "${c.name}"` });
-      else if (call.name === 'select') { await locate(page, c).selectOption({ label: call.input.option }, { timeout: 5000 }); res = { did: `select "${call.input.option}" in "${c.name}"` }; }
-      else res = { error: `unknown tool ${call.name}` };
+      else if (!c) res = { error: ours`no control with ref ${call.input.ref}` };
+      else if (call.name === 'click') { const how = await clickControl(page, c); res = { did: ours`click ${c.role} "${c.name}"${how}` }; }
+      else if (call.name === 'type') res = /type="password"/i.test(c.excerpt) ? { error: ours('refused: password field') } : (await locate(page, c).fill(String(call.input.text), { timeout: 5000 }), { did: ours`type "${call.input.text}" into ${c.role} "${c.name}"` });
+      else if (call.name === 'select') { await locate(page, c).selectOption({ label: call.input.option }, { timeout: 5000 }); res = { did: ours`select "${call.input.option}" in "${c.name}"` }; }
+      else res = { error: ours`unknown tool ${call.name}` };
     } catch (e) { res = { error: String(e.message).split('\n')[0] }; }
     steps.push(res.error ? { error: res.error } : { did: res.did });
     pending = { type: 'tool_result', tool_use_id: call.id, content: res.error ?? 'ok', ...(res.error && { is_error: true }) };

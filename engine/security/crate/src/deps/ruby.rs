@@ -13,7 +13,7 @@ pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), 
     let mut elsewhere = vec![];
     for line in text.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
         if line.starts_with("<<<<<<<") {
-            return Err("it has merge conflicts".into());
+            return Err(said("it has merge conflicts"));
         }
         let body = line.trim_start_matches(' ');
         let indent = line.len() - body.len();
@@ -22,7 +22,7 @@ pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), 
         } else if indent == 2 && matches!(section, "GEM" | "GIT" | "PATH" | "PLUGIN SOURCE") {
             specs = body == "specs:";
         } else if indent == 4 && specs {
-            let Some((name, v)) = body.split_once(" (").and_then(|(n, v)| Some((n, v.strip_suffix(')')?))) else { return Err(format!("{body} has no version")) };
+            let Some((name, v)) = body.split_once(" (").and_then(|(n, v)| Some((n, v.strip_suffix(')')?))) else { return Err(ours!("{} has no version", body)) };
             match section {
                 // 1.15.0-x86_64-linux: gem versions hold no "-", what follows is the platform
                 "GEM" => gems.push((name.into(), v.split('-').next().unwrap_or(v).into())),
@@ -34,7 +34,7 @@ pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), 
         }
     }
     if section.is_empty() {
-        return Err("it is empty".into());
+        return Err(said("it is empty"));
     }
     for (name, v) in gems {
         out.deps.push(Dep { direct: direct.contains(&name), ..Dep::new(GEMS, &name, &v, path) });

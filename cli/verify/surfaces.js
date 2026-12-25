@@ -16,6 +16,7 @@
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, basename, relative, isAbsolute } from 'node:path';
 import { cliSurfacesIn, librarySurfacesIn } from './ecosystems.js';
+import { ours, own, together } from '../../engine/secrets/index.js';
 
 const readJSON = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
 
@@ -133,9 +134,9 @@ export function surfacesSummary(surfaces, drivenKinds = []) {
   const byKind = {};
   for (const s of surfaces) (byKind[s.kind] ||= new Set()).add(s.workspace);
   const ecos = [...new Set(surfaces.map((s) => s.ecosystem).filter((e) => e && e !== 'node' && e !== 'docker'))];
-  const parts = Object.entries(byKind).map(([kind, ws]) => `${kind}×${ws.size}`);
+  const parts = Object.entries(byKind).map(([kind, ws]) => ours`${own(kind)}×${own(ws.size)}`);
   const driven = surfaces.filter((s) => drivenKinds.includes(s.kind)).length;
   const undriven = surfaces.length - driven;
-  const ecoNote = ecos.length ? ` [${ecos.join(', ')}]` : '';
-  return `surfaces: ${parts.join(', ')}${ecoNote} (${driven} driven, ${undriven} not yet driven)`;
+  const ecoNote = ecos.length ? ours` [${ecos.join(', ')}]` : '';
+  return ours`surfaces: ${together(parts, ', ')}${ecoNote} (${driven} driven, ${undriven} not yet driven)`;
 }

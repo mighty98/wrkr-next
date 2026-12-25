@@ -14,6 +14,7 @@ import { repoRoot, defaultBase, git, EMPTY_TREE } from '../source/git.js';
 import { toSarif, toText, summaryMarkdown } from '../report/output.js';
 import { toReport } from '../report/v1.js';
 import { aiSource, closeAgent } from '../model/llm.js';
+import { failed, ours, sealed, vouch } from '../../../secrets/index.js';
 
 const SEV = { none: 99, critical: 4, high: 3, medium: 2, low: 1 };
 
@@ -37,7 +38,7 @@ export const SAID = '... ';
 export async function runReview(args, { log = (m) => process.stderr.write(m + '\n') } = {}) {
   const root = repoRoot(path.resolve(args.repo || args.path || process.cwd()));
   const cfg = loadConfig(root, args.config);
-  if (args.show) { if (!SHOW.includes(args.show)) throw new Error(`--show takes ${SHOW.join(', ')}`); cfg.show = args.show; }
+  if (args.show) { if (!SHOW.includes(args.show)) throw new Error(ours(`--show takes ${SHOW.join(', ')}`)); cfg.show = args.show; }
   if (args.effort) cfg.effort = args.effort;
   let base = args.base;
   let head = args.head;
@@ -56,7 +57,7 @@ export async function runReview(args, { log = (m) => process.stderr.write(m + '\
   // --whole: every file as it is now, not a change (with --files: only those files or folders).
   if (args.whole) base = EMPTY_TREE;
   if (!base) base = defaultBase(root);
-  if (!base) throw new Error('No base branch found. Pass --base <ref>.');
+  if (!base) throw new Error(ours('No base branch found. Pass --base <ref>.'));
   if (!head) {
     const dirty = (git(root, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true }) || '').trim();
     head = dirty ? 'WORKTREE' : 'HEAD';
@@ -137,27 +138,27 @@ export async function main(argv = process.argv.slice(2)) {
     if (cmd === 'review') {
       const r = await runReview(a);
       writeOutputs(r, a);
-      process.stdout.write(a.json || a.legacyJson ? JSON.stringify(a.legacyJson ? r : toReport(r), null, 2) + '\n' : toText(r) + '\n');
+      process.stdout.write(a.json || a.legacyJson ? JSON.stringify(a.legacyJson ? r : sealed(toReport(r)), null, 2) + '\n' : toText(r) + '\n');
       const gate = SEV[a.failOn || loadConfig(r.repo).failOn || 'none'];
       return r.findings.some((f) => f.kind === 'breaks' && SEV[f.severity] >= gate) ? 1 : 0;
     }
     if (cmd === 'context') {
       const { contextOnly } = await import('../core/agent.js');
       const r = await contextOnly(a);
-      process.stdout.write(a.json ? JSON.stringify(r, null, 2) + '\n' : r.prompt + '\n');
+      process.stdout.write(a.json ? JSON.stringify(sealed(vouch(r)), null, 2) + '\n' : r.prompt + '\n');
       return 0;
     }
     if (cmd === 'ask') {
       // ask --request <file.json>: explain | fix | ask | describe, answered with the change's review context.
       const { ask } = await import('../core/ask.js');
       const r = await ask({ ...a, request: JSON.parse(fs.readFileSync(a.request, 'utf8')) });
-      process.stdout.write(JSON.stringify(r, null, a.json ? 2 : 0) + '\n');
+      process.stdout.write(JSON.stringify(sealed(vouch(r)), null, a.json ? 2 : 0) + '\n');
       return r.error ? 2 : 0;
     }
     process.stderr.write(`unknown command ${cmd}\n${HELP}\n`);
     return 2;
   } catch (e) {
-    if (a.json) process.stdout.write(JSON.stringify({ schema: 'wrkr.report/v1', check: 'review', error: String(e.message || e) }) + '\n');
+    if (a.json) process.stdout.write(JSON.stringify(failed('review', e)) + '\n');
     process.stderr.write(`wrkr review: ${e.message || e}\n`);
     return 2;
   } finally {

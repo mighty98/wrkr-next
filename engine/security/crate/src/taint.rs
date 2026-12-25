@@ -18,6 +18,7 @@ use crate::java::{self, Accessor, Java, Kind};
 use crate::lang::Lang;
 use crate::model::Span;
 use crate::rules::{self, class, CallInfo};
+use crate::{ours, said::{own, said}};
 use std::collections::{HashMap, HashSet};
 // (shared between the threads that read different files)
 use std::sync::{Arc as Rc, RwLock};
@@ -811,12 +812,12 @@ pub fn function_spans(f: &SourceFile, func: Node, line: u32, budget: u32, out: &
     }
 }
 
-fn add_span(out: &mut Vec<Span>, f: &SourceFile, start: u32, end: u32, why: &str, budget: u32) {
+fn add_span(out: &mut Vec<Span>, f: &SourceFile, start: u32, end: u32, why: &'static str, budget: u32) {
     let used: u32 = out.iter().map(|s| s.end - s.start + 1).sum();
     if end < start || used >= budget || out.iter().any(|s| s.file == f.path && s.start <= start && s.end >= end) {
         return;
     }
-    out.push(Span { file: f.path.clone(), start, end: end.min(start + budget - used - 1), why: why.to_string() });
+    out.push(Span { file: f.path.clone(), start, end: end.min(start + budget - used - 1), why: said(why) });
 }
 
 /// Name of a function node (also for `const f = () => ...`, `exports.f = function`, `{ f: function }`).
@@ -985,19 +986,19 @@ fn js_entry(f: &SourceFile, n: Node, index: usize, name: &str) -> Option<String>
     let stem = file.split('.').next().unwrap_or("");
     let not_input = matches!(name, "request" | "req" | "context" | "ctx" | "res" | "response" | "cookies" | "headers" | "env" | "children" | "locals");
     if stem == "route" && matches!(exported.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS") && index >= 1 && name != "request" {
-        return Some("path parameters (route handler `params`)".into());
+        return Some(said("path parameters (route handler `params`)"));
     }
     if matches!(exported.as_str(), "loader" | "action" | "clientLoader" | "clientAction") && index == 0 && !not_input {
-        return Some(format!("the `{name}` route value ({exported})"));
+        return Some(ours!("the `{}` route value ({})", name, exported));
     }
     if stem == "page" && exported == "default" && index == 0 && !not_input {
-        return Some(format!("the `{name}` page value (URL)"));
+        return Some(ours!("the `{}` page value (URL)", name));
     }
     let head: String = f.text.trim_start().chars().take(40).collect();
     let body_head = n.child_by_field_name("body").map(|b| text(f, b).trim_start_matches('{').trim_start().chars().take(20).collect::<String>()).unwrap_or_default();
     let use_server = |t: &str| t.starts_with("'use server'") || t.starts_with("\"use server\"");
     if use_server(&head) || use_server(&body_head) {
-        return Some(format!("the `{name}` argument of a server action (sent by the client)"));
+        return Some(ours!("the `{}` argument of a server action (sent by the client)", name));
     }
     None
 }
@@ -1037,19 +1038,19 @@ pub fn java_route(f: &SourceFile, n: Node) -> bool {
 /// unannotated parameters from the query, form or body; another annotation means someone else fills it.
 fn java_entry(handler: bool, mods: &str, ty: &str, name: &str) -> Option<String> {
     if java::annotated(mods, JAVA_BOUND) && JAVA_UPLOADS.contains(&java::simple(ty)) {
-        return Some(format!("the uploaded file `{name}`"));
+        return Some(ours!("the uploaded file `{}`", name));
     }
     if let Some(a) = JAVA_BOUND.iter().find(|a| java::annotated(mods, &[a])) {
-        return Some(format!("the `{name}` request value (@{a})"));
+        return Some(ours!("the `{}` request value (@{})", name, a));
     }
     let others = mods.split('@').skip(1).any(|a| {
         let q = a.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).next().unwrap_or("");
         !JAVA_NEUTRAL.contains(&q.rsplit('.').next().unwrap_or(q))
     });
     if handler && !others && JAVA_UPLOADS.contains(&java::simple(ty)) {
-        return Some(format!("the uploaded file `{name}`"));
+        return Some(ours!("the uploaded file `{}`", name));
     }
-    (handler && !others && !JAVA_FRAMEWORK.contains(&java::simple(ty))).then(|| format!("the `{name}` request value (bound by the framework)"))
+    (handler && !others && !JAVA_FRAMEWORK.contains(&java::simple(ty))).then(|| ours!("the `{}` request value (bound by the framework)", name))
 }
 
 pub fn function_params(f: &SourceFile, n: Node) -> Vec<Param> {
@@ -1114,9 +1115,9 @@ pub fn function_params(f: &SourceFile, n: Node) -> Vec<Param> {
                 {
                     // FastAPI refuses a request whose value does not fit the declared type
                     match tys.rsplit('.').next().unwrap_or("").trim_end_matches(" | None") {
-                        "int" | "float" if f.text.contains("fastapi") => Some(format!("the `{name}` route parameter, a number")),
+                        "int" | "float" if f.text.contains("fastapi") => Some(ours!("the `{}` route parameter, a number", name)),
                         "bool" | "UUID" | "date" | "datetime" if f.text.contains("fastapi") => None,
-                        _ => Some(format!("the `{name}` route parameter")),
+                        _ => Some(ours!("the `{}` route parameter", name)),
                     }
                 } else {
                     None
@@ -1125,7 +1126,7 @@ pub fn function_params(f: &SourceFile, n: Node) -> Vec<Param> {
             }
             _ => {
                 let decos = text(f, p);
-                let mut entry = ["@Query", "@Body", "@Param", "@Headers", "@Req", "@UploadedFiles", "@UploadedFile", "@Cookies", "@Request"].iter().find(|d| decos.contains(*d)).map(|d| format!("a request value ({d})"));
+                let mut entry = ["@Query", "@Body", "@Param", "@Headers", "@Req", "@UploadedFiles", "@UploadedFile", "@Cookies", "@Request"].iter().find(|d| decos.contains(*d)).map(|d| ours!("a request value ({})", d));
                 // a NestJS pipe that admits only a UUID, a boolean or an enum member leaves nothing to inject;
                 // ParseIntPipe / ParseFloatPipe leave a number (still a size the client picks)
                 if ["ParseUUIDPipe", "ParseBoolPipe", "ParseEnumPipe"].iter().any(|k| decos.contains(k)) {
@@ -1221,7 +1222,7 @@ impl<'p> Analyzer<'p> {
             };
             for mut p in function_params(f, n) {
                 if api_op && p.entry.is_none() && p.name != "self" {
-                    p.entry = Some("a request value (OpenAPI operationId)".into());
+                    p.entry = Some(said("a request value (OpenAPI operationId)"));
                 }
                 let mut v = Val { ty: self.typed(fi, p.ty.as_deref()), ..Default::default() };
                 let carries = match p.ty.as_deref().filter(|_| f.lang == Lang::Java) {
@@ -1288,7 +1289,7 @@ impl<'p> Analyzer<'p> {
             && (btext.contains("cookie") || btext.contains("localstorage") || btext.contains("token"))
             && !revokes(&btext)
         {
-            self.pattern_hit("session-not-revoked", n, "logout drops the cookie but the session stays valid on the server".into());
+            self.pattern_hit("session-not-revoked", n, said("logout drops the cookie but the session stays valid on the server"));
             return;
         }
         let sets_password = (btext.contains("passwordhash") || btext.contains("password_hash") || btext.contains("hashedpassword") || btext.contains("password:"))
@@ -1304,7 +1305,7 @@ impl<'p> Analyzer<'p> {
                     let m = callee.rsplit('.').next().unwrap_or("");
                     let t = text(f, x).to_ascii_lowercase();
                     if matches!(m, "update" | "updateOne" | "set" | "save" | "findByIdAndUpdate" | "updateMany") && (t.contains("password") || m == "save" || m == "set") {
-                        self.pattern_hit("session-not-revoked", x, "a new password is stored and no other session or token is revoked".into());
+                        self.pattern_hit("session-not-revoked", x, said("a new password is stored and no other session or token is revoked"));
                         return;
                     }
                 }
@@ -1450,7 +1451,7 @@ impl<'p> Analyzer<'p> {
         // (Spring's plain @Controller answers with a page)
         let page = java::annotated(&class_mods, &["Controller"]) && f.text.contains("org.springframework") && !java::annotated(&mods(n), &["ResponseBody"]) && !ret.contains("ResponseEntity");
         if let Some(what) = java.shown_secret(fi, ret).filter(|_| !page) {
-            self.pattern_hit("sensitive-response", n.child_by_field_name("name").unwrap_or(n), format!("the answer includes `{what}`"));
+            self.pattern_hit("sensitive-response", n.child_by_field_name("name").unwrap_or(n), ours!("the answer includes `{}`", what));
         }
     }
 
@@ -1475,7 +1476,7 @@ impl<'p> Analyzer<'p> {
             file: self.fidx(),
             line: line(n),
             expr: norm(text(self.file(), n)),
-            channel: format!("stored data: `{field}`, written from the request at {from}:{} (`{}`)", w.line, w.expr),
+            channel: ours!("stored data: `{}`, written from the request at {}:{} (`{}`)", field, from, own(w.line), w.expr),
             weak: false,
         });
         // (not for paths: a stored file path is the server's own name for what it saved;
@@ -1514,12 +1515,12 @@ impl<'p> Analyzer<'p> {
             if let Some(w) = self.stored.and_then(|s| s.fields.get(&(java.full(owner).to_string(), field.to_string()))) {
                 v.add_items(&self.stored_value(w, &name, n).keep(mask).t);
             } else if mask & class::INPUT != 0 && java.bound_from_request(class, field) {
-                let o = Rc::new(Origin { file: self.fidx(), line: line(n), expr: field.to_string(), channel: format!("the `{field}` form field (bound by the framework)"), weak: false });
+                let o = Rc::new(Origin { file: self.fidx(), line: line(n), expr: field.to_string(), channel: ours!("the `{}` form field (bound by the framework)", field), weak: false });
                 v.t.push(Item { src: Src::Real(o), classes: class::INPUT & mask, approx: false, opaque: None, steps: Rc::new(vec![]) });
             }
         }
         if !v.tainted() && java.secret(f) && self.frames.last().map_or(false, |fr| !fr.top) {
-            let o = Rc::new(Origin { file: self.fidx(), line: line(n), expr: field.to_string(), channel: format!("the secret `{}.{field}`", java.classes[owner].name), weak: false });
+            let o = Rc::new(Origin { file: self.fidx(), line: line(n), expr: field.to_string(), channel: ours!("the secret `{}.{}`", java.classes[owner].name, field), weak: false });
             v.t.push(Item { src: Src::Real(o), classes: class::EXPOSED, approx: false, opaque: None, steps: Rc::new(vec![]) });
         }
         v.ty = ty;
@@ -1703,7 +1704,7 @@ impl<'p> Analyzer<'p> {
                     let f = self.file();
                     if let Some(o) = named_children(n).into_iter().next().filter(|c| c.kind() == "object" || c.kind() == "as_expression" || c.kind() == "satisfies_expression") {
                         if stack_pair(f, o) {
-                            self.pattern_hit("error-disclosure", n, "the error's stack is returned".into());
+                            self.pattern_hit("error-disclosure", n, said("the error's stack is returned"));
                         }
                     }
                 }
@@ -1714,7 +1715,7 @@ impl<'p> Analyzer<'p> {
                     if let Some(alias) = except_alias(f, n) {
                         let t = text(f, n);
                         if [format!("{{{alias}}}"), format!("{{{alias}!"), format!("{{str({alias})}}"), format!("{{repr({alias})}}")].iter().any(|p| t.contains(p.as_str())) {
-                            self.pattern_hit("error-disclosure", n, format!("the caught error `{alias}` is returned"));
+                            self.pattern_hit("error-disclosure", n, ours!("the caught error `{}` is returned", alias));
                         }
                     }
                     if let Some(d) = named_children(n).into_iter().next().filter(|c| c.kind() == "dictionary" || c.kind() == "expression_list") {
@@ -1725,7 +1726,7 @@ impl<'p> Analyzer<'p> {
                         });
                         if route {
                             if let Some(k) = sensitive_pair(f, d) {
-                                self.pattern_hit("sensitive-response", n, format!("the route returns `{k}`"));
+                                self.pattern_hit("sensitive-response", n, ours!("the route returns `{}`", k));
                             }
                         }
                     }
@@ -2516,7 +2517,7 @@ impl<'p> Analyzer<'p> {
                 let name = text(f, target);
                 let mut v = v;
                 if v.tainted() {
-                    let st = StepR { file: fi, line: ln, note: format!("flows into `{name}`") };
+                    let st = StepR { file: fi, line: ln, note: ours!("flows into `{}`", name) };
                     v.t = v.t.iter().map(|i| i.with_step(st.clone())).collect();
                     self.secret_named(name, &v, target);
                 }
@@ -2613,7 +2614,7 @@ impl<'p> Analyzer<'p> {
                         _ => flat.clone(),
                     };
                     if item_v.tainted() {
-                        let st = StepR { file: fi, line: ln, note: format!("flows into `{nm}`") };
+                        let st = StepR { file: fi, line: ln, note: ours!("flows into `{}`", nm) };
                         item_v.t = item_v.t.iter().map(|i| i.with_step(st.clone())).collect();
                     }
                     env.set(&nm, item_v);
@@ -2737,7 +2738,7 @@ impl<'p> Analyzer<'p> {
                     let base = obj.child_by_field_name("object").map(|b| text(f, b)).unwrap_or("");
                     if base.to_ascii_lowercase().contains("form") && ov.t.is_empty() {
                         let mut v = Val::default();
-                        let o = Rc::new(Origin { file: fi, line: line(n), expr: norm(t), channel: "a form field (Flask-WTF)".into(), weak: false });
+                        let o = Rc::new(Origin { file: fi, line: line(n), expr: norm(t), channel: said("a form field (Flask-WTF)"), weak: false });
                         v.t.push(Item { src: Src::Real(o), classes: class::INPUT, approx: false, opaque: None, steps: Rc::new(vec![]) });
                         return v;
                     }
@@ -3332,20 +3333,20 @@ impl<'p> Analyzer<'p> {
         // ---- pattern checks on constant arguments (weak crypto / hash)
         if let Some(alg) = &first_lit {
             if let Some(rule) = rules::crypto_check(&ci, alg) {
-                self.pattern_hit(rule, n, format!("`{}(\"{}\")`", full, alg));
+                self.pattern_hit(rule, n, ours!("`{}(\"{}\")`", full, alg));
             }
         }
         if lang == Lang::Python && (full == "hashlib.md5" || full == "hashlib.sha1") && !kwargs.iter().any(|(k, v)| k == "usedforsecurity" && v == "False") {
-            self.pattern_hit("weak-hash", n, format!("`{full}()`"));
+            self.pattern_hit("weak-hash", n, ours!("`{}()`", full));
         }
         if lang == Lang::Java && name == "setSecure" && args.first().and_then(|(_, v)| v.bool_k()) == Some(false) {
-            self.pattern_hit("insecure-cookie", n, format!("`{}.setSecure(false)`", recv_text));
+            self.pattern_hit("insecure-cookie", n, ours!("`{}.setSecure(false)`", recv_text));
         }
         if lang.is_js() && name == "cookie" && kwargs.iter().any(|(k, v)| k == "secure" && v == "false") {
-            self.pattern_hit("insecure-cookie", n, "`secure: false`".into());
+            self.pattern_hit("insecure-cookie", n, said("`secure: false`"));
         }
         if lang == Lang::Python && name == "set_cookie" && kwargs.iter().any(|(k, v)| k == "secure" && v == "False") {
-            self.pattern_hit("insecure-cookie", n, "`secure=False`".into());
+            self.pattern_hit("insecure-cookie", n, said("`secure=False`"));
         }
 
         // ---- express-session / cookie-session: the session cookie goes over plain HTTP unless
@@ -3356,7 +3357,7 @@ impl<'p> Analyzer<'p> {
             if let Some((a, _)) = args.first().filter(|(a, _)| a.kind() == "object" && !named_children(*a).iter().any(|c| c.kind() == "spread_element")) {
                 let t: String = text(f, *a).split('\n').map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n").replace(' ', "");
                 if !t.contains("secure:true") && !t.contains("secure:process") && !t.contains("secure:isProd") && !t.contains("secure:config") && !t.contains("secure:env") && !t.contains("secure:'auto'") && !t.contains("secure:\"auto\"") {
-                    self.pattern_hit("insecure-cookie", n, format!("`{full}()` sets its session cookie without `secure`"));
+                    self.pattern_hit("insecure-cookie", n, ours!("`{}()` sets its session cookie without `secure`", full));
                 }
             }
         }
@@ -3367,7 +3368,7 @@ impl<'p> Analyzer<'p> {
                 let vt = text(f, *v).to_ascii_lowercase();
                 let session = ["token", "session", "sess", "sid", "jwt", "auth"].iter().any(|w| vt.split('=').next().unwrap_or("").contains(w));
                 if kt.contains("set-cookie") && session && !vt.contains("secure") {
-                    self.pattern_hit("insecure-cookie", n, "a session cookie set by hand without `Secure`".into());
+                    self.pattern_hit("insecure-cookie", n, said("a session cookie set by hand without `Secure`"));
                 }
             }
         }
@@ -3390,10 +3391,10 @@ impl<'p> Analyzer<'p> {
                     let set = |key: &str| kwargs.iter().any(|(k, v)| k.eq_ignore_ascii_case(key) && !matches!(v.as_str(), "false" | "False" | "0" | "None"));
                     let said = |key: &str| kwargs.iter().any(|(k, _)| k.eq_ignore_ascii_case(key));
                     if !set("httponly") {
-                        self.pattern_hit("cookie-no-httponly", n, format!("`{}(\"{}\", …)` without httpOnly", full, cname));
+                        self.pattern_hit("cookie-no-httponly", n, ours!("`{}(\"{}\", …)` without httpOnly", full, cname));
                     }
                     if !said("secure") {
-                        self.pattern_hit("insecure-cookie", n, format!("`{}(\"{}\", …)` without secure", full, cname));
+                        self.pattern_hit("insecure-cookie", n, ours!("`{}(\"{}\", …)` without secure", full, cname));
                     }
                 }
             }
@@ -3416,7 +3417,7 @@ impl<'p> Analyzer<'p> {
                 let shown: String = text(f, *a).chars().take(40).collect();
                 let at = line(n);
                 self.frames.last_mut().unwrap().hits.retain(|h| !(h.rule == "weak-hash" && h.line == at));
-                self.pattern_hit("weak-password-hash", n, format!("`{}({})`", full, shown));
+                self.pattern_hit("weak-password-hash", n, ours!("`{}({})`", full, shown));
             }
         }
 
@@ -3431,7 +3432,7 @@ impl<'p> Analyzer<'p> {
             if let Some(c) = cost {
                 let t = text(f, c).trim().to_string();
                 if let Some(why) = weak_bcrypt_cost(f, n, &t) {
-                    self.pattern_hit("weak-password-hash", n, format!("`{}(…, {})`: {why}", full, t.chars().take(40).collect::<String>()));
+                    self.pattern_hit("weak-password-hash", n, ours!("`{}(…, {})`: {}", full, t.chars().take(40).collect::<String>(), why));
                 }
             }
         }
@@ -3446,10 +3447,10 @@ impl<'p> Analyzer<'p> {
                 _ => None,
             };
             if let Some(k) = weak {
-                self.pattern_hit("weak-password-hash", n, format!("`{full}` with {k} rounds"));
+                self.pattern_hit("weak-password-hash", n, ours!("`{}` with {} rounds", full, k));
             }
             if matches!(full.as_str(), "NoOpPasswordEncoder.getInstance") || is_new && matches!(name.as_str(), "MessageDigestPasswordEncoder" | "StandardPasswordEncoder" | "Md4PasswordEncoder" | "LdapShaPasswordEncoder") {
-                self.pattern_hit("weak-password-hash", n, format!("`{full}`"));
+                self.pattern_hit("weak-password-hash", n, ours!("`{}`", full));
             }
             // a cookie made of a predictable value
             if name == "from" && recv_text.ends_with("ResponseCookie") {
@@ -3489,7 +3490,7 @@ impl<'p> Analyzer<'p> {
         if lang.is_js() && name.starts_with("bypassSecurityTrust") {
             if let Some((a, v)) = args.first() {
                 if v.str_k().is_none() && !matches!(a.kind(), "string" | "template_string" if !text(f, *a).contains("${")) {
-                    self.pattern_hit("xss", n, format!("`{}()` with a value that is not a constant", full));
+                    self.pattern_hit("xss", n, ours!("`{}()` with a value that is not a constant", full));
                 }
             }
         }
@@ -3520,7 +3521,7 @@ impl<'p> Analyzer<'p> {
             // session({ secret: 'x' }), expressJwt({ secret: 'x' }), new JwtStrategy({ secretOrKey: 'x' })
             let lit_opt = lang.is_js() && kwargs.iter().any(|(k, v)| matches!(k.as_str(), "secret" | "secretOrKey" | "secretOrPrivateKey" | "privateKey" | "jwtSecret" | "signingKey") && quoted(v));
             if lit_key || lit_opt {
-                self.pattern_hit("hardcoded-key", n, format!("`{full}()` is given a key written in the code"));
+                self.pattern_hit("hardcoded-key", n, ours!("`{}()` is given a key written in the code", full));
             }
         }
 
@@ -3531,7 +3532,7 @@ impl<'p> Analyzer<'p> {
             && !recv_text.to_ascii_lowercase().contains("log")
             && args.iter().any(|(a, _)| stack_pair(f, *a))
         {
-            self.pattern_hit("error-disclosure", n, format!("the error's stack is sent by `{full}()`"));
+            self.pattern_hit("error-disclosure", n, ours!("the error's stack is sent by `{}()`", full));
         }
         // ---- a caught error sent back in the response (message, stack, or the whole object)
         let responds = if lang.is_js() {
@@ -3621,7 +3622,7 @@ impl<'p> Analyzer<'p> {
                 stack.extend(x.named_children(&mut c));
             }
             if leaks {
-                self.pattern_hit("error-disclosure", n, format!("`{}({})`", full, shown.chars().take(60).collect::<String>()));
+                self.pattern_hit("error-disclosure", n, ours!("`{}({})`", full, shown.chars().take(60).collect::<String>()));
             }
         }
         // ---- Python: sensitive fields sent back or written to disk as they are
@@ -3631,9 +3632,9 @@ impl<'p> Analyzer<'p> {
             if resp || store {
                 if let Some(k) = args.iter().find_map(|(a, _)| sensitive_pair(f, *a)) {
                     if resp {
-                        self.pattern_hit("sensitive-response", n, format!("the response includes `{k}`"));
+                        self.pattern_hit("sensitive-response", n, ours!("the response includes `{}`", k));
                     } else {
-                        self.pattern_hit("cleartext-storage", n, format!("`{k}` is written to a file by `{full}()` as plain text"));
+                        self.pattern_hit("cleartext-storage", n, ours!("`{}` is written to a file by `{}()` as plain text", k, full));
                     }
                 }
             }
@@ -3646,7 +3647,7 @@ impl<'p> Analyzer<'p> {
             && !f.path.to_ascii_lowercase().contains("seed")
         {
             if let Some(k) = args.iter().find_map(|(a, _)| if a.kind() == "object" { stored_identity_pair(f, *a) } else { None }) {
-                self.pattern_hit("cleartext-storage", n, format!("`{k}` is stored by `{full}()` as plain text"));
+                self.pattern_hit("cleartext-storage", n, ours!("`{}` is stored by `{}()` as plain text", k, full));
             }
         }
         // (Python: `return str(e), 500` / `return f"error: {e}"` inside an except)
@@ -3684,7 +3685,7 @@ impl<'p> Analyzer<'p> {
                 hit
             };
             if inside_return && in_except_on_arg {
-                self.pattern_hit("error-disclosure", n, format!("`{full}()` of the caught error is returned"));
+                self.pattern_hit("error-disclosure", n, ours!("`{}()` of the caught error is returned", full));
             }
         }
 
@@ -3853,7 +3854,7 @@ impl<'p> Analyzer<'p> {
             _ => false,
         };
         if no_verify {
-            self.pattern_hit("jwt-unverified", n, format!("`{}()` reads the token without verifying it", full));
+            self.pattern_hit("jwt-unverified", n, ours!("`{}()` reads the token without verifying it", full));
         }
         // a verify that lets the token pick no signature (`algorithms: ['HS256', 'none']`) or is told to skip it
         if js_server && args.len() >= 2 {
@@ -3862,9 +3863,9 @@ impl<'p> Analyzer<'p> {
             let none_alg = (name.contains("erif") || name == "createVerifier") && (opts.contains("'none'") || opts.contains("\"none\"")) && opts.contains("algorithms");
             let skip = ["skipSignatureCheck:true", "verifySignature:false", "ignoreSignature:true", "skipVerify:true", "noVerify:true", "verify:false"].iter().any(|k| opts.contains(k));
             if none_alg {
-                self.pattern_hit("jwt-unverified", n, format!("`{}()` accepts a token signed with `none`", full));
+                self.pattern_hit("jwt-unverified", n, ours!("`{}()` accepts a token signed with `none`", full));
             } else if skip {
-                self.pattern_hit("jwt-unverified", n, format!("`{}` is told not to check the signature", at.chars().take(60).collect::<String>()));
+                self.pattern_hit("jwt-unverified", n, ours!("`{}` is told not to check the signature", at.chars().take(60).collect::<String>()));
             }
         }
         // a token's payload segment decoded by hand (`token.split('.')[1]` base64-decoded) where nothing
@@ -3884,7 +3885,7 @@ impl<'p> Analyzer<'p> {
                 let st = text(f, scope);
                 let checks = ["createHmac", "timingSafeEqual", ".verify(", "jwtVerify", "createVerify", "subtle.verify", "verifySignature", "crypto.verify"].iter().any(|k| st.contains(k));
                 if !checks {
-                    self.pattern_hit("jwt-unverified", n, "the token's payload is decoded by hand and its signature never checked".into());
+                    self.pattern_hit("jwt-unverified", n, said("the token's payload is decoded by hand and its signature never checked"));
                 }
             }
         }
@@ -4032,7 +4033,7 @@ impl<'p> Analyzer<'p> {
         }
         // multer diskStorage without a fileFilter
         if lang.is_js() && name == "diskStorage" && !f.text.contains("fileFilter") {
-            self.pattern_hit("unrestricted-upload", n, "multer stores every upload to disk and no fileFilter checks its type".into());
+            self.pattern_hit("unrestricted-upload", n, said("multer stores every upload to disk and no fileFilter checks its type"));
         }
 
         if lang == Lang::Java {
@@ -4049,7 +4050,7 @@ impl<'p> Analyzer<'p> {
             // the message of an error a library threw; an error of the app's own says what the app wrote
             if matches!(name.as_str(), "getMessage" | "getLocalizedMessage" | "toString" | "getCause" | "getStackTrace") && args.is_empty() {
                 if let Some(r) = recv_node.filter(|r| r.kind() == "identifier" && caught_from_library(self.prog, fi, *r, matches!(name.as_str(), "getMessage" | "getLocalizedMessage"))) {
-                    let o = Rc::new(Origin { file: fi, line: line(n), expr: norm(text(f, n)), channel: format!("the text of the caught error `{}`", text(f, r)), weak: false });
+                    let o = Rc::new(Origin { file: fi, line: line(n), expr: norm(text(f, n)), channel: ours!("the text of the caught error `{}`", text(f, r)), weak: false });
                     return Val { t: vec![Item { src: Src::Real(o), classes: class::ERROR, approx: false, opaque: None, steps: Rc::new(vec![]) }], ..Default::default() };
                 }
             }
@@ -4064,7 +4065,7 @@ impl<'p> Analyzer<'p> {
             if let Some((a, v)) = arg {
                 if v.str_k().map_or(false, |s| !s.is_empty()) && !v.tainted() {
                     let at = if a.kind() == "identifier" { declared_at(f, text(f, a), a).unwrap_or(a) } else { a };
-                    self.pattern_hit("hardcoded-secret", at, format!("`{full}()` makes a password of text in the code"));
+                    self.pattern_hit("hardcoded-secret", at, ours!("`{}()` makes a password of text in the code", full));
                     // (the text itself, to tell one password from another; never shown)
                     self.frames.last_mut().unwrap().hits.last_mut().unwrap().tmpl = Some(vec![Part::Lit(v.str_k().unwrap_or("").to_string())]);
                 }
@@ -4087,7 +4088,7 @@ impl<'p> Analyzer<'p> {
             }
             // Spring's own sign-in form or header: it counts nothing by itself
             if matches!(name.as_str(), "formLogin" | "httpBasic") && !args.first().map_or(false, |(a, _)| text(f, *a).contains("disable")) && f.text.contains("springframework.security") {
-                self.pattern_hit("unlimited-signin", n, format!("`{name}` checks passwords as often as asked"));
+                self.pattern_hit("unlimited-signin", n, ours!("`{}` checks passwords as often as asked", name));
             }
             // a sign-in written by hand: Spring changes the session id only in its own filters
             let saves_identity = name == "setAttribute" && args.first().map_or(false, |(a, _)| text(f, *a).ends_with("SPRING_SECURITY_CONTEXT_KEY") || text(f, *a).contains("SPRING_SECURITY_CONTEXT"))
@@ -4103,7 +4104,7 @@ impl<'p> Analyzer<'p> {
             };
             let renews = enclosing_named_fn(f, n).map_or(false, |(m, _)| ["changeSessionId(", ".invalidate(", "onAuthentication("].iter().any(|w| text(f, m).contains(w)));
             if off || saves_identity && !renews {
-                self.pattern_hit("session-fixation", n, format!("`{full}()`"));
+                self.pattern_hit("session-fixation", n, ours!("`{}()`", full));
             }
         }
 
@@ -4169,7 +4170,7 @@ impl<'p> Analyzer<'p> {
             let rtext = recv_text.as_str();
             let insecure = (rt.ends_with("Random") && !rt.contains("Secure")) || (rtext.contains("Random") && !rtext.contains("Secure") && rtext.starts_with("new"));
             if insecure && args[0].0.kind() == "identifier" {
-                let o = Rc::new(Origin { file: fi, line: line(n), expr: norm(text(f, n)), channel: "java.util.Random".into(), weak: true });
+                let o = Rc::new(Origin { file: fi, line: line(n), expr: norm(text(f, n)), channel: said("java.util.Random"), weak: true });
                 let mut v = args[0].1.clone();
                 v.t.push(Item { src: Src::Real(o), classes: class::SECRET_CTX, approx: false, opaque: None, steps: Rc::new(vec![]) });
                 self.bind(args[0].0, v, env, line(n));
@@ -4296,14 +4297,14 @@ impl<'p> Analyzer<'p> {
                             let lit = unquote(text(f, x)).to_ascii_lowercase();
                             let around = x.parent().and_then(|p| p.parent()).map(|p| text(f, p).to_ascii_lowercase()).unwrap_or_default();
                             if (lit == "authorization" || lit == "cookie" || lit == "x-api-key") && (around.contains("header") || around.contains("meta")) {
-                                why = Some(format!("the `{lit}` header"));
+                                why = Some(ours!("the `{}` header", lit));
                             }
                             continue;
                         }
                         "identifier" | "property_identifier" | "shorthand_property_identifier" => {
                             let t = text(f, x);
                             if secret_name(t) {
-                                why = Some(format!("`{t}`"));
+                                why = Some(ours!("`{}`", t));
                             } else if x.kind() == "identifier" && x.parent().map_or(true, |p| !matches!(p.kind(), "member_expression" | "attribute") || p.child_by_field_name("object") == Some(x)) {
                                 // a whole request body: `body`, `payload` read from req.body / request.json()
                                 let parent_is_member = x.parent().map_or(false, |p| matches!(p.kind(), "member_expression" | "attribute"));
@@ -4314,7 +4315,7 @@ impl<'p> Analyzer<'p> {
                                             _ => false,
                                         });
                                         if whole {
-                                            why = Some(format!("the whole request body (`{t}`)"));
+                                            why = Some(ours!("the whole request body (`{}`)", t));
                                         }
                                     }
                                     // a whole submission handed to a service or helper: `dto`, `loginDto`, `rawPayload`, `submission`
@@ -4323,7 +4324,7 @@ impl<'p> Analyzer<'p> {
                                         && lang.is_js()
                                         && (l.ends_with("dto") || matches!(l.as_str(), "payload" | "rawpayload" | "submission" | "rawfields" | "rawbody" | "formfields" | "intake"))
                                     {
-                                        why = Some(format!("the whole submission (`{t}`)"));
+                                        why = Some(ours!("the whole submission (`{}`)", t));
                                     }
                                 }
                             }
@@ -4338,7 +4339,7 @@ impl<'p> Analyzer<'p> {
                         "member_expression" if lang.is_js() && x.parent().map_or(true, |p| p.kind() != "member_expression") => {
                             let t = text(f, x).replace(' ', "");
                             if matches!(t.as_str(), "req.body" | "request.body" | "req.headers" | "request.headers" | "ctx.request.body") {
-                                why = Some(format!("the whole request (`{t}`)"));
+                                why = Some(ours!("the whole request (`{}`)", t));
                             }
                         }
                         _ => {}
@@ -4349,10 +4350,10 @@ impl<'p> Analyzer<'p> {
             }
             let whole_body_arg = args.iter().any(|(a, _)| matches!(text(f, *a).replace(' ', "").as_str(), "req.body" | "request.body" | "request.json" | "request.data" | "request.POST" | "request.form" | "JSON.stringify(req.body)"));
             if why.is_none() && whole_body_arg {
-                why = Some("the whole request body".into());
+                why = Some(said("the whole request body"));
             }
             if let Some(w) = why {
-                self.pattern_hit("sensitive-log", n, format!("{w} is written to the logs by `{full}()`"));
+                self.pattern_hit("sensitive-log", n, ours!("{} is written to the logs by `{}()`", w, full));
             }
         }
 
@@ -5030,7 +5031,7 @@ impl<'p> Analyzer<'p> {
             let params = function_params(callee_file, node);
             let offset = if params.first().map_or(false, |p| p.name == "self" || p.name == "cls") { named_self } else { 0 };
             let arg_for = |pi: usize| -> Option<&Val> { if pi == THIS { Some(recv) } else { pi.checked_sub(offset).and_then(|ai| args.get(ai)).map(|x| &x.1) } };
-            let call_step = StepR { file: fi, line: ln, note: format!("passed to `{}()`", name) };
+            let call_step = StepR { file: fi, line: ln, note: ours!("passed to `{}()`", name) };
             // return value, with the arguments put in for the parameters at every level of a returned
             // object or list (`return { cmd: opts.x }`, `out[name] = value; return out`)
             let subst_items = |items: &[Item]| -> Vec<Item> {
@@ -5431,7 +5432,7 @@ fn script_context_substitution(f: &SourceFile, n: Node) -> Option<String> {
         {
             continue;
         }
-        return Some(format!("`${{{e}}}` is written unescaped into {}", if in_script { "an inline script" } else { "an inline event handler" }));
+        return Some(ours!("`${{{}}}` is written unescaped into {}", e, own(if in_script { "an inline script" } else { "an inline event handler" })));
     }
     None
 }

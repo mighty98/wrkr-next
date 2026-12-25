@@ -24,6 +24,7 @@ import {
   loadTypescript, isCallable, isSearchable, changedRanges, scanModule, changedEntries,
   mineCalls, inputsFor, methodInputs, seedsFor, encode, literalsIn, mergeShapes, aligned, onlyRead, valuesFromShape, testedInputs, fewValues, sequenceText, lacks, compareRuns, outcomeText, callText, differenceText, printedText, effectsText, 
 } from './calls.js';
+import { all, ours, own as fixed, together } from '../../../engine/secrets/index.js';
 
 const idOf = (...p) => createHash('sha1').update(p.join('\u0000')).digest('hex').slice(0, 12);
 const posix = (p) => p.split(sep).join('/');
@@ -121,6 +122,8 @@ const PROBE_SCHEMA = {
   properties: { probes: { type: 'array', items: { type: 'object', required: ['name', 'file', 'code', 'why'], properties: { name: { type: 'string' }, file: { type: 'string' }, code: { type: 'string' }, why: { type: 'string' } } } } },
 };
 
+ours(PROBE_INTRO); all(PROBE_SCHEMA);
+
 const TEST_CALL = /^(?:it|test|specify)$/;
 /**
  * The test case around a line of a test file (the whole `it(...)` / `test(...)` call, setup and
@@ -148,7 +151,7 @@ export function testCaseAround(ts, text, path, line, { maxLines = 60 } = {}) {
 /** The repo's own calls of a name, tests first: each whole test case, else the lines around it. */
 function usageOf(ts, root, pkgDir, name, { max = 2, around = 4 } = {}) {
   const rel = posix(relative(root, pkgDir)) || '.';
-  const hits = (git(root, ['grep', '-n', '-F', '-e', `${name}(`, '--', rel]) ?? '').split('\n').filter(Boolean)
+  const hits = (git(root, ['grep', '-n', '-F', '-e', ours`${name}(`, '--', rel]) ?? '').split('\n').filter(Boolean)
     .map((l) => { const m = /^(.+?):(\d+):/.exec(l); return m ? { path: m[1], line: Number(m[2]) } : null; })
     .filter((h) => h && (isSearchable(h.path) || SPOKEN.includes(languageOf(h.path))));
   hits.sort((a, b) => Number(!/test|spec/.test(a.path)) - Number(!/test|spec/.test(b.path)));
@@ -160,10 +163,10 @@ function usageOf(ts, root, pkgDir, name, { max = 2, around = 4 } = {}) {
     const lines = text.split('\n');
     const tc = /test|spec/.test(h.path) && ts ? testCaseAround(ts, text, h.path, h.line) : null;
     const [from, to] = tc ?? [Math.max(1, h.line - around), h.line + around];
-    const key = `${h.path}:${from}`;
+    const key = ours`${h.path}:${from}`;
     if (shown.has(key)) continue;
     shown.add(key);
-    out.push(`${h.path}:${from}\n${lines.slice(from - 1, to).join('\n')}`);
+    out.push(ours`${h.path}:${from}\n${lines.slice(from - 1, to).join('\n')}`);
   }
   return out;
 }
@@ -190,7 +193,7 @@ function sourcesOf(ts, root, path, entries, { changed = [], maxLines = 80, maxCh
     const body = keep.map(([a, b]) => lines.slice(a - 1, b).join('\n')).join('\n  …\n');
     if (size + body.length > maxChars) return;
     size += body.length;
-    out.push(`${label} (${path}:${from})\n${body}${keep.at(-1)[1] < to ? '\n  …' : ''}`);
+    out.push(ours`${label} (${path}:${from})\n${body}${keep.at(-1)[1] < to ? '\n  …' : ''}`);
   };
   const seen = new Set();
   for (const e of entries) {
@@ -209,7 +212,7 @@ function sourcesOf(ts, root, path, entries, { changed = [], maxLines = 80, maxCh
   const walk = (n) => { if ((ts.isParameter(n) || ts.isFunctionLike(n)) && inRange(n)) { if (n.type) refs(n.type); } ts.forEachChild(n, walk); };
   walk(sf);
   for (const st of sf.statements) {
-    if ((ts.isTypeAliasDeclaration(st) || ts.isInterfaceDeclaration(st)) && named.has(st.name.text)) take(`type ${st.name.text}`, lineOf(st.getStart(sf)), lineOf(st.end));
+    if ((ts.isTypeAliasDeclaration(st) || ts.isInterfaceDeclaration(st)) && named.has(st.name.text)) take(ours`type ${st.name.text}`, lineOf(st.getStart(sf)), lineOf(st.end));
   }
   return out;
 }
@@ -226,16 +229,18 @@ async function writeProbes(provider, { root, change, goal, targets, maxProbes = 
   for (const t of targets) for (const n of t.names.slice(0, 3)) usage.push(...usageOf(ts, root, t.pkgDir, n));
   const sources = targets.flatMap((t) => (ts ? sourcesOf(ts, root, t.path, t.entries ?? [], { changed: t.changed ?? [] }) : []));
   const user = [
-    goal ? `What the change should do (from the developer): ${goal}` : null,
-    change.message ? `Commit messages:\n${change.message.slice(0, 1500)}` : null,
-    'Changed code thewrkr can call (file: what the change reaches):',
-    ...targets.map((t) => `- ${t.path}: ${t.names.join(', ')}`),
-    ...(sources.length ? ['', 'The changed code as it reads now (head), with the types its parameters name:', ...sources.slice(0, 8).map((x) => `----\n${x}`), '----'] : []),
-    '', 'How the repo calls it today (its tests first):', ...usage.slice(0, 8).map((u) => `----\n${u}`), '----',
-    '', 'The diff (base → head):', change.diff.slice(0, 40_000), '',
-    `Task: write up to ${maxProbes} probes. A probe is ${[...new Set(targets.map((t) => languageOf(t.path)))].map((lang) => TEST_IS[lang]).filter(Boolean).join('; ')}. `
-    + 'thewrkr runs every probe on base and on head, twice each, and compares what it returns or throws. Write probes whose result shows what the changed code does for inputs that reach the changed lines: the edge cases the diff suggests (inputs the old and new code treat differently), and the ordinary cases the code is for. '
-    + 'Return the plain result as a JSON-friendly value (no asserts, no console output). Deterministic: no network beyond this machine (code that sends requests can be pointed at a server the probe starts on 127.0.0.1, port 0, and closes before it returns), no clocks, ports or random values in the result, no timers over 1 second, write files only under tmp. Use the code as the repo uses it above; never mock or patch the code under test. Build inputs the way the repo builds them (its own parsing, file formats and constructors): never hand-make a value it cannot produce, such as an object with no prototype, a Proxy or a getter that throws. Each probe under 40 lines. Name the changed file each probe reaches in `file`.',
+    goal ? ours`What the change should do (from the developer): ${goal}` : null,
+    change.message ? ours`Commit messages:\n${change.message.slice(0, 1500)}` : null,
+    ours('Changed code thewrkr can call (file: what the change reaches):'),
+    ...targets.map((t) => ours`- ${t.path}: ${t.names.join(', ')}`),
+    ...(sources.length ? ['', ours('The changed code as it reads now (head), with the types its parameters name:'), ...sources.slice(0, 8).map((x) => ours`----\n${x}`), '----'] : []),
+    '', ours('How the repo calls it today (its tests first):'), ...usage.slice(0, 8).map((u) => ours`----\n${u}`), '----',
+    '', ours('The diff (base → head):'), change.diff.slice(0, 40_000), '',
+    together([
+      ours`Task: write up to ${maxProbes} probes. A probe is ${fixed([...new Set(targets.map((t) => languageOf(t.path)))].map((lang) => TEST_IS[lang]).filter(Boolean).join('; '))}. `,
+      ours('thewrkr runs every probe on base and on head, twice each, and compares what it returns or throws. Write probes whose result shows what the changed code does for inputs that reach the changed lines: the edge cases the diff suggests (inputs the old and new code treat differently), and the ordinary cases the code is for. '),
+      ours('Return the plain result as a JSON-friendly value (no asserts, no console output). Deterministic: no network beyond this machine (code that sends requests can be pointed at a server the probe starts on 127.0.0.1, port 0, and closes before it returns), no clocks, ports or random values in the result, no timers over 1 second, write files only under tmp. Use the code as the repo uses it above; never mock or patch the code under test. Build inputs the way the repo builds them (its own parsing, file formats and constructors): never hand-make a value it cannot produce, such as an object with no prototype, a Proxy or a getter that throws. Each probe under 40 lines. Name the changed file each probe reaches in `file`.'),
+    ], ''),
   ].filter((x) => x !== null).join('\n');
   const r = await ask(provider, { model: 'claude-sonnet-5-5', system: PROBE_INTRO, user, schema: PROBE_SCHEMA, maxTokens: 16000 });
   return (r.data?.probes ?? []).filter((p) => typeof p?.code === 'string' && p.code.length < 6000 && typeof p.name === 'string').slice(0, maxProbes);
@@ -349,8 +354,8 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   const ts = loadTypescript();
   // A language whose own tools are not here is left out, and said.
   const without = new Map();
-  for (const lang of new Set(here.map((f) => languageOf(f.path)))) { const why = lang === 'ecma' ? (ts ? null : 'TypeScript is not installed (it parses and loads the changed code)') : unable(lang, root); if (why) without.set(lang, why); }
-  const left = [...without.values()].map((why) => `call check skipped: ${why}`);
+  for (const lang of new Set(here.map((f) => languageOf(f.path)))) { const why = lang === 'ecma' ? (ts ? null : ours('TypeScript is not installed (it parses and loads the changed code)')) : unable(lang, root); if (why) without.set(lang, why); }
+  const left = [...without.values()].map((why) => ours`call check skipped: ${why}`);
   const able = here.filter((f) => !without.has(languageOf(f.path)));
   if (!able.length) return { findings: [], notes: left, differences: [] };
   const files = able.filter((f) => f.status !== 'A').map((f) => f.path).slice(0, maxFiles);
@@ -399,7 +404,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     catch (e) { log(`  the AI could not write probes (${String(e.message).slice(0, 160)})`); }
   }
   for (const lang of new Set(probes.map((p) => languageOf(p.file) ?? 'ecma'))) plan.push({ path: null, lang, calls: probes.filter((p) => (languageOf(p.file) ?? 'ecma') === lang).map((p) => ({ entry: { path: [], line: null, id: p.name }, name: p.name, probe: p, inputs: [{ args: [], mined: false }] })) });
-  if (!plan.length && !differences.length) return { findings: [], notes: [...left, 'calls: the change reaches no exported function'], differences: [] };
+  if (!plan.length && !differences.length) return { findings: [], notes: [...left, ours('calls: the change reaches no exported function')], differences: [] };
 
   let loadFailures = 0;
   let cut = 0;       // objects there was no time left for
@@ -418,7 +423,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   if (plan.length) {
     const dir = join(tmpdir(), `wrkr-verify-calls-${change.mergeBase.slice(0, 8)}-${randomBytes(3).toString('hex')}`);
     try { co = checkout(root, change.mergeBase, dir, { log }); }
-    catch (e) { if (!differences.length) return { findings: [], notes: [`call check skipped: could not check out the base (${e.message})`], differences: [] }; plan.length = 0; }
+    catch (e) { if (!differences.length) return { findings: [], notes: [ours`call check skipped: could not check out the base (${e.message})`], differences: [] }; plan.length = 0; }
     modLinks = co?.dir ? linkWorkspaceModules(root, co.dir) : [];
   }
   if (plan.length) try {
@@ -487,7 +492,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     }));
     for (const f of plan) {
       f.calls = f.calls.filter((c) => c.inputs.length);
-      if (f.path) log(`  ${f.path}: ${f.calls.map((c) => `${c.name} (${c.inputs.filter((i) => i.mined).length} calls in the repo, ${c.inputs.length} inputs)`).join(', ') || 'nothing to call it with'}`);
+      if (f.path) log(`  ${f.path}: ${f.calls.map((c) => `${c.name} (${c.inputs.filter((i) => i.mined).length} calls in the repo, ${c.inputs.length} inputs)`).join(', ') || ours('nothing to call it with')}`);
       total += f.calls.reduce((m, c) => m + c.inputs.length, 0);
     }
     log(`calls: ${entryCount} changed export${entryCount === 1 ? '' : 's'}${probes.length ? ` and ${probes.length} AI probes` : ''}, ${total} calls, base vs head`);
@@ -587,7 +592,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     try {
       const ask = judge ?? (await import('../ai.js')).judge;
       verdicts = await ask(provider, {
-        change, goal, intro: PROBE_INTRO, what: 'Calls of the changed code that answered differently on head than on base (the same input on both):',
+        change, goal, intro: PROBE_INTRO, what: ours('Calls of the changed code that answered differently on head than on base (the same input on both):'),
         differences: judged.map((d) => ({ id: d.id, name: d.code ? `${d.call} (${d.why})` : d.call ? `the call ${d.call}` : `loading ${d.file}`, route: d.file, stepsText: d.code ? `\n${d.code.slice(0, 1500)}` : d.call ?? `load ${d.file}`, base: d.where ? `${d.base} (the answers differ ${d.where})` : d.base, head: d.head })),
       });
     } catch (e) { verdicts = {}; log(`  the AI judgment failed (${String(e.message).slice(0, 160)})`); }
@@ -606,10 +611,10 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     seen.add(key);
     findings.push({
       key, id: d.id, rule: d.kind === 'link' ? 'verify/broken-link' : broke ? 'verify/broken-call' : 'verify/changed-call', severity: broke ? 'high' : 'medium',
-      title: broke ? `Broken: ${d.name}` : `Changed, needs a look: ${d.name}`,
-      message: [v?.why, d.call ? (d.where ? `Called ${d.call}: ${d.kind === 'effects' || d.kind === 'sequence' ? '' : 'the answer changed, '}${d.where}.` : `Called ${d.call}: before the change it ${d.base}; with the change it ${d.head}.`) : `The module ${d.head} (it loaded before the change).`].filter(Boolean).join(' '),
+      title: broke ? ours`Broken: ${d.name}` : ours`Changed, needs a look: ${d.name}`,
+      message: together([v?.why, d.call ? (d.where ? ours`Called ${d.call}: ${d.kind === 'effects' || d.kind === 'sequence' ? '' : fixed(ours('the answer changed, '))}${d.where}.` : ours`Called ${d.call}: before the change it ${d.base}; with the change it ${d.head}.`) : ours`The module ${d.head} (it loaded before the change).`].filter(Boolean), ' '),
       file: v?.file ?? d.file, ...(Number.isInteger(v?.line) && v.line > 0 ? { line: v.line } : Number.isInteger(d.line) ? { line: d.line } : {}),
-      how_checked: `${d.kind === 'link' ? "read what each file of the repo imports and exports, on base and on head" : d.code ? 'a call script the AI wrote, run on base and head' : `called on base and head with the same ${d.mined ? 'input, taken from a call in the repo' : 'input, a variation of a call in the repo'}`}${v ? `; judged ${verdict} by the AI` : d.kind === 'link' ? '' : d.hard ? '; it crashes or hangs only on head' : ''}`,
+      how_checked: ours`${d.kind === 'link' ? fixed(ours("read what each file of the repo imports and exports, on base and on head")) : d.code ? fixed(ours('a call script the AI wrote, run on base and head')) : ours`called on base and head with the same ${d.mined ? fixed(ours('input, taken from a call in the repo')) : fixed(ours('input, a variation of a call in the repo'))}`}${v ? ours`; judged ${verdict} by the AI` : d.kind === 'link' ? '' : d.hard ? fixed(ours('; it crashes or hangs only on head')) : ''}`,
       evidence: { call: d.call, base: d.base, head: d.head, ...(d.where ? { where: d.where } : {}), ...(d.code ? { probe: d.code } : {}) },
     });
   }
@@ -617,21 +622,21 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   const linkFindings = findings.filter((f) => f.rule === 'verify/broken-link').length;
   const callFindings = findings.length - linkFindings;
   const notes = left;
-  if (linkFindings) notes.push(`calls: ${linkFindings} file${linkFindings === 1 ? '' : 's'} ask${linkFindings === 1 ? 's' : ''} a module of the repo for a name it does not export`);
+  if (linkFindings) notes.push(ours`calls: ${linkFindings} file${linkFindings === 1 ? '' : fixed('s')} ask${linkFindings === 1 ? fixed('s') : ''} a module of the repo for a name it does not export`);
   if (plan.length) {
     notes.push(callFindings
       ? `calls: ${callFindings} changed export${callFindings === 1 ? '' : 's'} answer differently on head (${total} inputs)`
       : called ? `calls: ${entryCount - failed.length} changed export${entryCount - failed.length === 1 ? '' : 's'} called with ${called} inputs, same answers on base and head`
-        : total && !failed.length ? 'calls: no changed export could be called on both versions'
+        : total && !failed.length ? ours('calls: no changed export could be called on both versions')
         : total ? null
         : `calls: nothing to call the ${entryCount} changed export${entryCount === 1 ? '' : 's'} with (no literal calls in the repo, and nothing read of the arguments)`);
-  } else if (!entryCount && !probes.length) notes.push('calls: the change reaches no exported function');
+  } else if (!entryCount && !probes.length) notes.push(ours('calls: the change reaches no exported function'));
   const early = [...new Set(plan.filter((f) => f.path).map((f) => EARLY[f.lang]).filter(Boolean))];
-  if (early.length) notes.push(`calls: calling ${early.join(' and ')} code is new here and still misses many bugs: a difference it shows is real, silence proves little`);
-  if (failed.length) notes.push(`calls: ${failed.length} changed export${failed.length === 1 ? '' : 's'} not checked, ${failed.length === 1 ? 'it fails' : 'they fail'} on every input outside the app (${failed.slice(0, 2).map(([n, why]) => `${n}: ${String(why ?? 'an error').split('\n')[0].slice(0, 100)}`).join('; ')})`);
-  if (cut) notes.push(`calls: ${cut} object${cut === 1 ? ' was' : 's were'} not used in sequences, the ${SEQUENCES_MS / 1000} s for it were over`);
-  if (stoodIn.size) notes.push(`calls: modules the code asks for that are not there (${[...stoodIn].slice(0, 4).join(', ')}${stoodIn.size > 4 ? ', …' : ''}, often build output) were replaced by stand-ins on both sides`);
-  if (loadFailures) notes.push(`calls: ${loadFailures} changed file${loadFailures === 1 ? '' : 's'} could not be loaded outside the app, so ${loadFailures === 1 ? 'it was' : 'they were'} not called (${loadErrors.slice(0, 2).join('; ')})`);
+  if (early.length) notes.push(ours`calls: calling ${early.join(' and ')} code is new here and still misses many bugs: a difference it shows is real, silence proves little`);
+  if (failed.length) notes.push(ours`calls: ${fixed(failed.length)} changed export${failed.length === 1 ? '' : fixed('s')} not checked, ${failed.length === 1 ? fixed(ours('it fails')) : fixed(ours('they fail'))} on every input outside the app (${together(failed.slice(0, 2).map(([n, why]) => ours`${n}: ${String(why ?? ours('an error')).split('\n')[0].slice(0, 100)}`), '; ')})`);
+  if (cut) notes.push(ours`calls: ${cut} object${cut === 1 ? fixed(' was') : fixed(ours('s were'))} not used in sequences, the ${fixed(SEQUENCES_MS / 1000)} s for it were over`);
+  if (stoodIn.size) notes.push(ours`calls: modules the code asks for that are not there (${[...stoodIn].slice(0, 4).join(', ')}${stoodIn.size > 4 ? ', …' : ''}, often build output) were replaced by stand-ins on both sides`);
+  if (loadFailures) notes.push(ours`calls: ${loadFailures} changed file${loadFailures === 1 ? '' : fixed('s')} could not be loaded outside the app, so ${loadFailures === 1 ? fixed(ours('it was')) : fixed(ours('they were'))} not called (${loadErrors.slice(0, 2).join('; ')})`);
   // notRun: there was something to call, and none of it could be.
   return { findings, notes: notes.filter(Boolean), differences, notRun: total > 0 && !called && !findings.length };
 }

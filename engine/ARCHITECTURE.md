@@ -136,7 +136,7 @@ must be linked from every place that writes them, and links are read by eye.
 - **No second engine.** A feature that needs callers, impact or a base/head run asks these two. A private copy in a
   feature is a bug.
 - **Fix the cause in the engine**, in the adapter or driver where the fact is wrong, not in the feature that noticed.
-- **No secret leaves.** One list says what a secret is (`engine/secrets/formats.json`): the security engine is built with it, the hooks and the checks without AI read it, and every way to a model goes through `sending` or `hide`, which take secrets out.
+- **Nothing leaves before it is cleared.** Every text of a project is hidden from an AI until a reader has said, by the place alone, that it is no secret (`engine/secrets`). Every way to a model goes through `sending`, or `ready` and `out`. No answer means nothing is sent. Only published key formats are a list (`formats.json`, which the security engine is built with).
 - **Free first.** What an engine can prove needs no model. A model gets `context` from the graph, never whole files.
 - **Unknown is an answer.** Every query can return what it could not see, and features show it.
 - **Measured per language and per surface.** Callers are scored against the language's own compiler, runs against

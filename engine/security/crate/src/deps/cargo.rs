@@ -5,7 +5,7 @@ use super::*;
 const CRATES: &str = "crates.io";
 
 fn toml(text: &str) -> Result<toml::Table, String> {
-    text.parse::<toml::Table>().map_err(|e| format!("not valid TOML ({})", e.message()))
+    text.parse::<toml::Table>().map_err(|e| ours!("not valid TOML ({})", e.message()))
 }
 
 pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), String> {
@@ -13,7 +13,7 @@ pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), 
     let mut own: BTreeSet<&str> = BTreeSet::new();
     let mut elsewhere = vec![];
     for p in t.get("package").and_then(|p| p.as_array()).into_iter().flatten() {
-        let (Some(n), Some(v)) = (p.get("name").and_then(|x| x.as_str()), p.get("version").and_then(|x| x.as_str())) else { return Err("a package without a name or version".into()) };
+        let (Some(n), Some(v)) = (p.get("name").and_then(|x| x.as_str()), p.get("version").and_then(|x| x.as_str())) else { return Err(said("a package without a name or version")) };
         match p.get("source").and_then(|s| s.as_str()) {
             None => {
                 own.insert(n);

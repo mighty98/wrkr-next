@@ -14,14 +14,15 @@
 //      not measure the thing itself (fixers.js `measured`: names, picture texts, roles, the
 //      language), the edit is a suggestion even when the finding is gone: nobody checked the words
 //   7. proven fixes become templates (memory.js)
-import { restore } from '../../engine/secrets/index.js';
+import { counting, ours, own, restore } from '../../engine/secrets/index.js';
 import { conventions } from './conventions.js';
 import { groupTasks, probeTasks, contextPack } from './context.js';
 import { systemPrompt, triageUser, changeUser, TRIAGE_SCHEMA, CHANGE_SCHEMA, MODELS } from './prompts.js';
 import { readFileSync } from 'node:fs';
-import { validateChange, colourProblemOf, blockProblemOf, plannedProblem, dropRepeatedTokens } from './validate.js';
+import { newColour, validateChange, colourProblemOf, blockProblemOf, plannedProblem, dropRepeatedTokens } from './validate.js';
 import { listSources } from '../source.js';
 import { measured } from '../fixers.js';
+import { parseColor } from '../color.js';
 import { tokensOf, imageTokens } from './providers.js';
 import { costOf, usd } from './pricing.js';
 import { CapReached } from './ledger.js';
@@ -47,30 +48,30 @@ export class Agent {
     const { tasks, skipped } = groupTasks(report, fixes, ctx);
     this.tasks = tasks;
     this.skipped = skipped;
-    this.log(`agent: ${tasks.length} tasks (source line x rule) for ${tasks.reduce((n, t) => n + t.findings.length, 0)} findings, ${tasks.reduce((n, t) => n + t.instances, 0)} instances; ${skipped.length} findings not eligible`);
-    for (const [why, k] of Object.entries(Object.groupBy(skipped, (x) => x.why.replace(/:.*$/, '')))) this.log(`  not eligible: ${k.length} x ${why}`);
+    this.log(ours`agent: ${own(tasks.length)} tasks (source line x rule) for ${tasks.reduce((n, t) => n + t.findings.length, 0)} findings, ${tasks.reduce((n, t) => n + t.instances, 0)} instances; ${own(skipped.length)} findings not eligible`);
+    for (const [why, k] of Object.entries(Object.groupBy(skipped, (x) => x.why.replace(/:.*$/, '')))) this.log(ours`  not eligible: ${own(k.length)} x ${why}`);
 
     for (const t of tasks) {
       const hit = measured(t.rule) && this.memory?.match(t, ctx, (edits) => !edits.some(blockProblemOf) && (t.family !== 'contrast' || !edits.some(colourProblemOf)));
-      if (hit) Object.assign(t, { source: 'memory', template: hit.template.id, edits: hit.edits, explanation: `fix memory template ${hit.template.id} (proven ${hit.template.proven}x, from ${hit.template.origin?.model ?? 'a model'} on ${hit.template.created})`, status: 'planned' });
+      if (hit) Object.assign(t, { source: 'memory', template: hit.template.id, edits: hit.edits, explanation: ours`fix memory template ${hit.template.id} (proven ${hit.template.proven}x, from ${hit.template.origin?.model ?? own('a model')} on ${hit.template.created})`, status: 'planned' }) && this.look(t);
     }
     for (const t of tasks) {
       const v = !t.source && this.memory?.verdict(verdictKey(t, this.system));
-      if (v) Object.assign(t, { source: 'memory', status: v.status, why: `${v.why} (judged by ${v.model} on ${v.date}; unchanged since)` });
+      if (v) Object.assign(t, { source: 'memory', status: v.status, why: ours`${v.why} (judged by ${v.model} on ${v.date}; unchanged since)` });
     }
     // A task on an element that a memory fix already changes would only be deferred after its call: defer it now.
-    const memEl = new Map(tasks.filter((t) => t.edits).map((t) => [`${t.m.rel}:${t.m.tag.start}`, t.id]));
+    const memEl = new Map(tasks.filter((t) => t.edits).map((t) => [ours`${t.m.rel}:${t.m.tag.start}`, t.id]));
     for (const t of tasks) {
-      const other = !t.source && memEl.get(`${t.m.rel}:${t.m.tag.start}`);
-      if (other) Object.assign(t, { source: 'agent', status: 'failed', why: `the fix for ${other} changes the same element; run again after applying that one` });
+      const other = !t.source && memEl.get(ours`${t.m.rel}:${t.m.tag.start}`);
+      if (other) Object.assign(t, { source: 'agent', status: 'failed', why: ours`the fix for ${other} changes the same element; run again after applying that one` });
     }
     const fresh = tasks.filter((t) => !t.source);
-    this.log(`agent: ${tasks.filter((t) => t.edits).length} fixed from fix memory and ${tasks.filter((t) => t.source === 'memory' && !t.edits).length} remembered as needs-human (no model call), ${fresh.length} need the model`);
+    this.log(ours`agent: ${own(tasks.filter((t) => t.edits).length)} fixed from fix memory and ${own(tasks.filter((t) => t.source === 'memory' && !t.edits).length)} remembered as needs-human (no model call), ${own(fresh.length)} need the model`);
     if (fresh.length) {
       await probeTasks(fresh, serverUrl, report.run.viewport, reportDir, states);
       for (const t of fresh) { t.pack = contextPack(t, ctx, this.conv); t.source = 'agent'; }
       this.estimate = this.estimateCost(fresh);
-      this.log(`agent: estimate ${usd(this.estimate.cost)} (${this.estimate.tokensPerTask} input tokens per task on average, prefix ${this.estimate.prefixTokens} cached)`);
+      this.log(ours`agent: estimate ${usd(this.estimate.cost)} (${this.estimate.tokensPerTask} input tokens per task on average, prefix ${this.estimate.prefixTokens} cached)`);
       if (this.estimateOnly) return fixes;
       await this.triage(fresh);
       await this.change(fresh.filter((t) => t.plan && t.plan.difficulty !== 'needs-human' && t.status !== 'failed'));
@@ -108,7 +109,8 @@ export class Agent {
       reqs.push(req); fit.push(it);
     }
     if (!reqs.length) return [];
-    const res = await this.provider.callMany(reqs, { batch: this.batch });
+    // (asking first which texts of the code may be shown costs too)
+    const res = await counting(({ model, usage: u }) => this.ledger.record({ task: null, step: 'texts', result: { model, provider: this.provider.name, usage: { input: u.input, output: u.output, cacheRead: u.cache_read, cacheWrite: u.cache_write } } }), () => this.provider.callMany(reqs, { batch: this.batch }));
     return res.map((r, i) => {
       if (!r.error) this.ledger.record({ task: fit[i].id, step, result: r });
       return [fit[i], r];
@@ -121,7 +123,7 @@ export class Agent {
 
   async triage(tasks) {
     for (const [t, r] of await this.calls('triage', tasks, (t) => this.req(t, this.models.triage, triageUser(t.pack), TRIAGE_SCHEMA, MAX.triage, EFFORT.triage))) {
-      if (r.error) { t.status = 'failed'; t.why = `triage: ${r.error.message}`; continue; }
+      if (r.error) { t.status = 'failed'; t.why = ours`triage: ${r.error.message}`; continue; }
       t.plan = r.data;
       t.plan.sites = (t.plan.sites ?? []).slice(0, 3);
       // New text in an i18n repo may need a key: the locale window shown is always in the plan.
@@ -142,22 +144,32 @@ export class Agent {
     }
     if (!todo.length) return;
     for (const t of todo) t.retried = 'validation';
-    for (const [t, r] of await this.calls(`${step}-retry`, todo, (t) => this.req(t, model, changeUser(t.pack, t.plan, { edit: t.lastEdit, why: t.why }), CHANGE_SCHEMA, MAX.change, effort))) await this.accept(t, r, model);
+    for (const [t, r] of await this.calls(ours`${step}-retry`, todo, (t) => this.req(t, model, changeUser(t.pack, t.plan, { edit: t.lastEdit, why: t.why }), CHANGE_SCHEMA, MAX.change, effort))) await this.accept(t, r, model);
   }
 
   async accept(t, r, model) {
-    if (r.error) { t.status = 'failed'; t.why = `change: ${r.error.message}`; return false; }
+    if (r.error) { t.status = 'failed'; t.why = ours`change: ${r.error.message}`; return false; }
     const a = r.data;
     t.model = r.model ?? model;
     t.provider = r.provider;
     if (a.outcome === 'needs-human') { t.status = 'needs-human'; t.why = a.explanation; this.memory?.remember(verdictKey(t, this.system), { status: 'needs-human', why: t.why, model: t.model }); return false; }
-    t.lastEdit = a.edits.map((e) => `${e.file} ${e.startLine}-${e.endLine}:\n${e.replacement}`).join('\n').slice(0, 1500);
+    t.lastEdit = a.edits.map((e) => ours`${e.file} ${e.startLine}-${e.endLine}:\n${e.replacement}`).join('\n').slice(0, 1500);
     const v = await validateChange(restore(a.edits), t.plan.sites, t.pack.windows, { family: t.family, conv: this.conv });
-    if (!v.ok) { t.status = 'invalid'; t.why = `edit rejected before the build: ${v.why}`; return false; }
+    if (!v.ok) { t.status = 'invalid'; t.why = ours`edit rejected before the build: ${v.why}`; return false; }
     // What the check cannot measure is handed over to be read, however sure the model is.
     const review = !measured(t.rule);
     Object.assign(t, { edits: v.edits, explanation: a.explanation, altConfidence: a.altConfidence, review, status: review ? 'review' : 'planned' });
+    this.look(t);
     return true;
+  }
+
+  // Contrast measures how readable a colour is, not which colour it is: another one than before is handed over to be seen.
+  look(t) {
+    if (t.family !== 'contrast') return;
+    const c = newColour(t.edits, t.findings[0].evidence?.styles?.color, this.knownTokens());
+    t.promise = c.now && parseColor(c.now);
+    t.other = c.same ? null : c;
+    if (t.other) Object.assign(t, { review: true, status: 'review' });
   }
 
   // Custom properties defined anywhere in the sources (name -> value), for plannedProblem.
@@ -195,27 +207,27 @@ export class Agent {
       }
       // The fix keeps the first definition's edit with it, so they are proved and delivered together.
       const edits = tokens.edits;
-      const el = `${t.m.rel}:${t.m.tag.start}`;
+      const el = ours`${t.m.rel}:${t.m.tag.start}`;
       const inTag = edits.some((e) => e.rel === t.m.rel && e.start >= t.m.tag.start && e.end <= t.m.tag.end);
       const hit = edits.map(overlap).find(Boolean);
       const planned = hit || (inTag && elements.has(el)) ? null : plannedProblem([...taken, ...edits], edits, { known: this.knownTokens(), links: t.family === 'contrast' ? t.live?.links : null });
-      const why = hit ? `its edit overlaps ${owner.get(hit)}` : inTag && elements.has(el) ? `${elements.get(el)} changes the same element` : planned ? `planned set: ${planned}` : null;
+      const why = hit ? ours`its edit overlaps ${owner.get(hit)}` : inTag && elements.has(el) ? ours`${elements.get(el)} changes the same element` : planned ? ours`planned set: ${planned}` : null;
       if (why) {
-        t.status = 'failed'; t.why = `${why}; run again after applying that one`;
+        t.status = 'failed'; t.why = ours`${why}; run again after applying that one`;
         for (const f of t.findings) { const d = out.get(f.fingerprint); out.set(f.fingerprint, { ...d, agent: { task: t.id, status: 'deferred', why: t.why } }); }
         continue;
       }
-      if (inTag) elements.set(el, `the fix for ${t.id}`);
-      for (const e of edits) { e.id = ++id; e.fixes = t.findings.map((f) => f.fingerprint); owner.set(e, `the fix for ${t.id}`); }
+      if (inTag) elements.set(el, ours`the fix for ${t.id}`);
+      for (const e of edits) { e.id = ++id; e.fixes = t.findings.map((f) => f.fingerprint); owner.set(e, ours`the fix for ${t.id}`); }
       taken.push(...edits);
       for (const f of t.findings) {
         const d = out.get(f.fingerprint);
         const change = edits.map((e) => e.text.trim() || '(removed)').join(' ; ').slice(0, 300);
         out.set(f.fingerprint, {
           // A review fix is measured like any other but delivered as a suggestion (fix/index.js).
-          ...d, mode: 'auto', review: !!t.review, source: t.source, task: t.id, edits: [...edits, ...tokens.uses], at: { rel: t.rel, line: t.line, col: t.m.col },
+          ...d, mode: 'auto', review: !!t.review, ...(t.promise && { promise: t.promise }), source: t.source, task: t.id, edits: [...edits, ...tokens.uses], at: { rel: t.rel, line: t.line, col: t.m.col },
           change, basis: t.explanation,
-          advice: t.review ? `Written by ${t.model}${t.altConfidence === 'low' ? ', which was not sure,' : ''} from the code around it${t.pack?.images?.length ? ' and a picture of it' : ''}. The finding is gone with it; whether it says what is true here, nobody checked.` : d.advice,
+          advice: t.other ? ours`The text can be read with it, and it is another colour than before: ${t.other.was} became ${t.other.now ?? own('one the edit does not say plainly')}. Look whether it still is what it should be.` : t.review ? ours`Written by ${t.model}${t.altConfidence === 'low' ? own(', which was not sure,') : ''} from the code around it${t.pack?.images?.length ? own(' and a picture of it') : ''}. The finding is gone with it; whether it says what is true here, nobody checked.` : d.advice,
           detAdvice: d.advice,
         });
       }
@@ -236,7 +248,7 @@ export class Agent {
       tasks.push(t);
     }
     if (!tasks.length) return [];
-    this.log(`agent: retrying ${tasks.length} task(s) on ${this.models.escalate} with the measured failure`);
+    this.log(ours`agent: retrying ${own(tasks.length)} task(s) on ${this.models.escalate} with the measured failure`);
     const was = new Map(tasks.map((t) => [t, t.lastEdit]));
     await this.change(tasks, { model: this.models.escalate, effort: EFFORT.escalate, step: 'escalate', failure: (t) => ({ edit: was.get(t), why: t.firstFailure }) });
     return tasks.filter((t) => ['planned', 'review'].includes(t.status) && t.edits !== t.prevEdits);
@@ -267,7 +279,7 @@ export class Agent {
         difficulty: t.plan?.difficulty ?? null, risk: t.plan?.risk ?? null, status: t.proven ? 'proven' : t.gone ? 'finding-gone' : t.status ?? 'not-run', why: t.proven ? null : t.why ?? null,
         model: t.model ?? null, retried: t.retried ?? null, firstFailure: t.firstFailure ?? null, review: !!t.review, altConfidence: t.altConfidence ?? null,
         template: t.template ?? t.learned ?? null, fixed, cost: byTask.get(t.id)?.cost ?? 0, tokens: byTask.get(t.id) ?? null,
-        change: t.edits?.map((e) => `${e.rel}:${e.line}: ${e.text.trim().slice(0, 160)}`) ?? null, explanation: t.explanation ?? null,
+        change: t.edits?.map((e) => ours`${e.rel}:${e.line}: ${e.text.trim().slice(0, 160)}`) ?? null, explanation: t.explanation ?? null,
       };
     });
     return { tasks, skipped: this.skipped, estimate: this.estimate ?? null, ledger: this.ledger.summary(), memory: this.memory ? { file: this.memory.file, templates: this.memory.templates.length, added: this.memory.added, hits: this.tasks.filter((t) => t.source === 'memory' && t.edits).length, verdicts: this.tasks.filter((t) => t.source === 'memory' && !t.edits).length } : null, conventions: { libraries: this.conv?.libraries, i18n: this.conv?.i18n?.name ?? null } };

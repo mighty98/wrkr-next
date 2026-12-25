@@ -26,6 +26,7 @@ import { valueFor } from '../../engine/flows/forms.js';
 import { REVEAL } from '../../engine/flows/reveal.js';
 import { newProblems } from './own-address.js';
 import { actionsText, besides, both, compare, differentlyHeld, each, enter, go, inTurn, kindOf, look, requests, shapeOf, sigOf, steady, together, without } from './walk.js';
+import { ours, own as settledText } from '../../engine/secrets/index.js';
 
 const KEYS = ['keydown', 'keyup', 'keypress'];
 const SETTLES = 4; // how often a page is opened at most before its files stand still
@@ -358,9 +359,9 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   const note = (seen, a) => {
     let news = false;
     for (const [i, s] of seen.entries()) {
-      for (const [k, x] of Object.entries(s.hold.held)) { const n = x.sizes[''], at = `${i} ${k}`; if (n !== undefined) fixed.set(at, !fixed.has(at) || fixed.get(at) === n ? n : NaN); }
-      for (const g of s.did.ground) if (!ground.has(`${i} ${g}`)) { ground.add(`${i} ${g}`); news = true; }
-      for (const g of s.hold.given) if (!given.has(`${i} ${g}`)) { given.add(`${i} ${g}`); news = true; }
+      for (const [k, x] of Object.entries(s.hold.held)) { const n = x.sizes[''], at = ours`${i} ${k}`; if (n !== undefined) fixed.set(at, !fixed.has(at) || fixed.get(at) === n ? n : NaN); }
+      for (const g of s.did.ground) if (!ground.has(ours`${i} ${g}`)) { ground.add(ours`${i} ${g}`); news = true; }
+      for (const g of s.hold.given) if (!given.has(ours`${i} ${g}`)) { given.add(ours`${i} ${g}`); news = true; }
       if (a && s.did.used && firstRan === null) firstRan = actions;
     }
     return news;
@@ -428,7 +429,7 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
     // is nothing the app does: each page is opened until its files are the ones they were, and only then looked at.
     for (const route of routes) for (let n = 0, was = null; n < SETTLES && was !== (was = sides.map((s) => s.rebuilt).join()); n++) await each(vs, (v) => enter(v, route)).catch(() => {});
     const pages = new Map(), double = [];
-    for (const route of routes) { if (!(await open(route)) && !(await open(route))) { notes.push(`${route} did not open`); continue; }
+    for (const route of routes) { if (!(await open(route)) && !(await open(route))) { notes.push(ours`${route} did not open`); continue; }
       const [b, h] = here.seen, only = h ? newProblems(h.problems, b.problems) : null;
       // Two addresses that show the same, hold the same and run the same changed lines are one place to start from: an app
       // may answer every address with its start page. Whatever leads on from there leads on from the first.
@@ -515,14 +516,14 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
     });
   }
   if (process.env.WRKR_DEBUG) log(`    ${Object.entries(spent).map(([k, l]) => `${k} ${l.length} x ${Math.round(l.reduce((x, y) => x + y, 0) / l.length)} ms`).join(', ')}`);
-  if (restless.size) notes.push(`Not compared at ${[...restless].slice(0, 3).join(', ')}${restless.size > 3 ? ` and ${restless.size - 3} more` : ''}: the two versions were waiting there for different answers.`);
-  if (broken.size) notes.push(`The page went down or stopped answering after: ${[...broken.keys()].slice(0, 5).join(', ')}${broken.size > 5 ? ` and ${broken.size - 5} more` : ''}. What comes after that was not looked at.`);
+  if (restless.size) notes.push(ours`Not compared at ${[...restless].slice(0, 3).join(', ')}${restless.size > 3 ? ours` and ${settledText(restless.size - 3)} more` : ''}: the two versions were waiting there for different answers.`);
+  if (broken.size) notes.push(ours`The page went down or stopped answering after: ${[...broken.keys()].slice(0, 5).join(', ')}${broken.size > 5 ? ours` and ${settledText(broken.size - 5)} more` : ''}. What comes after that was not looked at.`);
   if (left() <= 0) {
     // At its limit: what nobody has done at all, by name; and how much was only not done again elsewhere.
     const open = [...states.values()].filter((s) => s.lost < 2).flatMap(jobs), names = new Map();
     for (const j of open) if (!did.has(j.a.id)) { const n = actionsText([{ ...j.a, about: undefined, brief: false }]); names.set(n, (names.get(n) ?? new Set()).add(j.a.id)); }
     const never = [...names].map(([n, ids]) => (ids.size > 1 ? `${n} (${ids.size} ways)` : n)), again = new Set(open.filter((j) => did.has(j.a.id)).map((j) => j.a.id)).size;
-    if (open.length) notes.push(`The walk stopped ${actions + (opens + loads) * START < work ? `after ${Math.round(budgetMs / 1000)} s, before its limit, because this machine was slow` : 'at its limit'}, after ${actions} actions. ${never.length ? `Never tried: ${never.slice(0, 8).join(', ')}${never.length > 8 ? ` and ${never.length - 8} more` : ''}. ` : 'Everything it saw was tried once. '}${again ? `${again} of the things it did were not done again in every state where that could show more.` : ''}`.trim());
+    if (open.length) notes.push(ours`The walk stopped ${actions + (opens + loads) * START < work ? ours`after ${settledText(Math.round(budgetMs / 1000))} s, before its limit, because this machine was slow` : settledText('at its limit')}, after ${actions} actions. ${never.length ? ours`Never tried: ${never.slice(0, 8).join(', ')}${never.length > 8 ? ours` and ${settledText(never.length - 8)} more` : ''}. ` : settledText('Everything it saw was tried once. ')}${again ? ours`${again} of the things it did were not done again in every state where that could show more.` : ''}`.trim());
   }
   log(`  walked ${routes.join(' ')}: ${states.size} states, ${actions} actions, ${opens} times from the start, ${((Date.now() - t0) / 1000).toFixed(1)} s (opening ${(time.open / 1000).toFixed(1)}, acting ${(time.act / 1000).toFixed(1)}, looking for what can be done ${(time.offers / 1000).toFixed(1)})${firstRan !== null ? `, the change ran after ${firstRan}` : always.size ? ', the change runs when the page opens' : ', the change did not run'}`);
   return { raw, always, wavers, record: { actions, opens, loads, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), opening: time.open, acting: time.act, looking: time.offers, change_ran_after: firstRan, windows_swapped: swaps, steps, stopped: left() > 0 ? null : actions + (opens + loads) * START < work ? 'clock' : 'limit', not_compared: [...restless], went_down: [...broken.keys()] }, kept: keeps, lame: null, states: states.size, actions, notes, ms: Date.now() - t0 };

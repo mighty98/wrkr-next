@@ -65,10 +65,10 @@ fn props(n: Xml) -> BTreeMap<String, String> {
 }
 
 fn parse(text_: &str, file: &str) -> Result<Pom, String> {
-    let doc = Document::parse(text_).map_err(|e| format!("not valid XML ({e})"))?;
+    let doc = Document::parse(text_).map_err(|e| ours!("not valid XML ({})", e))?;
     let p = doc.root_element();
     if p.tag_name().name() != "project" {
-        return Err("not a Maven project".into());
+        return Err(said("not a Maven project"));
     }
     let parent = child(p, "parent").map(|n| (gav(n), text(n, "relativePath")));
     let profiles = child(p, "profiles").into_iter().flat_map(|n| n.children().filter(|c| c.tag_name().name() == "profile")).map(|n| (props(n), entries(child(n, "dependencyManagement"), file), entries(Some(n), file))).collect();
@@ -197,7 +197,7 @@ impl Reactor {
                 boms.push(e);
             } else if e.kind == *kind && (e.gav.artifact == name.1 || e.gav.artifact.contains("${")) && of(e).as_ref() == Some(name) {
                 let Some(v) = &e.gav.version else { break };
-                let (v, from) = fill(v, &m.props, 0).map_err(|k| format!("its version is ${{{k}}}, which no pom in this repository sets outside a profile"))?;
+                let (v, from) = fill(v, &m.props, 0).map_err(|k| ours!("its version is ${{{}}}, which no pom in this repository sets outside a profile", k))?;
                 return Ok((v, from.unwrap_or_else(|| e.file.clone()), e.scope.clone()));
             }
         }
@@ -214,7 +214,7 @@ impl Reactor {
                 None => outside.push(format!("{g}:{a}:{}", b.gav.version.as_deref().and_then(|v| fill(v, &m.props, 0).ok()).map_or("?".into(), |v| v.0))),
             }
         }
-        if outside.is_empty() { Err(NOWHERE.into()) } else { Err(format!("its version is set outside this repository, by {}", outside.join(" or "))) }
+        if outside.is_empty() { Err(said(NOWHERE)) } else { Err(ours!("its version is set outside this repository, by {}", outside.join(" or "))) }
     }
 
     fn resolve(&self, path: &str, m: &Model, deps: &[Entry], out: &mut Found, unknown: &mut BTreeMap<String, BTreeSet<String>>) {
@@ -233,15 +233,15 @@ impl Reactor {
             let scope = e.scope.clone().or_else(|| managed.as_ref().ok().and_then(|x| x.2.clone()));
             let found = match &e.gav.version {
                 Some(v) => fill(v, &m.props, 0).map(|(v, from)| (v, from.unwrap_or_else(|| e.file.clone()))).map_err(|k| match &m.outside {
-                    Some(p) => format!("its version is ${{{k}}}, which no pom in this repository sets outside a profile (the parent {p} may)"),
-                    None => format!("its version is ${{{k}}}, which no pom in this repository sets outside a profile"),
+                    Some(p) => ours!("its version is ${{{}}}, which no pom in this repository sets outside a profile (the parent {} may)", k, p),
+                    None => ours!("its version is ${{{}}}, which no pom in this repository sets outside a profile", k),
                 }),
                 None => managed.map(|x| (x.0, x.1)),
             };
             // [1.2.3] is exactly 1.2.3; other brackets are ranges
             let found = found.and_then(|(v, from)| {
                 let one = v.strip_prefix('[').and_then(|x| x.strip_suffix(']')).filter(|x| !x.contains(',')).unwrap_or(&v).trim().to_string();
-                if one.is_empty() || one.contains(['[', ']', '(', ')', ',']) || matches!(one.as_str(), "LATEST" | "RELEASE") { Err("its version is a range".into()) } else { Ok((one, from)) }
+                if one.is_empty() || one.contains(['[', ']', '(', ')', ',']) || matches!(one.as_str(), "LATEST" | "RELEASE") { Err(said("its version is a range")) } else { Ok((one, from)) }
             });
             match found {
                 _ if scope.as_deref() == Some("system") => {
@@ -273,7 +273,7 @@ pub fn read(repo: &Repo, out: &mut Found) {
             Ok(p) => {
                 poms.insert(f.clone(), p);
             }
-            Err(why) => out.unchecked(f, MAVEN, format!("cannot be read: {why}"), []),
+            Err(why) => out.unchecked(f, MAVEN, ours!("cannot be read: {}", why), []),
         }
     }
     let r = Reactor { poms, models: Default::default() };

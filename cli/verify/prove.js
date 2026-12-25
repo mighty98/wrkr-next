@@ -17,6 +17,7 @@ import { runSteps } from './drive.js';
 import { languageOf } from '../../engine/graph/index.mjs';
 import { SPOKEN, TEST_IS, runSide, unable } from './drivers/guests.js';
 import { linkWorkspaceModules } from './drivers/run-calls.js';
+import { ours } from '../../engine/secrets/index.js';
 
 /** One side's word on one test: true, false, or null with why. */
 function heard(one, two) {
@@ -65,7 +66,7 @@ async function send(at, { method = 'GET', path, headers = {}, body }, cookies) {
 
 /** Is it so? The question of a test, asked of its result: { holds, value } or, when it cannot be asked, { holds: null, why }. */
 function judge(question, result, value = result, before = []) {
-  try { return { holds: !!runInNewContext(`(${question}\n)`, { result, before }, { timeout: 1000 }), value }; } catch (e) { return { holds: null, why: `the question to its answer failed: ${e.message}` }; }
+  try { return { holds: !!runInNewContext(ours`(${question}\n)`, { result, before }, { timeout: 1000 }), value }; } catch (e) { return { holds: null, why: ours`the question to its answer failed: ${e.message}` }; }
 }
 
 /** `{{1.body.id}}` in any text of a request is what the first answer before it had there. A text that is only that keeps its kind. */
@@ -87,7 +88,7 @@ async function ask(at, test) {
     for (const r of test.before ?? []) { const x = await send(at, filled(r, answers), of(r)), { status, body } = x; answers.push(x); told.push({ status, ...(status >= 400 && body ? { said: (typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 400) } : {}) }); }
     const { holds, must, ...request } = test, result = await send(at, filled(request, answers), of(test));
     return { ...judge(holds, result, { status: result.status, body: result.body }, answers), ...(told.length ? { before: told } : {}) };
-  } catch (e) { return { holds: null, why: `the request failed: ${e.cause?.code ?? e.message}`, ...(told.length ? { before: told } : {}) }; }
+  } catch (e) { return { holds: null, why: ours`the request failed: ${e.cause?.code ?? e.message}`, ...(told.length ? { before: told } : {}) }; }
 }
 
 /**
@@ -111,7 +112,7 @@ export async function proveRequests({ base, head, suspicions, log = () => {} }) 
 const step = ({ do: what, on, value }) => ({ do: what, ...(what === 'goto' ? { path: on ?? value } : what === 'press' ? { key: on ?? value } : { text: on, label: on, value }) });
 async function visit(side, { path = '/', steps = [], holds }) {
   const r = await runSteps(side, [{ do: 'goto', path }, ...steps.map(step)]);
-  if (!r.ok) return { holds: null, why: `step ${r.failedAt} (${r.step?.do} ${r.step?.text ?? r.step?.key ?? r.step?.path ?? ''}) could not be done: ${r.error}` };
+  if (!r.ok) return { holds: null, why: ours`step ${r.failedAt} (${r.step?.do} ${r.step?.text ?? r.step?.key ?? r.step?.path ?? ''}) could not be done: ${r.error}` };
   const { path: at, title, lines, said } = r.after, { thrown, failed } = r.problems;
   return judge(holds, { path: at, title, lines, text: lines.join('\n'), said, thrown, failed }, { path: at, text: lines.join('\n').slice(0, 2000), ...(said.length ? { said } : {}), ...(thrown.length || failed.length ? { problems: [...thrown, ...failed] } : {}) });
 }
@@ -149,12 +150,12 @@ export async function prove({ root, mergeBase, suspicions, checkout = checkoutBa
     // One process per test and side: a test that never returns takes no other with it.
     for (const s of mine) {
       const spoken = languageOf(s.file ?? ''), lang = SPOKEN.includes(spoken) ? spoken : 'ecma';
-      const why = TEST_IS[lang] ? unable(lang, root) : `a test in ${lang} cannot be run yet`;
+      const why = TEST_IS[lang] ? unable(lang, root) : ours`a test in ${lang} cannot be run yet`;
       if (why) { proofs.set(s, { verdict: 'open', base: { holds: null, why }, head: { holds: null, why } }); continue; }
       const calls = [{ probe: s.test.code, ...(lang === 'ecma' ? { holds: s.test.holds } : {}), inputs: ['[]'] }];
       const run = async (r) => {
         const [a, b] = await Promise.all([0, 1].map(async () => (await runSide({ root: r, home: root, lang, file: null, calls })).results[0]?.[0]));
-        if (lang !== 'ecma') for (const x of [a, b]) if (x?.ok) { let said; try { said = judge(s.test.holds, plain(x.value)); } catch (e) { said = { holds: null, why: `the question to its answer failed: ${e.message}` }; } if (said.holds === null) x.unasked = { message: said.why }; else x.holds = said.holds; }
+        if (lang !== 'ecma') for (const x of [a, b]) if (x?.ok) { let said; try { said = judge(s.test.holds, plain(x.value)); } catch (e) { said = { holds: null, why: ours`the question to its answer failed: ${e.message}` }; } if (said.holds === null) x.unasked = { message: said.why }; else x.holds = said.holds; }
         return heard(a, b);
       };
       const [base, head] = [await run(co.dir), await run(root)];

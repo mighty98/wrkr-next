@@ -1,7 +1,6 @@
 //! Spring Boot / Quarkus / Micronaut application settings (`application*.yml`, `.yaml`,
 //! `.properties`, `bootstrap*.yml`) that open the app up when it ships: session cookies
-//! without HttpOnly or Secure, secrets written into the file (or as the `${ENV:default}`
-//! fallback used whenever the variable is unset), sessions and tokens that live for days,
+//! without HttpOnly or Secure, sessions and tokens that live for days,
 //! management endpoints and consoles exposed, stack traces in error pages, DEBUG logging.
 //! YAML keys are flattened by indentation (`server.servlet.session.cookie.http-only`).
 
@@ -131,22 +130,9 @@ pub fn scan(rel: &str, text: &str) -> Vec<Hit> {
             out.push(hit("debug-mode", "error pages include the stack trace"));
         } else if (k == "logging.level.root" || k == "quarkus.log.level") && (v == "debug" || v == "trace") {
             out.push(hit("debug-mode", "every log line at DEBUG, with request and query details"));
-        } else if is_secret_key(&last, &k) {
-            if let Some(s) = val {
-                let plain = !s.is_empty() && !s.starts_with("${") && !s.starts_with("ENC(") && !s.starts_with("{cipher}") && s.len() >= 4;
-                if plain && !matches!(s.to_ascii_lowercase().as_str(), "true" | "false" | "none" | "null" | "changeit") {
-                    out.push(hit("hardcoded-secret", "a secret is written into the settings file (or is the fallback when the variable is unset)"));
-                }
-            }
         }
     }
     out
-}
-
-fn is_secret_key(last: &str, full: &str) -> bool {
-    let words = ["password", "passwd", "secret", "api-key", "apikey", "token", "signing-key", "private-key", "credentials", "client-secret", "access-key", "encryption-key"];
-    let not = ["url", "uri", "header", "name", "expir", "validity", "ttl", "length", "timeout", "encoder", "policy", "path", "file", "enabled", "type", "algorithm", "issuer", "prefix", "cookie"];
-    words.iter().any(|w| last.contains(w)) && !not.iter().any(|n| last.contains(n)) && !full.contains("password-policy")
 }
 
 #[cfg(test)]
@@ -157,7 +143,7 @@ mod tests {
     fn spring_yaml_settings() {
         let y = "server:\n  servlet:\n    session:\n      timeout: 30d\n      cookie:\n        http-only: false\n        secure: ${COOKIE_SECURE:false}\nmanagement:\n  endpoints:\n    web:\n      exposure:\n        include: \"*\"\napp:\n  jwt:\n    secret: ${JWT_SECRET:dev-only-change-me}\n    expiration-ms: 3600000\n  api-key: ${API_KEY}\nspring:\n  datasource:\n    password: 123456\n";
         let got: Vec<(u32, &str)> = scan("src/main/resources/application.yml", y).iter().map(|h| (h.line, h.rule)).collect();
-        assert_eq!(got, vec![(4, "long-session"), (6, "cookie-no-httponly"), (7, "insecure-cookie"), (12, "debug-endpoint"), (15, "hardcoded-secret"), (20, "hardcoded-secret")]);
+        assert_eq!(got, vec![(4, "long-session"), (6, "cookie-no-httponly"), (7, "insecure-cookie"), (12, "debug-endpoint")], "a secret in the file is for engine/secrets/judge.js");
     }
 
     #[test]

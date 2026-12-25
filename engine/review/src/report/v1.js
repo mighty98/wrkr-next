@@ -3,6 +3,7 @@
 // to the envelope's.
 
 import { bySeverity } from '../report.js';
+import { ours, own, vouch } from '../../../secrets/index.js';
 
 const AI_SOURCE = { agent: 'agent', key: 'key', endpoint: 'endpoint', none: 'none' };
 
@@ -24,7 +25,7 @@ export function toReport(r, { createdAt = new Date() } = {}) {
   const ai = r.ai || { mode: 'none' };
   const calls = r.cost?.calls?.length || 0;
   const failed = (r.cost?.calls || []).filter((c) => c.error);
-  return {
+  return vouch({
     schema: 'wrkr.report/v1',
     check: 'review',
     tool: { name: r.tool?.name || 'wrkr-review', version: r.tool?.version || '0.0.0' },
@@ -35,25 +36,26 @@ export function toReport(r, { createdAt = new Date() } = {}) {
     },
     created_at: createdAt.toISOString(),
     result: findings.some((f) => f.kind !== 'less') ? 'fail' : 'pass',
-    summary: { headline: r.summary?.headline || `${findings.length} findings`, findings: findings.length, bySeverity: bySeverity(findings) },
+    summary: { headline: r.summary?.headline || ours`${own(findings.length)} findings`, findings: findings.length, bySeverity: bySeverity(findings) },
     findings,
     ai: {
       source: AI_SOURCE[ai.mode] || 'none',
       agent: ai.mode === 'agent' ? ai.id ?? null : null,
       model: null,
-      label: ai.text || ai.label || 'static checks only',
+      label: ai.text || ai.label || ours('static checks only'),
     },
-    cost: { usd: r.cost?.total_usd ?? 0, calls, paid_by: ai.mode === 'agent' ? 'your plan' : ai.mode === 'key' ? 'your key' : 'nobody (no AI)' },
+    cost: { usd: r.cost?.total_usd ?? 0, calls, paid_by: ai.mode === 'agent' ? ours('your plan') : ai.mode === 'key' ? ours('your key') : ours('nobody (no AI)') },
     details: {
       repo: r.repo ?? null, mode: r.mode, pr_title: r.pr?.title ?? null,
       walkthrough: r.summary?.walkthrough || [], files: r.summary?.files || [], assessment: r.summary?.assessment ?? null, incremental: r.incremental ?? null, learnings_applied: r.summary?.learnings_applied ?? 0, files_reviewed: r.summary?.files_reviewed ?? 0, units: r.summary?.units || [],
       less_important: r.summary?.less_important ?? 0, show: r.show, reading: r.summary?.reading ?? null, blast_radius: r.blast_radius || null, tokens: r.cost?.tokens || null,
       stats: r.stats || {},
+      ...(r.unchecked?.length ? { unchecked: r.unchecked } : {}), ...(r.noted?.length ? { noted: r.noted } : {}),
       ...(r.stats?.sides?.failed ? { sides_not_compared: r.stats.sides.failed } : {}),
       ...(r.stats?.sides?.alone ? { others_not_checked: r.stats.sides.alone } : {}),
       ...(r.stats?.early ? { first_look: r.stats.early } : {}),
       // (Calls the AI did not answer: all of them failed means nothing was reviewed.)
       ...(failed.length ? { ai_failed: { failed: failed.length, calls, error: String(failed[0].error) } } : {}),
     },
-  };
+  });
 }

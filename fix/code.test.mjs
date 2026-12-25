@@ -275,8 +275,8 @@ test('MCP tool `fix_finding` with apply=true never writes a patch nobody proved'
   const before = read(dir, 'src/stats.js');
   const deps = { root: dir, env: {}, log: () => {}, resolveAi: async () => ({ source: 'none', label: 'no AI' }), fixModel: async () => null, securityScan: async () => ({ missing: true }) };
   const r = await makeTools(deps).find((t) => t.name === 'fix_finding').run({ id: fx.finding.id, apply: true });
-  assert.match(r.content[0].text, /NO PROVEN FIX/);
-  assert.match(r.content[0].text, /why not: no test showed the problem/);
+  assert.match(r.content[0].text, /NO PROVEN FIX/, r.content[0].text);
+  assert.match(r.content[0].text, /why not: no test showed the problem/, r.content[0].text);
   assert.equal(read(dir, 'src/stats.js'), before);
 });
 

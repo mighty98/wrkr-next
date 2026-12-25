@@ -22,6 +22,7 @@ pub mod pr;
 pub mod reach;
 pub mod report;
 pub mod rules;
+pub mod said;
 pub mod secrets;
 pub mod way;
 pub mod supply;
@@ -30,6 +31,7 @@ pub mod v1;
 
 use model::*;
 use rayon::prelude::*;
+use said::{own, said};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -382,23 +384,23 @@ fn verify(rule: &str, tmpl: &[Part], sink: &str) -> Option<String> {
 pub fn hit_to_finding(prog: &Program, h: &Hit) -> Option<Finding> {
     let r = rules::rule(h.rule);
     let f = &prog.files[h.file];
-    let sink_step = Step { file: f.path.clone(), line: h.line, note: format!("reaches `{}`", h.sink) };
+    let sink_step = Step { file: f.path.clone(), line: h.line, note: ours!("reaches `{}`", h.sink) };
     // reported where the request value is handed to the helper that holds the sink (one per call site)
     let (at_file, at_line, at_col, at_end) = match h.via {
         Some((vf, vl)) if h.item.is_some() => (&prog.files[vf], vl, 1, vl),
         _ => (f, h.line, h.col, h.end_line),
     };
     let snippet = line_text(at_file.source.as_deref().unwrap_or(&at_file.text), at_line);
-    let sink_at = if h.via.is_some() { format!("{}:{}", f.path, h.line) } else { format!("line {}", h.line) };
+    let sink_at = if h.via.is_some() { ours!("{}:{}", f.path, own(h.line)) } else { ours!("line {}", own(h.line)) };
     let (confidence, message, attack, source, trace, srcexpr) = match &h.item {
         None => {
             let d = h.detail.clone().unwrap_or_default();
-            (Confidence::Suspected, format!("{} {}", r.what, if d.is_empty() { String::new() } else { format!("Found {d}.") }), format!("{}. Impact: {}.", r.payload, r.impact), None, vec![], d)
+            (Confidence::Suspected, ours!("{} {}", r.what, if d.is_empty() { String::new() } else { ours!("Found {}.", d) }), ours!("{}. Impact: {}.", r.payload, r.impact), None, vec![], d)
         }
         Some(it) => {
             let Src::Real(o) = &it.src else { return None };
             let of = &prog.files[o.file];
-            let src_step = Step { file: of.path.clone(), line: o.line, note: format!("{} enters here: `{}`", o.channel, trunc(&o.expr, 120)) };
+            let src_step = Step { file: of.path.clone(), line: o.line, note: ours!("{} enters here: `{}`", o.channel, trunc(&o.expr, 120)) };
             let mut trace = vec![src_step.clone()];
             for s in it.steps.iter() {
                 trace.push(Step { file: prog.files[s.file].path.clone(), line: s.line, note: s.note.clone() });
@@ -407,22 +409,22 @@ pub fn hit_to_finding(prog: &Program, h: &Hit) -> Option<Finding> {
             let rendered = if !it.approx && !o.weak { h.tmpl.as_deref().and_then(|t| verify(h.rule, t, &h.sink)) } else { None };
             let conf = if rendered.is_some() { Confidence::Verified } else { Confidence::Reachable };
             let opaque = match (&it.approx, &it.opaque) {
-                (true, Some(x)) => format!(" The path passes through `{}`, which we assumed keeps the value attacker-controlled.", trunc(x, 80)),
+                (true, Some(x)) => ours!(" The path passes through `{}`, which we assumed keeps the value attacker-controlled.", trunc(x, 80)),
                 _ => String::new(),
             };
-            let where_from = if of.path == at_file.path { format!("line {}", o.line) } else { format!("{}:{}", of.path, o.line) };
+            let where_from = if of.path == at_file.path { ours!("line {}", own(o.line)) } else { ours!("{}:{}", of.path, own(o.line)) };
             let msg = if o.weak {
-                format!("{} The value comes from `{}` ({}) and is used by `{}` at {}.", r.what, o.channel, where_from, trunc(&h.sink, 80), sink_at)
+                ours!("{} The value comes from `{}` ({}) and is used by `{}` at {}.", r.what, o.channel, where_from, trunc(&h.sink, 80), sink_at)
             } else {
-                format!("{} {} ({}) reaches `{}` at {} with no sanitizer on the way.{}", r.what, capitalize(&o.channel), where_from, trunc(&h.sink, 80), sink_at, opaque)
+                ours!("{} {} ({}) reaches `{}` at {} with no sanitizer on the way.{}", r.what, said::as_said(&o.channel, capitalize(&o.channel)), where_from, trunc(&h.sink, 80), sink_at, opaque)
             };
             let mut attack = if o.weak {
-                format!("{}: {}.", capitalize(r.payload), r.impact)
+                ours!("{}: {}.", said::as_said(r.payload, capitalize(r.payload)), r.impact)
             } else {
-                format!("Send `{}` as {}: {}.", r.payload, o.channel, r.impact)
+                ours!("Send `{}` as {}: {}.", r.payload, o.channel, r.impact)
             };
             if let Some(x) = &rendered {
-                attack.push_str(&format!(" The value that reaches the sink becomes: `{}`", x));
+                attack = ours!("{} The value that reaches the sink becomes: `{}`", attack, x);
             }
             (conf, msg, attack, Some(src_step), trace, o.expr.clone())
         }
@@ -598,7 +600,7 @@ pub fn scan_exposure(root: &Path, files: &[PathBuf], include_tests: bool) -> Vec
                 return out.into_iter();
             }
             let Ok(meta) = std::fs::metadata(p) else { return out.into_iter() };
-            if meta.len() > 1_000_000 {
+            if meta.len() > LONGEST_TEXT {
                 return out.into_iter();
             }
             let Ok(text) = std::fs::read_to_string(p) else { return out.into_iter() };
@@ -623,7 +625,7 @@ pub fn scan_exposure(root: &Path, files: &[PathBuf], include_tests: bool) -> Vec
                     column: h.column,
                     end_line: h.line,
                     snippet: line,
-                    message: format!("{}: {}.", r.title, h.what),
+                    message: ours!("{}: {}.", own(r.title), own(h.what)),
                     source: None,
                     trace: vec![],
                     attack: r.payload.into(),
@@ -640,92 +642,74 @@ pub fn scan_exposure(root: &Path, files: &[PathBuf], include_tests: bool) -> Vec
         .collect()
 }
 
-pub fn scan_secrets(root: &Path, files: &[PathBuf], include_tests: bool) -> Vec<Finding> {
+/// Bytes of a file that is looked through line by line. What is longer is named, never left out in silence.
+pub const LONGEST_TEXT: u64 = 1_000_000;
+
+/// The files of text that are longer than that (a picture is none: it has a zero byte near its beginning).
+fn too_long(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let text = |p: &PathBuf| {
+        let mut head = [0u8; 8192];
+        std::fs::File::open(p).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).is_ok_and(|n| !head[..n].contains(&0))
+    };
+    files.iter().filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > LONGEST_TEXT) && text(p)).map(|p| rel(root, p)).collect()
+}
+
+/// The keys of a published form in all files, and where such a key stands in a test, a document, an example or something a
+/// tool made: whether those are real nobody can say without judging them, so they are named and are no findings.
+pub fn scan_secrets(root: &Path, files: &[PathBuf], include_tests: bool) -> (Vec<Finding>, Vec<String>) {
     let r = rules::rule("hardcoded-secret");
-    files
+    let (apart, found): (Vec<_>, Vec<_>) = files
         .par_iter()
         .flat_map_iter(|p| {
             let rp = rel(root, p);
-            let mut out = Vec::new();
+            let mut out: Vec<(bool, Finding)> = Vec::new();
             let name = rp.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-            let skip = name.ends_with(".lock")
-                || name == "package-lock.json"
-                || name.ends_with(".min.js")
-                || name.ends_with(".map")
-                || name.ends_with(".svg")
-                || name.ends_with(".example")
-                || name.ends_with(".sample")
-                || name.contains(".example.")
-                || name.ends_with(".md")
-                || [".png", ".jpg", ".gif", ".ico", ".pdf", ".zip", ".gz", ".jar", ".class", ".woff", ".woff2", ".ttf", ".exe", ".dll", ".so"].iter().any(|e| name.ends_with(e));
-            if skip {
-                return out.into_iter();
-            }
-            let test = is_test_path(&rp);
-            if test && !include_tests {
-                return out.into_iter();
-            }
+            let apart = is_test_path(&rp) && !include_tests || [".lock", ".min.js", ".map", ".svg", ".example", ".sample", ".md"].iter().any(|e| name.ends_with(e)) || name == "package-lock.json" || name.contains(".example.");
             let Ok(meta) = std::fs::metadata(p) else { return out.into_iter() };
-            if meta.len() > 1_000_000 {
+            if meta.len() > LONGEST_TEXT {
                 return out.into_iter();
             }
             let Ok(text) = std::fs::read_to_string(p) else { return out.into_iter() };
-            let seed = is_seed_path(&rp);
-            let found = secrets::scan(&text)
-                .into_iter()
-                .chain(secrets::fallbacks(&text).into_iter().filter(|f| !secrets::scan(&text).iter().any(|s| s.line == f.line)))
-                .filter(|s| !(seed && !s.known_format && s.kind == "credential"));
+            let found = secrets::scan(&text).into_iter();
             // one secret is one thing to change, however often the file repeats it
             let mut values: HashSet<String> = HashSet::new();
             for s in found.filter(|s| s.kind == "private key" || values.insert(s.value.clone())) {
-                let r = if s.kind.starts_with("key with") { rules::rule("hardcoded-key") } else { r };
                 let line = text.lines().nth(s.line as usize - 1).unwrap_or("");
-                let masked_line = mask_line(line);
-                let confidence = if s.known_format { Confidence::Reachable } else { Confidence::Suspected };
+                let masked_line: String = line.trim().replace(&s.value, &s.masked).chars().take(200).collect();
                 let mut fnd = Finding {
                     id: fingerprint(&[r.id, &rp, s.kind, &s.masked]),
                     rule: r.id.into(),
-                    cwe: Some(if r.id == "hardcoded-key" && s.credential { 798 } else { r.cwe }),
+                    cwe: Some(r.cwe),
                     kind: Kind::Secret,
-                    title: if r.id == "hardcoded-key" { r.title.to_string() } else { format!("Hardcoded {}", s.kind) },
-                    severity: if s.known_format { Severity::High } else { Severity::Medium },
-                    confidence,
+                    title: ours!("Hardcoded {}", own(s.kind)),
+                    // a key of a provider is one; which door a password in an address opens is for a reader to say
+                    severity: if s.kind.starts_with("database") { Severity::Medium } else { Severity::High },
+                    confidence: if s.kind.starts_with("database") { Confidence::Suspected } else { Confidence::Reachable },
                     risk: 0,
                     file: rp.clone(),
                     line: s.line,
                     column: s.column,
                     end_line: s.line,
                     snippet: masked_line,
-                    message: format!("A {} ({}) is committed in source code.", s.kind, s.masked),
+                    message: ours!("A {} ({}) is committed in source code.", own(s.kind), s.masked),
                     source: None,
                     trace: vec![],
-                    attack: "Anyone who can read the repository (or a leaked copy, image or build artifact) can use this credential.".into(),
+                    attack: said("Anyone who can read the repository (or a leaked copy, image or build artifact) can use this credential."),
                     fix: r.fix.into(),
                     dependency: None,
                     ai: None,
                 context: vec![],
                 };
                 fnd.compute_risk();
-                out.push(fnd);
+                out.push((apart, fnd));
             }
             out.into_iter()
         })
-        .collect()
-}
-
-fn mask_line(l: &str) -> String {
-    // never print secret material: replace long tokens with a mask
-    let mut out = String::new();
-    for tok in l.trim().split_inclusive(|c: char| c == '"' || c == '\'' || c.is_whitespace() || c == '=' || c == ':' || c == '@') {
-        let core = tok.trim_end_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace() || c == '=' || c == ':' || c == '@');
-        if core.len() >= 8 && secrets::entropy(core) > 3.0 && !core.contains('(') {
-            out.push_str(&secrets::mask(core));
-            out.push_str(&tok[core.len()..]);
-        } else {
-            out.push_str(tok);
-        }
-    }
-    out.chars().take(200).collect()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .partition(|(apart, _)| *apart);
+    let places = apart.iter().map(|(_, f)| format!("{}:{}", f.file, f.line)).collect();
+    (found.into_iter().map(|(_, f)| f).collect(), places)
 }
 
 /// Findings about the packages themselves: licences against the policy and
@@ -769,24 +753,24 @@ pub fn supply_findings(deps: &[deps::Dep], lic: &[Option<String>], policy: &supp
             out.push(f);
         };
         if let Some(target) = supply::typosquat(&d.ecosystem, &d.name) {
-            push("typosquat-suspect", None, Confidence::Suspected, format!("{} looks like a typo of {}", d.name, target),
-                format!("The {} package {} is one typo (or a lure suffix) away from the popular package {}. Look-alike names are a common way to ship malware.", d.ecosystem, d.name, target),
-                format!("Someone who meant {target} installs {} instead, and its install script or code runs on your machines.", d.name),
-                format!("If you meant {target}, replace {} with {target}. If {} is intended, disable typosquat-suspect for it.", d.name, d.name), format!("typosquat:{target}"));
+            push("typosquat-suspect", None, Confidence::Suspected, ours!("{} looks like a typo of {}", d.name, target),
+                ours!("The {} package {} is one typo (or a lure suffix) away from the popular package {}. Look-alike names are a common way to ship malware.", d.ecosystem, d.name, target),
+                ours!("Someone who meant {} installs {} instead, and its install script or code runs on your machines.", target, d.name),
+                ours!("If you meant {}, replace {} with {}. If {} is intended, disable typosquat-suspect for it.", target, d.name, target, d.name), format!("typosquat:{target}"));
         }
         if (d.dev && !policy.include_dev) || policy.is_empty() {
             continue;
         }
         let Some(expr) = l else { continue };
         match supply::judge(expr, policy) {
-            Some(supply::Verdict::Deny(id)) => push("license-denied", None, Confidence::Verified, format!("{}@{} is licensed {} (denied by your policy)", d.name, d.version, expr),
-                format!("{} {} is licensed {}; {} is on the deny list in .wrkr.yml.", d.name, d.version, expr, id),
-                "Shipping it may oblige you to publish your source or break the licence terms.".into(),
-                format!("Replace {} or get it under another licence; or change the licence policy if legal agrees.", d.name), format!("license:{expr}")),
-            Some(supply::Verdict::Warn(id)) => push("license-warn", None, Confidence::Verified, format!("{}@{} is licensed {} (review)", d.name, d.version, expr),
-                format!("{} {} is licensed {}; {} is on the warn list in .wrkr.yml.", d.name, d.version, expr, id),
-                "The licence has conditions to check for how you use and ship it.".into(),
-                format!("Check what {} requires for how you use {}.", id, d.name), format!("license:{expr}")),
+            Some(supply::Verdict::Deny(id)) => push("license-denied", None, Confidence::Verified, ours!("{}@{} is licensed {} (denied by your policy)", d.name, d.version, expr),
+                ours!("{} {} is licensed {}; {} is on the deny list in .wrkr.yml.", d.name, d.version, expr, id),
+                said("Shipping it may oblige you to publish your source or break the licence terms."),
+                ours!("Replace {} or get it under another licence; or change the licence policy if legal agrees.", d.name), format!("license:{expr}")),
+            Some(supply::Verdict::Warn(id)) => push("license-warn", None, Confidence::Verified, ours!("{}@{} is licensed {} (review)", d.name, d.version, expr),
+                ours!("{} {} is licensed {}; {} is on the warn list in .wrkr.yml.", d.name, d.version, expr, id),
+                said("The licence has conditions to check for how you use and ship it."),
+                ours!("Check what {} requires for how you use {}.", id, d.name), format!("license:{expr}")),
             None => {}
         }
     }
@@ -801,8 +785,8 @@ fn license_note(lic: &[Option<String>]) -> String {
     let mut v: Vec<(&str, usize)> = count.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let known = lic.iter().filter(|l| l.is_some()).count();
-    let top = v.iter().take(6).map(|(l, n)| format!("{l} {n}")).collect::<Vec<_>>().join(", ");
-    format!("licences: {known} of {} dependencies known{}", lic.len(), if top.is_empty() { String::new() } else { format!(" ({top})") })
+    let top = v.iter().take(6).map(|(l, n)| ours!("{} {}", l, own(*n))).collect::<Vec<_>>().join(", ");
+    ours!("licences: {} of {} dependencies known{}", own(known), own(lic.len()), if top.is_empty() { String::new() } else { ours!(" ({})", top) })
 }
 
 /// `files` is the whole repository, also when only some files are asked for (`only_files`): a
@@ -823,7 +807,7 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
     notes.push(license_note(&lic));
     let mut main = supply_findings(&deps, &lic, &opts.license_policy);
     if opts.offline {
-        notes.push("vulnerable and malicious dependency check skipped (--offline)".into());
+        notes.push(said("vulnerable and malicious dependency check skipped (--offline)"));
         return (main, vec![], deps.len());
     }
     let advs = match deps::query_osv(&deps) {
@@ -831,7 +815,7 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
         Err(e) => {
             // every file whose packages were to be looked up
             let asked: std::collections::BTreeSet<(&str, &str)> = deps.iter().map(|d| (d.manifest.as_str(), d.ecosystem.as_str())).collect();
-            let why = format!("nothing in it was checked, because OSV.dev did not answer ({e})");
+            let why = ours!("nothing in it was checked, because OSV.dev did not answer ({})", e);
             unchecked.extend(asked.into_iter().map(|(file, ecosystem)| Unchecked { file: file.into(), ecosystem: ecosystem.into(), reason: why.clone(), packages: vec![] }));
             return (main, vec![], deps.len());
         }
@@ -853,7 +837,7 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
                     rule: m.id.into(),
                     cwe: Some(m.cwe),
                     kind: Kind::Dependency,
-                    title: format!("{}@{} is a known malicious package ({})", d.name, d.version, a.id),
+                    title: ours!("{}@{} is a known malicious package ({})", d.name, d.version, a.id),
                     severity: Severity::Critical,
                     confidence: Confidence::Verified,
                     risk: 0,
@@ -862,10 +846,10 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
                     column: 1,
                     end_line: 1,
                     snippet: format!("{} {}", d.name, d.version),
-                    message: format!("{} {} is listed as malware: {}{}", d.name, d.version, if a.summary.is_empty() { a.id.clone() } else { a.summary.clone() }, if d.dev { " (dev-only, but it still ran on every machine that installed it)" } else { "" }),
+                    message: ours!("{} {} is listed as malware: {}{}", d.name, d.version, if a.summary.is_empty() { a.id.clone() } else { a.summary.clone() }, own(if d.dev { " (dev-only, but it still ran on every machine that installed it)" } else { "" })),
                     source: None,
                     trace: vec![],
-                    attack: format!("Installing the package runs it. See https://osv.dev/vulnerability/{}", a.id),
+                    attack: ours!("Installing the package runs it. See https://osv.dev/vulnerability/{}", a.id),
                     fix: m.fix.into(),
                     dependency: Some(DependencyInfo {
                         ecosystem: d.ecosystem.clone(), package: d.name.clone(), version: d.version.clone(), advisory: a.id.clone(), aliases: a.aliases.clone(), fixed_in: None,
@@ -884,17 +868,17 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
             users.dedup();
             let parents_used: Vec<String> = d.parents.iter().filter(|p| known_eco && deps::import_names(&d.ecosystem, p).iter().any(|m| !imported(&d.ecosystem, m).is_empty())).cloned().collect();
             let (conf, reach_note, unreachable) = if d.dev {
-                (Confidence::Suspected, "dev-only dependency: not shipped to production".to_string(), true)
+                (Confidence::Suspected, said("dev-only dependency: not shipped to production"), true)
             } else if !known_eco {
-                (Confidence::Suspected, "reachability not determined for this ecosystem".to_string(), false)
+                (Confidence::Suspected, said("reachability not determined for this ecosystem"), false)
             } else if !users.is_empty() {
-                (Confidence::Reachable, format!("imported by {}", users.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
+                (Confidence::Reachable, ours!("imported by {}", users.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
             } else if !parents_used.is_empty() {
-                (Confidence::Suspected, format!("pulled in by {} which your code imports", parents_used.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
+                (Confidence::Suspected, ours!("pulled in by {} which your code imports", parents_used.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
             } else if d.direct || !d.parents.is_empty() {
-                (Confidence::Suspected, "never imported by your code (directly or through a dependency you import)".to_string(), true)
+                (Confidence::Suspected, said("never imported by your code (directly or through a dependency you import)"), true)
             } else {
-                (Confidence::Suspected, "transitive dependency; could not tell which of your imports pulls it in".to_string(), false)
+                (Confidence::Suspected, said("transitive dependency; could not tell which of your imports pulls it in"), false)
             };
             // function level: is the vulnerable function used from code that can run? (call graph)
             let mut calls: Vec<String> = vec![];
@@ -906,30 +890,30 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
                 match reach::verdict(prog, g, &d.ecosystem, &d.name, &d.modules(), &a.symbols) {
                     reach::Verdict::Used(sites) => {
                         calls = sites.iter().take(5).cloned().collect();
-                        (Confidence::Reachable, format!("your code uses the vulnerable {} at {}", a.symbols.join(", "), sites.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
+                        (Confidence::Reachable, ours!("your code uses the vulnerable {} at {}", a.symbols.join(", "), sites.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
                     }
                     reach::Verdict::NotUsed(_) if a.symbols.iter().any(|s| reach::public_in_source(root, &d.ecosystem, &d.name, s.rsplit(['.', ':']).next().unwrap_or(s)) == Some(false)) => {
-                        (Confidence::Suspected, format!("imported by {importers}; the advisory names {}, an internal function of {} that its public functions may call, so reachability is not determined", a.symbols.join(", "), d.name), false)
+                        (Confidence::Suspected, ours!("imported by {}; the advisory names {}, an internal function of {} that its public functions may call, so reachability is not determined", importers, a.symbols.join(", "), d.name), false)
                     }
                     reach::Verdict::NotUsed(dead) if a.symbols_structured => {
-                        let tail = if dead.is_empty() { String::new() } else { format!("; it appears only in code nothing runs: {}", dead.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) };
-                        (Confidence::Suspected, format!("imported by {importers}, but no code that runs uses the vulnerable {}{tail}", a.symbols.join(", ")), true)
+                        let tail = if dead.is_empty() { String::new() } else { ours!("; it appears only in code nothing runs: {}", dead.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) };
+                        (Confidence::Suspected, ours!("imported by {}, but no code that runs uses the vulnerable {}{}", importers, a.symbols.join(", "), tail), true)
                     }
-                    reach::Verdict::NotUsed(_) => (Confidence::Suspected, format!("imported by {importers}; the advisory names {}, which your code does not appear to use", a.symbols.join(", ")), false),
-                    reach::Verdict::Unknown(why) => (Confidence::Suspected, format!("imported by {importers}; whether the vulnerable {} is used is not determined ({why})", a.symbols.join(", ")), false),
+                    reach::Verdict::NotUsed(_) => (Confidence::Suspected, ours!("imported by {}; the advisory names {}, which your code does not appear to use", importers, a.symbols.join(", ")), false),
+                    reach::Verdict::Unknown(why) => (Confidence::Suspected, ours!("imported by {}; whether the vulnerable {} is used is not determined ({})", importers, a.symbols.join(", "), why), false),
                 }
             };
             let sev = Severity::parse(&a.severity.replace("moderate", "medium")).unwrap_or(Severity::Medium);
             let fix = match &a.fixed {
-                Some(v) => format!("Upgrade {} to {} or later{}.", d.name, v, if d.direct { "" } else { " (update the dependency that pulls it in, or add an override/resolution)" }),
-                None => format!("No fixed version is published for {}; remove it or replace it with a maintained alternative.", d.name),
+                Some(v) => ours!("Upgrade {} to {} or later{}.", d.name, v, own(if d.direct { "" } else { " (update the dependency that pulls it in, or add an override/resolution)" })),
+                None => ours!("No fixed version is published for {}; remove it or replace it with a maintained alternative.", d.name),
             };
             let mut fnd = Finding {
                 id: fingerprint(&["vulnerable-dependency", &d.ecosystem, &d.name, &d.version, &a.id]),
                 rule: r.id.into(),
                 cwe: None,
                 kind: Kind::Dependency,
-                title: format!("{}@{}: {}", d.name, d.version, a.id),
+                title: ours!("{}@{}: {}", d.name, d.version, a.id),
                 severity: sev,
                 confidence: conf,
                 risk: 0,
@@ -938,10 +922,10 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
                 column: 1,
                 end_line: 1,
                 snippet: format!("{} {}", d.name, d.version),
-                message: format!("{} {} has a published vulnerability: {} ({}).", d.name, d.version, if a.summary.is_empty() { a.id.clone() } else { a.summary.clone() }, reach_note),
+                message: ours!("{} {} has a published vulnerability: {} ({}).", d.name, d.version, if a.summary.is_empty() { a.id.clone() } else { a.summary.clone() }, reach_note),
                 source: None,
                 trace: vec![],
-                attack: format!("See https://osv.dev/vulnerability/{}", a.id),
+                attack: ours!("See https://osv.dev/vulnerability/{}", a.id),
                 fix,
                 dependency: Some(DependencyInfo {
                     ecosystem: d.ecosystem.clone(),
@@ -1001,8 +985,8 @@ fn one_each(list: Vec<Finding>) -> Vec<Finding> {
     }
     for f in &mut out {
         if let Some(d) = f.dependency.as_ref().filter(|d| !d.declared_in.is_empty()) {
-            let more = if d.declared_in.len() > 5 { format!(" and {} more", d.declared_in.len() - 5) } else { String::new() };
-            f.message.push_str(&format!(" Also used by {}{more}.", d.declared_in.iter().take(5).cloned().collect::<Vec<_>>().join(", ")));
+            let more = if d.declared_in.len() > 5 { ours!(" and {} more", own(d.declared_in.len() - 5)) } else { String::new() };
+            f.message = ours!("{} Also used by {}{}.", f.message, d.declared_in.iter().take(5).cloned().collect::<Vec<_>>().join(", "), more);
         }
     }
     out
@@ -1025,7 +1009,7 @@ pub fn scan(opts: &Options) -> anyhow::Result<Report> {
     let mut notes = Vec::new();
     let prog = build_program(&root, &files, opts);
     if prog.skipped_large > 0 {
-        notes.push(format!("{} generated or very large source files were not analyzed (generated code, or over {} KB)", prog.skipped_large, MAX_SOURCE_BYTES / 1000));
+        notes.push(ours!("{} generated or very large source files were not analyzed (generated code, or over {} KB)", own(prog.skipped_large), own(MAX_SOURCE_BYTES / 1000)));
     }
     let mut findings = Vec::new();
     let mut nfun = 0;
@@ -1039,7 +1023,16 @@ pub fn scan(opts: &Options) -> anyhow::Result<Report> {
         npattern = n;
     }
     if opts.secrets {
-        findings.extend(scan_secrets(&root, &files, opts.include_tests));
+        let (keys, apart) = scan_secrets(&root, &files, opts.include_tests);
+        findings.extend(keys);
+        notes.push(said("secrets: published key formats were looked for; whether another text in the code is used as a secret was not judged, that takes an AI"));
+        if !apart.is_empty() {
+            notes.push(ours!("secrets: not judged: a key of a published form stands in a test, a document, an example or a file a tool made: {}", apart.join(", ")));
+        }
+        let long = too_long(&root, &files);
+        if !long.is_empty() {
+            notes.push(ours!("not searched for written keys, settings and patterns, longer than {} KB: {}", own(LONGEST_TEXT / 1000), long.join(", ")));
+        }
     }
     if opts.code {
         findings.extend(scan_exposure(&root, &files, opts.include_tests));

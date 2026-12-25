@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { checkoutBase } from '../git.js';
 import { driveLibrary, libraryDifferences } from './library.js';
+import { ours } from '../../../engine/secrets/index.js';
 
 const idOf = (...p) => createHash('sha1').update(p.join('\u0000')).digest('hex').slice(0, 12);
 const relPosix = (root, dir) => { const r = relative(root, dir); return r && r !== '.' ? r.split(sep).join('/') : ''; };
@@ -33,7 +34,7 @@ export async function verifyLibrarySurfaces({ root, change, surfaces, log = () =
   const dir = join(tmpdir(), `wrkr-verify-lib-${change.mergeBase.slice(0, 8)}-${randomBytes(3).toString('hex')}`);
   let co;
   try { co = checkout(root, change.mergeBase, dir, { install, log }); }
-  catch (e) { return { findings: [], notes: [`library check skipped: could not check out the base (${e.message})`] }; }
+  catch (e) { return { findings: [], notes: [ours`library check skipped: could not check out the base (${e.message})`] }; }
   const findings = [];
   try {
     for (const s of touched) {

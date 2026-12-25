@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { AcpAgent, extractJSON, schemaErrors } from '../src/model/acp.js';
+import { ours } from '../../secrets/index.js';
 import { makeRepo } from './helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,7 +51,7 @@ test('ACP client: edits and commands are refused, reads stay inside the repo', a
   process.env.FAKE_MODE = 'perm'; process.env.FAKE_LOG = logf;
   const a = new AcpAgent({ id: 'fake', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
   try {
-    const r = await a.prompt('Answer with exactly one JSON object. It must match this JSON Schema:\n{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}');
+    const r = await a.prompt(ours('Answer with exactly one JSON object. It must match this JSON Schema:\n{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}'));
     assert.deepEqual(JSON.parse(r.text), { ok: false });
   } finally { a.close(); delete process.env.FAKE_MODE; delete process.env.FAKE_LOG; }
   const lines = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -59,6 +60,38 @@ test('ACP client: edits and commands are refused, reads stay inside the repo', a
   assert.equal(p.read.optionId, 'yes', 'read permission is allowed');
   assert.equal(p.inside, true, 'a file inside the repo can be read');
   assert.match(p.outside, /inside the repository/, 'a file outside the repo cannot be read');
+});
+
+test('a picture goes to an agent that takes pictures, and is never left out without a word', async () => {
+  const { callJSON, closeAgent, takesPictures, Ledger } = await import('../src/model/llm.js');
+  const logf = path.join(os.tmpdir(), `fake-acp-${process.pid}-pic.jsonl`), data = Buffer.concat([Buffer.from([255, 216, 255]), Buffer.from('not really a picture')]).toString('base64');
+  const user = [{ type: 'text', text: ours('What is on it?') }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } }];
+  const call = () => callJSON({ ledger: new Ledger(), stage: 't', model: 'claude-haiku-5-5', system: ['s'], user, schema: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } } });
+  Object.assign(process.env, { WRKR_AGENT_CMD: fakeCmd, FAKE_LOG: logf });
+  try {
+    fs.rmSync(logf, { force: true }); process.env.FAKE_MODE = 'ok';
+    assert.equal(await takesPictures(), false);
+    await assert.rejects(call(), (e) => e.noPictures === true && /cannot be shown a picture/.test(e.message));
+    assert.ok(!fs.readFileSync(logf, 'utf8').includes('"prompt"'), 'nothing was asked without it');
+    closeAgent(); process.env.FAKE_MODE = 'pictures';
+    assert.equal(await takesPictures(), true);
+    assert.deepEqual((await call()).json, { ok: false });
+    const told = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.prompt);
+    assert.deepEqual(told.pictures, [{ type: 'image', mimeType: 'image/jpeg', data }]);
+    assert.match(told.prompt, /What is on it\?\n\n\[picture 1\]/);
+  } finally { closeAgent(); for (const k of ['WRKR_AGENT_CMD', 'FAKE_LOG', 'FAKE_MODE']) delete process.env[k]; }
+});
+
+test('an address of one\'s own that refuses a question with a picture is quoted, not explained', async () => {
+  const { callJSON, Ledger } = await import('../src/model/llm.js'), http = await import('node:http');
+  const server = http.createServer((q, a) => { q.resume(); q.on('end', () => { a.writeHead(400, { 'content-type': 'application/json' }); a.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'the text is too long' } })); }); });
+  await new Promise((go) => server.listen(0, '127.0.0.1', go));
+  const kept = Object.fromEntries(['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY'].map((k) => [k, process.env[k]]));
+  Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: 'none' });
+  try {
+    const user = [{ type: 'text', text: ours('What is on it?') }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'eA==' } }];
+    await assert.rejects(callJSON({ ledger: new Ledger(), stage: 't', model: 'claude-haiku-5-5', system: ['s'], user, schema: { type: 'object' } }), /at your own address refused a question with a picture: .*the text is too long/);
+  } finally { server.close(); server.closeAllConnections(); for (const [k, v] of Object.entries(kept)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
 test('review --agent runs the AI on the agent: findings, $0 cost, "paid by your plan"', () => {

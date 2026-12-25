@@ -5,7 +5,7 @@ use super::*;
 const PACKAGIST: &str = "Packagist";
 
 fn json(text: &str) -> Result<Value, String> {
-    serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))
+    serde_json::from_str(text).map_err(|e| ours!("not valid JSON ({})", e))
 }
 
 /// A released version, without the "v" some tags have; None for a branch (dev-main, 2.x-dev).
@@ -17,7 +17,7 @@ fn release(v: &str) -> Option<&str> {
 pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), String> {
     let v = json(text)?;
     if v.get("packages").is_none() {
-        return Err("no packages in it".into());
+        return Err(said("no packages in it"));
     }
     let own = join(dir(path), "composer.json").filter(|m| repo.has(m));
     let wanted = own.as_ref().and_then(|m| repo.read(m).ok()).and_then(|t| json(&t).ok()).unwrap_or(Value::Null);
@@ -25,7 +25,7 @@ pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), 
     for (table, dev) in [("packages", false), ("packages-dev", true)] {
         for p in v.get(table).and_then(|p| p.as_array()).into_iter().flatten() {
             let get = |k: &str| p.get(k).and_then(|x| x.as_str());
-            let (Some(name), Some(version)) = (get("name"), get("version")) else { return Err("a package without a name or version".into()) };
+            let (Some(name), Some(version)) = (get("name"), get("version")) else { return Err(said("a package without a name or version")) };
             if p.pointer("/dist/type").and_then(|t| t.as_str()) == Some("path") {
                 continue; // a folder of yours
             }

@@ -2,10 +2,12 @@
 // time. What it suspects is tried on a running copy: shown there it is a finding, else a question for a person.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Triage, decided, pages, pagePrompt, TEST_SCHEMA } from "../lib/triage.mjs";
+import { texts } from "../../secrets/stand-in.mjs";
 import { alone } from "../../../cli/verify/alone.js";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wrkr-access-"));
@@ -27,13 +29,18 @@ test("an answer lands on its handler; a page without an answer is said so; witho
   const report = { findings: [], notes: [], questions: [q("a", 10, 40), q("b", 41, 80), q("c", 500, 900)] };
   const asked = [];
   const ask = async (stage, system, prompt) => {
-    asked.push(prompt);
+    asked.push({ stage, prompt });
     if (/orders\.js:500-900/.test(prompt)) return null;
     const p = { handler: 2, issue: "idor", rule: "line 12", line: 44, confidence: 90, reason: "Loads any order.", exploit: "GET /orders/2", fix: "check the owner" };
     return { problems: [p, { ...p, handler: 7 }, { ...p, handler: 1, line: 3, confidence: 70 }], unclear: [] };
   };
   await new Triage({ root: dir, ask }).run(report);
-  assert.equal(asked.length, 2);
+  // (the file has no grammar that fits, so each word of it is a text: first the reader of texts is asked about every one, each
+  // by itself, in as many questions as that takes, then the reader of handlers sees two pages)
+  const texts = asked.filter((x) => x.stage === "texts");
+  assert.equal(texts.flatMap((x) => x.prompt.match(/\[!?\d+: \d+\]/g)).length, 2 * 1000);
+  assert.ok(texts.every((x) => x.prompt.startsWith("## orders.js\n")));
+  assert.deepEqual(asked.slice(texts.length).map((x) => [x.stage, x.prompt.startsWith("Handlers:\n")]), [["access", true], ["access", true]]);
   assert.deepEqual(report.findings, []);
   assert.deepEqual(report.questions.map((x) => [x.id, x.rule, x.cwe, x.line, x.ai.confidence]), [["b", "idor", 639, 44, 90], ["a", "idor", 639, 10, 70]]);
   assert.equal(report.questions[0].message, "Loads any order. Not settled by a run: nothing here can run the project.");
@@ -93,6 +100,15 @@ test("a run on a copy decides: refused clears it, given makes it a finding, and 
   assert.ok(!fs.existsSync(path.join(app, "touched")), "the project's own folder is never run");
 });
 
+test("a copy that nothing may be sent to: the report says so by itself, it is no empty list", async () => {
+  const text = { kind: "request", method: "GET", headers: "", body: "", before: [], path: "/x", must: "it is so", holds: "true" }, why = "`npm start` was started on a copy, and it talks to localhost:5432, which the wrkr did not start";
+  const report = { findings: [], notes: [], questions: [q("h1", 1, 2), q("h2", 3, 4)] };
+  const ask = async (stage, system, prompt, schema) => (schema === TEST_SCHEMA ? { tests: [1, 2].map((n) => ({ n, owner: text, other: null, run: text, given: "true", untested: "" })) } : { problems: [1, 2].map((handler) => ({ handler, issue: "idor", rule: "of", line: 1, confidence: 95, reason: "Not checked.", exploit: "GET", fix: "check" })), unclear: [] });
+  await new Triage({ root: dir, ask, prove: async (l) => l.map((s) => ({ ...s, untested: why, refused: true })) }).run(report);
+  assert.deepEqual([report.findings.length, report.questions.map((x) => x.ai.run)], [0, [why, why]]);
+  assert.ok(report.notes.some((n) => n === `access: NOT TRIED: 2 suspicions were not tried on a running copy and could not be settled: ${why}`), report.notes.join("\n"));
+});
+
 test("a refusal counts only for somebody who is signed in, and only a thing that was given makes a finding", () => {
   const held = { test: { must: "x" }, proof: { verdict: "cleared", head: { value: { status: 403 } } } };
   const run = { ...held, test: { ...held.test, before: [{ path: "/login" }] } };
@@ -135,5 +151,33 @@ for await (const l of readline.createInterface({ input: process.stdin })) { cons
   assert.deepEqual([report.findings[2].message, report.findings[2].severity, report.findings[2].fix], ["A value reaches a path. Why 2. The same mistake: The same path, read again (notes.js:4).", "medium", "Check it."]);
   assert.deepEqual(report.dismissed.map((x) => [x.id, x.ai.stopped_by.line]), [["a", 1]], "a line that is there clears it");
   assert.deepEqual([report.hardening, report.questions].map((l) => l.map((x) => x.id)), [["c"], ["d"]], "a line that is not there clears nothing");
-  assert.ok(report.notes[0].startsWith("findings: 5 of 5 followed through the code: 1 do harm, 1 are advice, 1 dropped, 1 not settled, 1 tell of one of these again and stand under it"), report.notes[0]);
+  assert.ok(report.notes.some((n) => n.startsWith("findings: 5 of 5 followed through the code: 1 do harm, 1 are advice, 1 dropped, 1 not settled, 1 tell of one of these again and stand under it")), report.notes.join("; "));
+});
+
+test("a text that is used as a secret is found by its place, told once with every place it stands at, and never shown", async () => {
+  const app = path.join(dir, "shop"), git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.test", ...a], { cwd: app });
+  fs.mkdirSync(app);
+  const value = "velvet" + "-41", files = {
+    "sign.js": `const a1 = '${value}';\nexport const t = (d) => jwt.sign(d, a1);\nlog('signed');\n`,
+    "README.md": `# Shop\n\nTokens are signed with ${value} here.\n`,
+  };
+  git("init", "-q");
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(app, name), text);
+  git("add", "-A"); git("commit", "-qm", "one");
+  const asked = [], report = { findings: [], notes: [], questions: [] };
+  const ask = async (stage, system, text) => {
+    if (stage !== "texts") return null;
+    asked.push(text);
+    return JSON.parse(texts({ system, messages: [{ role: "user", content: text }] }, (l) => [...l.matchAll(/(?:a1 = '|signed with )\[(\d+): \d+\]/g)].map((m) => Number(m[1]))));
+  };
+  const out = await new Triage({ root: app, ask }).secrets(report);
+  assert.ok(asked.length > 0 && !asked.join("").includes(value));
+  assert.deepEqual(out.map((f) => [f.file, f.line, f.rule, f.confidence]), [["sign.js", 1, "hardcoded-secret", "suspected"]]);
+  assert.match(out[0].message, /^A text of 9 characters is written here and used as this: a password\..* The same text stands in README\.md:3\.$/);
+  assert.equal(out[0].snippet, "const a1 = '[a secret]';");
+  assert.ok(!JSON.stringify(out).includes(value));
+  // in a change only what stands on its lines
+  fs.writeFileSync(path.join(app, "sign.js"), `${files["sign.js"]}log('done');\n`);
+  git("add", "-A"); git("commit", "-qm", "two");
+  assert.deepEqual(await new Triage({ root: app, ask, base: "HEAD~1" }).secrets({ findings: [], notes: [] }), []);
 });

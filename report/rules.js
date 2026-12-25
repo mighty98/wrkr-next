@@ -5,6 +5,8 @@
 // description, helpUrl, read from the page at scan time) plus a fix line for
 // the rules seen most often; any other axe rule falls back to axe's text.
 
+import { ours } from '../engine/secrets/index.js';
+
 export const WRKR_RULES = {
   'wrkr/focus-not-visible': {
     title: 'Keyboard focus is not visible',
@@ -462,8 +464,14 @@ export const stylesFor = (rule) => STYLE_SETS[RULE_STYLES[rule] ?? 'visibility']
 export const ALL_STYLE_PROPS = [...new Set(Object.values(STYLE_SETS).flat())];
 
 // Explanation for one rule, given axe's metadata for axe rules.
+for (const r of Object.values(WRKR_RULES)) for (const t of [r.title, r.why, r.fix]) if (t) ours(t);
 export function explain(rule, axeMeta = {}) {
   if (WRKR_RULES[rule]) return { ...WRKR_RULES[rule], source: 'the wrkr' };
+  const e = known(rule, axeMeta);
+  for (const t of [e.title, e.why, e.fix, e.url]) if (t) ours(t);   // (of the rule, by the maker of the checker)
+  return e;
+}
+function known(rule, axeMeta) {
   if (rule.startsWith('ibm/')) {
     // IBM Equal Access: its own title and message (kept by engine/check.js), never credited to axe.
     const id = rule.slice(4), m = axeMeta[rule];

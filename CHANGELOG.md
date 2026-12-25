@@ -13,6 +13,27 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - "It is not a problem, because..." is learned for this repository, and can be taken back.
 - A check in the background that could not run says so. It used to say "0 problems".
 
+**What an AI gets to see.**
+
+- Every text of your code is hidden first: what stands in quotes and in settings, and the words of comments and messages. The
+  AI is asked which of them can be a secret, by their place alone, and is shown only what it cleared. A word of a comment is
+  shown when the AI can guess it. Before, a list of names decided. It is one more question before a review, and nothing is
+  sent when it is not answered.
+- A `.env` file never leaves your computer, nor do its comments. The names of settings that your code uses are asked about.
+  Of a `.env` file that git tracks, an example for others too, the names are shown and no value.
+- An agent that calls `wrkr mcp` without an AI set up is asked the same before it gets the code. In every answer of
+  `wrkr mcp`, texts of your code that nobody has judged are hidden, and the answer says how many. What an agent clears for
+  itself counts for that agent alone.
+- What the wrkr says itself is known by where it was written, and a value put into a sentence is looked at. Before, any word
+  that stood somewhere in our own files was shown, and so was a number in a sentence.
+- Screenshots are sent to an AI as they are: nobody looks at them for secrets. The README now says so.
+- When your AI provider refuses a request, you read its own reason and not "Connection failed".
+- Security finds what is used as a secret, whatever it is called: a key given to a cipher, a password in seed data. Without an
+  AI it looks for published key formats and for keys that go into a call that signs or encrypts, and says that the rest was
+  not judged.
+- When security did not try something on a running copy, the report says how many and why.
+- Security sends no request to a copy of your app that talks to a server the wrkr did not start.
+
 **One command, nothing to set up.**
 
 - `wrkr check` starts your app by itself, with the project's own `dev` or `start` script: the version before your change
@@ -22,6 +43,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - For a change, accessibility lists what the change brings. What was there before is counted, not listed.
 - One problem is one finding: the same mistake seen by two checks, or on five buttons, is told once with its places.
 
+**Fixes know the place a finding comes from.**
+
+- Which line made an element, and which line gives a text its colour, is asked of the running page. It used to be worked
+  out from how alike two texts are.
+- When an element is written in several places, all of them are listed and nothing is changed. When the place is not
+  known, the report says why.
+- A fix counts as proven only when the finding is gone and nothing else on the page looks different, not by one pixel.
+  Otherwise it is a suggestion, with the pictures.
+- A colour that comes from a named colour of the design is a suggestion: changing it would change every place that uses it.
+
 **Review and verify work together.** (With an AI.)
 
 - The change is read once for both. What the reading suspects comes with a test, and the wrkr runs that test on the
@@ -30,6 +61,8 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - The review lists what gives somebody a wrong result, and only counts what is less important. `--show all`, or
   `review.show: all` in `.wrkr.yml`, lists both.
 - Findings of the security engine are settled the same way. What stays unclear is listed as not settled, with its reason.
+- When a search in the project breaks off, the review goes on and says so. Whatever is cut from what the AI is shown is
+  told to it, with how much is missing.
 
 **Without an AI too**
 
@@ -39,6 +72,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
   difference with the clicks that lead to it and the changed line behind it.
 - The test it saves for a broken flow asks for what differed, so it fails while the bug is there. It used to ask only for
   a page without errors. There is a Playwright version of each.
+
+**Reads more of a project**
+
+- Scripts inside HTML pages and templates are read, so a button of a plain page leads to the code it runs.
+- Calls that are right are no longer reported as "called with the wrong arguments" in many cases in Kotlin, C#, Java, PHP,
+  Ruby and Python: default values of `null`, records, extensions, blocks behind a call.
+- Django: a view that a file only passes on is found behind its address.
+- Code of your own in a folder called `build`, `out` or `target` is reviewed. What is left out is named, with the reason.
+- A file that is nested too deeply is left out and named. It used to end the whole review.
+- The first look takes at most half of the memory that is free.
 
 **Safer**
 

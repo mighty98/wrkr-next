@@ -24,10 +24,11 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ownOutput } from './git.js';
 import { ask, spentBy } from './ai.js';
+import { all, ours, own, together } from '../../engine/secrets/index.js';
 
 const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'packages');
 const MODEL = 'claude-sonnet-5-5';
-const INTRO = 'You are the test & verify agent of thewrkr. A developer changed an HTTP service; thewrkr runs it before (base) and after (head) the change inside a controlled world (fixed clock, seeded randomness, stand-ins for outside services, a seeded database) and needs your judgment. Everything you need is below; do not edit files, run commands or call any service yourself.';
+const INTRO = ours('You are the test & verify agent of thewrkr. A developer changed an HTTP service; thewrkr runs it before (base) and after (head) the change inside a controlled world (fixed clock, seeded randomness, stand-ins for outside services, a seeded database) and needs your judgment. Everything you need is below; do not edit files, run commands or call any service yourself.');
 const short = (s, n = 300) => (String(s ?? '').length > n ? `${String(s).slice(0, n)}…` : String(s ?? ''));
 
 /** The Docker command to use, and the engine's version; null when no engine answers. */
@@ -206,28 +207,30 @@ export const WORLD_JUDGE_SCHEMA = {
   properties: { verdicts: { type: 'array', items: { type: 'object', required: ['request', 'verdict', 'why'], properties: { request: { type: 'integer' }, verdict: { enum: ['broken', 'intended', 'unsure'] }, why: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } } } } },
 };
 
+all(AUTHOR_SCHEMA); all(WORLD_JUDGE_SCHEMA);
+
 function sourceOf(root, paths) {
-  return paths.filter((p) => existsSync(join(root, p))).map((p) => `--- ${p}\n${short(readFileSync(join(root, p), 'utf8'), 6000)}`).join('\n');
+  return paths.filter((p) => existsSync(join(root, p))).map((p) => ours`--- ${p}\n${short(readFileSync(join(root, p), 'utf8'), 6000)}`).join('\n');
 }
 
 export async function author(provider, { root, change, goal, entry, discovered }) {
   const migrations = git(root, ['ls-files']).stdout.split('\n').filter((p) => /(^|\/)(migrations?|db\/migrate|alembic|prisma)\//.test(p) || /schema\.(sql|prisma)$/.test(p)).slice(0, 12);
   const user = [
-    goal ? `What the change should do (from the developer): ${goal}` : null,
-    change.message ? `Commit messages:\n${short(change.message, 1500)}` : null,
-    `Changed files: ${change.files.map((f) => `${f.status} ${f.path}`).join(', ')}`,
-    '', 'The diff (base → head):', change.diff, '',
-    `The service runs from ${entry}. What discovery proved it reads:`,
-    `- environment variables: ${discovered.env.length ? discovered.env.join(', ') : 'none (besides those a data store binds)'}`,
-    `- clock: ${discovered.clock ? 'yes (frozen per request by the world)' : 'no'}; randomness: ${discovered.random ? 'yes (seeded by the world)' : 'no'}`,
-    `- outside services: ${discovered.outside.length ? discovered.outside.map((o) => o.authority).join(', ') : 'none'}`,
-    `- data stores: ${discovered.stores.length ? discovered.stores.map((s) => `${s.engine} ${s.version ?? ''} (bound through ${s.env.join(', ')}, migrated by ${s.migrations ?? 'nothing found'}; seed format ${s.dataset})`).join('; ') : 'none'}`,
-    '', 'Source of the entry and the schema:', sourceOf(root, [entry, ...migrations]), '',
-    'Propose the world and the requests:',
-    '- env: a realistic value for each environment variable listed (not for the ones a data store binds).',
-    '- outside: for each outside service, the answers its stand-in gives: method, path (no query string, as the code calls it), status, JSON body. Realistic values, the same for base and head.',
-    '- data: rows for each data store\'s tables (column names as in the schema), enough to exercise the change.',
-    '- requests: 2 to 6 HTTP requests (method, path) to the service that show whether the change works and whether anything else it touches still works; say why for each.',
+    goal ? ours`What the change should do (from the developer): ${goal}` : null,
+    change.message ? ours`Commit messages:\n${short(change.message, 1500)}` : null,
+    ours`Changed files: ${together(change.files.map((f) => ours`${f.status} ${f.path}`), ', ')}`,
+    '', ours('The diff (base → head):'), change.diff, '',
+    ours`The service runs from ${entry}. What discovery proved it reads:`,
+    ours`- environment variables: ${discovered.env.length ? discovered.env.join(', ') : own('none (besides those a data store binds)')}`,
+    ours`- clock: ${discovered.clock ? own('yes (frozen per request by the world)') : own('no')}; randomness: ${discovered.random ? own('yes (seeded by the world)') : own('no')}`,
+    ours`- outside services: ${discovered.outside.length ? discovered.outside.map((o) => o.authority).join(', ') : own('none')}`,
+    ours`- data stores: ${discovered.stores.length ? together(discovered.stores.map((s) => ours`${s.engine} ${s.version ?? ''} (bound through ${s.env.join(', ')}, migrated by ${s.migrations ?? own('nothing found')}; seed format ${s.dataset})`), '; ') : own('none')}`,
+    '', ours('Source of the entry and the schema:'), sourceOf(root, [entry, ...migrations]), '',
+    ours('Propose the world and the requests:'),
+    ours('- env: a realistic value for each environment variable listed (not for the ones a data store binds).'),
+    ours('- outside: for each outside service, the answers its stand-in gives: method, path (no query string, as the code calls it), status, JSON body. Realistic values, the same for base and head.'),
+    ours('- data: rows for each data store\'s tables (column names as in the schema), enough to exercise the change.'),
+    ours('- requests: 2 to 6 HTTP requests (method, path) to the service that show whether the change works and whether anything else it touches still works; say why for each.'),
   ].filter((l) => l !== null).join('\n');
   const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: AUTHOR_SCHEMA, maxTokens: 4000 });
   const a = r.data ?? {};
@@ -237,12 +240,12 @@ export async function author(provider, { root, change, goal, entry, discovered }
 async function judge(provider, { change, goal, differences }) {
   if (!differences.length || !provider) return {};
   const user = [
-    goal ? `What the change should do (from the developer): ${goal}` : null,
-    change.message ? `Commit messages:\n${short(change.message, 1500)}` : null,
-    '', 'The diff (base → head):', change.diff, '',
-    'In the same world (same clock, randomness, outside answers and data), these requests answered differently on base and head:',
-    ...differences.map((d) => `#${d.index} ${d.request.method} ${d.request.path}\n  base: ${d.base.status} ${short(JSON.stringify(d.base.body), 800)}\n  head: ${d.head.status} ${short(JSON.stringify(d.head.body), 800)}`),
-    '', 'For each, is the head answer broken (a regression or bug), what the change intended, or unsure? Say why in one sentence a developer can act on; name the file and line at fault when broken.',
+    goal ? ours`What the change should do (from the developer): ${goal}` : null,
+    change.message ? ours`Commit messages:\n${short(change.message, 1500)}` : null,
+    '', ours('The diff (base → head):'), change.diff, '',
+    ours('In the same world (same clock, randomness, outside answers and data), these requests answered differently on base and head:'),
+    ...differences.map((d) => ours`#${d.index} ${d.request.method} ${d.request.path}\n  base: ${d.base.status} ${short(JSON.stringify(d.base.body), 800)}\n  head: ${d.head.status} ${short(JSON.stringify(d.head.body), 800)}`),
+    '', ours('For each, is the head answer broken (a regression or bug), what the change intended, or unsure? Say why in one sentence a developer can act on; name the file and line at fault when broken.'),
   ].filter((l) => l !== null).join('\n');
   const r = await ask(provider, { model: MODEL, system: INTRO, user, schema: WORLD_JUDGE_SCHEMA, maxTokens: 3000 });
   return Object.fromEntries((r.data?.verdicts ?? []).map((v) => [v.request, v]));
@@ -255,29 +258,29 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
   const t0 = Date.now();
   const { docker, entry } = availability;
   const notes = [];
-  log(`  world: Docker ${docker.version}, service ${entry}`);
+  log(ours`  world: Docker ${docker.version}, service ${entry}`);
   // Discovery here, for the author: the runner repeats it per revision to bind the plan.
   const { describeWorld, discoverWorld } = await import('@thewrkr/worlds/runner-world');
   const headDiscovery = describeWorld(discoverWorld({ repository: root, revision: change.head, repositoryId: 'wrkr-verify' }, entry));
   let authored = given;
   if (!authored) {
-    if (!provider) throw new Error('verify in a world needs an AI to propose the world and the requests: set one up with `wrkr ai`, or pass --ai');
+    if (!provider) throw new Error(ours('verify in a world needs an AI to propose the world and the requests: set one up with `wrkr ai`, or pass --ai'));
     authored = await author(provider, { root, change, goal, entry, discovered: headDiscovery });
   }
-  if (!authored.requests.length) throw new Error('the AI proposed no requests to run');
+  if (!authored.requests.length) throw new Error(ours('the AI proposed no requests to run'));
   // The plan is the world: keep it, so the same world can be run again (WRKR_VERIFY_WORLD_PLAN=<file>) or looked at.
   const planFile = join(root, '.wrkr', 'verify', 'world-plan.json');
-  if (!given) { mkdirSync(dirname(planFile), { recursive: true }); writeFileSync(planFile, `${JSON.stringify(authored, null, 1)}\n`); }
-  log(`  world: ${authored.requests.length} request${authored.requests.length === 1 ? '' : 's'}; stand-ins for ${authored.outside.map((o) => o.authority).join(', ') || 'nothing'}; seeded ${authored.data.map((d) => d.engine).join(', ') || 'nothing'}`);
+  if (!given) { mkdirSync(dirname(planFile), { recursive: true }); writeFileSync(planFile, ours`${JSON.stringify(authored, null, 1)}\n`); }
+  log(ours`  world: ${own(authored.requests.length)} request${authored.requests.length === 1 ? '' : own('s')}; stand-ins for ${authored.outside.map((o) => o.authority).join(', ') || own('nothing')}; seeded ${authored.data.map((d) => d.engine).join(', ') || own('nothing')}`);
   const dirty = git(root, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').some((l) => l && !ownOutput(l.slice(3)));
   const trees = { base: treeAt(root, change.mergeBase), head: dirty ? workingTree(root, change.head) : treeAt(root, change.head) };
   const tag = await runner(docker, { log });
   const r = await run(docker, ['run', '--rm', '-i', ...['WRKR_WORLD_TRACE', 'WRKR_WORLD_SERIAL', 'WRKR_WORLD_CACHE'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), '-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', '/tmp/wrkr-worlds:/tmp/wrkr-worlds', tag],
-    { input: JSON.stringify({ entry, authored, trees }), onErr: (line) => log(`  world: ${line}`) });
+    { input: JSON.stringify({ entry, authored, trees }), onErr: (line) => log(ours`  world: ${line}`) });
   let sides;
-  try { sides = JSON.parse(r.stdout.trim().split('\n').at(-1)).sides; } catch { throw new Error(`the worlds runner failed (exit ${r.code}): ${short(r.stderr.trim().split('\n').slice(-4).join(' '), 600)}`); }
+  try { sides = JSON.parse(r.stdout.trim().split('\n').at(-1)).sides; } catch { throw new Error(ours`the worlds runner failed (exit ${r.code}): ${short(r.stderr.trim().split('\n').slice(-4).join(' '), 600)}`); }
   for (const [name, s] of Object.entries(sides)) {
-    if (s.status === 'error') throw new Error(`the ${name} could not run in its world: ${s.reason}${s.output ? `\n${s.output}` : ''}`);
+    if (s.status === 'error') throw new Error(ours`the ${name} could not run in its world: ${s.reason}${s.output ? ours`\n${s.output}` : ''}`);
   }
 
   // Each request on base and head.
@@ -286,13 +289,13 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
   const comparable = sides.base.agreed !== false && sides.head.agreed !== false;
   authored.requests.forEach((q, index) => {
     const b = sides.base.steps[index], h = sides.head.steps[index];
-    const name = `${q.method} ${q.path}`;
-    const flow = { kind: 'request', name, route: q.path, why: q.why, base: b ? `${b.status}` : 'no answer', head: h ? `${h.status}` : 'no answer' };
+    const name = ours`${q.method} ${q.path}`;
+    const flow = { kind: 'request', name, route: q.path, why: q.why, base: b ? `${b.status}` : ours('no answer'), head: h ? `${h.status}` : ours('no answer') };
     flows.push(flow);
-    if (comparable && (!b || !h || b.status !== h.status || !same(b.body, h.body))) { flow.id = `world-${index + 1}`; differences.push({ index: index + 1, id: flow.id, request: q, base: b ?? { status: null, body: null }, head: h ?? { status: null, body: null } }); }
+    if (comparable && (!b || !h || b.status !== h.status || !same(b.body, h.body))) { flow.id = ours`world-${index + 1}`; differences.push({ index: index + 1, id: flow.id, request: q, base: b ?? { status: null, body: null }, head: h ?? { status: null, body: null } }); }
   });
   let verdicts = {};
-  try { verdicts = await judge(provider, { change, goal, differences }); } catch (e) { notes.push(`The AI judgment failed (${short(e.message, 200)}); differences are reported for a person to look at.`); }
+  try { verdicts = await judge(provider, { change, goal, differences }); } catch (e) { notes.push(ours`The AI judgment failed (${short(e.message, 200)}); differences are reported for a person to look at.`); }
 
   const findings = [];
   const dir = join(root, '.wrkr', 'verify');
@@ -301,12 +304,12 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
     if (v?.verdict === 'intended') continue;
     const broken = v?.verdict === 'broken' || (d.head.status ?? 0) >= 500 || (d.base.status < 400 && d.head.status >= 400);
     mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${d.id}.json`);
-    writeFileSync(file, `${JSON.stringify({ kind: 'world-request', entry, request: d.request, world: authored, expected: d.base, got: d.head }, null, 1)}\n`);
+    const file = join(dir, ours`${d.id}.json`);
+    writeFileSync(file, ours`${JSON.stringify({ kind: 'world-request', entry, request: d.request, world: authored, expected: d.base, got: d.head }, null, 1)}\n`);
     findings.push({
       id: d.id, rule: broken ? 'verify/world-regression' : 'verify/world-changed', severity: broken ? 'high' : 'medium',
-      title: `${d.request.method} ${d.request.path} answers differently after the change`,
-      message: `${v?.why ?? 'Same world, different answer.'}\nBase: ${d.base.status} ${short(JSON.stringify(d.base.body), 300)}\nHead: ${d.head.status} ${short(JSON.stringify(d.head.body), 300)}`,
+      title: ours`${d.request.method} ${d.request.path} answers differently after the change`,
+      message: ours`${v?.why ?? own('Same world, different answer.')}\nBase: ${d.base.status} ${short(JSON.stringify(d.base.body), 300)}\nHead: ${d.head.status} ${short(JSON.stringify(d.head.body), 300)}`,
       file: v?.file ?? null, line: v?.line ?? null, repro: file, verdict: v?.verdict ?? 'unsure',
     });
   }
@@ -315,12 +318,12 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
     cuts: sides.head.cuts, gaps: [...new Map([...sides.base.gaps, ...sides.head.gaps].map((g) => [g.code + (g.detail ?? ''), g])).values()],
     agreement: { base: sides.base.agreed, head: sides.head.agreed, instances: sides.head.instances ?? 2, differences: { base: sides.base.differences ?? [], head: sides.head.differences ?? [] } },
     seconds: { base: sides.base.seconds, head: sides.head.seconds },
-    note: 'A local world is not a security sandbox: it ran in ordinary containers on your Docker.',
+    note: ours('A local world is not a security sandbox: it ran in ordinary containers on your Docker.'),
   };
-  for (const [name, s] of Object.entries(sides)) if (s.agreed === false) notes.push(`The ${name}'s two runs in the same world disagreed (${(s.differences ?? []).slice(0, 4).join(', ')}): something it reads is not controlled yet, so its answers were not compared.`);
+  for (const [name, s] of Object.entries(sides)) if (s.agreed === false) notes.push(ours`The ${name}'s two runs in the same world disagreed (${(s.differences ?? []).slice(0, 4).join(', ')}): something it reads is not controlled yet, so its answers were not compared.`);
   const secs = Math.round((Date.now() - t0) / 1000);
-  log(`verify (world): ${flows.length} request${flows.length === 1 ? '' : 's'}, ${findings.length} problem${findings.length === 1 ? '' : 's'} (${secs} s)`);
-  for (const line of worldLines(world)) log(`  ${line}`);
+  log(ours`verify (world): ${own(flows.length)} request${flows.length === 1 ? '' : own('s')}, ${own(findings.length)} problem${findings.length === 1 ? '' : own('s')} (${secs} s)`);
+  for (const line of worldLines(world)) log(ours`  ${line}`);
   return {
     mode: 'world', target: { base: change.base, merge_base: change.mergeBase }, compared: true, screens: [], flows, findings, notes, seconds: secs,
     changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) }, world,
@@ -330,15 +333,15 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
 /** The world in a few lines for the report: what ran, its cuts, agreement and gaps. */
 export function worldLines(w) {
   if (!w?.ran) return [];
-  const agree = (v) => (v === true ? 'agreed' : v === false ? 'disagreed' : 'not compared');
-  const cut = (c) => `${c.what}${c.calls != null ? ` (${c.calls} call${c.calls === 1 ? '' : 's'})` : ''}${c.fidelity ? `, ${c.fidelity}` : ''}`;
-  const tiers = { process: 'process', network: 'outside services', storage: 'data stores' };
-  const lines = [`World: Docker ${w.docker}; each side ran twice in fresh instances (base ${agree(w.agreement.base)}, head ${agree(w.agreement.head)}).`];
+  const agree = (v) => (v === true ? 'agreed' : v === false ? 'disagreed' : ours('not compared'));
+  const cut = (c) => ours`${c.what}${c.calls != null ? ours` (${c.calls} call${c.calls === 1 ? '' : own('s')})` : ''}${c.fidelity ? ours`, ${c.fidelity}` : ''}`;
+  const tiers = { process: 'process', network: ours('outside services'), storage: ours('data stores') };
+  const lines = [ours`World: Docker ${w.docker}; each side ran twice in fresh instances (base ${agree(w.agreement.base)}, head ${agree(w.agreement.head)}).`];
   for (const [tier, label] of Object.entries(tiers)) {
     const list = w.cuts.filter((c) => c.tier === tier);
-    if (list.length) lines.push(`Cut ${label}: ${list.map(cut).join('; ')}.`);
+    if (list.length) lines.push(ours`Cut ${label}: ${list.map(cut).join('; ')}.`);
   }
-  if (w.gaps.length) lines.push(`Gaps: ${w.gaps.map((g) => `${g.code}${g.detail ? ` (${short(g.detail, 120)})` : ''}`).join('; ')}.`);
+  if (w.gaps.length) lines.push(ours`Gaps: ${together(w.gaps.map((g) => ours`${g.code}${g.detail ? ours` (${short(g.detail, 120)})` : ''}`), '; ')}.`);
   lines.push(w.note);
   return lines;
 }

@@ -3,6 +3,7 @@
 // How each is found, started and signed in to. We never read or store tokens: the agent keeps its
 // own sign-in. `wrkr ai` (cli/ai) lists them and signs in.
 import { onPath, findClaude, splitCmd } from './acp.js';
+import { ours } from '../../../secrets/index.js';
 
 /**
  * Is Claude Code signed in, from the output of `claude auth status`? true / false / null (unreadable).
@@ -21,7 +22,7 @@ export function claudeSignedIn(out) {
 /** The agents we know well. cmd starts its ACP server; login is its own sign-in command. */
 export const KNOWN = {
   claude: {
-    label: 'Claude Code',
+    label: ours('Claude Code'),
     find: () => findClaude(),
     cmd: () => ['npx', '-y', '@agentclientprotocol/claude-agent-acp@0.116.0'],
     env: () => { const exe = findClaude(); return exe ? { CLAUDE_CODE_EXECUTABLE: exe } : {}; },
@@ -34,13 +35,13 @@ export const KNOWN = {
     login: () => ['codex', 'login'],
   },
   gemini: {
-    label: 'Gemini CLI',
+    label: ours('Gemini CLI'),
     find: () => onPath('gemini'),
     cmd: () => ['gemini', '--acp'],
     login: () => ['gemini'],
   },
   copilot: {
-    label: 'GitHub Copilot CLI',
+    label: ours('GitHub Copilot CLI'),
     find: () => onPath('copilot'),
     cmd: () => ['copilot', '--acp'],
     login: () => ['copilot', 'login'],
@@ -55,10 +56,10 @@ export const KNOWN = {
 
 /** The --agent / WRKR_AGENT choice (or WRKR_AGENT_CMD for any ACP agent). */
 export function agentChoice(name = process.env.WRKR_AGENT) {
-  if (process.env.WRKR_AGENT_CMD) return { id: 'custom', label: 'your agent', cmd: splitCmd(process.env.WRKR_AGENT_CMD), env: {} };
+  if (process.env.WRKR_AGENT_CMD) return { id: 'custom', label: ours('your agent'), cmd: splitCmd(process.env.WRKR_AGENT_CMD), env: {} };
   if (!name) return null;
   const k = KNOWN[name];
-  if (!k) throw new Error(`unknown agent "${name}" (known: ${Object.keys(KNOWN).join(', ')}; any other ACP agent: set WRKR_AGENT_CMD to the command that starts it)`);
+  if (!k) throw new Error(ours`unknown agent "${name}" (known: ${Object.keys(KNOWN).join(', ')}; any other ACP agent: set WRKR_AGENT_CMD to the command that starts it)`);
   return { id: name, label: k.label, cmd: k.cmd(), env: k.env ? k.env() : {} };
 }
 

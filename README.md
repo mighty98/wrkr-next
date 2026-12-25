@@ -107,6 +107,10 @@ any `--out`. Outside the repository, the tool keeps caches and one settings file
 | Google or Microsoft | page checks, when they run in your own Chrome or Edge | what that browser sends by itself, in an empty profile without your accounts (we saw `dns.google` and `gstatic.com`). A Chromium from `wrkr install-browser` is used first when it is there. |
 | Playwright's download server | the first page check, when you have no Chrome, Edge or Chromium | nothing of yours: it downloads a browser, once |
 
+Before a text of your code goes to an AI or a coding agent, it is hidden until a reader said, from its place alone, that it is
+no secret. Pictures are the exception: a screenshot that an AI judges is sent as the page shows it. A coding agent also opens
+files by itself. [How it works, and what it does not see](docs/HEURISTICS.md#what-is-hidden-from-an-ai-enginesecrets).
+
 ## In your coding agent (MCP)
 
 ```sh

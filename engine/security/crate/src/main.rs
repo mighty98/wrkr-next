@@ -365,7 +365,7 @@ fn git_head(root: &std::path::Path) -> Option<String> {
 fn render(rep: &Report, fmt: &str, tty: bool, show_unreachable: bool) -> String {
     match fmt {
         "json" | "v1" => serde_json::to_string_pretty(&v1::report(rep, &v1::now_rfc3339())).unwrap(),
-        "native" | "engine" => serde_json::to_string_pretty(rep).unwrap(),
+        "native" | "engine" => serde_json::to_string_pretty(&wrkr_security::said::for_the_reader(serde_json::to_value(rep).unwrap())).unwrap(),
         "sarif" => serde_json::to_string_pretty(&report::sarif(rep)).unwrap(),
         "markdown" | "md" => report::markdown(rep),
         "comments" => {

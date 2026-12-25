@@ -4,10 +4,17 @@
 // plan pay for the model. We ask for text only and refuse every tool permission
 // except reading files inside the repo, so a review can never change the code.
 import { stopNow } from '../../../processes.js';
-import { NOTE, hide, learn } from '../../../secrets/index.js';
+import { QUESTION, SCHEMA } from '../../../secrets/judge.js';
+import { NOTE, all, hide, learn, leaving, ours as tag, out, own, ready, say, sentencesOf } from '../../../secrets/index.js';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+
+/** Fields in which the protocol carries its own names, and what the agent said itself: its sessions, its choices, the folder it was started in. */
+const FIELDS = new Set(['jsonrpc', 'id', 'method', 'sessionId', 'cwd', 'configId', 'value', 'optionId', 'methodId', 'mimeType']);
+/** The names of its other fields. What stands in them is looked at. */
+const NAMES = new Set([...FIELDS, 'type', 'code', 'outcome', 'protocolVersion', 'params', 'result', 'error', 'message', 'data', 'prompt', 'content', 'text', 'mcpServers', 'clientCapabilities', 'clientInfo', 'name', 'version', 'fs', 'readTextFile', 'writeTextFile', 'terminal', 'auth']);
+all({ type: ['text', 'image'], code: -32000, outcome: ['selected', 'cancelled'], protocolVersion: 1 });
 
 export function safe(f) { try { return f(); } catch { return null; } }
 
@@ -53,6 +60,8 @@ export class AcpAgent {
     this.nextId = 1; this.pending = new Map(); this.sessions = new Map(); this.stderr = ''; this.model = null;
     // WRKR_ACP_TRANSCRIPT=file: every message both ways, one JSON line each (for demos and debugging).
     this.transcript = process.env.WRKR_ACP_TRANSCRIPT || null;
+    // the sentences this very process of the agent said: a finding of its own that it is asked about again is no news to it
+    this.heard = new Set();
   }
 
   async start() {
@@ -71,7 +80,7 @@ export class AcpAgent {
       } else this.proc = spawn(bin, args, opts);
       this.proc.stderr.on('data', (d) => { this.stderr = (this.stderr + d).slice(-4000); });
       this.proc.on('exit', (code) => {
-        const err = new Error(`${this.choice.label} stopped (exit ${code}). ${this.stderr.trim().split('\n').slice(-3).join(' ')}`);
+        const err = new Error(tag`${own(this.choice.label)} stopped (exit ${own(code)}). ${this.stderr.trim().split('\n').slice(-3).join(' ')}`);
         for (const p of this.pending.values()) p.reject(err);
         this.pending.clear(); this.dead = err;
       });
@@ -92,7 +101,7 @@ export class AcpAgent {
         protocolVersion: 1,
         // auth.terminal: we can run an agent's terminal login (its args) for the user.
         clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false, auth: { terminal: true } },
-        clientInfo: { name: 'thewrkr', version: '0.1.0' },
+        clientInfo: { name: tag('thewrkr'), version: tag('0.1.0') },
       });
       this.info = init;
       return init;
@@ -104,21 +113,21 @@ export class AcpAgent {
     if (this.dead) return Promise.reject(this.dead);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { this.pending.delete(id); reject(new Error(`${this.choice.label} did not answer ${method} in ${Math.round(this.timeoutMs / 1000)} s`)); }, this.timeoutMs);
+      const t = setTimeout(() => { this.pending.delete(id); reject(new Error(tag`${own(this.choice.label)} did not answer ${own(method)} in ${own(Math.round(this.timeoutMs / 1000))} s`)); }, this.timeoutMs);
       this.pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
       this.send({ jsonrpc: '2.0', id, method, params });
     });
   }
 
   trace(from, m) { if (this.transcript) fs.appendFileSync(this.transcript, JSON.stringify({ t: new Date().toISOString(), from, ...(from === 'agent' ? hide(m) : m) }) + '\n'); }
-  // everything a coding agent is told, its files as well, goes without the secrets in it
-  send(message) { const m = hide(message); this.trace('wrkr', m); this.proc.stdin.write(JSON.stringify(m) + '\n'); }
+  // everything a coding agent is told goes through the door, whatever it is told
+  send(message) { const m = leaving(message, { keep: FIELDS, shape: NAMES }); this.trace('wrkr', m); this.proc.stdin.write(JSON.stringify(m) + '\n'); }
 
   onMessage(m) {
     if (m.id !== undefined && !m.method) {
       const p = this.pending.get(m.id); if (!p) return;
       this.pending.delete(m.id);
-      if (m.error) p.reject(Object.assign(new Error(`${this.choice.label}: ${m.error.message || 'error'}`), { code: m.error.code, data: m.error.data }));
+      if (m.error) p.reject(Object.assign(new Error(tag`${own(this.choice.label)}: ${m.error.message || own('error')}`), { code: m.error.code, data: m.error.data }));
       else p.resolve(m.result);
       return;
     }
@@ -133,7 +142,7 @@ export class AcpAgent {
     }
     if (m.id === undefined) return; // other notifications
     // Requests from the agent to us.
-    const reply = (result) => this.send({ jsonrpc: '2.0', id: m.id, result });
+    const reply = (result) => { this.send({ jsonrpc: '2.0', id: m.id, result }); };
     const fail = (message) => this.send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message } });
     if (m.method === 'session/request_permission') {
       // Never let the agent edit, run commands or browse: a review only reads.
@@ -147,20 +156,47 @@ export class AcpAgent {
     }
     if (m.method === 'fs/read_text_file') {
       const p = path.resolve(this.cwd, m.params?.path || '');
-      if (!p.startsWith(this.cwd)) return fail('only files inside the repository can be read');
+      if (!p.startsWith(this.cwd)) return fail(tag('only files inside the repository can be read'));
       try {
         let text = fs.readFileSync(p, 'utf8');
-        learn(text);   // a piece of it may be all that is asked for
+        const name = path.relative(this.cwd, p).replaceAll('\\', '/');
+        learn(text, name);   // a piece of it may be all that is asked for
         const { line, limit } = m.params || {};
         if (line || limit) { const ls = text.split('\n'); const s = Math.max(0, (line || 1) - 1); text = ls.slice(s, limit ? s + limit : undefined).join('\n'); }
-        return reply({ content: text });
+        const file = { path: name, content: text };
+        ready(file, (q) => this.judge(q)).then(() => reply({ content: out(file).content }), (e) => fail(String(e.message || e)));
+        return;
       } catch (e) { return fail(String(e.message || e)); }
     }
-    return fail(`${m.method} is not offered by thewrkr`);
+    return fail(tag`${m.method} is not offered by thewrkr`);
   }
 
-  /** One prompt in a fresh session; returns the agent's full text answer. model: a value from the agent's own choice, applied when it offers one. */
-  async prompt(text, { model = process.env.WRKR_AGENT_MODEL } = {}) {
+  /** The agent's own word on which texts of the code may be shown: the first thing it is asked about them. */
+  async judge(text) {
+    const question = say(`${QUESTION}\n\nEverything you need is below: do not open files. Answer with exactly one JSON object and nothing else. It must match this JSON Schema:\n${JSON.stringify(SCHEMA)}`, text);
+    let json = null, r;
+    for (let n = 0; n < 2 && !json; n++) { r = await this.session(question); json = extractJSON(r.text); }
+    if (!json) throw new Error(tag`${own(this.choice.label)} did not say which texts of the code are no secrets, so nothing was sent${r.text ? tag` (it said: ${r.text.trim().slice(0, 200)})` : ''}`);
+    return { json, model: r.model };
+  }
+
+  /** Does the agent take pictures? It says so when it starts. */
+  async takesPictures() { return (await this.start())?.agentCapabilities?.promptCapabilities?.image === true; }
+
+  /** One prompt, without what nobody said may be shown. */
+  async prompt(text, options) {
+    const heard = this.heard;
+    await ready(text, (q) => this.judge(q), { heard });
+    const got = await this.session(say(NOTE, text, heard), options);
+    sentencesOf(extractJSON(got.text) ?? got.text, heard);
+    return got;
+  }
+
+  /**
+   * One prompt in a fresh session; returns the agent's full text answer. model: a value from the agent's own choice,
+   * applied when it offers one; pictures: as the API takes them, sent beside the text in their order.
+   */
+  async session(text, { model = process.env.WRKR_AGENT_MODEL, pictures = [] } = {}) {
     await this.start();
     const ns = await this.request('session/new', { cwd: this.cwd, mcpServers: [] });
     const { sessionId } = ns;
@@ -172,7 +208,7 @@ export class AcpAgent {
     const s = { text: '', usage: null, tools: 0, model: this.model }, t0 = Date.now();
     this.sessions.set(sessionId, s);
     try {
-      const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${NOTE}\n\n${text}` }] });
+      const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }, ...pictures.map((p) => ({ type: 'image', mimeType: p.source.media_type, data: p.source.data }))] });
       return { text: s.text, stopReason: r?.stopReason, usage: s.usage || r?.usage || null, ms: Date.now() - t0, model: s.model || this.model, tools: s.tools };
     } finally { this.sessions.delete(sessionId); }
   }
@@ -220,7 +256,7 @@ export function extractJSON(text) {
   return null;
 }
 
-/** Minimal JSON-schema check (type, required, enum, items, properties): enough to catch a bad answer. */
+/** (The schema is ours, and so are the names in it.) Minimal JSON-schema check (type, required, enum, items, properties): enough to catch a bad answer. */
 export function schemaErrors(v, schema, at = '$') {
   if (!schema || typeof schema !== 'object') return [];
   const errs = [];
@@ -228,11 +264,11 @@ export function schemaErrors(v, schema, at = '$') {
   const typeOf = (x) => (Array.isArray(x) ? 'array' : x === null ? 'null' : typeof x === 'number' && Number.isInteger(x) ? 'integer' : typeof x);
   if (t) {
     const ok = (Array.isArray(t) ? t : [t]).some((tt) => tt === typeOf(v) || (tt === 'number' && typeof v === 'number'));
-    if (!ok) return [`${at} should be ${Array.isArray(t) ? t.join('|') : t}`];
+    if (!ok) return [tag(`${at} should be ${Array.isArray(t) ? t.join('|') : t}`)];
   }
-  if (schema.enum && !schema.enum.includes(v)) errs.push(`${at} should be one of ${schema.enum.join(', ')}`);
+  if (schema.enum && !schema.enum.includes(v)) errs.push(tag`${own(at)} should be one of ${schema.enum.join(', ')}`);
   if (v && typeof v === 'object' && !Array.isArray(v)) {
-    for (const k of schema.required || []) if (!(k in v)) errs.push(`${at}.${k} is missing`);
+    for (const k of schema.required || []) if (!(k in v)) errs.push(tag(`${at}.${k} is missing`));
     for (const [k, s] of Object.entries(schema.properties || {})) if (k in v) errs.push(...schemaErrors(v[k], s, `${at}.${k}`));
   }
   if (Array.isArray(v) && schema.items) v.forEach((x, i) => errs.push(...schemaErrors(x, schema.items, `${at}[${i}]`)));

@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { findBinary, notFoundMessage } from "../lib/binary.mjs";
 import { askStarter } from "../../reading/starter.js";
+import { failed, opened, ours, own, sealed } from "../../secrets/index.js";
 import { applyAiPolicy, allows, requireAllowed } from "../../review/src/model/ai-policy.js";
 
 function take(args, flag, hasValue) {
@@ -25,16 +26,24 @@ function take(args, flag, hasValue) {
   return v;
 }
 
+/** For people as a line, for the program that called us as a report too. */
+function stop(why) {
+  console.error(why);
+  if (process.env.WRKR_OURS) fs.writeSync(1, `${JSON.stringify(failed("security", why))}\n`);
+  process.exit(2);
+}
+
 function engine() {
   const found = findBinary();
   if (!found) {
-    console.error(notFoundMessage());
-    process.exit(2);
+    stop(notFoundMessage());
   }
   return found.bin;
 }
 
-const run = (bin, args, stdio) => spawnSync(bin, args, { stdio, env: process.env, windowsHide: true });
+/** @param ours what it writes is read by us: with the places of its own sentences in it (engine/secrets/said.js) */
+const run = (bin, args, stdio, ours = false) => spawnSync(bin, args, { stdio, env: ours ? OURS : process.env, windowsHide: true });
+const OURS = { ...process.env, WRKR_OURS: "1" };
 
 async function main() {
   const args = process.argv.slice(2);
@@ -52,8 +61,7 @@ async function main() {
     const bare = id.replace(/^security:/, "");
     const f = [...report.findings, ...(report.dismissed || [])].find((x) => x.id === bare);
     if (!f) {
-      console.error(`no finding with id ${id}`);
-      process.exit(2);
+      stop(ours`no finding with id ${id}`);
     }
     useAgent(take(args, "--agent", true));
     const { Triage } = await import("../lib/triage.mjs");
@@ -77,15 +85,13 @@ async function main() {
       useAgent(agentName);
       applyAiPolicy(process.env);
     } catch (e) {
-      console.error(`wrkr security: ${e.message}`);
-      process.exit(2);
+      stop(ours`wrkr security: ${e.message}`);
     }
   }
   if (!ai) {
     const r = run(bin, args, "inherit");
     if (r.error) {
-      console.error(`wrkr security: cannot start ${bin}: ${r.error.message}`);
-      process.exit(2);
+      stop(ours`wrkr security: cannot start ${bin}: ${r.error.message}`);
     }
     process.exit(r.status ?? 2);
   }
@@ -97,17 +103,17 @@ async function main() {
   const failOn = take(args, "--fail-on", true);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wrkr-"));
   const raw = path.join(tmp, "report.json");
-  const scan = run(bin, [...args, "--format", "native", "--output", raw], ["inherit", "inherit", "inherit"]);
+  const scan = run(bin, [...args, "--format", "native", "--output", raw], ["inherit", "inherit", "inherit"], true);
   if (scan.status !== 0 && scan.status !== 1) process.exit(scan.status ?? 2);
-  const report = JSON.parse(fs.readFileSync(raw, "utf8"));
+  const report = opened(JSON.parse(fs.readFileSync(raw, "utf8")));
   report.target = report.target || {};
 
   const { aiSource } = await import("../../review/src/model/llm.js");
   const source = aiSource();
   if (source.mode === "none") {
     const why = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? "your AI policy does not allow that key" : "no ANTHROPIC_API_KEY set";
-    report.notes.push(`--ai: ${why}; showing static results only.`);
-    console.error(`--ai: ${why}; showing static results only.`);
+    report.notes.push(ours`--ai: ${own(why)}; showing static results only.`);
+    console.error(ours`--ai: ${own(why)}; showing static results only.`);
   } else {
     const { Triage } = await import("../lib/triage.mjs");
     console.error(`AI triage: ${source.text}`);
@@ -122,7 +128,7 @@ async function main() {
   }
 
   const triaged = path.join(tmp, "triaged.json");
-  fs.writeFileSync(triaged, JSON.stringify(report, null, 2));
+  fs.writeFileSync(triaged, JSON.stringify(sealed(report, true), null, 2));
   const renderArgs = ["render", triaged, "--format", fmt];
   if (output) renderArgs.push("--output", output);
   const r = run(bin, renderArgs, "inherit");
@@ -141,15 +147,13 @@ function useAgent(name) {
 
 /** A saved report in either schema, as the engine's own JSON (the engine converts). */
 function readNative(bin, file) {
-  const r = spawnSync(bin, ["render", file, "--format", "native"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const r = spawnSync(bin, ["render", file, "--format", "native"], { encoding: "utf8", env: OURS, maxBuffer: 256 * 1024 * 1024 });
   if (r.status !== 0) {
-    console.error(`cannot read report ${file}: ${(r.stderr || "").trim()}`);
-    process.exit(2);
+    stop(ours`cannot read report ${file}: ${(r.stderr || "").trim()}`);
   }
-  return JSON.parse(r.stdout);
+  return opened(JSON.parse(r.stdout));
 }
 
 main().catch((e) => {
-  console.error(`wrkr security: ${e.message}`);
-  process.exit(2);
+  stop(ours`wrkr security: ${e.message}`);
 }).finally(() => process.connected && process.disconnect()); // (else the open channel keeps this process alive)

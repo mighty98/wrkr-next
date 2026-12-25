@@ -1,6 +1,7 @@
 // Thin, synchronous git helpers. Everything the reviewer knows about the repo
 // comes from git, so the same code runs locally and in CI.
 import { execFileSync, execFile } from 'node:child_process';
+import { ours } from '../../../secrets/index.js';
 
 const MAX = 512 * 1024 * 1024;
 
@@ -10,7 +11,7 @@ export function git(repo, args, { allowFail = false, input } = {}) {
   } catch (e) {
     if (allowFail) return null;
     const msg = (e.stderr || e.message || '').toString().trim().split('\n').slice(0, 3).join(' ');
-    throw new Error(`git ${args.slice(0, 3).join(' ')} failed: ${msg}`);
+    throw new Error(ours`git ${args.slice(0, 3).join(' ')} failed: ${msg}`);
   }
 }
 
@@ -20,7 +21,7 @@ export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 export function revParse(repo, ref) {
   if (ref === EMPTY_TREE) return EMPTY_TREE;
   const out = git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowFail: true });
-  return out ? out.trim() : null;
+  return out ? ours(out.trim()) : null;   // (what git computed: no text of the project)
 }
 
 export function repoRoot(dir) {
@@ -44,7 +45,7 @@ export function defaultBase(repo) {
 
 export function mergeBase(repo, a, b) {
   const out = git(repo, ['merge-base', a, b], { allowFail: true });
-  return out ? out.trim() : null;
+  return out ? ours(out.trim()) : null;
 }
 
 export function diffText(repo, base, head, { context = 3 } = {}) {
@@ -65,25 +66,26 @@ export function listFiles(repo, ref) {
   return out.split('\n').filter(Boolean);
 }
 
-/** One async git grep for many words; returns raw hit lines [{file, line, text}]. */
+/** One async git grep for many words: { hits: [{ file, line, text }], broke }. `broke` says why a search ended before its end: there may be more. */
 export function grepMany(repo, ref, words, pathspecs = [], { word = true } = {}) {
   const args = ['grep', '-n', '-F', '-I', '--full-name', ...(word ? ['-w'] : [])];
   for (const w of words) args.push('-e', w);
   if (ref && ref !== 'WORKTREE') args.push(ref);
   args.push('--', ...(pathspecs.length ? pathspecs : ['.']));
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: MAX }, (err, stdout) => {
       // (1 is that nothing was found)
-      if (err && err.code !== 1 && !fixed) { resolve(grepMany(repo, ref, words, pathspecs, { word, fixed: true })); return; }
+      const broke = err && err.code !== 1 ? String(err.message).trim().split('\n').pop().slice(0, 200) : null;
+      if (broke && !stdout) { reject(new Error(`the project could not be searched: ${broke}`)); return; }
       const hits = [];
       for (const raw of (stdout || '').split(/\r?\n/)) {
         if (!raw) continue;
         let line = raw.replace(/\r$/, '');
         if (ref && ref !== 'WORKTREE' && line.startsWith(ref + ':')) line = line.slice(ref.length + 1);
         const m = /^(.*?):(\d+):(.*)$/.exec(line);
-        if (m && m[3].length < 2000) hits.push({ file: m[1], line: +m[2], text: m[3] });
+        if (m) hits.push({ file: m[1], line: +m[2], text: m[3].slice(0, 2000) });
       }
-      resolve(hits);
+      resolve({ hits, broke });
     });
   });
 }

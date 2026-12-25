@@ -28,6 +28,7 @@ mod python;
 mod ruby;
 
 use crate::model::Unchecked;
+pub(crate) use crate::{ours, said::{own, said, Sentence}};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -91,11 +92,12 @@ pub(crate) const DIRECT_ONLY: &str = "no lock file that can be read: only the ex
 pub(crate) const ELSEWHERE: &str = "installed from git, a URL or a file, not from the package registry";
 
 impl Found {
-    pub(crate) fn unchecked(&mut self, file: &str, ecosystem: &str, reason: impl Into<String>, packages: impl IntoIterator<Item = String>) {
+    pub(crate) fn unchecked(&mut self, file: &str, ecosystem: &str, reason: impl Sentence, packages: impl IntoIterator<Item = String>) {
+        let reason = reason.sentence();
         let mut packages: Vec<String> = packages.into_iter().collect();
         packages.sort();
         packages.dedup();
-        self.unchecked.push(Unchecked { file: file.into(), ecosystem: ecosystem.into(), reason: reason.into(), packages });
+        self.unchecked.push(Unchecked { file: file.into(), ecosystem: ecosystem.into(), reason, packages });
     }
 
     pub(crate) fn cover(&mut self, lock: &str, manifest: impl Into<String>) {
@@ -347,7 +349,7 @@ pub fn collect(root: &Path, files: &[PathBuf]) -> Found {
     let mut out = Found::default();
     let run = |out: &mut Found, path: &str, eco: &str, reader: Reader| {
         if let Err(why) = repo.read(path).and_then(|t| reader(&repo, path, &t, out)) {
-            out.unchecked(path, eco, format!("cannot be read: {why}"), []);
+            out.unchecked(path, eco, ours!("cannot be read: {}", why), []);
         }
     };
     for f in &repo.files {

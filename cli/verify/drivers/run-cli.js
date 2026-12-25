@@ -12,6 +12,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { checkoutBase } from '../git.js';
 import { driveCli, cliInvocations, cliDifferences } from './cli.js';
+import { ours } from '../../../engine/secrets/index.js';
 
 const idOf = (...p) => createHash('sha1').update(p.join('\u0000')).digest('hex').slice(0, 12);
 const relPosix = (root, dir) => { const r = relative(root, dir); return r && r !== '.' ? r.split(sep).join('/') : ''; };
@@ -41,7 +42,7 @@ export async function verifyCliSurfaces({ root, change, surfaces, log = () => {}
   const dir = join(tmpdir(), `wrkr-verify-cli-${change.mergeBase.slice(0, 8)}-${randomBytes(3).toString('hex')}`);
   let co;
   try { co = checkout(root, change.mergeBase, dir, { install, log }); }
-  catch (e) { return { findings: [], notes: [`CLI surface check skipped: could not check out the base (${e.message})`] }; }
+  catch (e) { return { findings: [], notes: [ours`CLI surface check skipped: could not check out the base (${e.message})`] }; }
   const findings = [];
   try {
     for (const s of touched) {

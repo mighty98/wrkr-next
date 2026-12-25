@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { hide, proving, restore } from './index.js';
+import { hide, proving, ready, restore } from './index.js';
+import { QUESTION } from './judge.js';
+import { texts } from './stand-in.mjs';
 import { AcpAgent } from '../review/src/model/acp.js';
 import { makeRepo } from '../review/test/helpers.js';
 
@@ -38,10 +40,11 @@ function model(seen) {
   return http.createServer((rq, rs) => {
     let raw = ''; rq.on('data', (d) => { raw += d; }); rq.on('end', () => {
       seen.push(raw);
-      const q = JSON.parse(raw), schema = q.output_config.format.schema, text = q.messages.map((m) => JSON.stringify(m.content)).join('\n'), out = blank(schema);
+      const q = JSON.parse(raw), about = texts(q, (l) => [...l.matchAll(/(?:DB_PASSWORD=|was |pass = ")\[(\d+): \d+\]/g)].map((m) => Number(m[1]))), schema = q.output_config.format.schema, text = q.messages.map((m) => JSON.stringify(m.content)).join('\n'), out = blank(schema);
       const look = q.tools && !text.includes('tool_result') ? [['read', { path: 'keys.js', from: 1, to: 9 }], ['read', { path: 'certs/shop.pem', from: 3, to: 5 }], ['search', { text: 'user' }], ['search', { text: KEY[2].slice(0, 12) }], ['read', { path: 'check.js', from: 1, to: 3 }], ['read', { path: 'deploy/.env.prod', from: 1, to: 3 }]] : null;
       if (schema.properties.units) out.suspicions = [{ file: 'pay.js', line: 6, wrong: 'A key is written here.', test: { start: '', do: 'pay()', must: 'no key', gets: 'a key' }, look_up: '' }];
       if (schema.properties.settled) out.settled = [{ ...blank(schema.properties.settled.items), n: 1, happens: 'no', kind: 'noise', stopped_by: { file: 'check.js', line: 2, code: /\d+ (?:\s*)(const pass = [^\n]*?return null;)/.exec(JSON.parse(raw).messages.flatMap((m) => m.content).flatMap((c) => [c.text ?? c.content]).join('\n'))?.[1] ?? 'not shown' } }];
+      if (about) { rs.writeHead(200, { 'content-type': 'application/json' }); rs.end(JSON.stringify({ model: q.model, content: [{ type: 'text', text: about }], usage: { input_tokens: 1, output_tokens: 1 } })); return; }
       const send = (type, d) => rs.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`);
       rs.writeHead(200, { 'content-type': 'text/event-stream' });
       send('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: q.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
@@ -67,34 +70,52 @@ test('a whole review: not in a request, not in a kept answer, not in the report,
     const p = spawn(process.execPath, [CLI, '--base', 'main', '--json', '--title', `Rotate ${PLANTED.github}`], { cwd: dir, env });
     let out = '', err = ''; p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
     await new Promise((r) => p.on('exit', r));
+    assert.ok(out, err);
     const report = JSON.parse(out), sent = seen.join('\n');
     assert.ok(seen.length >= 6, err);
     none(sent, 'what was sent'); none(out, 'the report'); none(err, 'the terminal'); none(fs.readFileSync(log, 'utf8'), 'the spend log');
     const kept = under(path.join(dir, '.wrkr', 'readings'));
     assert.ok(kept.length > 0);
     for (const f of kept) none(fs.readFileSync(f, 'utf8'), 'a kept answer');
-    // what the reader still sees
-    for (const word of ["const AWS = '[an AWS access key]'", 'mysql://shop:[a password]@db.shop.io', 'Rotate [a GitHub token]', "slack: '[a Slack token]'", 'PORT=3000', '[a private key']) assert.ok(sent.includes(word), word);
-    assert.ok(seen.every((q) => q.includes('Real secrets were taken out')), 'and is told what the words are');
+    // what the reader still sees (which secret has which number follows from the order the files are read in)
+    for (const word of ["const AWS = '[an AWS access key]'", 'mysql://shop:[a password]@db.shop.io', ' [a GitHub token]', "slack: '[a Slack token]'", '[a line of a file of settings, which is not shown]', '[a private key']) assert.ok(sent.replace(/, no\. \d+\]/g, ']').includes(word), word);
+    const about = seen.filter((q) => texts(JSON.parse(q)) !== null);
+    assert.ok(about.length > 0, 'it is asked first what may be shown');
+    assert.ok(seen.filter((q) => !about.includes(q)).every((q) => q.includes('Texts were taken out of the code')), 'and is told what the words are');
+    assert.ok(!sent.includes('PORT=3000') && sent.includes('STRIPE_KEY=[a value of a file of settings, which is not shown]') && !sent.includes('SESSION_SECRET='), 'of a file with settings that git has the names alone, of any other nothing');
     // a line it quotes with the word in it is still that line
     assert.deepEqual([...new Set(report.details.reading.held.map((h) => h.says))], ['cleared']);
   } finally { server.close(); fs.rmSync(log, { force: true }); }
 });
 
 test('what was taken out goes back where it is needed on this computer: a test that signs in, a line that is changed', async () => {
-  const written = hide(`password: '${PLANTED.password}'`), word = /\[.*\]/.exec(written)[0], ran = [];
+  const line = `password: '${PLANTED.password}'`;
+  await ready(line, async (text) => ({ json: JSON.parse(texts({ system: QUESTION, messages: [{ role: 'user', content: `\n${text}` }] }, (l) => [.../'\[(\d+): /g[Symbol.matchAll](l)].map((m) => Number(m[1])))) }));
+  const written = hide(line), word = /'(\[.*\])'/.exec(written)[1], ran = [];
   const [back] = await proving(async (l) => { ran.push(l[0].test.body); return l.map((s) => ({ ...s, proof: 1 })); })([{ n: 1, test: { body: word } }]);
   assert.deepEqual([ran, back], [[PLANTED.password], { n: 1, test: { body: word }, proof: 1 }]);
   assert.deepEqual(restore([{ find: written, replace: 'password: env.PASS' }]), [{ find: `password: '${PLANTED.password}'`, replace: 'password: env.PASS' }]);
 });
 
-test('a coding agent: neither in what it is asked, nor in a file it asks us for', () => {
-  const dir = makeRepo({ 'keys.js': BASE['keys.js'], 'shop.pem': PEM }, { 'a.js': '1\n' }), wrote = [], agent = new AcpAgent({ id: 'x', label: 'x', cmd: ['x'] }, { cwd: dir });
-  agent.proc = { stdin: { write: (t) => wrote.push(t) } };
-  agent.send({ method: 'session/prompt', params: { prompt: [{ type: 'text', text: HEAD['pay.js'] }] } });
+test('a coding agent: neither in what it is asked, nor in a file it asks us for', async () => {
+  const dir = makeRepo({ 'keys.js': BASE['keys.js'], 'shop.pem': PEM, 'check.js': BASE['check.js'] }, { 'a.js': '1\n' }), wrote = [], agent = new AcpAgent({ id: 'x', label: 'x', cmd: ['x'] }, { cwd: dir });
+  // the agent: it opens sessions, and says which texts may be shown
+  agent.ready = Promise.resolve({});
+  agent.proc = { stdin: { write: (t) => {
+    const m = JSON.parse(t); wrote.push(t);
+    if (m.method === 'session/new') setImmediate(() => agent.onMessage({ id: m.id, result: { sessionId: `s${m.id}` } }));
+    if (m.method === 'session/prompt') { const said = texts(m, (l) => [...l.matchAll(/pass = "\[(\d+): \d+\]/g)].map((x) => Number(x[1]))) ?? '{}'; setImmediate(() => { agent.onMessage({ method: 'session/update', params: { sessionId: m.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: said } } } }); agent.onMessage({ id: m.id, result: { stopReason: 'end_turn' } }); }); }
+  } } };
+  agent.start = async () => ({});
+  await agent.prompt(`FILE pay.js (M)\n${HEAD['pay.js']}`);
+  const replies = () => wrote.map((t) => JSON.parse(t)).filter((m) => m.result?.content !== undefined);
   agent.onMessage({ id: 1, method: 'fs/read_text_file', params: { path: 'keys.js' } });
   agent.onMessage({ id: 2, method: 'fs/read_text_file', params: { path: 'shop.pem', line: 3, limit: 2 } });
-  assert.equal(wrote.length, 3);
-  const { bare, ...rest } = PLANTED;
+  agent.onMessage({ id: 3, method: 'fs/read_text_file', params: { path: 'check.js' } });
+  for (let n = 0; n < 200 && replies().length < 3; n++) await new Promise((go) => setTimeout(go, 20));
+  assert.equal(replies().length, 3);
+  assert.match(replies().find((m) => m.id === 3).result.content, /pass = "\[a secret[^\]]*\]"; if \(!user\) return null;/);
+  const { bare, weak, ...rest } = PLANTED;
   for (const v of [...Object.values(rest), ...KEY]) assert.ok(!wrote.join('').includes(v), v.slice(0, 4));
+  agent.proc = null;
 });

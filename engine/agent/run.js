@@ -9,6 +9,7 @@ import { agentFacts, WEBMCP_SHIM } from './facts.js';
 import { scoreState, findingsFor, STATE_CHECKS } from './operability.js';
 import { scoreAll, stateCheckSummary, SITE_POINTS, STATE_POINTS } from './score.js';
 import { runTask } from './tasks.js';
+import { ours, own as fixed, vouch } from '../secrets/index.js';
 
 const STATIC_FILE = /[.](m?js|css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|html?|webmanifest|txt)$/i;
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|.+\.localhost|.+\.test)$/;
@@ -16,17 +17,17 @@ const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|.+\.localhost|.+\.test)$/;
 // WebMCP: tools the states' pages registered (navigator.modelContext) or
 // declared (<form toolname>), as a site check.
 export function webmcpCheck(states) {
-  const c = { id: 'webmcp', layer: 'interfaces', title: 'The page offers WebMCP tools (navigator.modelContext)', weight: 1, ora: ['webmcp-present', 'webmcp-tool-descriptions', 'webmcp-tool-schemas', 'webmcp-declarative'], evidence: [] };
+  const c = { id: 'webmcp', layer: 'interfaces', title: ours('The page offers WebMCP tools (navigator.modelContext)'), weight: 1, ora: ['webmcp-present', 'webmcp-tool-descriptions', 'webmcp-tool-schemas', 'webmcp-declarative'], evidence: [] };
   const withFacts = states.filter((s) => s.facts);
-  if (!withFacts.length) { c.status = 'na'; c.evidence.push('no state was rendered'); return c; }
+  if (!withFacts.length) { c.status = 'na'; c.evidence.push(ours('no state was rendered')); return c; }
   const tools = new Map();
   for (const s of withFacts) for (const t of [...(s.facts.webmcp?.tools ?? []), ...(s.facts.webmcp?.declarative ?? []).map((d) => ({ ...d, schema: true, schemaType: 'object', how: 'declarative' }))]) if (!tools.has(t.name)) tools.set(t.name, { ...t, state: s.key });
-  if (!tools.size) { c.status = 'fail'; c.score = 0; c.evidence.push(`no WebMCP tool registered or declared in ${withFacts.length} rendered states`); c.fix = 'Register the page\'s main actions as WebMCP tools (navigator.modelContext.registerTool, or <form toolname tooldescription>) so agents call them instead of clicking.'; return c; }
+  if (!tools.size) { c.status = 'fail'; c.score = 0; c.evidence.push(ours`no WebMCP tool registered or declared in ${fixed(withFacts.length)} rendered states`); c.fix = ours('Register the page\'s main actions as WebMCP tools (navigator.modelContext.registerTool, or <form toolname tooldescription>) so agents call them instead of clicking.'); return c; }
   const list = [...tools.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.schema ? { type: t.schemaType ?? 'object' } : null }));
   const q = toolQuality(list);
   c.score = q.score; c.status = q.score >= 0.999 ? 'pass' : 'partial';
-  c.evidence.push(`${q.n} tools: ${q.described}/${q.n} described, ${q.schemas}/${q.n} with an object input schema, ${q.named}/${q.n} clearly named`);
-  for (const t of [...tools.values()].slice(0, 6)) c.evidence.push(`${t.how}: ${t.name} (in ${t.state})`);
+  c.evidence.push(ours`${q.n} tools: ${q.described}/${q.n} described, ${q.schemas}/${q.n} with an object input schema, ${q.named}/${q.n} clearly named`);
+  for (const t of [...tools.values()].slice(0, 6)) c.evidence.push(ours`${t.how}: ${t.name} (in ${t.state})`);
   return c;
 }
 
@@ -38,12 +39,12 @@ export async function statesOf({ urls = [], statesFile = null, statemapFile = nu
     // `at` is a path under the app, a hash address, or a whole URL for a provider's page; a run cut
     // short leaves partial: true. A state the map could not render has no facts: it is listed, with why.)
     const states = sm.states.map((s) => {
-      const where = s.auth ? 'signed in' : /p$/.test(s.id) ? 'signed out, at a sign-in provider' : 'signed out';
+      const where = s.auth ? ours('signed in') : /p$/.test(s.id) ? ours('signed out, at a sign-in provider') : ours('signed out');
       const calls = Object.keys(s.recipe?.bodies ?? {}).map((k) => { const [method, ...p] = k.split(' '); try { return { method, url: new URL(p.join(' '), sm.app).href }; } catch { return null; } }).filter(Boolean);
-      const why = s.agent?.error ?? (s.agent ? null : s.errors?.[0] ? `not rendered: ${String(s.errors[0]).slice(0, 120)}` : 'no agent facts (mapped without WRKR_AGENT=1)');
-      return { key: `${s.at}${s.auth ? '' : ' (signed out)'} #${s.id}`, label: `${s.route} · ${where}`, cls: s.auth ? 'signed in' : 'signed out', signedIn: !!s.auth, signInPage: !!s.signIn, url: new URL(s.at, sm.app).href, mocked: true, calls, facts: s.agent && !s.agent.error ? s.agent : null, ...(why && !(s.agent && !s.agent.error) && { error: why }) };
+      const why = s.agent?.error ?? (s.agent ? null : s.errors?.[0] ? ours`not rendered: ${String(s.errors[0]).slice(0, 120)}` : ours('no agent facts (mapped without WRKR_AGENT=1)'));
+      return { key: ours`${s.at}${s.auth ? '' : fixed(' (signed out)')} #${s.id}`, label: ours`${s.route} · ${where}`, cls: s.auth ? ours('signed in') : ours('signed out'), signedIn: !!s.auth, signInPage: !!s.signIn, url: new URL(s.at, sm.app).href, mocked: true, calls, facts: s.agent && !s.agent.error ? s.agent : null, ...(why && !(s.agent && !s.agent.error) && { error: why }) };
     });
-    if (!states.some((s) => s.facts)) throw new Error(`${statemapFile} has no agent facts: map the app again with WRKR_AGENT=1 (engine/statemap/map.mjs keeps them per state)`);
+    if (!states.some((s) => s.facts)) throw new Error(ours`${statemapFile} has no agent facts: map the app again with WRKR_AGENT=1 (engine/statemap/map.mjs keeps them per state)`);
     return { app: sm.app, states, source: 'statemap', partial: !!sm.partial };
   }
   if (statesFile) {
@@ -53,7 +54,7 @@ export async function statesOf({ urls = [], statesFile = null, statemapFile = nu
     return { app: p.report.app, source: 'explored', states: p.all.map((s) => ({ key: pageKey(s.url, s.id), label: s.label, cls: s.cls, signedIn: /signed in/.test(s.label), url: s.url, mocked: true, open: s.open })) };
   }
   const { loadPage } = await import('../../cli/states.js');
-  return { app: urls[0], source: 'urls', states: urls.map((u) => ({ key: new URL(u).pathname + new URL(u).search, label: `${new URL(u).pathname} · as loaded`, cls: 'as loaded', signedIn: false, url: u, mocked: false, open: (ctx) => loadPage(ctx, u) })) };
+  return { app: urls[0], source: 'urls', states: urls.map((u) => ({ key: new URL(u).pathname + new URL(u).search, label: ours`${new URL(u).pathname} · as loaded`, cls: ours('as loaded'), signedIn: false, url: u, mocked: false, open: (ctx) => loadPage(ctx, u) })) };
 }
 
 const tasksFor = (tasks, s, i) => tasks.filter((t) => (t.state === undefined ? i === 0 : t.state === '*' || t.state === s.key || s.key.startsWith(`${t.state} @`) || s.key === t.state || new URL(s.url).pathname === t.state));
@@ -63,7 +64,7 @@ export async function agentReadiness(opts) {
   const t0 = Date.now();
   const { app, states, source, partial = false } = await statesOf({ urls, statesFile, statemapFile });
   const scanReport = reportDir && existsSync(join(reportDir, 'report.json')) ? JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8')) : null;
-  if (reportDir && !scanReport) log(`no report.json in ${reportDir}: WCAG findings are not cited`);
+  if (reportDir && !scanReport) log(ours`no report.json in ${reportDir}: WCAG findings are not cited`);
   const picked = states.slice(0, maxStates);
 
   // 1. Every state's facts (opened here, or carried by the statemap).
@@ -82,23 +83,23 @@ export async function agentReadiness(opts) {
           const { page } = await s.open(context);
           await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
           s.facts = await agentFacts(page);
-          log(`state ${s.key}: ${s.facts.controls.length} controls`);
+          log(ours`state ${s.key}: ${fixed(s.facts.controls.length)} controls`);
           const mine = tasksFor(tasks, s, i);
           if (mine.length) {
             const host = new URL(s.url).hostname;
             s.tasks = [];
             for (const t of mine) {
-              if (!s.mocked && !LOCAL.test(host) && !allowLive) { s.tasks.push({ id: t.id, goal: t.goal, verdict: 'not_run', why: `${host} is a live site, not a mocked state: pass --allow-live to drive it` }); continue; }
+              if (!s.mocked && !LOCAL.test(host) && !allowLive) { s.tasks.push({ id: t.id, goal: t.goal, verdict: 'not_run', why: ours`${host} is a live site, not a mocked state: pass --allow-live to drive it` }); continue; }
               // Each task starts from the state as opened.
               const fresh = s.tasks.length ? (await page.close(), (await s.open(context)).page) : page;
               const r = await runTask(fresh, t, { backend, mocked: s.mocked });
               s.tasks.push(r);
-              log(`task ${t.id} on ${s.key}: ${r.verdict}${r.why ? ` (${r.why})` : ''}`);
+              log(ours`task ${t.id} on ${s.key}: ${r.verdict}${r.why ? ours` (${r.why})` : ''}`);
             }
           }
         } catch (e) {
           s.error = String(e.message ?? e).split('\n')[0];
-          log(`state ${s.key}: could not be opened: ${s.error}`);
+          log(ours`state ${s.key}: could not be opened: ${s.error}`);
         } finally {
           await context.close().catch(() => {});
         }
@@ -126,7 +127,7 @@ export async function agentReadiness(opts) {
   const scored = picked.filter((s) => s.score !== undefined && s.score !== null);
   const total = scoreAll({ site: siteList, states: scored });
   const result = {
-    tool: 'wrkr agent-readiness', schema: 1, app: new URL(app).origin, source, ...(partial && { partial: true }), generated: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000),
+    tool: ours('wrkr agent-readiness'), schema: 1, app: new URL(app).origin, source, ...(partial && { partial: true }), generated: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000),
     score: total.score, grade: total.grade, uncapped: total.uncapped, caps: total.caps, parts: total.parts,
     points: { site: SITE_POINTS, states: STATE_POINTS, stateChecks: Object.fromEntries(Object.entries(STATE_CHECKS).map(([k, v]) => [k, v.weight])) },
     site: siteList,
@@ -137,7 +138,7 @@ export async function agentReadiness(opts) {
   // (Not in the JSON: what the site checks learned and the states' facts, for --generate-files.)
   Object.defineProperty(result, 'learned', { value: { ...(sited?.learned ?? {}), app, facts: picked.filter((s) => s.facts).map((s) => ({ key: s.key, url: s.url, signedIn: s.signedIn, signInPage: !!(s.signInPage || (s.facts.password && !s.signedIn)), label: s.label, facts: s.facts })) }, enumerable: false });
   result.next = nextFixes(result);
-  return result;
+  return vouch(result);
 }
 
 // Fixes ranked by the points they would win back.

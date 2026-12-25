@@ -17,6 +17,7 @@ import { mayFail } from '../engine/check.js';
 import { renderHtml } from '../report/html.js';
 import { toSarif } from '../report/sarif.js';
 import { explain } from '../report/rules.js';
+import { vouch } from '../engine/secrets/index.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 export const CLI_VERSION = pkg.version;
@@ -211,6 +212,7 @@ export async function scan(opts) {
   const entry = store.commit({ runId, date, tool, target: target ?? url, pages: pageRecords.map((p) => p.key), findings, digest, delta, reportDigest });
   report.ledger = { seq: entry.seq, hash: entry.hash, prev: entry.prev, findingsDigest: digest, history: store.ledger().map((e) => ({ seq: e.seq, runId: e.runId, date: e.date, findings: e.findings, delta: e.delta, hash: e.hash })), verified: store.verify() };
 
+  vouch(report);
   const written = [];
   if (formats.includes('json')) { writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 1)); written.push('report.json'); }
   if (formats.includes('sarif')) { writeFileSync(join(outDir, 'report.sarif'), JSON.stringify(toSarif(report), null, 1)); written.push('report.sarif'); }

@@ -16,6 +16,7 @@
 //! as a value, `getattr`, star imports): then the answer is "not determined" and the alert stays.
 
 use crate::lang::Lang;
+use crate::{ours, said::{own, said}};
 use crate::taint::{collect_functions, function_name, is_function_kind, Program, SourceFile};
 use std::collections::{HashMap, HashSet, VecDeque};
 use tree_sitter::Node;
@@ -254,7 +255,7 @@ impl Graph {
     fn describe(&self, o: Owner) -> String {
         match o {
             Owner::File(_) => "top-level code".into(),
-            Owner::Func(i) => format!("{}()", self.funcs[i].3),
+            Owner::Func(i) => ours!("{}()", self.funcs[i].3),
         }
     }
 
@@ -573,7 +574,7 @@ const GLOBALS: &[&str] = &[
 pub fn verdict(prog: &Program, g: &Graph, eco: &str, pkg: &str, mods: &[String], symbols: &[String]) -> Verdict {
     let syms: Vec<Vec<String>> = symbols.iter().map(|s| s.split(['.', ':', '#']).filter(|x| !x.is_empty()).map(String::from).collect()).filter(|v: &Vec<String>| !v.is_empty()).collect();
     if syms.is_empty() {
-        return Verdict::Unknown("the advisory names no function".into());
+        return Verdict::Unknown(said("the advisory names no function"));
     }
     let mut aliases: Vec<String> = mods.to_vec();
     aliases.push(pkg.to_string());
@@ -621,7 +622,7 @@ pub fn verdict(prog: &Program, g: &Graph, eco: &str, pkg: &str, mods: &[String],
                                 let as_callee = p.is_some_and(|p| matches!(p.kind(), "call_expression" | "call" | "new_expression") && (p.child_by_field_name("function").map(|x| x.id()) == Some(n.id()) || p.child_by_field_name("constructor").map(|x| x.id()) == Some(n.id())));
                                 let benign = p.is_some_and(|p| matches!(p.kind(), "unary_expression" | "import_clause" | "named_imports" | "import_specifier" | "namespace_import" | "variable_declarator" | "assignment" | "aliased_import") || p.kind().contains("import"));
                                 if !as_callee && !benign && could_lead(v.path()) {
-                                    return Verdict::Unknown(format!("{} passes {} around as a value, so its uses cannot be followed", f.path, txt(f, n)));
+                                    return Verdict::Unknown(ours!("{} passes {} around as a value, so its uses cannot be followed", f.path, txt(f, n)));
                                 }
                             }
                         }
@@ -651,7 +652,7 @@ pub fn verdict(prog: &Program, g: &Graph, eco: &str, pkg: &str, mods: &[String],
                             let idx = n.child_by_field_name("index").or_else(|| n.child_by_field_name("subscript"));
                             let literal = idx.is_some_and(|i| i.kind() == "string");
                             if !literal && could_lead(v.path()) {
-                                return Verdict::Unknown(format!("{} reads {} with a computed key", f.path, txt(f, n)));
+                                return Verdict::Unknown(ours!("{} reads {} with a computed key", f.path, txt(f, n)));
                             }
                             if let Some(i) = idx.filter(|_| literal) {
                                 let mut p = v.path().clone();
@@ -666,7 +667,7 @@ pub fn verdict(prog: &Program, g: &Graph, eco: &str, pkg: &str, mods: &[String],
             if f.lang == Lang::Python && n.kind() == "call" && txt(f, n).starts_with("getattr(") {
                 if let Some(a) = n.child_by_field_name("arguments").and_then(|a| kids(a).into_iter().next()) {
                     if resolve(f, a, &b, mods).is_some() {
-                        return Verdict::Unknown(format!("{} uses getattr on the package", f.path));
+                        return Verdict::Unknown(ours!("{} uses getattr on the package", f.path));
                     }
                 }
             }
@@ -675,7 +676,7 @@ pub fn verdict(prog: &Program, g: &Graph, eco: &str, pkg: &str, mods: &[String],
             }
             if hit {
                 let o = g.owner_of(prog, fi, n);
-                let site = format!("{}:{} (in {})", f.path, n.start_position().row + 1, g.describe(o));
+                let site = ours!("{}:{} (in {})", f.path, own(n.start_position().row + 1), g.describe(o));
                 if g.reachable.contains(&o) {
                     live.push(site);
                 } else {

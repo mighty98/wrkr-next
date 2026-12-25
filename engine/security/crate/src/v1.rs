@@ -7,6 +7,7 @@
 //! read either form.
 
 use crate::model::*;
+use crate::{ours, said::{for_the_reader, opened, own, said}};
 use serde_json::{json, Map, Value};
 
 pub const SCHEMA_V1: &str = "wrkr.report/v1";
@@ -62,16 +63,16 @@ pub fn report(r: &Report, created_at: &str) -> Value {
     let source = t.ai_source.clone().unwrap_or_else(|| "key".into());
     let (label, paid_by) = match (triaged, source.as_str()) {
         (false, _) => (String::new(), if r.cost.usd > 0.0 { "your key" } else { "nobody (no AI cost)" }),
-        (true, "agent") => (format!("AI triage by {} on this computer (your own plan pays; no API key)", t.ai_agent.as_deref().unwrap_or("your agent")), "your plan"),
-        (true, "credits") => ("AI triage by the wrkr cloud".to_string(), "the wrkr credits"),
-        (true, _) => ("AI triage of the static findings".to_string(), if r.cost.usd > 0.0 { "your key" } else { "nobody (no AI cost)" }),
+        (true, "agent") => (ours!("AI triage by {} on this computer (your own plan pays; no API key)", t.ai_agent.as_deref().unwrap_or("your agent")), "your plan"),
+        (true, "credits") => (said("AI triage by the wrkr cloud"), "the wrkr credits"),
+        (true, _) => (said("AI triage of the static findings"), if r.cost.usd > 0.0 { "your key" } else { "nobody (no AI cost)" }),
     };
     let headline = if r.findings.is_empty() {
-        "No security findings".to_string()
+        said("No security findings")
     } else {
-        format!("{} security finding{}", r.findings.len(), if r.findings.len() == 1 { "" } else { "s" })
+        ours!("{} security finding{}", own(r.findings.len()), own(if r.findings.len() == 1 { "" } else { "s" }))
     };
-    json!({
+    for_the_reader(json!({
         "schema": SCHEMA_V1,
         "check": "security",
         "tool": { "name": r.tool, "version": r.version },
@@ -81,8 +82,8 @@ pub fn report(r: &Report, created_at: &str) -> Value {
         "summary": { "headline": headline, "findings": r.findings.len(), "bySeverity": by },
         "findings": r.findings.iter().map(finding).collect::<Vec<_>>(),
         "ai": if triaged { json!({ "source": source, "agent": t.ai_agent, "model": null, "label": label }) }
-              else { json!({ "source": "none", "agent": null, "model": null, "label": "static analysis only (no AI)" }) },
-        "cost": { "usd": r.cost.usd, "calls": r.cost.model_calls, "paid_by": paid_by },
+              else { json!({ "source": "none", "agent": null, "model": null, "label": said("static analysis only (no AI)") }) },
+        "cost": { "usd": r.cost.usd, "calls": r.cost.model_calls, "paid_by": said(paid_by) },
         "details": {
             "engine_schema": r.schema,
             "mode": r.mode,
@@ -95,7 +96,7 @@ pub fn report(r: &Report, created_at: &str) -> Value {
             "tokens": { "input": r.cost.input_tokens, "output": r.cost.output_tokens },
             "notes": r.notes,
         }
-    })
+    }))
 }
 
 fn back(v: &Value) -> anyhow::Result<Finding> {
@@ -129,6 +130,7 @@ fn back(v: &Value) -> anyhow::Result<Finding> {
 
 /// Read a report in either form: `wrkr.report/v1` or the engine's `wrkr.security/v1`.
 pub fn from_value(v: Value) -> anyhow::Result<Report> {
+    let v = opened(v);
     if v.get("schema").and_then(|s| s.as_str()) != Some(SCHEMA_V1) {
         return Ok(serde_json::from_value(v)?);
     }

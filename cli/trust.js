@@ -1,6 +1,7 @@
 // What the wrkr says about itself has to be true: which base branch, what is ready to run,
 // and (with no AI) the few checks that need none. Small, pure where it can be.
-import { find } from '../engine/secrets/index.js';
+import { WORKTREE, oursOf } from '../engine/graph/project.mjs';
+import { find, ours as said } from '../engine/secrets/index.js';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,12 +30,12 @@ export function changedFiles(cwd, base) {
 // ---- the checks that need no AI, for a review that has none ----
 const RULES = [
   // what counts as a secret: engine/secrets, the list of the security engine too
-  { id: 'secret-key', secret: (s) => s.id && s.id !== 'private-key', title: 'A secret key is in the code', sev: 'high', msg: 'This looks like a live key. Move it to an environment variable and rotate it: it is in git history now.' },
+  { id: 'secret-key', secret: (s) => s.id !== 'private-key', title: 'A secret key is in the code', sev: 'high', msg: 'This looks like a live key. Move it to an environment variable and rotate it: it is in git history now.' },
   { id: 'private-key', secret: (s) => s.id === 'private-key', title: 'A private key is in the code', sev: 'high', msg: 'Remove it, rotate it, and keep keys out of the repository.' },
-  { id: 'hardcoded-secret', secret: (s) => !s.id, title: 'A password or token is written into the code', sev: 'medium', msg: 'Read it from the environment instead of writing it in the file.' },
   { id: 'eval', re: /(^|[^\w.$])(eval|new Function)\s*\(/, title: 'eval runs text as code', sev: 'high', msg: 'Anything that reaches this call can run on your server or in your user\'s browser. Parse the data instead.' },
 ];
-const SKIP = /(^|\/)(node_modules|dist|build|\.wrkr)\/|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|\.(png|jpe?g|gif|ico|woff2?|pdf|zip|min\.js|map)$/i;
+for (const r of RULES) said(r.title, r.msg);
+const LONG = 400_000, WIDE = 2000;   // bytes of a file, letters of a line: what is longer is not looked at here, and that is said
 
 /** Added lines (of a unified diff with no context) as [{ file, line, text }]. */
 export function addedLines(diff) {
@@ -49,24 +50,26 @@ export function addedLines(diff) {
   return out;
 }
 
-/** Secrets and eval in what changed: no AI, no network. Findings in the review tool's shape. */
+/** Secrets and eval in what changed: no AI, no network. { findings, unchecked }: findings in the review tool's shape, and what was not looked at with the reason. */
 export function quickFindings(cwd, base) {
-  const lines = [];
+  const lines = [], ours = oursOf(cwd, WORKTREE), unchecked = new Map(), left = (file, reason) => { if (!unchecked.has(file)) unchecked.set(file, { file, reason }); return true; };
+  const apart = (f) => f.startsWith('.wrkr/') || (ours.not(f) ? left(f, ours.not(f).why) : false);
   const d = git(cwd, ['diff', '--unified=0', '--no-color', base ?? 'HEAD']);
   if (d.status === 0) lines.push(...addedLines(d.stdout));
   const u = git(cwd, ['ls-files', '--others', '--exclude-standard']);
   for (const f of (u.stdout ?? '').split('\n').filter(Boolean)) {
-    if (SKIP.test(f)) continue;
+    if (apart(f)) continue;
     try {
       const p = join(cwd, f);
-      if (!existsSync(p) || statSync(p).size > 400_000) continue;
-      readFileSync(p, 'utf8').split('\n').forEach((text, i) => lines.push({ file: f, line: i + 1, text }));
+      if (!existsSync(p) || (statSync(p).size > LONG && left(f, said(`longer than ${LONG / 1000} KB`)))) continue;
+      const all = readFileSync(p, 'utf8');
+      if (!all.includes('\0')) all.split('\n').forEach((text, i) => lines.push({ file: f, line: i + 1, text }));
     } catch { /* unreadable */ }
   }
   const found = [];
   const seen = new Set();
   for (const [i, { file, line, text }] of lines.entries()) {
-    if (SKIP.test(file) || text.length > 2000) continue;
+    if (apart(file) || (text.length > WIDE && left(file, said(`has lines longer than ${WIDE} letters: those were not looked at`)))) continue;
     // (a private key is told from its first line by the one after it)
     const next = lines[i + 1]?.file === file ? lines[i + 1].text : '', secret = find(`${text}\n${next}`).find((s) => s.line === 1);
     for (const r of RULES) {
@@ -74,10 +77,10 @@ export function quickFindings(cwd, base) {
       const k = `${r.id}|${file}|${line}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      found.push({ id: `quick-${r.id}-${file}-${line}`.replace(/[^A-Za-z0-9._-]+/g, '-'), rule: `quick/${r.id}`, severity: r.sev, title: r.title, message: r.msg, file, line, how_checked: 'AI-free rule (no AI was set up)' });
+      found.push({ id: `quick-${r.id}-${file}-${line}`.replace(/[^A-Za-z0-9._-]+/g, '-'), rule: `quick/${r.id}`, severity: r.sev, title: r.title, message: r.msg, file, line, how_checked: said('AI-free rule (no AI was set up)') });
     }
   }
-  return found;
+  return { findings: found, unchecked: [...unchecked.values()] };
 }
 
 // ---- what is ready ----
@@ -85,7 +88,7 @@ export function quickFindings(cwd, base) {
 export function readiness({ ai, security = { ok: true }, urlSet, startSet, browser }) {
   const aiReady = ai && ai.source && ai.source !== 'none';
   return [
-    { check: 'review', ready: !!aiReady, text: aiReady ? `ready (AI: ${ai.label})` : 'needs an AI (`wrkr ai` signs in to a coding agent, or set ANTHROPIC_API_KEY); until then only what needs no AI is checked: secrets, eval, and calls and requests that a change breaks' },
+    { check: 'review', ready: !!aiReady, text: aiReady ? `ready (AI: ${ai.label})` : 'needs an AI (`wrkr ai` signs in to a coding agent, or set ANTHROPIC_API_KEY); until then only what needs no AI is checked: published key formats, eval, and calls and requests that a change breaks' },
     { check: 'security', ready: !!security.ok, text: security.ok ? 'ready' : security.why },
     { check: 'accessibility', ready: !!urlSet, text: !urlSet ? 'needs a URL (--url, or accessibility.urls in .wrkr.yml)' : browser === false ? 'ready; the first check downloads a browser, once (about 320 MB)' : 'ready' },
     { check: 'agent readiness', ready: !!urlSet, text: urlSet ? 'ready' : 'needs a URL (--url, or agent_readiness.url in .wrkr.yml)' },

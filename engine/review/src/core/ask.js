@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runReview } from '../surface/cli.js';
-import { restore } from '../../../secrets/index.js';
+import { briefBlast } from './review.js';
+import { ours, own, restore, together } from '../../../secrets/index.js';
 import { callJSON, Ledger, DEFAULT_MODELS, hasAI, setAgentCwd } from '../model/llm.js';
 import { git } from '../source/git.js';
 
@@ -26,6 +27,7 @@ Title: what the change does, imperative mood, at most 72 characters, no trailing
 Description (markdown): "## Summary" with two to four plain sentences on what changes and why; "## Changes" with one bullet per area of the code; "## Risk and testing" with what could break and how it was or should be tested. Do not invent tickets, numbers or test results that are not in the change.
 Labels: one to four lowercase labels from: feature, bug, refactor, docs, tests, chore, security, performance, dependencies, breaking-change, ci.
 Effort: 1 (minutes, trivial) to 5 (hours, intricate) for a careful human review. Risk: low, medium or high to merge as is, with a one-sentence reason.`;
+ours(ASK_SYSTEM, FIX_SYSTEM, DESCRIBE_SYSTEM);
 
 const ANSWER = { type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { type: 'string' } } };
 const FIX = {
@@ -46,22 +48,22 @@ const DESCRIBE = {
 function slice(root, file, from, to) {
   try {
     const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
-    return { text: lines.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)} ${l}`).join('\n'), lines };
+    return { text: lines.slice(from - 1, to).map((l, i) => ours`${String(from + i).padStart(5)} ${l}`).join('\n'), lines };
   } catch { return { text: '(file not readable at the head of the pull request)', lines: null }; }
 }
 
 function findingText(f) {
-  return [`${f.severity ? `[${f.severity}] ` : ''}${f.title}`, `at ${f.file}${f.line ? `:${f.line}` : ''}`, f.why || f.message || f.body || '', f.scenario ? `Fails when: ${f.scenario}` : ''].filter(Boolean).join('\n');
+  return [ours`${f.severity ? ours`[${own(f.severity)}] ` : ''}${f.title}`, ours`at ${f.file}${f.line ? ours`:${own(f.line)}` : ''}`, f.why || f.message || f.body || '', f.scenario ? ours`Fails when: ${f.scenario}` : ''].filter(Boolean).join('\n');
 }
 
 /** The review context for a question: overview, the parts' context packs (the finding's file first), blast radius. */
 function contextOf(r, finding) {
   const packs = (r._packs || []).slice().sort((a, b) => Number(b.files.includes(finding?.file)) - Number(a.files.includes(finding?.file)));
-  const blast = r.blast_radius ? JSON.stringify({ changed_symbols: r.blast_radius.changed_symbols?.slice(0, 20), callers: r.blast_radius.callers?.slice(0, 30), routes: r.blast_radius.routes, tests: r.blast_radius.tests?.slice(0, 20) }) : '';
-  let text = `${r._overview || ''}\n\nBLAST RADIUS (callers outside the change, routes, tests):\n${blast}\n`;
+  const blast = r.blast_radius ? JSON.stringify(briefBlast(r.blast_radius)) : '';
+  let text = ours`${r._overview || ''}\n\nBLAST RADIUS (callers outside the change, routes, tests):\n${blast}\n`;
   for (const p of packs) {
-    const add = `\n=== CONTEXT (${p.tier}): ${p.files.join(', ')}\n${p.context}\n`;
-    if (text.length + add.length > MAX_CONTEXT) { text += `\n(${p.files.join(', ')}: left out to fit)\n`; continue; }
+    const add = ours`\n=== CONTEXT (${own(p.tier)}): ${p.files.join(', ')}\n${p.context}\n`;
+    if (text.length + add.length > MAX_CONTEXT) { text += ours`\n(${p.files.join(', ')}: left out to fit)\n`; continue; }
     text += add;
   }
   return text;
@@ -83,7 +85,7 @@ export async function ask(args) {
   if (kind === 'describe') {
     const diff = (git(root, ['diff', '--no-color', '--stat', `${r.base}...${r.head}`], { allowFail: true }) || '') + '\n' + (git(root, ['diff', '--no-color', `${r.base}...${r.head}`], { allowFail: true }) || '');
     const commits = git(root, ['log', '--format=- %s', `${r.base}..${r.head}`], { allowFail: true }) || '';
-    const user = `${r._overview || ''}\n\nCOMMITS:\n${commits.slice(0, 4000)}\n\nDIFF:\n${diff.slice(0, MAX_CONTEXT)}${diff.length > MAX_CONTEXT ? '\n(diff cut to fit)' : ''}\n\n${question ? `The author asks: ${question}\n\n` : ''}Write the title, description, labels, effort and risk.`;
+    const user = ours`${r._overview || ''}\n\nCOMMITS:\n${commits.slice(0, 4000)}\n\nDIFF:\n${diff.slice(0, MAX_CONTEXT)}${diff.length > MAX_CONTEXT ? own('\n(diff cut to fit)') : ''}\n\n${question ? ours`The author asks: ${question}\n\n` : ''}Write the title, description, labels, effort and risk.`;
     const { json } = await callJSON({ ledger, stage: 'describe', model, system: [DESCRIBE_SYSTEM], user, schema: DESCRIBE, effort: 'low', maxTokens: 6000 });
     if (!json) return { ...out, error: 'the model gave no description', cost: ledger.summary() };
     return { ...out, title: json.title.trim().slice(0, 120), description: json.description.trim(), labels: (json.labels || []).map((l) => String(l).toLowerCase().trim()).filter(Boolean).slice(0, 4), effort: Math.max(1, Math.min(5, Math.round(json.effort))), risk: json.risk, risk_reason: json.risk_reason, cost: ledger.summary() };
@@ -93,11 +95,11 @@ export async function ask(args) {
   let code = null;
   if (f?.file && f.line) {
     code = slice(root, f.file, Math.max(1, f.line - 30), f.line + 30);
-    user += `\n\nTHE FINDING:\n${findingText(f)}\n\nCODE AT THE HEAD OF THE PR, ${f.file}:\n${code.text}\n`;
+    user += ours`\n\nTHE FINDING:\n${findingText(f)}\n\nCODE AT THE HEAD OF THE PR, ${f.file}:\n${code.text}\n`;
   }
   if (kind === 'fix') {
     if (!f?.file || !f.line) return { ...out, error: 'fix needs a finding with a file and line' };
-    const { json } = await callJSON({ ledger, stage: 'fix', model, system: [FIX_SYSTEM], user: `${user}\n\nFix this finding.`, schema: FIX, effort: 'medium', maxTokens: 8000 });
+    const { json } = await callJSON({ ledger, stage: 'fix', model, system: [FIX_SYSTEM], user: ours`${user}\n\nFix this finding.`, schema: FIX, effort: 'medium', maxTokens: 8000 });
     if (!json) return { ...out, error: 'the model gave no fix', cost: ledger.summary() };
     let fix = json.fix;
     // A fix must replace real lines of the head file.
@@ -106,8 +108,8 @@ export async function ask(args) {
     if (fix && fix.original === fix.replacement) fix = null;
     return { ...out, answer: json.answer, fix, cost: ledger.summary() };
   }
-  const ask = kind === 'explain' && !question ? 'Explain this finding: what goes wrong, the exact input that triggers it, and how to fix it.' : `The developer writes: ${question || 'Explain this.'}`;
-  const { json } = await callJSON({ ledger, stage: kind, model, system: [ASK_SYSTEM], user: `${user}\n\n${ask}`, schema: ANSWER, effort: 'low', maxTokens: 4000 });
+  const ask = kind === 'explain' && !question ? 'Explain this finding: what goes wrong, the exact input that triggers it, and how to fix it.' : ours`The developer writes: ${question || own('Explain this.')}`;
+  const { json } = await callJSON({ ledger, stage: kind, model, system: [ASK_SYSTEM], user: ours`${user}\n\n${ask}`, schema: ANSWER, effort: 'low', maxTokens: 4000 });
   if (!json) return { ...out, error: 'the model gave no answer', cost: ledger.summary() };
   return { ...out, answer: json.answer, cost: ledger.summary() };
 }

@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { setPriority, constants } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { ours, own, together, vouch } from '../engine/secrets/index.js';
 
 const WRKR = fileURLToPath(new URL('./wrkr.js', import.meta.url));
 export const jobsDir = (root) => join(root, '.wrkr', 'jobs');
@@ -108,7 +109,7 @@ export function readJob(root, id, { tail = 400 } = {}) {
     if (e.event === 'count') for (const [k, v] of Object.entries(e)) if (!['event', 'at', 't'].includes(k)) counts[k] = v;
   }
   const end = job.ended ? Date.parse(job.ended) : Date.now();
-  return { ...job, state, events, now: cur, checks, counts, found: found.slice(-50), elapsed: Math.round((end - Date.parse(job.started)) / 1000), logFile: join(dir, 'log.txt') };
+  return vouch({ ...job, state, events, now: cur, checks, counts, found: found.slice(-50), elapsed: Math.round((end - Date.parse(job.started)) / 1000), logFile: join(dir, 'log.txt') });
 }
 
 /** Stop a running job. What it learned so far is kept (the long parts save as they go). */
@@ -140,17 +141,17 @@ const clock = (s) => (s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min`
 /** One job, said in a few lines (wrkr status). */
 export function describeJob(j) {
   const L = [];
-  const state = { running: 'running', done: 'done', failed: 'could not finish', stopped: 'stopped', interrupted: 'interrupted (the computer restarted or the run crashed)' }[j.state] ?? j.state;
-  L.push(`${j.label}: ${state}, ${clock(j.elapsed)}${j.state === 'running' ? ' so far' : ''}`);
-  if (j.now.scope) L.push(`  ${j.now.scope}`);
+  const state = { running: 'running', done: 'done', failed: ours('could not finish'), stopped: 'stopped', interrupted: ours('interrupted (the computer restarted or the run crashed)') }[j.state] ?? j.state;
+  L.push(ours`${j.label}: ${own(state)}, ${own(clock(j.elapsed))}${j.state === 'running' ? own(' so far') : ''}`);
+  if (j.now.scope) L.push(ours`  ${j.now.scope}`);
   for (const c of j.checks) {
-    const what = c.state === 'running' ? (j.now.phase ? `${j.now.phase}${j.now.total ? ` ${j.now.done}/${j.now.total}${j.now.unit ? ` ${j.now.unit}` : ''}` : ''}${j.now.label ? `, now ${j.now.label}` : ''}` : 'running')
-      : c.state === 'skipped' || c.state === 'error' ? `${c.state}${c.note ? `: ${c.note}` : ''}`
-      : `${c.findings ?? 0} problem${c.findings === 1 ? '' : 's'}${c.blocking ? `, ${c.blocking} blocking` : ''}`;
-    L.push(`  ${c.name ?? c.check}: ${what}`);
+    const what = c.state === 'running' ? (j.now.phase ? ours`${own(j.now.phase)}${j.now.total ? ours` ${own(j.now.done)}/${own(j.now.total)}${j.now.unit ? ours` ${own(j.now.unit)}` : ''}` : ''}${j.now.label ? ours`, now ${j.now.label}` : ''}` : 'running')
+      : c.state === 'skipped' || c.state === 'error' ? ours`${own(c.state)}${c.note ? ours`: ${c.note}` : ''}`
+      : ours`${own(c.findings ?? 0)} problem${c.findings === 1 ? '' : own('s')}${c.blocking ? ours`, ${own(c.blocking)} blocking` : ''}`;
+    L.push(ours`  ${own(c.name ?? c.check)}: ${what}`);
   }
-  if (Object.keys(j.counts).length) L.push(`  so far: ${Object.entries(j.counts).map(([k, v]) => `${v} ${k}`).join(', ')}`);
-  if (j.state === 'running' && j.found?.length) for (const f of j.found.slice(-5)) L.push(`    found: ${f.title} (${f.where})`);
-  if (j.state === 'stopped' || j.state === 'interrupted') L.push(`  What it learned is kept: wrkr resume ${j.id} goes on from there.`);
+  if (Object.keys(j.counts).length) L.push(ours`  so far: ${together(Object.entries(j.counts).map(([k, v]) => ours`${own(v)} ${k}`), ', ')}`);
+  if (j.state === 'running' && j.found?.length) for (const f of j.found.slice(-5)) L.push(ours`    found: ${f.title} (${f.where})`);
+  if (j.state === 'stopped' || j.state === 'interrupted') L.push(ours`  What it learned is kept: wrkr resume ${own(j.id)} goes on from there.`);
   return L.join('\n');
 }

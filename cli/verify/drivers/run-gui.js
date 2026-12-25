@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { randomBytes, createHash } from 'node:crypto';
 import { checkoutBase } from '../git.js';
 import { driveGui, guiDifferences, drivableGuiFrameworks } from './gui.js';
+import { ours } from '../../../engine/secrets/index.js';
 
 const idOf = (...p) => createHash('sha1').update(p.join('\u0000')).digest('hex').slice(0, 12);
 const relPosix = (root, dir) => { const r = relative(root, dir); return r && r !== '.' ? r.split(sep).join('/') : ''; };
@@ -35,7 +36,7 @@ export async function verifyGuiSurfaces({ root, change, surfaces, log = () => {}
   // GUI surfaces we cannot drive at all (no rich launcher and no run command), named, not driven.
   const undriv = {};
   for (const s of surfaces) if (s.kind === 'gui' && !canDrive(s, rich)) undriv[s.framework] = (undriv[s.framework] || 0) + 1;
-  for (const [fw, n] of Object.entries(undriv)) notes.push(`GUI: ${n} ${fw} app(s) detected but not driven (no launcher and no run command)`);
+  for (const [fw, n] of Object.entries(undriv)) notes.push(ours`GUI: ${n} ${fw} app(s) detected but not driven (no launcher and no run command)`);
 
   const touched = touchedGuiSurfaces(surfaces, changed, root);
   if (!touched.length) return { findings, notes };
@@ -43,7 +44,7 @@ export async function verifyGuiSurfaces({ root, change, surfaces, log = () => {}
   const dir = join(tmpdir(), `wrkr-verify-gui-${randomBytes(4).toString('hex')}`);
   let base;
   try { base = await checkout(root, change.mergeBase ?? change.base, dir, { install, log }); }
-  catch (e) { return { findings, notes: [...notes, `GUI check skipped: base checkout failed (${e.message})`] }; }
+  catch (e) { return { findings, notes: [...notes, ours`GUI check skipped: base checkout failed (${e.message})`] }; }
 
   try {
     for (const s of touched) {

@@ -21,10 +21,12 @@
 //         cleared  a run, or a line of code that is named, shows that it does not happen
 //         open     not proven: neither shown nor cleared, or no way was found to get there
 import { agentMode, callJSON, lookJSON } from '../review/src/model/llm.js';
-import { hide, proving } from '../secrets/index.js';
+import { hide, ours, own, proving, together } from '../secrets/index.js';
 import { LOOKUPS, lookUp } from './lookup.js';
 import { Memory, readingsOf } from './memory.js';
 import * as ask from './prompts.js';
+
+ours(...Object.values(ask).filter((v) => typeof v === 'string'));
 
 /** Who answers: the model, or the coding agent that chooses its own. */
 const who = (model) => (agentMode() ? process.env.WRKR_AGENT || process.env.WRKR_AGENT_CMD : model);
@@ -57,9 +59,9 @@ async function heard(call, { ledger, stage, model, errors }) {
 
 /** What a reader wrote about a part, as the reader of the whole gets it. */
 const retold = (reading) => reading.units.map((u) => [
-  `* ${u.name}: ${u.promise}`,
-  ...u.counts_on.filter((c) => c.state !== 'holds').map((c) => `  counts on: ${c.what} (${c.state}; ${c.place})`),
-  ...u.cases.map((c) => `  when ${c.when}: ${c.now}${c.fits ? '' : ` [should: ${c.ought}]`}`),
+  ours`* ${u.name}: ${u.promise}`,
+  ...u.counts_on.filter((c) => c.state !== 'holds').map((c) => ours`  counts on: ${c.what} (${own(c.state)}; ${c.place})`),
+  ...u.cases.map((c) => ours`  when ${c.when}: ${c.now}${c.fits ? '' : ours` [should: ${c.ought}]`}`),
 ].join('\n')).join('\n');
 
 /** Texts in stretches that fit one reader. */
@@ -128,7 +130,7 @@ export function corrected(s, again) {
   return { ...rest, title: again.title, why: again.why, change: again.change, test: runnable(again.run), first: { title: s.title, test: s.test, proof } };
 }
 
-const asText = (s, i) => `${i + 1}. ${s.file}:${s.line} ${s.wrong}\n   Start: ${s.test.start}\n   Do: ${s.test.do}\n   Must: ${s.test.must}\n   Gets: ${s.test.gets}${s.look_up ? `\n   To look up: ${s.look_up}` : ''}`;
+const asText = (s, i) => ours`${own(i + 1)}. ${s.file}:${own(s.line)} ${s.wrong}\n   Start: ${s.test.start}\n   Do: ${s.test.do}\n   Must: ${s.test.must}\n   Gets: ${s.test.gets}${s.look_up ? ours`\n   To look up: ${s.look_up}` : ''}`;
 
 /**
  * Readers may look anything up; at most so many calls at a time. looked() says how often they did. What was asked before
@@ -157,7 +159,7 @@ function settling({ repo, look, models, saw, touched = () => true, prove: run = 
   const suspicions = [], settled = new Map();
   const enter = (list) => { for (const s of list) { suspicions.push(s); s.n = suspicions.length; } return list; };
   const once = async (file, list) => {
-    const user = `# THE SUSPICIONS\n${list.map(asText).join('\n\n')}\n\n# WHAT THE READERS SAW\n${saw(file, list) || '(nothing more)'}`;
+    const user = ours`# THE SUSPICIONS\n${list.map(asText).join('\n\n')}\n\n# WHAT THE READERS SAW\n${saw(file, list) || own('(nothing more)')}`;
     // a lookup or two for each suspicion, and some to find the way
     const r = await look('settle', models.judge, ask.SETTLE, user, ask.SETTLE_SCHEMA, 8 + list.length);
     // they are numbered for this reader alone, so that one more suspicion elsewhere does not make it another question
@@ -172,7 +174,7 @@ function settling({ repo, look, models, saw, touched = () => true, prove: run = 
   };
   const weigh = async () => {
     let all = suspicions.map((s) => {
-      const base = { n: s.n, file: s.file, line: s.line, touched: touched(s), scenario: `${s.test.do} It must be so that: ${s.test.must} It is: ${s.test.gets}`, happens: 'unclear', test: null };
+      const base = { n: s.n, file: s.file, line: s.line, touched: touched(s), scenario: ours`${s.test.do} It must be so that: ${s.test.must} It is: ${s.test.gets}`, happens: 'unclear', test: null };
       const x = settled.get(s.n);
       if (!x) return { ...base, title: s.wrong, why: s.wrong, change: '', severity: 'low', kind: 'noise', who: '', when: '', way: '', reached: 'none', walk: [], untested: 'Nobody settled it.', unsettled: true };
       const { run, stopped_by, ...rest } = x;
@@ -184,7 +186,7 @@ function settling({ repo, look, models, saw, touched = () => true, prove: run = 
       const second = await Promise.all(all.map(async (s) => {
         // (wrong before as well, where the reader says that the change brought it: one of the two is mistaken)
         if (!(['cleared', 'open'].includes(s.proof?.verdict) || (s.proof?.verdict === 'before' && s.before === 'new')) || s.stopped) return null;
-        const user = `# THE SUSPICION\n${s.file}:${s.line} ${s.title}\n${s.why}\n\n# THE TEST\n${JSON.stringify(s.test, null, 1)}\n\n# WHAT CAME BACK\nBefore the change: ${JSON.stringify(s.proof.base)}\nAfter the change: ${JSON.stringify(s.proof.head)}\n\n# WHAT THE READERS SAW\n${saw(s.file, [suspicions[s.n - 1]]) || '(nothing more)'}`;
+        const user = ours`# THE SUSPICION\n${s.file}:${own(s.line)} ${s.title}\n${s.why}\n\n# THE TEST\n${JSON.stringify(s.test, null, 1)}\n\n# WHAT CAME BACK\nBefore the change: ${JSON.stringify(s.proof.base)}\nAfter the change: ${JSON.stringify(s.proof.head)}\n\n# WHAT THE READERS SAW\n${saw(s.file, [suspicions[s.n - 1]]) || own('(nothing more)')}`;
         return corrected(s, await look('again', models.judge, ask.AGAIN, user, ask.AGAIN_SCHEMA, 8));
       }));
       const tried = await prove(second.filter(Boolean)), of = new Map(tried.map((s) => [s.n, s]));
@@ -219,7 +221,7 @@ export async function settle({ repo, suspicions, saw, told, models, ledger, effo
  * @returns { suspicions, readings, trace }: every suspicion with what it came to; readings[i] is of parts[i]
  */
 export async function readChange({ repo, parts, about, under = about, models, ledger, effort, concurrency, prove = null, onRead = null }) {
-  const errors = [], told = `# THE CHANGE\n${about}`, readings = parts.map(() => null);
+  const errors = [], told = ours`# THE CHANGE\n${about}`, readings = parts.map(() => null);
   const { say, look, looked, memory } = desk({ repo, told, under, models, ledger, effort, concurrency, errors });
   const { enter, walk, weigh } = settling({
     repo, look, models, prove,
@@ -246,7 +248,7 @@ export async function readChange({ repo, parts, about, under = about, models, le
   onRead?.(readings);
 
   if (parts.length > 1) {
-    const whole = stretches(parts.map((p, i) => `# PART ${i + 1}\n${p.changed}\n\n## what its reader wrote\n${readings[i] ? retold(readings[i]) : '(nobody read it)'}`)), more = new Map();
+    const whole = stretches(parts.map((p, i) => ours`# PART ${own(i + 1)}\n${p.changed}\n\n## what its reader wrote\n${readings[i] ? retold(readings[i]) : own('(nobody read it)')}`)), more = new Map();
     for (const r of await Promise.all(whole.map((l) => look('join', models.ask, ask.JOIN, l.join('\n\n'), ask.JOIN_SCHEMA, 6)))) {
       for (const s of r?.suspicions ?? []) { raised++; more.set(s.file, [...(more.get(s.file) ?? []), { ...s, part: parts.findIndex((p) => p.file === s.file && p.lines.has(s.line)) }]); }
     }
@@ -259,7 +261,7 @@ export async function readChange({ repo, parts, about, under = about, models, le
   const out = [];
   for (const says of ['noise', 'cleared', 'open', 'breaks', 'less']) {
     const l = all.filter((s) => s.says === says), told = alike(l), heads = l.map((_, i) => i + 1).filter((n) => !told.some(([, later]) => later === n));
-    const same = heads.length > 1 && /^(breaks|less)$/.test(says) ? await say('same', ask.SAME, heads.map((n, i) => `${i + 1}. ${l[n - 1].file}:${l[n - 1].line} ${l[n - 1].title}\n   ${l[n - 1].why}`).join('\n'), ask.SAME_SCHEMA, 12000) : null;
+    const same = heads.length > 1 && /^(breaks|less)$/.test(says) ? await say('same', ask.SAME, heads.map((n, i) => ours`${own(i + 1)}. ${l[n - 1].file}:${own(l[n - 1].line)} ${l[n - 1].title}\n   ${l[n - 1].why}`).join('\n'), ask.SAME_SCHEMA, 12000) : null;
     out.push(...joined(l, [...told, ...(same?.json.groups ?? []).map((g) => g.map((n) => heads[n - 1]))]));
   }
   const count = Object.fromEntries(['breaks', 'less', 'noise', 'cleared', 'open'].map((k) => [k, out.filter((s) => s.says === k).length]));
@@ -269,9 +271,9 @@ export async function readChange({ repo, parts, about, under = about, models, le
 
 /** What the change does, file by file, and how risky it is, from what each part's reader said. */
 export async function tell({ repo, parts, readings, about, models, ledger }) {
-  const said = parts.flatMap((p, i) => (readings[i] ? [`- ${p.file}: ${readings[i].units.map((u) => `${u.name}: ${u.promise}`).join('; ')}`] : []));
+  const said = parts.flatMap((p, i) => (readings[i] ? [ours`- ${p.file}: ${together(readings[i].units.map((u) => ours`${u.name}: ${u.promise}`), '; ')}`] : []));
   if (!said.length) return null;
-  const model = models.judge, user = `# THE CHANGE\n${about}\n\n# ITS PARTS, AS THEIR READERS TOLD THEM\n${said.join('\n')}`;
+  const model = models.judge, user = ours`# THE CHANGE\n${about}\n\n# ITS PARTS, AS THEIR READERS TOLD THEM\n${said.join('\n')}`;
   const memory = new Memory(repo?.root ? readingsOf(repo.root) : null);
   const r = await heard(() => memory.answer(user, ['summary', ask.SUMMARY, ask.SUMMARY_SCHEMA, who(model)], () => callJSON({ ledger, stage: 'summary', model, system: [ask.SUMMARY], user, schema: ask.SUMMARY_SCHEMA, effort: 'low', maxTokens: 8000 })), { ledger, stage: 'summary', model, errors: [] });
   if (!r) return null;

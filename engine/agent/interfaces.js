@@ -9,10 +9,12 @@
 // the site; it is optional (the caller passes the registry's address, or
 // null) and a registry that does not answer leaves that part unscored.
 
+import { ours, own as fixed, together } from '../secrets/index.js';
+
 const ok = (r) => r.status >= 200 && r.status < 300;
 const isHtml = (r) => /text\/html/i.test(r.headers?.['content-type'] ?? '') || /^\s*<(!doctype html|html)/i.test(r.text ?? '');
 const parse = (t) => { try { return JSON.parse(t); } catch { return undefined; } };
-const short = (s, n = 100) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s));
+const short = (s, n = 100) => (String(s).length > n ? ours`${String(s).slice(0, n)}…` : String(s));
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const statusOf = (score) => (score >= 0.999 ? 'pass' : score <= 0.001 ? 'fail' : 'partial');
 const check = (id, layer, title, weight, ora) => ({ id, layer, title, weight, ora, evidence: [] });
@@ -41,12 +43,12 @@ const SCHEMA_PATHS = ['/schema.graphql', '/graphql/schema.graphql', '/schema.gql
 const GQL_HEADERS = { 'content-type': 'application/json', accept: 'application/graphql-response+json, application/json' };
 // What an answer must not carry: stack traces, internal paths, database errors.
 const LEAK = [
-  [/\bat [\w.$<>[\]]+ \([^()]*:\d+:\d+\)/, 'a JavaScript stack trace'],
-  [/Traceback \(most recent call last\)/, 'a Python traceback'],
-  [/"(stacktrace|stackTrace|exception)"\s*:/, 'an exception object in extensions'],
-  [/\bat [\w.$]+\([\w]+\.java:\d+\)/, 'a Java stack trace'],
-  [/SQLSTATE|syntax error at or near|ORA-\d{5}|SQLITE_ERROR|ER_[A-Z_]+:/, 'a database error'],
-  [/(\/home\/|\/usr\/src\/|\/var\/www\/|\/app\/node_modules\/|[A-Z]:\\\\(Users|inetpub|Program Files))/, 'a server file path'],
+  [/\bat [\w.$<>[\]]+ \([^()]*:\d+:\d+\)/, ours('a JavaScript stack trace')],
+  [/Traceback \(most recent call last\)/, ours('a Python traceback')],
+  [/"(stacktrace|stackTrace|exception)"\s*:/, ours('an exception object in extensions')],
+  [/\bat [\w.$]+\([\w]+\.java:\d+\)/, ours('a Java stack trace')],
+  [/SQLSTATE|syntax error at or near|ORA-\d{5}|SQLITE_ERROR|ER_[A-Z_]+:/, ours('a database error')],
+  [/(\/home\/|\/usr\/src\/|\/var\/www\/|\/app\/node_modules\/|[A-Z]:\\\\(Users|inetpub|Program Files))/, ours('a server file path')],
 ];
 const SECRET_FIELD = /^(password_?hash|hashed_?password|passwordDigest|password_digest|secret_?key|private_?key|api_?secret|client_?secret|salt)$/i;
 
@@ -65,7 +67,7 @@ const post = (http, url, query) => http(url, { method: 'POST', headers: GQL_HEAD
 // seen: addresses the app was seen calling ({ method, url }); html: the
 // homepage as served (a GraphQL address in its code counts as seen).
 export async function graphqlCheck(base, http, { seen = [], html = '' } = {}) {
-  const c = check('graphql', 'interfaces', 'A GraphQL API states its schema, answers errors usefully and leaks nothing', 2, ['graphql-introspection', 'graphql-schema', 'graphql-errors', 'graphql-auth-leak']);
+  const c = check('graphql', 'interfaces', ours('A GraphQL API states its schema, answers errors usefully and leaks nothing'), 2, ['graphql-introspection', 'graphql-schema', 'graphql-errors', 'graphql-auth-leak']);
   const inCode = [...String(html).matchAll(/["'`]((https?:\/\/[^"'`\s]+)?\/[^"'`\s]*(graphql|gql)[^"'`\s]*)["'`]/gi)].map((m) => m[1]);
   const fromApp = [...seen.map((x) => x.url), ...inCode].map((u) => { try { return new URL(u, base).href.split('#')[0]; } catch { return null; } })
     .filter((u) => u && GRAPHQL_URL.test(new URL(u).pathname) && sameSite(u, base));
@@ -74,13 +76,13 @@ export async function graphqlCheck(base, http, { seen = [], html = '' } = {}) {
   const hit = probes.find(isGraphql) ?? probes.find((r, i) => (r.status === 401 || r.status === 403) && fromApp.some((u) => u.split('?')[0] === cands[i]));
   if (!hit) {
     c.status = 'na'; c.score = null;
-    c.evidence.push(`no GraphQL endpoint: ${fromApp.length ? `${fromApp.length} GraphQL-looking addresses seen in the app, ` : ''}${cands.length} candidates probed (${GRAPHQL_PATHS.join(', ')}): not scored`);
+    c.evidence.push(ours`no GraphQL endpoint: ${fromApp.length ? ours`${fixed(fromApp.length)} GraphQL-looking addresses seen in the app, ` : ''}${fixed(cands.length)} candidates probed (${GRAPHQL_PATHS.join(', ')}): not scored`);
     return c;
   }
   const endpoint = hit.url;
   c.endpoint = endpoint;
   const auth = hit.status === 401 || hit.status === 403;
-  c.evidence.push(`endpoint ${endpoint}${fromApp.length ? ' (seen in the app)' : ' (found at a common path)'}: { __typename } -> ${hit.status}${auth ? ', needs a token' : ''}`);
+  c.evidence.push(ours`endpoint ${endpoint}${fromApp.length ? fixed(' (seen in the app)') : fixed(' (found at a common path)')}: { __typename } -> ${hit.status}${auth ? fixed(', needs a token') : ''}`);
   const parts = [];
   const answers = [hit];
   // 1. The schema: introspection, else a published schema file.
@@ -95,16 +97,16 @@ export async function graphqlCheck(base, http, { seen = [], html = '' } = {}) {
   }
   if (types) {
     const own = types.filter((t) => !String(t.name).startsWith('__'));
-    c.evidence.push(`introspection: open, ${own.length} types (query ${ij.data.__schema.queryType?.name ?? '?'}${ij.data.__schema.mutationType ? `, mutation ${ij.data.__schema.mutationType.name}` : ''})`);
+    c.evidence.push(ours`introspection: open, ${fixed(own.length)} types (query ${ij.data.__schema.queryType?.name ?? '?'}${ij.data.__schema.mutationType ? ours`, mutation ${ij.data.__schema.mutationType.name}` : ''})`);
     c.types = own.length;
     parts.push(1);
   } else if (published) {
-    c.evidence.push(`introspection: ${intro.status} ${short(ij?.errors?.[0]?.message ?? intro.error ?? '', 60)}; schema published at ${new URL(published.url).pathname} (${published.text.length} bytes)`);
+    c.evidence.push(ours`introspection: ${intro.status} ${short(ij?.errors?.[0]?.message ?? intro.error ?? '', 60)}; schema published at ${new URL(published.url).pathname} (${fixed(published.text.length)} bytes)`);
     parts.push(1);
   } else if (auth || intro.status === 401 || intro.status === 403) {
-    c.evidence.push(`introspection: ${intro.status} (needs a token) and no schema published at ${SCHEMA_PATHS.join(', ')}: not scored`);
+    c.evidence.push(ours`introspection: ${intro.status} (needs a token) and no schema published at ${SCHEMA_PATHS.join(', ')}: not scored`);
   } else {
-    c.evidence.push(`introspection: ${intro.status} ${short(ij?.errors?.[0]?.message ?? intro.error ?? '', 80)}; no schema published at ${SCHEMA_PATHS.join(', ')}`);
+    c.evidence.push(ours`introspection: ${intro.status} ${short(ij?.errors?.[0]?.message ?? intro.error ?? '', 80)}; no schema published at ${SCHEMA_PATHS.join(', ')}`);
     parts.push(0);
   }
   // 2. Useful errors: a field that does not exist gets errors[].message, with locations or a code.
@@ -116,30 +118,30 @@ export async function graphqlCheck(base, http, { seen = [], html = '' } = {}) {
   if (e0) {
     const located = Array.isArray(e0.locations) || typeof e0.extensions?.code === 'string';
     parts.push(located ? 1 : 0.75);
-    c.evidence.push(`unknown field: ${bad.status}, "${short(e0.message, 80)}"${located ? `${e0.locations ? ' with locations' : ''}${e0.extensions?.code ? ` code ${e0.extensions.code}` : ''}` : ' (no locations or code)'}`);
-    if (!types && /did you mean/i.test(JSON.stringify(bj))) c.evidence.push('field suggestions ("Did you mean …") reveal the schema although introspection is off');
+    c.evidence.push(ours`unknown field: ${bad.status}, "${short(e0.message, 80)}"${located ? ours`${e0.locations ? fixed(' with locations') : ''}${e0.extensions?.code ? ours` code ${e0.extensions.code}` : ''}` : fixed(' (no locations or code)')}`);
+    if (!types && /did you mean/i.test(JSON.stringify(bj))) c.evidence.push(ours('field suggestions ("Did you mean …") reveal the schema although introspection is off'));
   } else if (denied) {
     const j = gqlBody(bad);
     parts.push(j && (j.errors || j.message || j.error) ? 1 : 0.5);
-    c.evidence.push(`unknown field without a token: ${bad.status} ${j ? 'with a JSON error' : 'with no JSON error body'}`);
+    c.evidence.push(ours`unknown field without a token: ${bad.status} ${j ? fixed('with a JSON error') : fixed('with no JSON error body')}`);
   } else {
     parts.push(0);
-    c.evidence.push(`unknown field: ${bad.status || bad.error} ${isHtml(bad) ? 'an HTML page' : short(bad.text || '', 60)}: no GraphQL errors[] an agent can read`);
+    c.evidence.push(ours`unknown field: ${bad.status || bad.error} ${isHtml(bad) ? fixed('an HTML page') : short(bad.text || '', 60)}: no GraphQL errors[] an agent can read`);
   }
   // 3. Nothing leaks: no stack traces, paths or database errors; no secret fields open to anyone.
-  const leaks = answers.flatMap((r) => LEAK.filter(([re]) => re.test(r.text ?? '')).map(([, what]) => `${what} in the answer to ${r === hit ? '{ __typename }' : r === intro ? 'introspection' : 'an unknown field'}`));
+  const leaks = answers.flatMap((r) => LEAK.filter(([re]) => re.test(r.text ?? '')).map(([, what]) => ours`${what} in the answer to ${r === hit ? fixed('{ __typename }') : r === intro ? fixed('introspection') : fixed('an unknown field')}`));
   const secret = types ? types.flatMap((t) => (t.fields ?? []).filter((f) => SECRET_FIELD.test(f.name)).map((f) => `${t.name}.${f.name}`)) : [];
-  if (secret.length) leaks.push(`fields that look like secrets are open to introspection without a token: ${secret.slice(0, 4).join(', ')}`);
+  if (secret.length) leaks.push(ours`fields that look like secrets are open to introspection without a token: ${secret.slice(0, 4).join(', ')}`);
   parts.push(leaks.length ? 0 : 1);
-  c.evidence.push(leaks.length ? `leaks: ${[...new Set(leaks)].join('; ')}` : 'leaks: none (no stack traces, server paths, database errors or secret-looking fields)');
+  c.evidence.push(leaks.length ? ours`leaks: ${[...new Set(leaks)].join('; ')}` : ours('leaks: none (no stack traces, server paths, database errors or secret-looking fields)'));
   c.score = mean(parts);
   c.status = statusOf(c.score);
   if (c.score < 1) {
     const fixes = [];
-    if (parts[0] === 0) fixes.push('leave introspection on for the public schema, or publish the schema (SDL) at /schema.graphql');
-    if (!e0 && !denied) fixes.push('answer bad queries with a GraphQL errors[] array (message, locations, extensions.code), not an HTML page');
-    if (leaks.length) fixes.push('strip stack traces, file paths and database errors from error answers (production mode), and keep secret fields out of the public schema');
-    c.fix = `Make the GraphQL API usable for agents: ${fixes.join('; ') || 'add locations or an extensions.code to errors'}.`;
+    if (parts[0] === 0) fixes.push(ours('leave introspection on for the public schema, or publish the schema (SDL) at /schema.graphql'));
+    if (!e0 && !denied) fixes.push(ours('answer bad queries with a GraphQL errors[] array (message, locations, extensions.code), not an HTML page'));
+    if (leaks.length) fixes.push(ours('strip stack traces, file paths and database errors from error answers (production mode), and keep secret fields out of the public schema'));
+    c.fix = ours`Make the GraphQL API usable for agents: ${together(fixes, '; ') || fixed('add locations or an extensions.code to errors')}.`;
   }
   return c;
 }
@@ -162,7 +164,7 @@ export async function registryLookup(http, registry, { name = null, domain = nul
   for (const t of terms) {
     const r = await http(`${registry.replace(/\/$/, '')}/v0.1/servers?search=${encodeURIComponent(t)}&version=latest&limit=50`, { headers: { accept: 'application/json' }, timeout: 5000 });
     const j = ok(r) ? parse(r.text) : null;
-    if (!j || !Array.isArray(j.servers)) { error = `${r.status || r.error}`; continue; }
+    if (!j || !Array.isArray(j.servers)) { error = ours`${r.status || r.error}`; continue; }
     servers.push(...j.servers.map((s) => s.server ?? s));
   }
   if (!servers.length && error) return { listed: null, error, terms };
@@ -176,18 +178,18 @@ export async function registryLookup(http, registry, { name = null, domain = nul
 // endpoint/card/cardFrom: what the mcp check found (site.js). registry: the
 // registry's address, or null to skip the lookup (offline, or a local site).
 export async function mcpDiscoveryCheck(base, http, { endpoint = null, card = null, cardFrom = null, registry = null, domain = null } = {}) {
-  const c = check('mcp-discovery', 'discovery', 'The MCP server can be discovered: a server card where clients look, and a registry listing', 1, ['mcp-server-card', 'ai-catalog', 'mcp-registry']);
+  const c = check('mcp-discovery', 'discovery', ours('The MCP server can be discovered: a server card where clients look, and a registry listing'), 1, ['mcp-server-card', 'ai-catalog', 'mcp-registry']);
   // 1. Where the card is: an AI Catalog entry or <endpoint>/server-card (SEP-2127), else a legacy spot.
   const catR = await http(new URL('/.well-known/ai-catalog.json', base).href, { headers: { accept: 'application/ai-catalog+json, application/json' } });
   const cat = ok(catR) ? parse(catR.text) : null;
   const entry = Array.isArray(cat?.entries) ? cat.entries.find((e) => e?.type === CARD_TYPE) : null;
   let std = null;
-  if (entry?.data && typeof entry.data === 'object') std = { card: entry.data, from: '/.well-known/ai-catalog.json (embedded)' };
+  if (entry?.data && typeof entry.data === 'object') std = { card: entry.data, from: ours('/.well-known/ai-catalog.json (embedded)') };
   else if (entry?.url) {
     const r = await http(new URL(entry.url, base).href, { headers: { accept: `${CARD_TYPE}, application/json` } });
     const j = ok(r) ? parse(r.text) : null;
-    if (j && typeof j === 'object') std = { card: j, from: `/.well-known/ai-catalog.json -> ${entry.url}` };
-    else c.evidence.push(`AI Catalog names a server card at ${entry.url}, which answers ${r.status || r.error}`);
+    if (j && typeof j === 'object') std = { card: j, from: ours`/.well-known/ai-catalog.json -> ${entry.url}` };
+    else c.evidence.push(ours`AI Catalog names a server card at ${entry.url}, which answers ${r.status || r.error}`);
   }
   const ep = endpoint ?? std?.card?.remotes?.[0]?.url ?? null;
   if (!std && ep) {
@@ -196,26 +198,26 @@ export async function mcpDiscoveryCheck(base, http, { endpoint = null, card = nu
     const j = ok(r) ? parse(r.text) : null;
     if (j && typeof j === 'object' && !Array.isArray(j)) std = { card: j, from: new URL(u).pathname };
   }
-  if (!std && !card && !ep) { c.status = 'na'; c.score = null; c.evidence.push(`no MCP server found (/.well-known/ai-catalog.json ${catR.status || catR.error}; the mcp check found no card): not scored`); return c; }
-  c.evidence.push(`AI Catalog /.well-known/ai-catalog.json: ${cat ? `${(cat.entries ?? []).length} entries, ${entry ? 'one is an MCP server card' : 'none an MCP server card'}` : catR.status || catR.error}`);
+  if (!std && !card && !ep) { c.status = 'na'; c.score = null; c.evidence.push(ours`no MCP server found (/.well-known/ai-catalog.json ${catR.status || catR.error}; the mcp check found no card): not scored`); return c; }
+  c.evidence.push(ours`AI Catalog /.well-known/ai-catalog.json: ${cat ? ours`${fixed((cat.entries ?? []).length)} entries, ${entry ? fixed('one is an MCP server card') : fixed('none an MCP server card')}` : catR.status || catR.error}`);
   const parts = [];
-  if (std) { parts.push(1); c.evidence.push(`server card at a SEP-2127 location: ${std.from}`); }
-  else if (card) { parts.push(0.5); c.evidence.push(`server card only at ${cardFrom ?? 'a legacy address'}: SEP-2127 clients look in /.well-known/ai-catalog.json or at <endpoint>/server-card`); }
-  else { parts.push(0); c.evidence.push('no server card: the endpoint is known only from a <link rel="mcp">'); }
+  if (std) { parts.push(1); c.evidence.push(ours`server card at a SEP-2127 location: ${std.from}`); }
+  else if (card) { parts.push(0.5); c.evidence.push(ours`server card only at ${cardFrom ?? fixed('a legacy address')}: SEP-2127 clients look in /.well-known/ai-catalog.json or at <endpoint>/server-card`); }
+  else { parts.push(0); c.evidence.push(ours('no server card: the endpoint is known only from a <link rel="mcp">')); }
   // 2. The card says what SEP-2127 asks: a reverse-DNS name, version, description, remotes with type and url.
   const k = std?.card ?? card ?? {};
   const remotes = Array.isArray(k.remotes) ? k.remotes : [];
   const fields = { 'reverse-DNS name': REVERSE_DNS.test(k.name ?? ''), version: !!k.version, description: !!(k.description ?? k.serverInfo?.description), 'remotes (type, url)': remotes.some((x) => x?.type && x?.url) };
   parts.push(Object.values(fields).filter(Boolean).length / 4);
-  c.evidence.push(`card fields: ${Object.entries(fields).map(([f, v]) => `${f} ${v ? 'yes' : 'no'}`).join(', ')}${k.name ? ` (name "${short(k.name, 60)}")` : ''}`);
+  c.evidence.push(ours`card fields: ${together(Object.entries(fields).map(([f, v]) => ours`${f} ${v ? fixed('yes') : fixed('no')}`), ', ')}${k.name ? ours` (name "${short(k.name, 60)}")` : ''}`);
   // 3. Listed in the official MCP registry (optional lookup off the site).
-  if (!registry) c.evidence.push('registry listing: not looked up (offline, a local site, or WRKR_MCP_REGISTRY=off): not scored');
+  if (!registry) c.evidence.push(ours('registry listing: not looked up (offline, a local site, or WRKR_MCP_REGISTRY=off): not scored'));
   else {
     const look = await registryLookup(http, registry, { name: REVERSE_DNS.test(k.name ?? '') ? k.name : null, domain: domain ?? siteDomain(new URL(base).hostname), endpoint: ep ? new URL(ep, base).href : null });
-    if (look.listed === null) c.evidence.push(`registry ${registry}: no answer (${look.error}): not scored`);
+    if (look.listed === null) c.evidence.push(ours`registry ${registry}: no answer (${look.error}): not scored`);
     else {
       parts.push(look.listed ? 1 : 0);
-      c.evidence.push(`registry ${registry}: ${look.listed ? `listed as ${look.name}` : `not listed (searched ${look.terms.map((t) => `"${t}"`).join(', ')})`}`);
+      c.evidence.push(ours`registry ${registry}: ${look.listed ? ours`listed as ${look.name}` : ours`not listed (searched ${together(look.terms.map((t) => `"${t}"`), ', ')})`}`);
       c.registry = { listed: look.listed, name: look.name };
     }
   }
@@ -223,10 +225,10 @@ export async function mcpDiscoveryCheck(base, http, { endpoint = null, card = nu
   c.status = statusOf(c.score);
   if (c.score < 1) {
     const fixes = [];
-    if (parts[0] < 1) fixes.push('publish a SEP-2127 server card at <endpoint>/server-card and list it in /.well-known/ai-catalog.json (type application/mcp-server-card+json)');
-    if (parts[1] < 1) fixes.push('give the card a reverse-DNS name (com.example/app), version, description and remotes [{ type: "streamable-http", url }]');
-    if (c.registry && !c.registry.listed) fixes.push('publish the server to the official MCP registry (mcp-publisher, with a domain-verified name)');
-    c.fix = `Make the MCP server discoverable: ${fixes.join('; ')}.`;
+    if (parts[0] < 1) fixes.push(ours('publish a SEP-2127 server card at <endpoint>/server-card and list it in /.well-known/ai-catalog.json (type application/mcp-server-card+json)'));
+    if (parts[1] < 1) fixes.push(ours('give the card a reverse-DNS name (com.example/app), version, description and remotes [{ type: "streamable-http", url }]'));
+    if (c.registry && !c.registry.listed) fixes.push(ours('publish the server to the official MCP registry (mcp-publisher, with a domain-verified name)'));
+    c.fix = ours`Make the MCP server discoverable: ${together(fixes, '; ')}.`;
   }
   return c;
 }
@@ -246,7 +248,7 @@ const SPEC_TEXT = /^\s*(\{[\s\S]{0,200}"(openapi|swagger)"\s*:|(openapi|swagger)
 // document, a GraphQL endpoint)? spec: { url } of a machine-readable spec the
 // other checks found (OpenAPI, GraphQL schema or introspection), or null.
 export async function devPortalCheck(base, http, { home = null, apiSeen = false, spec = null } = {}) {
-  const c = check('dev-portal', 'discovery', 'A developer portal is linked from the site and offers a machine-readable spec', 1, ['developer-portal', 'api-docs-linked', 'openapi-linked']);
+  const c = check('dev-portal', 'discovery', ours('A developer portal is linked from the site and offers a machine-readable spec'), 1, ['developer-portal', 'api-docs-linked', 'openapi-linked']);
   const homeText = home && ok(home) ? home.text : '';
   const linked = anchors(homeText).map((a) => { try { return { ...a, url: new URL(a.href, base).href }; } catch { return null; } }).filter(Boolean)
     .filter((a) => { const u = new URL(a.url); return (sameSite(a.url, base) && (DOCS_PATH.test(u.pathname) || DOCS_HOST.test(u.hostname))) || DOCS_TEXT.test(a.text); });
@@ -258,9 +260,9 @@ export async function devPortalCheck(base, http, { home = null, apiSeen = false,
   const viaLink = lres.find(portalLike);
   const viaProbe = viaLink ? null : pres.find(portalLike);
   const portal = viaLink ?? viaProbe ?? null;
-  for (const r of lres) c.evidence.push(`linked from the homepage: ${r.url} -> ${r.status || r.error}${portalLike(r) ? ', a developer page' : fallback(r) ? ' (the app\'s fallback page)' : ''}`);
-  if (!linkedUrls.length) c.evidence.push(`no link to docs, developers or API pages on the homepage; probed ${probeUrls.map((u) => new URL(u).pathname).join(', ')}: ${viaProbe ? `found ${new URL(viaProbe.url).pathname}` : 'nothing'}`);
-  if (!portal && !apiSeen && !spec) { c.status = 'na'; c.score = null; c.evidence.push('no API seen and no developer page: not scored'); return c; }
+  for (const r of lres) c.evidence.push(ours`linked from the homepage: ${r.url} -> ${r.status || r.error}${portalLike(r) ? fixed(', a developer page') : fallback(r) ? fixed(' (the app\'s fallback page)') : ''}`);
+  if (!linkedUrls.length) c.evidence.push(ours`no link to docs, developers or API pages on the homepage; probed ${probeUrls.map((u) => new URL(u).pathname).join(', ')}: ${viaProbe ? ours`found ${new URL(viaProbe.url).pathname}` : fixed('nothing')}`);
+  if (!portal && !apiSeen && !spec) { c.status = 'na'; c.score = null; c.evidence.push(ours('no API seen and no developer page: not scored')); return c; }
   const parts = [portal ? (viaLink ? 1 : 0.5) : 0];
   // The spec: one the other checks found, or one the portal page links.
   let specAt = spec?.url ?? null;
@@ -271,15 +273,15 @@ export async function devPortalCheck(base, http, { home = null, apiSeen = false,
     if (s) specAt = s.url;
   }
   parts.push(specAt ? 1 : 0);
-  c.evidence.push(`machine-readable spec: ${specAt ?? 'none found (OpenAPI, GraphQL schema, or one the portal links)'}`);
+  c.evidence.push(ours`machine-readable spec: ${specAt ?? fixed('none found (OpenAPI, GraphQL schema, or one the portal links)')}`);
   c.portal = portal ? portal.url : null;
   c.score = mean(parts);
   c.status = statusOf(c.score);
   if (c.score < 1) {
     const fixes = [];
-    if (!viaLink) fixes.push(portal ? `link ${new URL(portal.url).pathname} from the homepage (header or footer: "Developers" or "API")` : 'publish a developer page (/developers or /docs/api) and link it from the homepage');
-    if (!specAt) fixes.push('offer the OpenAPI document (or the GraphQL schema) there as a file agents can fetch');
-    c.fix = `Give agents a way in to the API: ${fixes.join('; ')}.`;
+    if (!viaLink) fixes.push(portal ? ours`link ${new URL(portal.url).pathname} from the homepage (header or footer: "Developers" or "API")` : ours('publish a developer page (/developers or /docs/api) and link it from the homepage'));
+    if (!specAt) fixes.push(ours('offer the OpenAPI document (or the GraphQL schema) there as a file agents can fetch'));
+    c.fix = ours`Give agents a way in to the API: ${together(fixes, '; ')}.`;
   }
   return c;
 }

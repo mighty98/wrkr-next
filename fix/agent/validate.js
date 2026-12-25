@@ -11,7 +11,8 @@
 // The result is the minimal character edit, in fix/plan.js's edit format.
 import { readFileSync } from 'node:fs';
 import { readTag } from '../source.js';
-import { parseColor, ratio } from '../color.js';
+import { parseColor, ratio, sameTint } from '../color.js';
+import { ours, own } from '../../engine/secrets/index.js';
 
 const A11Y_ATTRS = /^(aria-[\w-]+|alt|role|for|htmlFor|id|tabindex|tabIndex|lang|title|autocomplete|autoComplete|scope|headers|type|i18n(-[\w-]+)?|focusable)$/;
 const STYLE_ATTRS = /^(style|class|className|sx)$/;
@@ -73,11 +74,19 @@ function visibleWords(text) {
   return s.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
 }
 const attrKey = (a) => a.name ?? a.raw;
+// Lines of a file with the tags they begin or end in: one attribute on a line of its own is no text, and what it belongs to
+// says whether it may change.
+function wholeTags(text, from, to) {
+  let a = from, b = to;
+  for (let i = text.lastIndexOf('<', from - 1); i >= 0 && i > from - 4000; i = i ? text.lastIndexOf('<', i - 1) : -1) { const t = readTag(text, i); if (t && t.end > from) a = i; }
+  for (let i = text.lastIndexOf('<', to - 1); i >= a; i = i ? text.lastIndexOf('<', i - 1) : -1) { const t = readTag(text, i); if (t && t.end > b) b = t.end; }
+  return text.slice(a, b);
+}
 
 function checkMarkup(oldText, newText, { family, conv }) {
   const ow = visibleWords(oldText), nw = visibleWords(newText);
   const srOnly = conv.srOnly && newText.includes(conv.srOnly.replace(/^MUI /, ''));
-  if (ow.join(' ') !== nw.join(' ') && !(srOnly && ow.every((w) => nw.includes(w)))) return `it changes visible text ("${ow.join(' ').slice(0, 60)}" -> "${nw.join(' ').slice(0, 60)}")`;
+  if (ow.join(' ') !== nw.join(' ') && !(srOnly && ow.every((w) => nw.includes(w)))) return ours`it changes visible text ("${ow.join(' ').slice(0, 60)}" -> "${nw.join(' ').slice(0, 60)}")`;
   const ot = tagsIn(oldText), nt = tagsIn(newText);
   // Pair tags in order; tags left over in the new text are additions, and
   // only label/helper elements may be added.
@@ -85,21 +94,21 @@ function checkMarkup(oldText, newText, { family, conv }) {
   let j = 0;
   for (const b of nt) {
     const a = ot[j];
-    if (a && (b.name === a.name || sameRole(a.name, b.name))) { pairs.push([a, b]); j++; } else if (!/^(label|span|main|title|VisuallyHidden)$/.test(b.name)) return `it adds a <${b.name}> element`;
+    if (a && (b.name === a.name || sameRole(a.name, b.name))) { pairs.push([a, b]); j++; } else if (!/^(label|span|main|title|VisuallyHidden)$/.test(b.name)) return ours`it adds a <${b.name}> element`;
   }
-  if (j < ot.length) return `it removes or renames <${ot[j].name}>`;
+  if (j < ot.length) return ours`it removes or renames <${ot[j].name}>`;
   for (const [a, b] of pairs) {
     const na = new Map(b.attrs.map((x) => [attrKey(x), x]));
     for (const x of a.attrs) {
       const k = attrKey(x);
       const y = na.get(k);
       const allowed = (x.name && A11Y_ATTRS.test(x.name)) || (STYLE_FAMILIES.has(family) && x.name && STYLE_ATTRS.test(x.name));
-      if (!y && !allowed) return `it removes \`${x.raw}\``;
-      if (y && y.raw !== x.raw && !allowed) return `it changes \`${x.raw}\` to \`${y.raw}\``;
+      if (!y && !allowed) return ours`it removes \`${x.raw}\``;
+      if (y && y.raw !== x.raw && !allowed) return ours`it changes \`${x.raw}\` to \`${y.raw}\``;
     }
     if (conv.i18n) for (const y of b.attrs) {
       const x = a.attrs.find((z) => attrKey(z) === attrKey(y));
-      if (y.name && TEXT_ATTRS.test(y.name) && !y.bound && y.value?.trim() && (!x || x.raw !== y.raw)) return `it adds the literal ${y.name}="${y.value}" but this repo puts text through ${conv.i18n.fn}`;
+      if (y.name && TEXT_ATTRS.test(y.name) && !y.bound && y.value?.trim() && (!x || x.raw !== y.raw)) return ours`it adds the literal ${y.name}="${y.value}" but this repo puts text through ${conv.i18n.fn}`;
     }
   }
   return null;
@@ -122,12 +131,12 @@ function checkColours(oldText, newText) {
   const added = newText.split('\n').filter((l) => !had.has(l.trim()));
   const defs = (s) => new Map([...s.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)].map((m) => [m[1], m[2].trim()]));
   const before = defs(oldText);
-  for (const [k, v] of defs(newText)) if (before.has(k) && before.get(k) !== v) return `it gives the existing token ${k} a new value (it changes every use)`;
+  for (const [k, v] of defs(newText)) if (before.has(k) && before.get(k) !== v) return ours`it gives the existing token ${k} a new value (it changes every use)`;
   for (const l of added) {
     if (/^\s*--/.test(l)) continue;
-    if (/\bstyle\s*=\s*["'{][^"'}]*color|\[style\.color\]|\bcolor\s*:\s*['"]/i.test(l)) return 'it sets the colour in an inline style; use a token in a rule';
+    if (/\bstyle\s*=\s*["'{][^"'}]*color|\[style\.color\]|\bcolor\s*:\s*['"]/i.test(l)) return ours('it sets the colour in an inline style; use a token in a rule');
     const m = /(?:^|[\s;{])(?:color|background-color|fill)\s*:\s*([^;}]+)/i.exec(l);
-    if (m && !/^\s*var\(/.test(m[1]) && /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(/i.test(m[1])) return `it writes the colour literal "${m[1].trim()}" in a rule; use a token (or define one in the theme block)`;
+    if (m && !/^\s*var\(/.test(m[1]) && /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(/i.test(m[1])) return ours`it writes the colour literal "${m[1].trim()}" in a rule; use a token (or define one in the theme block)`;
   }
   return null;
 }
@@ -181,7 +190,7 @@ export function plannedProblem(all, mine, { known = new Map(), links = null } = 
     let b = c.indexOf('\n', at + e.text.length);
     if (b < 0) b = c.length;
     const lines = c.slice(a, b);
-    for (const m of lines.matchAll(/var\(\s*(--[\w-]+)/g)) if (!defs.has(m[1]) && !t.includes(m[1])) return `the planned set uses ${m[1]}, defined nowhere (two edits composed a token name)`;
+    for (const m of lines.matchAll(/var\(\s*(--[\w-]+)/g)) if (!defs.has(m[1]) && !t.includes(m[1])) return ours`the planned set uses ${m[1]}, defined nowhere (two edits composed a token name)`;
     if (links?.links?.length) {
       const decl = /(?:^|[\s;{])color\s*:\s*([^;}\n]+)/i.exec(lines);
       const now = decl && resolve(decl[1].replace(/\s*!important\s*$/, ''));
@@ -190,11 +199,20 @@ export function plannedProblem(all, mine, { known = new Map(), links = null } = 
         const lc = parseColor(l.color);
         if (!lc || l.underline || ratio(was, lc) < 3) continue;
         const r = ratio(now, lc);
-        if (r < 3) return `with the new text colour the link "${l.name}" is apart from its text by ${r.toFixed(2)}:1 only (3:1 needed, or an underline)`;
+        if (r < 3) return ours`with the new text colour the link "${l.name}" is apart from its text by ${own(r.toFixed(2))}:1 only (3:1 needed, or an underline)`;
       }
     }
   }
   return null;
+}
+
+// The text colour a contrast fix ends with: { was, now, same }. same: it is the old one lighter or darker; 'grey turned green'
+// passes every check and is another design. `now` is null when the edit does not say it plainly.
+export function newColour(edits, was, known = new Map()) {
+  const old = parseColor(was), text = edits.map((e) => e.newLines ?? e.text).join('\n'), defs = new Map([...known, ...[...text.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)].map((m) => [m[1], m[2].trim()])]);
+  const value = (v, n = 0) => { const m = /^var\(\s*(--[\w-]+)/.exec(v); return !m ? v : n < 9 && defs.has(m[1]) ? value(defs.get(m[1]), n + 1) : null; };
+  const set = [...text.matchAll(/(?:^|[\s;{"'])color\s*[:=]\s*["']?([^;}"'\n]+)/g)].map((m) => value(m[1].replace(/!important/, '').trim())), now = set.map((v) => v && parseColor(v));
+  return { was, now: set.find(Boolean) ?? null, same: !!(old && now.length && now.every((c) => c && sameTint(old, c))) };
 }
 
 // The lowest brace depth reached reading the text (below 0: it closes a block opened before it).
@@ -222,7 +240,7 @@ export function dropRepeatedTokens(edits, taken) {
       const m = /^\s*(--[\w-]+)\s*:\s*([^;}\n]+);?\s*$/.exec(l);
       const had = m ? defs.get(`${e.rel}\0${m[1]}`) : undefined;
       if (had !== undefined) {
-        if (had !== m[2].trim()) return { conflict: `it defines ${m[1]} as ${m[2].trim()}, another fix as ${had}` };
+        if (had !== m[2].trim()) return { conflict: ours`it defines ${m[1]} as ${m[2].trim()}, another fix as ${had}` };
         if (by.has(`${e.rel}\0${m[1]}`)) uses.add(by.get(`${e.rel}\0${m[1]}`));
         continue;
       }
@@ -245,7 +263,7 @@ export function dropRepeatedTokens(edits, taken) {
     if (b < 0) b = t.length;
     const line = t.slice(a, e.start) + e.text + t.slice(e.end, b);
     let renamed = line;
-    for (const [from, to] of renames) renamed = renamed.replace(new RegExp(`${from}(?![\\w-])`, 'g'), to);
+    for (const [from, to] of renames) renamed = renamed.replace(new RegExp(ours`${from}(?![\\w-])`, 'g'), to);
     if (renamed !== line) out[i] = { ...e, start: a, end: b, text: renamed };
   }
   return { edits: out, uses: [...uses].filter((x) => !out.includes(x)) };
@@ -256,13 +274,13 @@ const sameRole =(a, b) => (/^h[1-6]$/.test(a) && /^(h[1-6]|p|div)$/.test(b)) || 
 // changes: [{ file (rel), startLine, endLine, replacement }]; sites: the plan;
 // windows: [{ rel, file, from, to }] the model was shown.
 export async function validateChange(changes, sites, windows, { family, conv }) {
-  if (!changes.length) return { ok: false, why: 'the answer has no edit' };
+  if (!changes.length) return { ok: false, why: ours('the answer has no edit') };
   const byFile = new Map();
   for (const c of changes) {
     const w = windows.find((x) => x.rel === c.file && c.startLine >= x.from && c.endLine <= x.to);
-    if (!w) return { ok: false, why: `${c.file} lines ${c.startLine}-${c.endLine} are outside the source it was shown` };
-    if (!sites.some((s) => s.file === c.file && c.startLine >= s.startLine && c.endLine <= s.endLine)) return { ok: false, why: `${c.file} lines ${c.startLine}-${c.endLine} are outside its plan` };
-    if (c.endLine < c.startLine) return { ok: false, why: 'an edit ends before it starts' };
+    if (!w) return { ok: false, why: ours`${c.file} lines ${own(c.startLine)}-${own(c.endLine)} are outside the source it was shown` };
+    if (!sites.some((s) => s.file === c.file && c.startLine >= s.startLine && c.endLine <= s.endLine)) return { ok: false, why: ours`${c.file} lines ${own(c.startLine)}-${own(c.endLine)} are outside its plan` };
+    if (c.endLine < c.startLine) return { ok: false, why: ours('an edit ends before it starts') };
     byFile.set(c.file, [...(byFile.get(c.file) ?? []), { ...c, abs: w.file }]);
   }
   const edits = [];
@@ -271,7 +289,7 @@ export async function validateChange(changes, sites, windows, { family, conv }) 
     const text = readFileSync(file, 'utf8');
     const starts = lineStarts(text);
     const sorted = [...list].sort((a, b) => a.startLine - b.startLine);
-    for (let i = 1; i < sorted.length; i++) if (sorted[i].startLine <= sorted[i - 1].endLine) return { ok: false, why: `two edits overlap in ${rel}` };
+    for (let i = 1; i < sorted.length; i++) if (sorted[i].startLine <= sorted[i - 1].endLine) return { ok: false, why: ours`two edits overlap in ${rel}` };
     let next = text;
     const local = [];
     for (const c of [...sorted].reverse()) {
@@ -288,23 +306,23 @@ export async function validateChange(changes, sites, windows, { family, conv }) 
       const edit = { file, rel, start: s + p, end: s + oldLines.length - q, text: repl.slice(p, repl.length - q), oldLines, newLines: repl, line: c.startLine };
       // A new rule goes after the block it is in, not inside it by closing
       // and reopening it (a rule dropped into :root splits the theme in two).
-      if ((family === 'contrast' || /\.(css|scss|less|sass)$/.test(rel)) && lowestDepth(repl) < lowestDepth(oldLines)) return { ok: false, why: `${rel}:${c.startLine}: it closes the block it is in to insert a rule; add a new rule after the block` };
+      if ((family === 'contrast' || /\.(css|scss|less|sass)$/.test(rel)) && lowestDepth(repl) < lowestDepth(oldLines)) return { ok: false, why: ours`${rel}:${own(c.startLine)}: it closes the block it is in to insert a rule; add a new rule after the block` };
       if (family === 'contrast') {
         const why = checkColours(oldLines, repl);
-        if (why) return { ok: false, why: `${rel}:${c.startLine}: ${why}` };
+        if (why) return { ok: false, why: ours`${rel}:${own(c.startLine)}: ${why}` };
       }
       if (!/\.(css|scss|less|sass|json|ya?ml)$/.test(rel)) {
-        const why = checkMarkup(oldLines, repl, { family, conv });
-        if (why) return { ok: false, why: `${rel}:${c.startLine}: ${why}` };
+        const why = checkMarkup(wholeTags(text, s, e), wholeTags(text.slice(0, s) + repl + text.slice(e), s, s + repl.length), { family, conv });
+        if (why) return { ok: false, why: ours`${rel}:${own(c.startLine)}: ${why}` };
       }
       next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);
       local.push(edit);
     }
     if (!local.length) continue;
-    if (await parseProblems(rel, next) > await parseProblems(rel, text)) return { ok: false, why: `${rel} no longer parses after the edit` };
-    if (!/\.(css|scss|less|sass|json|ya?ml|[cm]?[jt]sx?)$/.test(rel) && !sameBalance(tagBalance(text), tagBalance(next))) return { ok: false, why: `${rel}: the edit leaves tags unbalanced` };
+    if (await parseProblems(rel, next) > await parseProblems(rel, text)) return { ok: false, why: ours`${rel} no longer parses after the edit` };
+    if (!/\.(css|scss|less|sass|json|ya?ml|[cm]?[jt]sx?)$/.test(rel) && !sameBalance(tagBalance(text), tagBalance(next))) return { ok: false, why: ours`${rel}: the edit leaves tags unbalanced` };
     edits.push(...local);
   }
-  if (!edits.length) return { ok: false, why: 'the edit changes nothing' };
+  if (!edits.length) return { ok: false, why: ours('the edit changes nothing') };
   return { ok: true, edits };
 }

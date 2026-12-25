@@ -11,7 +11,7 @@ fn project(name: &str) -> bool {
 
 /// {"dependencies": {"net8.0": {"Pkg": {"type": "Direct", "resolved": "1.2.3"}}}}
 pub fn lock(repo: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON ({e})"))?;
+    let v: Value = serde_json::from_str(text).map_err(|e| ours!("not valid JSON ({})", e))?;
     let frameworks = v.get("dependencies").and_then(|d| d.as_object()).ok_or("no dependencies in it")?;
     for (name, info) in frameworks.values().filter_map(|p| p.as_object()).flatten() {
         let ty = info.get("type").and_then(|t| t.as_str()).unwrap_or("");
@@ -45,7 +45,7 @@ struct Project {
 }
 
 fn parse(text: &str) -> Result<Project, String> {
-    let doc = Document::parse(text).map_err(|e| format!("not valid XML ({e})"))?;
+    let doc = Document::parse(text).map_err(|e| ours!("not valid XML ({})", e))?;
     let mut p = Project { items: vec![], props: BTreeMap::new() };
     for n in doc.descendants().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
@@ -94,7 +94,7 @@ pub fn read(repo: &Repo, covered: &BTreeSet<String>, out: &mut Found) {
             Ok(p) => {
                 files.insert(f.clone(), p);
             }
-            Err(why) => out.unchecked(f, NUGET, format!("cannot be read: {why}"), []),
+            Err(why) => out.unchecked(f, NUGET, ours!("cannot be read: {}", why), []),
         }
     }
     for (f, p) in files.iter().filter(|(f, _)| !covered.contains(*f) && !base(f).eq_ignore_ascii_case("directory.packages.props")) {
@@ -124,7 +124,7 @@ pub fn read(repo: &Repo, covered: &BTreeSet<String>, out: &mut Found) {
 
 /// packages.config lists every package it installs, the pulled-in ones too.
 pub fn packages_config(_: &Repo, path: &str, text: &str, out: &mut Found) -> Result<(), String> {
-    let doc = Document::parse(text).map_err(|e| format!("not valid XML ({e})"))?;
+    let doc = Document::parse(text).map_err(|e| ours!("not valid XML ({})", e))?;
     for n in doc.root_element().children().filter(|n| n.tag_name().name() == "package") {
         if let (Some(id), Some(At::Exact(v))) = (attr(n, "id"), attr(n, "version").map(exact)) {
             out.deps.push(Dep { dev: attr(n, "developmentDependency") == Some("true"), direct: true, ..Dep::new(NUGET, id, &v, path) });

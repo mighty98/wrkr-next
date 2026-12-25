@@ -1,4 +1,4 @@
-// Claude calls with exact cost accounting. Secrets never leave: every way out of here, a client's fetch or a coding
+// Claude calls with exact cost accounting. Texts are looked at for secrets first, pictures are not: every way out of here, a client's fetch or a coding
 // agent's line, takes them out first (engine/secrets). Every call records tokens (incl.
 // cache reads/writes) and dollars, so each review reports what it cost.
 import { allows, agentAllowed, requireAllowed } from './ai-policy.js';
@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import Anthropic from '@anthropic-ai/sdk';
-import { sending } from '../../../secrets/index.js';
+import { all, counting, ours, own, sending, written, together } from '../../../secrets/index.js';
+import { isQuestion } from '../../../secrets/judge.js';
 import { AcpAgent, extractJSON, schemaErrors } from './acp.js';
 import { agentChoice, KNOWN, loginCommand, showCmd } from './agents.js';
 
@@ -95,10 +96,30 @@ function theAgent() {
   return agents.get(cwd);
 }
 
-function asText(content) {
+/** A question to a model: what it costs to ask first which texts may be shown is written down with it. */
+const asked = (ledger, fn) => { const t0 = Date.now(); return counting(({ model, usage }) => ledger.add({ stage: 'texts', model, ...usage, usd: costOf(model, { input_tokens: usage.input, output_tokens: usage.output, cache_read_input_tokens: usage.cache_read, cache_creation_input_tokens: usage.cache_write }), ms: Date.now() - t0 }), fn); };
+
+/** What a model answered with a key. It was shown what went through the door and nothing else, so its words can be shown as ours; not so once it was given a picture, which nobody looks at for secrets. */
+function answered(text, saw) {
+  let json;
+  try { json = JSON.parse(text); } catch { return { json: null, raw: text }; }
+  return saw ? { json } : { json: written(json), ours: true };
+}
+const picturesOf = (content) => (Array.isArray(content) ? content.filter((c) => c?.type === 'image') : []);
+/** Text for an agent; each picture is named where it stood, and goes along beside the text. */
+function asText(content, seen = { n: 0 }) {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((c) => (typeof c === 'string' ? c : c?.type === 'text' ? c.text : '')).join('\n\n');
+  if (Array.isArray(content)) return content.map((c) => (typeof c === 'string' ? c : c?.type === 'text' ? c.text : c?.type === 'image' ? ours`[picture ${own(++seen.n)}]` : '')).join('\n\n');
   return '';
+}
+
+/** Can whoever answers be shown a picture? With a key, yes; a coding agent says so itself. */
+export async function takesPictures() { return agentMode() ? theAgent().takesPictures() : hasKey(); }
+/** A question with a picture for somebody who cannot take one: said, never asked without it. */
+const noPictures = (who) => Object.assign(new Error(`${who} cannot be shown a picture, so this was not asked.`), { noPictures: true });
+/** An address of one's own refused a question that had a picture. Whether the picture was the reason, only its own words can say. */
+async function withPictures(user, call) {
+  try { return await call(); } catch (e) { if (e?.status === 400 && process.env.ANTHROPIC_BASE_URL && picturesOf(user).length) throw Object.assign(new Error(`The AI at your own address refused a question with a picture: ${String(e.message || e).slice(0, 300)}`), { cause: e }); throw e; }
 }
 
 /**
@@ -108,11 +129,13 @@ function asText(content) {
  * Cost is 0 to us and recorded as "paid by your plan".
  */
 export async function agentJSON({ ledger, stage, system, messages, schema, model, reads = false }) {
-  const a = theAgent();
+  const a = theAgent(), pictures = messages.flatMap((m) => picturesOf(m.content)), seen = { n: 0 };
+  if (pictures.length && !await a.takesPictures()) throw noPictures(a.choice.label);
   const answerRule = ['Answer with exactly one JSON object and nothing else (no prose, no code fence). It must match this JSON Schema:', JSON.stringify(schema)].join('\n');
-  const convo = messages.map((m, i) => (messages.length === 1 ? asText(m.content)
-    : `### ${m.role === 'assistant' ? 'YOUR EARLIER ANSWER' : i === 0 ? 'TASK' : 'FOLLOW-UP'}\n${asText(m.content)}`)).join('\n\n');
-  const base = ['You are running as a code reviewer for thewrkr. ' + (reads ? 'You may read and search the files of this project; do not edit anything or run commands.' : 'Everything you need is below; do not edit files or run commands.'), '', ...system, '', convo, '', answerRule].join('\n');
+  const convo = messages.map((m, i) => (messages.length === 1 ? asText(m.content, seen)
+    : ours`### ${own(m.role === 'assistant' ? 'YOUR EARLIER ANSWER' : i === 0 ? 'TASK' : 'FOLLOW-UP')}\n${asText(m.content, seen)}`)).join('\n\n');
+  const base = [ours(`You are running as a code reviewer for thewrkr. ${reads ? 'You may read and search the files of this project; do not edit anything or run commands.' : 'Everything you need is below; do not edit files or run commands.'}`), '', ...system, '', convo, '', answerRule].join('\n');
+  ours(answerRule);
   // the same size of model as with a key, by the name agents give it; what the person set themselves comes first
   const size = process.env.WRKR_AGENT_MODEL || /haiku|sonnet|opus/.exec(model || '')?.[0];
   let prompt = base;
@@ -120,7 +143,8 @@ export async function agentJSON({ ledger, stage, system, messages, schema, model
     const t0 = Date.now();
     let r;
     try {
-      r = await a.prompt(prompt, size ? { model: size } : {});
+      // (the question which texts may be shown has none in it)
+      r = await a[isQuestion(system[0]) ? 'session' : 'prompt'](prompt, { ...(size ? { model: size } : {}), pictures });
     } catch (e) {
       const msg = friendlyAgentError(a, e);
       ledger.add({ stage, model: `agent:${a.choice.id}`, input: 0, output: 0, cache_read: 0, cache_write: 0, usd: 0, paid_by: 'your plan', ms: Date.now() - t0, error: msg });
@@ -131,7 +155,7 @@ export async function agentJSON({ ledger, stage, system, messages, schema, model
     ledger.add({ stage, model: `agent:${a.choice.id}`, input: r.usage?.inputTokens || 0, output: r.usage?.outputTokens || 0, cache_read: 0, cache_write: 0, usd: 0, paid_by: 'your plan', ms: r.ms, stop: r.stopReason, ...(r.model ? { agent_model: r.model } : {}), ...(r.tools ? { tool_calls: r.tools } : {}), ...(errs.length ? { problem: errs.slice(0, 3).join('; ') } : {}) });
     if (!errs.length) return { json, assistant: [{ type: 'text', text: JSON.stringify(json) }] };
     if (json === null && looksLikeAgentRefusal(r.text)) throw Object.assign(new Error(`${a.choice.label} said: ${r.text.trim().slice(0, 300)}`), { agentFailed: true });
-    const again = `Your previous answer could not be used: ${errs.slice(0, 5).join('; ')}. Answer again with only the JSON object.`;
+    const again = ours`Your previous answer could not be used: ${together(errs.slice(0, 5), '; ')}. Answer again with only the JSON object.`;
     prompt = `${base}\n\n${again}`;
   }
   return { json: null, assistant: [] };
@@ -153,9 +177,12 @@ export function friendlyAgentError(a, e) {
 
 /**
  * One structured call. `system` is an array of text blocks; the last stable
- * block gets a cache breakpoint so repeated units in a PR reuse it.
+ * block gets a cache breakpoint so repeated units in a PR reuse it. `user` is text, or a list of
+ * { type: 'text', text } and { type: 'image', source: { type: 'base64', media_type, data } }; where nobody can take a
+ * picture the call fails with `noPictures`.
  */
 export async function callJSON({ ledger, stage, model, system, user, schema, effort = 'medium', maxTokens = 32000 }) {
+  all(schema);
   if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema, model });
   const c = getClient();
   const sys = system.map((text, i) => ({ type: 'text', text, ...(i === system.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) }));
@@ -171,9 +198,9 @@ export async function callJSON({ ledger, stage, model, system, user, schema, eff
   const t0 = Date.now();
   let msg;
   if (useFallback) {
-    msg = await c.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage();
+    msg = await asked(ledger, () => withPictures(user, () => c.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }).finalMessage()));
   } else {
-    msg = await c.messages.stream(params).finalMessage();
+    msg = await asked(ledger, () => withPictures(user, () => c.messages.stream(params).finalMessage()));
   }
   const u = msg.usage || {};
   const servedBy = msg.model || model;
@@ -181,7 +208,7 @@ export async function callJSON({ ledger, stage, model, system, user, schema, eff
   ledger.add({ stage, model: servedBy, input: u.input_tokens || 0, output: u.output_tokens || 0, cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0, usd, ms: Date.now() - t0, stop: msg.stop_reason });
   if (msg.stop_reason === 'refusal') return { json: null, refused: true };
   const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  try { return { json: JSON.parse(text) }; } catch { return { json: null, raw: text }; }
+  return answered(text, picturesOf(user).length);
 }
 
 /**
@@ -189,16 +216,17 @@ export async function callJSON({ ledger, stage, model, system, user, schema, eff
  * After `turns` rounds of lookups the answer is due.
  */
 export async function lookJSON({ ledger, stage, model, system, user, schema, tools, run, effort = 'medium', maxTokens = 16000, turns = 8 }) {
+  all(schema);
   // an agent has its own way to read the project it works in
   if (agentMode()) return agentJSON({ ledger, stage, system, messages: [{ role: 'user', content: user }], schema, model, reads: true });
   const c = getClient(), sys = system.map((text, i) => ({ type: 'text', text, ...(i === system.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}) }));
-  const messages = [{ role: 'user', content: [{ type: 'text', text: user }] }];
+  const messages = [{ role: 'user', content: typeof user === 'string' ? [{ type: 'text', text: user }] : [...user] }];
   let looked = 0;
   for (let turn = 0; ; turn++) {
     // what was said so far is read from the cache on the next turn
     const last = messages.at(-1).content.at(-1), t0 = Date.now();
     last.cache_control = { type: 'ephemeral' };
-    const msg = await c.messages.stream({ model, max_tokens: maxTokens, system: sys, messages, tools, ...(turn >= turns ? { tool_choice: { type: 'none' } } : {}), output_config: { effort, format: { type: 'json_schema', schema } } }).finalMessage();
+    const msg = await asked(ledger, () => withPictures(user, () => c.messages.stream({ model, max_tokens: maxTokens, system: sys, messages, tools, ...(turn >= turns ? { tool_choice: { type: 'none' } } : {}), output_config: { effort, format: { type: 'json_schema', schema } } }).finalMessage()));
     delete last.cache_control;
     const u = msg.usage || {};
     ledger.add({ stage, model: msg.model || model, input: u.input_tokens || 0, output: u.output_tokens || 0, cache_read: u.cache_read_input_tokens || 0, cache_write: u.cache_creation_input_tokens || 0, usd: costOf(msg.model || model, u), ms: Date.now() - t0, stop: msg.stop_reason });
@@ -206,13 +234,13 @@ export async function lookJSON({ ledger, stage, model, system, user, schema, too
     const calls = msg.content.filter((b) => b.type === 'tool_use');
     if (msg.stop_reason !== 'tool_use' || !calls.length) {
       const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-      try { return { json: JSON.parse(text), looked }; } catch { return { json: null, raw: text, looked }; }
+      return { ...answered(text, picturesOf(user).length), looked };
     }
     looked += calls.length;
     messages.push({ role: 'assistant', content: msg.content });
     const answers = await Promise.all(calls.map(async (b) => {
       try { return { type: 'tool_result', tool_use_id: b.id, content: String(await run(b.name, b.input ?? {})).slice(0, 16000) }; } catch (e) { return { type: 'tool_result', tool_use_id: b.id, is_error: true, content: String(e?.message || e).slice(0, 300) }; }
     }));
-    messages.push({ role: 'user', content: [...answers, ...(turn + 1 >= turns ? [{ type: 'text', text: 'That was the last lookup. Decide with what you have seen.' }] : [])] });
+    messages.push({ role: 'user', content: [...answers, ...(turn + 1 >= turns ? [{ type: 'text', text: ours('That was the last lookup. Decide with what you have seen.') }] : [])] });
   }
 }

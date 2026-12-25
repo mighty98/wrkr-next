@@ -22,6 +22,7 @@ import { closeAgent, resetClient } from '../model/llm.js';
 import { applyAiPolicy, requireAllowed } from '../model/ai-policy.js';
 import { toReport } from '../report/v1.js';
 import { assertReport } from '../report.js';
+import { ours } from '../../../secrets/index.js';
 
 const AI_ENV = ['WRKR_AGENT', 'WRKR_AGENT_CMD', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'OPENAI_API_KEY', 'WRKR_AI', 'WRKR_AI_URL', 'WRKR_AI_ALLOW', 'WRKR_AI_AGENTS'];
 let queue = Promise.resolve();
@@ -34,13 +35,13 @@ export function aiEnv(ai) {
     if (ai.startsWith('agent:')) return { env: { WRKR_AGENT: ai.slice(6) } };
     if (ai.startsWith('endpoint:')) return { env: { ANTHROPIC_BASE_URL: ai.slice(9), ANTHROPIC_API_KEY: process.env.WRKR_AI_KEY || 'none' } };
     if (ai === 'key') return null;
-    throw new Error(`ai: unknown value "${ai}" (use auto, none, agent:<name>, endpoint:<URL>, or { key })`);
+    throw new Error(ours`ai: unknown value "${ai}" (use auto, none, agent:<name>, endpoint:<URL>, or { key })`);
   }
   if (ai.agent) return { env: { WRKR_AGENT: ai.agent } };
   if (ai.agentCmd) return { env: { WRKR_AGENT_CMD: ai.agentCmd } };
   if (ai.key || ai.endpoint) return { env: { ANTHROPIC_API_KEY: ai.key || process.env.WRKR_AI_KEY || 'none', ...(ai.endpoint ? { ANTHROPIC_BASE_URL: ai.endpoint } : {}) } };
   if (ai.source === 'none') return { noLlm: true, env: {} };
-  throw new Error('ai: give agent, agentCmd, key or endpoint');
+  throw new Error(ours('ai: give agent, agentCmd, key or endpoint'));
 }
 
 const git = (cwd, args, { input, env } = {}) =>
@@ -57,10 +58,10 @@ function commitOnHead(root, diff, title) {
     try {
       git(root, ['apply', '--cached', '--whitespace=nowarn', '-'], { input: diff.endsWith('\n') ? diff : diff + '\n', env });
     } catch (e) {
-      throw new Error(`the diff does not apply to HEAD of ${root}: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+      throw new Error(ours`the diff does not apply to HEAD of ${root}: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
     }
     const tree = git(root, ['write-tree'], { env });
-    const head = git(root, ['commit-tree', tree, '-p', base, '-m', title || 'change under review'], { env });
+    const head = git(root, ['commit-tree', tree, '-p', base, '-m', title || ours('change under review')], { env });
     return { base, head };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -71,7 +72,7 @@ function commitOnHead(root, diff, title) {
 function scratchRepo(diff, title) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-diff-'));
   const files = parseDiff(diff.replace(/\r\n/g, '\n'));
-  if (!files.length) throw new Error('diff: no file changes found (expected a unified diff with "diff --git" headers)');
+  if (!files.length) throw new Error(ours('diff: no file changes found (expected a unified diff with "diff --git" headers)'));
   const write = (p, lines) => { const f = path.join(dir, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, lines.join('\n') + '\n'); };
   const pre = new Map();
   for (const f of files) {
@@ -97,7 +98,7 @@ function scratchRepo(diff, title) {
     write(f.path, lines);
   }
   git(dir, ['add', '-A']);
-  git(dir, ['commit', '-q', '--allow-empty', '-m', title || 'change under review'], { env: ID });
+  git(dir, ['commit', '-q', '--allow-empty', '-m', title || ours('change under review')], { env: ID });
   return { dir, base: 'HEAD~1', head: 'HEAD' };
 }
 
@@ -173,7 +174,7 @@ export async function review(opts = {}) {
     } else if (root) {
       args = { ...rest, root: git(root, ['rev-parse', '--show-toplevel']), base: rest.base || defaultBaseOf(root) };
     } else {
-      throw new Error('review: give diff (a unified diff), root (a git checkout), or both');
+      throw new Error(ours('review: give diff (a unified diff), root (a git checkout), or both'));
     }
     if (noLlm) args.noLlm = true;
     try {

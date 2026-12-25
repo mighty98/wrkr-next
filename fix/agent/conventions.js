@@ -4,6 +4,7 @@
 // the text is byte-identical run to run and stays in the prompt cache.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { ours, own } from '../../engine/secrets/index.js';
 
 const LIBS = ['@mui/material', '@material-ui/core', 'react-admin', 'antd', '@chakra-ui/react', '@mantine/core', 'react-bootstrap', 'bootstrap', 'vuetify', 'element-plus', 'quasar', '@angular/material', 'primeng', 'primevue', 'svelte-material-ui', 'flowbite', '@headlessui/react', '@radix-ui/react-dialog', 'tailwindcss', 'styled-components', '@emotion/react', '@fortawesome/fontawesome-svg-core', 'react-icons', 'lucide-react'];
 
@@ -48,7 +49,7 @@ export function conventions(root, ctx) {
     for (const f of files) for (const line of f.text.split('\n')) {
       if (i18n.examples.length >= 4) break;
       c.re.lastIndex = 0;
-      if (c.re.test(line) && line.trim().length < 160) i18n.examples.push(`${f.rel}: ${line.trim()}`);
+      if (c.re.test(line) && line.trim().length < 160) i18n.examples.push(ours`${f.rel}: ${line.trim()}`);
     }
     const locales = [];
     walkJson(root, root, locales);
@@ -58,10 +59,10 @@ export function conventions(root, ctx) {
   const ariaLabels = [];
   for (const f of files) for (const m of f.text.matchAll(/<[\w.-]+[^<>]*?\saria-label=(?:"[^"]*"|\{[^}]*\})[^<>]*?\/?>/g)) {
     if (ariaLabels.length >= 5) break;
-    if (m[0].length < 180) ariaLabels.push(`${f.rel}: ${m[0].replace(/\s+/g, ' ')}`);
+    if (m[0].length < 180) ariaLabels.push(ours`${f.rel}: ${m[0].replace(/\s+/g, ' ')}`);
   }
 
-  const tokens = [...ctx.tokens().entries()].sort(([a], [b]) => a.localeCompare(b)).slice(0, 40).map(([name, list]) => `${name}: ${list[0].original}`);
+  const tokens = [...ctx.tokens().entries()].sort(([a], [b]) => a.localeCompare(b)).slice(0, 40).map(([name, list]) => ours`${name}: ${list[0].original}`);
   const srOnly = /\.(sr-only|visually-hidden|visuallyhidden|screen-reader-text|a11y-hidden)\b/.exec(ctx.sheets.map((s) => s.text ?? '').join('\n') + all)?.[1] ?? (libraries.includes('@mui/material') ? 'MUI visuallyHidden' : null);
 
   return { libraries, i18n, ariaLabels, tokens, srOnly, frameworks: [...new Set(files.map((f) => f.kind))].sort() };
@@ -69,15 +70,15 @@ export function conventions(root, ctx) {
 
 export function conventionsText(c) {
   const L = [];
-  L.push(`Frameworks (file kinds): ${c.frameworks.join(', ') || 'unknown'}`);
-  L.push(`Component and style libraries: ${c.libraries.join(', ') || 'none detected'}`);
+  L.push(ours`Frameworks (file kinds): ${c.frameworks.join(', ') || own('unknown')}`);
+  L.push(ours`Component and style libraries: ${c.libraries.join(', ') || own('none detected')}`);
   if (c.i18n) {
-    L.push(`i18n: ${c.i18n.name}, function ${c.i18n.fn}, ${c.i18n.uses} uses. Every new user-facing string (aria-label, alt, label text) must go through it.`);
-    for (const e of c.i18n.examples) L.push(`  e.g. ${e}`);
-    if (c.i18n.localeFiles.length) L.push(`  locale files: ${c.i18n.localeFiles.join(', ')}`);
-  } else L.push('i18n: none detected; new strings are literal, in the language of the page.');
-  if (c.ariaLabels.length) { L.push('How this repo writes aria-label:'); for (const a of c.ariaLabels) L.push(`  ${a}`); }
-  if (c.tokens.length) L.push(`Colour tokens: ${c.tokens.join('; ')}`);
-  L.push(`Visually-hidden helper: ${c.srOnly ?? 'none detected'}`);
+    L.push(ours`i18n: ${c.i18n.name}, function ${c.i18n.fn}, ${own(c.i18n.uses)} uses. Every new user-facing string (aria-label, alt, label text) must go through it.`);
+    for (const e of c.i18n.examples) L.push(ours`  e.g. ${e}`);
+    if (c.i18n.localeFiles.length) L.push(ours`  locale files: ${c.i18n.localeFiles.join(', ')}`);
+  } else L.push(ours('i18n: none detected; new strings are literal, in the language of the page.'));
+  if (c.ariaLabels.length) { L.push(ours('How this repo writes aria-label:')); for (const a of c.ariaLabels) L.push(ours`  ${a}`); }
+  if (c.tokens.length) L.push(ours`Colour tokens: ${c.tokens.join('; ')}`);
+  L.push(ours`Visually-hidden helper: ${c.srOnly ?? own('none detected')}`);
   return L.join('\n');
 }

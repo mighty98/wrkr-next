@@ -8,7 +8,8 @@
 //   explain_finding / fix_finding   any finding of the latest reports
 // Every result is also kept as the latest report of its area (.wrkr/latest/<area>.json),
 // served as an MCP resource. The JSON of the review and security engines: docs/MCP.md.
-import { hide } from '../engine/secrets/index.js';
+import { NOTE, all, hide, its, keeper, opened, ours, own, sealed, together, vouch } from '../engine/secrets/index.js';
+import { QUESTION } from '../engine/secrets/judge.js';
 import { z } from 'zod';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
@@ -79,19 +80,41 @@ export const latestFile = (root, area) => join(root, '.wrkr', 'latest', `${area}
 
 export function readLatest(root, area) {
   const f = latestFile(root, area);
-  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+  return existsSync(f) ? opened(JSON.parse(readFileSync(f, 'utf8'))) : null;
 }
 
 export function saveLatest(root, area, data) {
   mkdirSync(join(root, '.wrkr', 'latest'), { recursive: true });
-  writeFileSync(latestFile(root, area), JSON.stringify(hide({ area, date: new Date().toISOString(), ...data }), null, 1));
+  writeFileSync(latestFile(root, area), JSON.stringify(sealed(hide({ area, date: new Date().toISOString(), ...data }), true), null, 1));
 }
 
 // ---- helpers ----
 
-// (Whoever called is an AI: no secret of the project in an answer either. A patch with one in it is put in by the tool itself, `apply`.)
+// (Without the secrets that are known; what an AI gets of it is for the door to say, below.)
 const result = (summary, data) => ({ content: [{ type: 'text', text: hide(summary) }, ...(data === undefined ? [] : [{ type: 'text', text: JSON.stringify(hide(data), null, 1) }])] });
 const problem = (s) => ({ content: [{ type: 'text', text: hide(s) }], isError: true });
+
+/**
+ * The door of `wrkr mcp`: whoever calls is an AI, and everything it gets goes through here, whichever tool or resource it
+ * is from and whichever field a text is in: answers, errors, reports. What nobody has judged is hidden. The memory is one of
+ * its own: what the caller clears counts for the caller, and is neither written down nor believed by anybody else.
+ */
+export function door(deps) {
+  const caller = deps.caller ??= keeper({ writes: false });
+  const know = (args) => { for (const dir of new Set([deps.root, resolve(deps.root, args?.path ?? '.')])) if (existsSync(dir)) caller.project(dir); };
+  const data = (text) => { try { const v = /^[{[]/.test(text) ? JSON.parse(text) : null; return v && typeof v === 'object' ? v : text; } catch { return text; } };
+  return {
+    /** The answer of a tool. */
+    async answer(name, args, r) {
+      know(args);
+      const value = r.content.map((c) => data(c.text)), at = { said: args }, n = await caller.unseen(value, at), sent = caller.leaving(value, at).map((v) => (typeof v === 'string' ? v : JSON.stringify(v, null, 1)));
+      if (n && name !== 'clear_texts') { deps.heldBack = { args, r, value }; sent[0] += ours`\n${own(n)} text${n === 1 ? '' : own('s')} of this answer ${n === 1 ? own('is') : own('are')} hidden: nobody has said yet that ${n === 1 ? own('it is') : own('they are')} no secret of this project. If you need ${n === 1 ? own('it') : own('them')}, call clear_texts with no answers: you get questions about ${n === 1 ? own('it') : own('them')}, and after your answers this answer again.`; }
+      return { ...r, content: r.content.map((c, i) => ({ ...c, text: sent[i] })) };
+    },
+    /** What a resource holds. */
+    async resource(value) { know(); await caller.unseen(value, {}); return JSON.stringify(caller.leaving(value), null, 1); },
+  };
+}
 
 const gitSync = (bin, args, cwd) => spawnSync(bin, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
@@ -115,17 +138,23 @@ function binaryFor(deps, area) {
   return /\.[cm]?js$/i.test(p) ? { bin: process.execPath, pre: [p] } : { bin: p, pre: [] };
 }
 
+/** The report of an engine of ours. It says which sentences in it are its own; one that says nothing gets nothing for granted. */
+function read(text) {
+  const { ours: marks } = JSON.parse(text), data = opened(JSON.parse(text));
+  if (marks) { if (data.output_schema) all(data.output_schema); if (data.tool) all(data.tool); }
+  return marks && !marks.wrote ? vouch(data) : data;
+}
 async function runBinary(deps, area, args, { cwd, input, raw = false, env, answer }) {
   const b = binaryFor(deps, area);
   if (!b) return { missing: true };
-  const r = await deps.exec(b.bin, [...b.pre, ...args], { cwd, input, env: answer ? { ...env, WRKR_PROVE: '1' } : env, answer, live: (l) => deps.log?.(`  ${l}`) });
+  const r = await deps.exec(b.bin, [...b.pre, ...args], { cwd, input, env: { ...env, WRKR_OURS: '1', ...(answer ? { WRKR_PROVE: '1' } : {}) }, answer, live: (l) => deps.log?.(ours`  ${l}`) });
   if (raw) return r;
   let data = null;
-  try { data = JSON.parse(r.stdout); } catch { /* reported below */ }
+  try { data = read(r.stdout); } catch { /* reported below */ }
   if (!data || !Array.isArray(data.findings) || (r.code !== 0 && r.code !== 1)) {
     // (what it did comes first in its log, why it stopped comes last)
-    const said = (r.stderr || r.stdout).split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join(' ').slice(-800);
-    return { error: `The ${area} engine exited ${r.code}${data ? '' : ' without a JSON report'}: ${said}` };
+    const said = data?.error ?? (r.stderr || r.stdout).split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join(' ').slice(-800);
+    return { error: ours`The ${own(area)} engine exited ${own(r.code)}${data ? '' : own(' without a JSON report')}: ${said}` };
   }
   return { data };
 }
@@ -134,26 +163,28 @@ const SEV = ['critical', 'high', 'medium', 'low', 'info'];
 function summarizeCode(area, data) {
   const by = {};
   for (const f of data.findings) by[f.severity ?? 'info'] = (by[f.severity ?? 'info'] ?? 0) + 1;
-  const counts = SEV.filter((s) => by[s]).map((s) => `${by[s]} ${s}`).join(', ');
-  const L = [`${area === 'review' ? 'Code review' : 'Security'}: ${data.findings.length ? `${data.findings.length} findings (${counts})` : 'nothing found'}${data.target?.base ? ` on changes since ${data.target.base}` : ''}.`];
+  const counts = together(SEV.filter((s) => by[s]).map((s) => ours`${own(by[s])} ${own(s)}`), ', ');
+  const L = [ours`${area === 'review' ? own('Code review') : own('Security')}: ${data.findings.length ? ours`${own(data.findings.length)} findings (${counts})` : own('nothing found')}${data.target?.base ? ours` on changes since ${data.target.base}` : ''}.`];
   for (const f of [...data.findings].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity)).slice(0, 15)) {
-    L.push(`- [${f.severity ?? 'info'}] ${f.title ?? f.rule ?? 'finding'}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}${f.fix?.patch ? '  (fix available)' : ''}`);
+    L.push(ours`- [${its(f, 'severity') ?? own('info')}] ${f.title ?? its(f, 'rule') ?? own('finding')}${f.file ? ours` (${f.file}${f.line ? ours`:${its(f, 'line')}` : ''})` : ''}  id: ${its(f, 'id')}${f.fix?.patch ? own('  (fix available)') : ''}`);
   }
-  if (data.findings.length > 15) L.push(`... and ${data.findings.length - 15} more (resource wrkr://report/${area}).`);
+  if (data.findings.length > 15) L.push(ours`... and ${own(data.findings.length - 15)} more (resource wrkr://report/${own(area)}).`);
   const less = data.details?.show === 'brief' && data.details.less_important;
-  if (less) L.push(`${less} less important thing${less === 1 ? '' : 's'} not listed (nothing breaks): show "all" lists them.`);
-  if (data.findings.length) L.push('Use explain_finding or fix_finding with an id.');
+  if (less) L.push(ours`${own(less)} less important thing${less === 1 ? '' : own('s')} not listed (nothing breaks): show "all" lists them.`);
+  if (data.findings.length) L.push(ours('Use explain_finding or fix_finding with an id.'));
   const gaps = area === 'security' ? uncheckedLines(data.details?.unchecked) : [];
-  if (gaps.length) L.push('Dependencies not checked for known vulnerabilities:', ...gaps.map((g) => `- ${g}`));
+  if (gaps.length) L.push(ours('Dependencies not checked for known vulnerabilities:'), ...gaps.map((g) => ours`- ${g}`));
+  const apart = area === 'review' ? uncheckedLines(data.details?.unchecked) : [];
+  if (apart.length) L.push(ours('What the review did not look at, or not to the end:'), ...apart.map((g) => ours`- ${g}`));
   const unused = area === 'security' ? unusedLine(data.details?.unreachable) : '';
   if (unused) L.push(unused);
   if (area === 'security') {
     const access = accessLine(data.details);
     if (access) L.push(access);
     const asked = questionLines((data.details?.questions ?? []).filter((q) => q.ai)), less = (data.details?.hardening ?? []).filter((f) => f.ai), advice = adviceLines((data.details?.hardening ?? []).filter((f) => !f.ai)), dropped = droppedLine((data.details?.dismissed ?? []));
-    if (asked.length) L.push(`${QUESTIONS}:`, ...asked.map((q) => `- ${q}`));
-    if (less.length) L.push('Less important (little to get there, but worth a change):', ...less.map((f) => `- ${f.title} (${f.file}:${f.line}): ${f.message}`));
-    if (advice.length) L.push(`${ADVICE}:`, ...advice.map((a) => `- ${a}`));
+    if (asked.length) L.push(ours`${own(QUESTIONS)}:`, ...asked.map((q) => ours`- ${q}`));
+    if (less.length) L.push(ours('Less important (little to get there, but worth a change):'), ...less.map((f) => ours`- ${f.title} (${f.file}:${its(f, 'line')}): ${f.message}`));
+    if (advice.length) L.push(ours`${own(ADVICE)}:`, ...advice.map((a) => ours`- ${a}`));
     if (dropped) L.push(dropped);
   }
   return L.join('\n');
@@ -164,9 +195,9 @@ export const AGENT_NAMES = ['claude', 'codex', 'gemini', 'copilot', 'opencode'];
 
 /** Review and fix speak Anthropic's API: an OpenAI key alone runs only test & verify. */
 export const aiForCode = (ai, env = process.env) => (ai?.source === 'key' && !env.ANTHROPIC_API_KEY?.trim()
-  ? { source: 'none', label: 'no AI: OPENAI_API_KEY is used by test & verify only; code review and fix need a coding agent (`wrkr ai`) or ANTHROPIC_API_KEY', env: { WRKR_AI: 'none' } } : ai);
+  ? { source: 'none', label: ours('no AI: OPENAI_API_KEY is used by test & verify only; code review and fix need a coding agent (`wrkr ai`) or ANTHROPIC_API_KEY'), env: { WRKR_AI: 'none' } } : ai);
 
-const notInstalled = (area) => `The ${area === 'review' ? 'code review' : 'security'} engine is missing from this install of the wrkr. Install it again: npm i -g thewrkr`;
+const notInstalled = (area) => ours`The ${area === 'review' ? own('code review') : own('security')} engine is missing from this install of the wrkr. Install it again: npm i -g thewrkr`;
 
 // ---- findings across the latest reports ----
 
@@ -193,41 +224,42 @@ export function findFinding(root, id0) {
 }
 
 // What a tool gives as evidence: the line itself, or (test & verify) what the two versions did.
-const evidenceText = (e) => (typeof e === 'string' ? `Evidence: ${e}` : [e.call ? `Called: ${e.call}` : null, e.base != null ? `Before the change: ${typeof e.base === 'string' ? e.base : JSON.stringify(e.base)}` : null, e.head != null ? `With the change: ${typeof e.head === 'string' ? e.head : JSON.stringify(e.head)}` : null].filter(Boolean).join('\n') || null);
+const evidenceText = (e) => (typeof e === 'string' ? ours`Evidence: ${e}` : [e.call ? ours`Called: ${e.call}` : null, e.base != null ? ours`Before the change: ${typeof e.base === 'string' ? e.base : JSON.stringify(e.base)}` : null, e.head != null ? ours`With the change: ${typeof e.head === 'string' ? e.head : JSON.stringify(e.head)}` : null].filter(Boolean).join('\n') || null);
 
 function explainText(hit) {
   const f = hit.finding;
   if (hit.area === 'accessibility') {
     const ex = f.explanation ?? {};
     return [
-      `${f.kind === 'fail' ? 'Fails' : 'Needs review against'} WCAG ${f.sc.join(', ') || '(best practice)'} (level ${f.level}): ${ex.title ?? f.rule}`,
-      `Where: ${f.locator}, on ${f.states?.length ?? f.occurrences.length} page state(s): ${(f.states ?? []).slice(0, 5).join(', ')}`,
-      ex.why ? `Why it matters: ${ex.why}` : null,
-      ex.fix ? `How to fix: ${ex.fix}` : null,
-      f.evidence?.excerpt ? `Markup: ${f.evidence.excerpt}` : null,
-      ex.url ? `More: ${ex.url}` : null,
-      `Rule ${f.rule}; finding ${f.fingerprint} (${f.delta ?? 'new'}).`,
+      ours`${f.kind === 'fail' ? own('Fails') : own('Needs review against')} WCAG ${f.sc.length ? its(f, 'sc') : own('(best practice)')} (level ${its(f, 'level')}): ${ex.title ?? its(f, 'rule')}`,
+      ours`Where: ${f.locator}, on ${own(f.states?.length ?? f.occurrences.length)} page state(s): ${(f.states ?? []).slice(0, 5).join(', ')}`,
+      ex.why ? ours`Why it matters: ${ex.why}` : null,
+      ex.fix ? ours`How to fix: ${ex.fix}` : null,
+      f.evidence?.excerpt ? ours`Markup: ${f.evidence.excerpt}` : null,
+      ex.url ? ours`More: ${ex.url}` : null,
+      ours`Rule ${its(f, 'rule')}; finding ${its(f, 'fingerprint')} (${its(f, 'delta') ?? own('new')}).`,
     ].filter(Boolean).join('\n');
   }
   if (hit.area === 'agent-readiness') {
-    return [`Agent readiness check ${f.id}: ${f.title}`, f.status ? `Status: ${f.status}${f.points ? ` (${f.points.earned}/${f.points.max} points)` : ''}` : `Across states: ${f.mean}% (short in ${f.failingIn}/${f.states})`, ...(f.evidence ?? []).slice(0, 8).map((e) => `- ${e}`), f.fix ? `How to fix: ${f.fix}` : null].filter(Boolean).join('\n');
+    return [ours`Agent readiness check ${its(f, 'id')}: ${f.title}`, f.status ? ours`Status: ${f.status}${f.points ? ours` (${its(f.points, 'earned')}/${its(f.points, 'max')} points)` : ''}` : ours`Across states: ${its(f, 'mean')}% (short in ${its(f, 'failingIn')}/${its(f, 'states')})`, ...(f.evidence ?? []).slice(0, 8).map((e) => ours`- ${e}`), f.fix ? ours`How to fix: ${f.fix}` : null].filter(Boolean).join('\n');
   }
-  return [`[${f.severity ?? 'info'}] ${f.title ?? f.rule}${f.file ? ` in ${f.file}${f.line ? `:${f.line}` : ''}` : ''}`, f.message, f.cwe ? `CWE: ${f.cwe}` : null, f.evidence ? evidenceText(f.evidence) : null, f.fix?.description && f.fix.description !== (f.title ?? f.rule) ? `How to fix: ${f.fix.description}` : null, f.fix?.patch ? 'A patch is available: fix_finding with this id.' : null].filter(Boolean).join('\n');
+  return [ours`[${its(f, 'severity') ?? own('info')}] ${f.title ?? its(f, 'rule')}${f.file ? ours` in ${f.file}${f.line ? ours`:${its(f, 'line')}` : ''}` : ''}`, f.message, f.cwe ? ours`CWE: ${f.cwe}` : null, f.evidence ? evidenceText(f.evidence) : null, f.fix?.description && f.fix.description !== (f.title ?? f.rule) ? ours`How to fix: ${f.fix.description}` : null, f.fix?.patch ? ours('A patch is available: fix_finding with this id.') : null].filter(Boolean).join('\n');
 }
 
 // ---- the tools ----
 
 export function makeTools(deps) {
+  deps.caller ??= keeper({ writes: false });
   async function browserOk() {
     const b = await deps.browser();
-    return b.ok ? null : problem(`No browser to check pages in (${b.reason}). Install one once: wrkr install-browser`);
+    return b.ok ? null : problem(ours`No browser to check pages in (${b.reason}). Install one once: wrkr install-browser`);
   }
 
   // The same path as `wrkr fix <id|report.json>` (codeFixes): the patch is made with the user's own
   // AI and proven on a copy; apply=true is the user's yes and applies proven fixes only.
   const fixTool = {
     name: 'fix',
-    title: 'Fix code review and security findings (proven)',
+    title: ours('Fix code review and security findings (proven)'),
     description: 'Fix one finding (id) or every code review / security finding of a report file (report). The patch is written by your own AI (your coding agent over ACP first, e.g. agent "claude"; else your key or endpoint), then proven on a copy of the repository: a small test fails before and passes after, the build and typecheck stay green, and for security the finding no longer fires on a re-scan. Each finding comes back as "proven" (with its diff), "no proven fix" (with why; a patch that failed its proof is not offered) or "suggestion". Nothing is written unless apply=true.',
     schema: {
       id: z.string().min(4).optional().describe('finding id (from wrkr check, review_change or scan_security)'),
@@ -250,24 +282,24 @@ export function makeTools(deps) {
         L.push(code.fixText(fx));
         if (apply && fx.diff) {
           if (deliver === 'pr') {
-            if (!depUpgrades) { chosen.push(fx); L.push('Goes into the fix pull request.'); } else {
-              const s = await shipFixes(deps, r.dir, [fx], { mode: 'pr', prNumber: pr_number, title: `fix(deps): ${fx.title}` });
+            if (!depUpgrades) { chosen.push(fx); L.push(ours('Goes into the fix pull request.')); } else {
+              const s = await shipFixes(deps, r.dir, [fx], { mode: 'pr', prNumber: pr_number, title: ours`fix(deps): ${fx.title}` });
               fx.delivered = s;
-              L.push(s.error ? `Not opened: ${s.error}` : `Opened ${s.pr.url ?? `#${s.pr.number}`} (${s.branch} → ${s.base})`);
+              L.push(s.error ? ours`Not opened: ${s.error}` : ours`Opened ${s.pr.url ?? `#${s.pr.number}`} (${s.branch} → ${s.base})`);
             }
           } else {
             const a = code.applyFix(r.dir, fx);
             fx.applied = a.ok;
             if (a.ok) chosen.push(fx);
-            L.push(a.ok ? `Applied to ${r.dir}: ${a.files.join(', ')}` : `Not applied: ${a.why}`);
+            L.push(a.ok ? ours`Applied to ${r.dir}: ${a.files.join(', ')}` : ours`Not applied: ${a.why}`);
           }
-        } else if (fx.diff) L.push('Not applied (apply=true applies it).');
+        } else if (fx.diff) L.push(ours('Not applied (apply=true applies it).'));
         L.push('');
       }
       if (chosen.length && deliver !== 'tree') {
         const s = await shipFixes(deps, r.dir, chosen, { mode: deliver, prNumber: pr_number });
         for (const fx of chosen) fx.delivered = s;
-        L.push(s.error ? `Not delivered: ${s.error}` : deliver === 'pr' ? `Opened ${s.pr.url ?? `#${s.pr.number}`} (${s.branch} → ${s.base}) with ${chosen.length} fix(es).` : `Committed ${s.commit.slice(0, 12)} on ${s.branch}${s.pushed ? ' and pushed' : ''}.`);
+        L.push(s.error ? ours`Not delivered: ${s.error}` : deliver === 'pr' ? ours`Opened ${s.pr.url ?? `#${s.pr.number}`} (${s.branch} → ${s.base}) with ${own(chosen.length)} fix(es).` : ours`Committed ${s.commit.slice(0, 12)} on ${s.branch}${s.pushed ? own(' and pushed') : ''}.`);
       }
       const data = { ai: r.ai, cost: r.cost, fixes: r.fixes.map(({ changed, ...f }) => f) };
       return result(L.join('\n').trimEnd(), data);
@@ -277,7 +309,7 @@ export function makeTools(deps) {
   return [
     {
       name: 'check_accessibility',
-      title: 'Check accessibility (WCAG 2.2)',
+      title: ours('Check accessibility (WCAG 2.2)'),
       description: 'Check a running web page or app, or a folder with a built site, for WCAG 2.2 accessibility failures. Every finding has evidence (element, markup, screenshot) and an id for explain_finding / fix_finding. Give url (e.g. http://localhost:3000) or app (a folder with index.html); with neither, .wrkr.yml is used.',
       schema: {
         url: z.string().optional().describe('page or app URL to check'),
@@ -290,15 +322,15 @@ export function makeTools(deps) {
         const cfg = readConfig(deps.root);
         url ??= app ? undefined : cfg.url;
         app ??= url ? undefined : cfg.app;
-        if (!url && !app) return problem('Give url (a running page or app) or app (a folder with a built site), or set url in .wrkr.yml (wrkr init).');
-        if (url && !/^https?:\/\//i.test(url)) return problem(`Not a web address: ${url}`);
+        if (!url && !app) return problem(ours('Give url (a running page or app) or app (a folder with a built site), or set url in .wrkr.yml (wrkr init).'));
+        if (url && !/^https?:\/\//i.test(url)) return problem(ours`Not a web address: ${url}`);
         pages ??= cfg.pages ? Number(cfg.pages) : 1;
         const bad = await browserOk();
         if (bad) return bad;
         let served = null;
         if (app) {
           const dir = resolve(deps.root, app);
-          if (!existsSync(dir) || !statSync(dir).isDirectory()) return problem(`No such folder: ${dir}`);
+          if (!existsSync(dir) || !statSync(dir).isDirectory()) return problem(ours`No such folder: ${dir}`);
           served = await deps.serveDir(dir);
           url = served.url;
         }
@@ -321,14 +353,14 @@ export function makeTools(deps) {
           await deps.record?.('accessibility', { report });
           const s = report.summary;
           const ok = report.pages.filter((p) => p.status === 'ok').length;
-          if (before) deps.log?.(`  ${before} there before this change, not listed (all of them: ${join(outDir, 'report.html')})`);
-          const L = [`Accessibility of ${app ?? url}: ${s.fail} failures, ${s.review} to review, on ${ok}/${report.pages.length} pages checked.`];
-          if (s.delta?.previousRuns) L.push(`Since the last check: ${s.delta.new} new, ${s.delta.regressed} regressed, ${s.delta.fixed} fixed.`);
-          for (const p of report.pages.filter((x) => x.status !== 'ok')) L.push(`Not checked: ${p.key}: ${p.error ?? p.status}`);
-          for (const f of report.findings.slice(0, 15)) L.push(`- [${f.kind}, ${f.level}] ${f.explanation?.title ?? f.rule} (WCAG ${f.sc.join(', ') || 'best practice'}): ${f.locator}  id: ${f.fingerprint.slice(0, 12)}`);
-          if (report.findings.length > 15) L.push(`... and ${report.findings.length - 15} more (resource wrkr://report/accessibility).`);
-          if (ok === 0) L.push('No page could be checked, so this run proves nothing.');
-          L.push(`Full report: ${join(outDir, 'report.html')}`);
+          if (before) deps.log?.(ours`  ${own(before)} there before this change, not listed (all of them: ${join(outDir, 'report.html')})`);
+          const L = [ours`Accessibility of ${app ?? url}: ${its(s, 'fail')} failures, ${its(s, 'review')} to review, on ${own(ok)}/${own(report.pages.length)} pages checked.`];
+          if (s.delta?.previousRuns) L.push(ours`Since the last check: ${its(s.delta, 'new')} new, ${its(s.delta, 'regressed')} regressed, ${its(s.delta, 'fixed')} fixed.`);
+          for (const p of report.pages.filter((x) => x.status !== 'ok')) L.push(ours`Not checked: ${p.key}: ${p.error ?? p.status}`);
+          for (const f of report.findings.slice(0, 15)) L.push(ours`- [${its(f, 'kind')}, ${its(f, 'level')}] ${f.explanation?.title ?? its(f, 'rule')} (WCAG ${f.sc.length ? its(f, 'sc') : own('best practice')}): ${f.locator}  id: ${its(f, 'fingerprint', (v) => v.slice(0, 12))}`);
+          if (report.findings.length > 15) L.push(ours`... and ${own(report.findings.length - 15)} more (resource wrkr://report/accessibility).`);
+          if (ok === 0) L.push(ours('No page could be checked, so this run proves nothing.'));
+          L.push(ours`Full report: ${join(outDir, 'report.html')}`);
           return result(L.join('\n'), { summary: s, pages: report.pages.map((p) => ({ key: p.key, status: p.status, fail: p.fail, review: p.review, ...(p.error && { error: p.error }) })), findings: report.findings.slice(0, 50).map((f) => ({ id: f.fingerprint, rule: f.rule, kind: f.kind, level: f.level, sc: f.sc, locator: f.locator, states: f.states, delta: f.delta })) });
         } finally {
           served?.close();
@@ -337,7 +369,7 @@ export function makeTools(deps) {
     },
     {
       name: 'check_agent_readiness',
-      title: 'Check agent readiness',
+      title: ours('Check agent readiness'),
       description: 'Can AI agents find, read and operate this site? Scores 0-100 (A+..F): llms.txt, robots rules for AI agents, sitemap, markdown, APIs and MCP, and whether each page\'s controls are named and operable. Returns the fixes worth the most points first.',
       schema: {
         url: z.string().optional().describe('site or page URL (default: url in .wrkr.yml)'),
@@ -345,23 +377,23 @@ export function makeTools(deps) {
       },
       async run({ url, pages = [] }) {
         url ??= readConfig(deps.root).url;
-        if (!url) return problem('Give url, or set url in .wrkr.yml (wrkr init).');
-        for (const u of [url, ...pages]) if (!/^https?:\/\//i.test(u)) return problem(`Not a web address: ${u}`);
+        if (!url) return problem(ours('Give url, or set url in .wrkr.yml (wrkr init).'));
+        for (const u of [url, ...pages]) if (!/^https?:\/\//i.test(u)) return problem(ours`Not a web address: ${u}`);
         const bad = await browserOk();
         if (bad) return bad;
         const r = await deps.agentReadiness({ urls: [url, ...pages], log: deps.log });
         saveLatest(deps.root, 'agent-readiness', { target: url, result: r });
         await deps.record?.('agent_readiness', { result: r });
-        const L = [`Agent readiness of ${r.app}: ${r.score}/100, grade ${r.grade}${r.uncapped !== r.score ? ` (capped from ${r.uncapped})` : ''}.`];
-        for (const c of r.caps ?? []) L.push(`Capped at ${c.max}: ${c.why}`);
-        for (const c of r.site.filter((x) => x.status === 'fail' || x.status === 'partial')) L.push(`- ${c.status}: ${c.title}  id: agent:${c.id}`);
-        if (r.next?.length) { L.push('Fixes worth the most:'); for (const n of r.next.slice(0, 5)) L.push(`- +${n.gain} points: ${n.fix}  (id: agent:${n.check})`); }
-        return result(L.join('\n'), { score: r.score, grade: r.grade, caps: r.caps, parts: r.parts, site: r.site.map((c) => ({ id: `agent:${c.id}`, status: c.status, title: c.title, points: c.points })), operability: r.operability, next: r.next });
+        const L = [ours`Agent readiness of ${r.app}: ${its(r, 'score')}/100, grade ${its(r, 'grade')}${r.uncapped !== r.score ? ours` (capped from ${r.uncapped})` : ''}.`];
+        for (const c of r.caps ?? []) L.push(ours`Capped at ${its(c, 'max')}: ${c.why}`);
+        for (const c of r.site.filter((x) => x.status === 'fail' || x.status === 'partial')) L.push(ours`- ${its(c, 'status')}: ${c.title}  id: agent:${its(c, 'id')}`);
+        if (r.next?.length) { L.push(ours('Fixes worth the most:')); for (const n of r.next.slice(0, 5)) L.push(ours`- +${its(n, 'gain')} points: ${n.fix}  (id: agent:${its(n, 'check')})`); }
+        return result(L.join('\n'), { score: r.score, grade: r.grade, caps: r.caps, parts: r.parts, site: r.site.map((c) => ({ id: ours`agent:${its(c, 'id')}`, status: c.status, title: c.title, points: c.points })), operability: r.operability, next: r.next });
       },
     },
     {
       name: 'review_change',
-      title: 'Review code changes',
+      title: ours('Review code changes'),
       description: 'Review the changes in a git working tree (against a base branch) or a pull request for bugs, risky changes and broken conventions. Runs on this computer, with your own coding agent (over ACP) or key. With no AI set up, returns the packed context and instructions so you (the calling agent) write the review with your own model.',
       schema: {
         path: z.string().optional().describe('repository folder (default: the current project)'),
@@ -377,8 +409,28 @@ export function makeTools(deps) {
       },
     },
     {
+      name: 'clear_texts',
+      title: ours('Say which texts of the code may be shown'),
+      description: 'When an answer of another tool says that texts in it are hidden, or review_change or check_change asks: your answers to the questions, one for each, in the fields its instructions name. With no answers you get the questions about the last answer. You judge by the place of a text alone; what you do not clear stays hidden, and what you clear counts for you alone.',
+      schema: { answers: z.array(z.object({ id: z.string(), guesses: z.string().optional(), words: z.string().optional(), clear: z.string().optional(), stay: z.array(z.object({ n: z.number(), says: z.enum(['real', 'example', 'unsure']), is: z.string() })).optional() })).optional() },
+      async run({ answers = [] }) {
+        const caller = deps.caller, held = deps.heldBack;
+        const open = async () => (held ? await caller.pending(held.value, { door: true, said: held.args }) : []);
+        const ask = (questions) => { held.ids = new Set(questions.map((q) => q.id)); return result(ours`Follow "instructions" for each of the ${own(questions.length)} "questions" and answer all of them with one call of clear_texts. Then you get the answer that was held back.`, { step: ours('texts'), instructions: QUESTION, questions }); };
+        if (!answers.length) { const questions = await open(); return questions.length ? ask(questions) : result(ours('No text of the last answer is hidden for want of a word about it.')); }
+        const unknown = [];
+        for (const { id, ...a } of answers) try { if (!caller.answer(id, a)) unknown.push(id); } catch (e) { return problem(ours`${id}: ${e.message}`); }
+        if (unknown.length === answers.length) return problem(ours`There is no question ${unknown.join(', ')}. Call review_change first, or clear_texts with no answers.`);
+        const said = ours`${own(answers.length - unknown.length)} answered${unknown.length ? ours`; there is no question ${unknown.join(', ')}` : ''}.`;
+        if (!held?.ids || !answers.some((a) => held.ids.has(a.id))) return result(ours`${said} Now make the call again that asked.`);
+        // (names learned with the first ones can bring new ones: a second time at most)
+        const more = await open();
+        return more.length && !held.again ? (held.again = true, ask(more)) : held.r;
+      },
+    },
+    {
       name: 'scan_security',
-      title: 'Scan for security problems',
+      title: ours('Scan for security problems'),
       description: 'Find security problems (injection, secrets, unsafe APIs, vulnerable patterns) in a repository folder or in a diff. Runs on this computer; package names and versions are looked up (osv.dev, deps.dev). The scan needs no AI. With your own AI set up it also drops false findings and reads who may call each request handler: what looks wrong is tried on a copy of the project that the wrkr starts itself (two people sign in, one asks for the other\'s things). Shown there it is a finding; what could not be tried is listed as questions.',
       schema: {
         path: z.string().optional().describe('repository folder (default: the current project)'),
@@ -394,7 +446,7 @@ export function makeTools(deps) {
     },
     {
       name: 'verify_change',
-      title: 'Test & verify a change',
+      title: ours('Test & verify a change'),
       description: 'Verify that a change does what it should and breaks nothing, on this computer: the wrkr runs your app before (base) and after the change (start: the command that runs it, e.g. "npm run dev"; or url: the change already running), drives the screens the change touches like a person would (signed in when WRKR_VERIFY_USER/WRKR_VERIFY_PASSWORD and WRKR_VERIFY_LOGIN_PATH are set), and reports every flow that broke with a test that reproduces it. The AI part (which flows, broken or intended) runs on your coding agent, key or endpoint.',
       schema: {
         start: z.string().optional().describe('the command that runs the app, e.g. "npm run dev" (it gets a free PORT); the wrkr runs it for head and for the base'),
@@ -409,15 +461,15 @@ export function makeTools(deps) {
       async run({ path, url, base_url: baseUrl, start, base, goal, agent, ai: aiFlag}) {
         const dir = resolve(deps.root, path ?? '.');
         start ??= deps.env.WRKR_VERIFY_START || undefined;
-        if (!gitRoot(dir)) return problem(`${dir} is not in a git repository: verify compares your change with its base.`);
+        if (!gitRoot(dir)) return problem(ours`${dir} is not in a git repository: verify compares your change with its base.`);
         // A world (cli/verify/world.js) when Docker answers and the repository has a service to run; else the screen diff.
         const worldCheck = deps.worldAvailability ?? (async (d) => (await import('./verify/world.js')).worldAvailability(d, { env: deps.env }));
         const world = deps.env?.WRKR_VERIFY_WORLD === 'off' || deps.worldAvailability === null ? { ok: false } : await worldCheck(dir);
         // With no app, no URL and no world, verify checks the code itself (CLI, library, the changed functions called on base and head).
-        for (const u of [url, baseUrl].filter(Boolean)) if (!/^https?:\/\//i.test(u)) return problem(`Not a web address: ${u}`);
+        for (const u of [url, baseUrl].filter(Boolean)) if (!/^https?:\/\//i.test(u)) return problem(ours`Not a web address: ${u}`);
         if (!world.ok && (start || url)) { const bad = await browserOk(); if (bad) return bad; }
-        let ai = { source: 'none', label: 'no AI' };
-        if (deps.resolveAi) { try { ai = await deps.resolveAi({ flag: agent ? `agent:${agent}` : aiFlag ?? null }); } catch (e) { return { ...problem(e.message), exitCode: e.exitCode ?? 2 }; } }
+        let ai = { source: 'none', label: ours('no AI') };
+        if (deps.resolveAi) { try { ai = await deps.resolveAi({ flag: agent ? ours`agent:${agent}` : aiFlag ?? null }); } catch (e) { return { ...problem(e.message), exitCode: e.exitCode ?? 2 }; } }
         const { providerFor } = await import('./verify/ai.js');
         const provider = deps.verifyProvider ? await deps.verifyProvider(ai) : await providerFor(ai, { root: dir });
         const env = deps.env;
@@ -432,37 +484,37 @@ export function makeTools(deps) {
           };
           r = await deps.verify({ root: dir, base, read, versions: start || url ? null : await deps.versions?.(), later: deps.later, early: !!deps.early, url, baseUrl, start, goal, login, provider, aiLabel: ai.label, log: deps.log, ...(world.ok ? { worldAvailability: world } : { world: false }) });
         } catch (e) {
-          return { ...problem(`Test & verify could not run: ${e.message}`), exitCode: 2 };
+          return { ...problem(ours`Test & verify could not run: ${e.message}`), exitCode: 2 };
         } finally { try { provider?.close?.(); } catch { /* gone */ } }
-        if (r.skipped) return result(`Nothing to verify: ${r.skipped}.`, r);
-        if (!provider && ai.source !== 'none') r.notes.push(`The AI source ${ai.source} is not used by test & verify on this computer; it ran without AI (set up a coding agent or a key, see \`wrkr ai\`).`);
+        if (r.skipped) return result(ours`Nothing to verify: ${r.skipped}.`, r);
+        if (!provider && ai.source !== 'none') r.notes.push(ours`The AI source ${ai.source} is not used by test & verify on this computer; it ran without AI (set up a coding agent or a key, see \`wrkr ai\`).`);
         saveLatest(deps.root, 'verify', { target: dir, result: r });
         await deps.record?.('verify', r, ai);
-        const problems = (r.read_only ? `checked READ ONLY (${r.read_only}); ` : '') + (r.findings.length ? `${r.findings.length} problem${r.findings.length === 1 ? '' : 's'}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'nothing broke on the screens, but your change was not seen running in the browser' : 'nothing broke');
+        const problems = (r.read_only ? ours`checked READ ONLY (${r.read_only}); ` : '') + (r.findings.length ? ours`${own(r.findings.length)} problem${r.findings.length === 1 ? '' : own('s')}` : r.exercised?.state === 'not run' ? ours('not verified, your change was never run') : r.exercised?.state === 'unseen' ? ours('nothing broke on the screens, but your change was not seen running in the browser') : ours('nothing broke'));
         const L = r.mode === 'world'
-          ? [`Test & verify in a world: ${r.flows.length} request${r.flows.length === 1 ? '' : 's'} to ${r.world.entry}, base (${r.target.base}) and the change: ${problems}.`, ...(await import('./verify/world.js')).worldLines(r.world)]
-          : r.mode === 'code' ? [`Test & verify on the code (no app run): ${r.changed.length} changed file${r.changed.length === 1 ? '' : 's'}, base (${r.target.base}) and the change: ${problems}.`]
-          : [`Test & verify: ${r.flows.length} flow${r.flows.length === 1 ? '' : 's'} on ${r.screens.join(' ')}${r.compared ? `, base (${r.target.base}) and the change` : ' (the change only)'}: ${problems}.`];
-        for (const f of r.findings) L.push(`- ${f.severity}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}\n  ${f.message}\n  id: verify:${f.id}`);
-        for (const n of r.notes) L.push(`Note: ${n}`);
-        L.push(`AI: ${provider ? ai.label : 'none (the engine\'s flows only; differences need a person to judge)'}.`);
+          ? [ours`Test & verify in a world: ${own(r.flows.length)} request${r.flows.length === 1 ? '' : own('s')} to ${r.world.entry}, base (${r.target.base}) and the change: ${problems}.`, ...(await import('./verify/world.js')).worldLines(r.world)]
+          : r.mode === 'code' ? [ours`Test & verify on the code (no app run): ${own(r.changed.length)} changed file${r.changed.length === 1 ? '' : own('s')}, base (${r.target.base}) and the change: ${problems}.`]
+          : [ours`Test & verify: ${own(r.flows.length)} flow${r.flows.length === 1 ? '' : own('s')} on ${r.screens.join(' ')}${r.compared ? ours`, base (${r.target.base}) and the change` : own(' (the change only)')}: ${problems}.`];
+        for (const f of r.findings) L.push(ours`- ${its(f, 'severity')}: ${f.title}${f.file ? ours` (${f.file}${f.line ? ours`:${its(f, 'line')}` : ''})` : ''}\n  ${f.message}\n  id: verify:${its(f, 'id')}`);
+        for (const n of r.notes) L.push(ours`Note: ${own(n)}`);
+        L.push(ours`AI: ${provider ? ai.label : own('none (the engine\'s flows only; differences need a person to judge)')}.`);
         return result(L.join('\n'), r);
       },
     },
     {
       name: 'explain_finding',
-      title: 'Explain a finding',
+      title: ours('Explain a finding'),
       description: 'Explain a finding from the latest reports: what is wrong, where, why it matters and how to fix it. Ids come from the other tools (accessibility ids may be shortened to 12 characters).',
       schema: { id: z.string().min(4).describe('finding id') },
       async run({ id }) {
         const hit = findFinding(deps.root, id);
         if (hit) return result(explainText(hit));
-        return problem(`No finding ${id} in the latest reports (${AREAS.filter((a) => readLatest(deps.root, a)).join(', ') || 'none yet'}). Run a check first.`);
+        return problem(ours`No finding ${id} in the latest reports (${AREAS.filter((a) => readLatest(deps.root, a)).join(', ') || own('none yet')}). Run a check first.`);
       },
     },
     {
       name: 'fix_finding',
-      title: 'Fix a finding',
+      title: ours('Fix a finding'),
       description: 'Get a fix for a finding. Accessibility: the wrkr builds the repository, applies its fixes, re-checks, and keeps only fixes proven by measurement (path is the repository; slow). Review/security: the same as the tool fix. A patch is offered only when it is proven; apply=true also applies it to the working tree.',
       schema: {
         id: z.string().min(4).describe('finding id'),
@@ -473,32 +525,32 @@ export function makeTools(deps) {
       async run({ id, path, apply = false, use_model = false}) {
         const dir = resolve(deps.root, path ?? '.');
         const hit = findFinding(deps.root, id);
-        if (!hit) return problem(`No finding ${id} in the latest reports. Run a check first.`);
-        if (hit.area === 'agent-readiness') return result(`${explainText(hit)}\n\nThis is a change to the site itself (a file or a header); \`wrkr agent <url> --generate-files drafts/\` writes drafts of llms.txt, the robots section and the MCP card.`);
+        if (!hit) return problem(ours`No finding ${id} in the latest reports. Run a check first.`);
+        if (hit.area === 'agent-readiness') return result(ours`${explainText(hit)}\n\nThis is a change to the site itself (a file or a header); \`wrkr agent <url> --generate-files drafts/\` writes drafts of llms.txt, the robots section and the MCP card.`);
         if (hit.area === 'review' || hit.area === 'security' || hit.area === 'verify') return fixTool.run({ id, path, apply });
         // Accessibility: generate, apply to a copy, rebuild, re-check; only proven fixes are kept.
-        if (!existsSync(dir)) return problem(`No such folder: ${dir}`);
-        if (!existsSync(join(dir, 'package.json')) && !existsSync(join(dir, 'index.html'))) return problem(`${dir} does not look like the site's repository (no package.json or index.html). Pass path.`);
+        if (!existsSync(dir)) return problem(ours`No such folder: ${dir}`);
+        if (!existsSync(join(dir, 'package.json')) && !existsSync(join(dir, 'index.html'))) return problem(ours`${dir} does not look like the site's repository (no package.json or index.html). Pass path.`);
         const bad = await browserOk();
         if (bad) return bad;
         const out = join(deps.root, '.wrkr', 'fix');
         const pagesOf = [...new Set(hit.finding.occurrences.map((o) => o.page ?? o.key ?? '/').map((p) => String(p).split(' @')[0]))];
         let r;
         try { r = await deps.runFix({ repo: dir, out, paths: pagesOf.length ? pagesOf : ['/'], pages: Math.max(1, pagesOf.length), viewport: { width: 1280, height: 800 }, apply: false, maxIsolation: 15, keepWork: false, log: deps.log, agent: use_model ? {} : null }); } catch (e) {
-          return problem(`${explainText(hit)}\n\nNo proven fix: ${e.message}. An accessibility fix is proven on a copy of the built site (a folder with index.html, or what npm run build writes); a site only your server renders cannot be served that way.`);
+          return problem(ours`${explainText(hit)}\n\nNo proven fix: ${e.message}. An accessibility fix is proven on a copy of the built site (a folder with index.html, or what npm run build writes); a site only your server renders cannot be served that way.`);
         }
         const rec = r.fixes.find((x) => x.fingerprint === hit.finding.fingerprint);
         const patchFile = join(out, 'fixes.patch');
         const patchText = existsSync(patchFile) ? readFileSync(patchFile, 'utf8') : '';
-        if (!rec) return result(`${explainText(hit)}\n\nThe fix run did not see this finding on the rebuilt copy (it checked ${r.pages.join(', ')}). Report: ${join(out, 'FIXES.md')}`);
-        if (rec.status !== 'proven') return result(`${explainText(hit)}\n\nNo proven fix: ${rec.status}${rec.why ? ` (${rec.why})` : ''}.${rec.advice ? ` ${rec.advice}` : ''}${rec.change ? ` To read before use: ${rec.change}` : ''}\nReport: ${join(out, 'FIXES.md')}`);
+        if (!rec) return result(ours`${explainText(hit)}\n\nThe fix run did not see this finding on the rebuilt copy (it checked ${r.pages.join(', ')}). Report: ${join(out, 'FIXES.md')}`);
+        if (rec.status !== 'proven') return result(ours`${explainText(hit)}\n\nNo proven fix: ${rec.status}${rec.why ? ours` (${rec.why})` : ''}.${rec.advice ? ours` ${rec.advice}` : ''}${rec.change ? ours` To read before use: ${rec.change}` : ''}\nReport: ${join(out, 'FIXES.md')}`);
         if (apply) return applyPatch(deps, dir, patchText, id);
-        return result(`Fixed and proven: the finding is gone on the rebuilt copy and nothing regressed.\nPatch (all proven fixes of this run; not applied): ${patchFile}\nApply from the repository's top level: git apply "${patchFile}" (or fix_finding with apply=true).`, { fix: rec, patch: patchFile });
+        return result(ours`Fixed and proven: the finding is gone on the rebuilt copy and nothing regressed.\nPatch (all proven fixes of this run; not applied): ${patchFile}\nApply from the repository's top level: git apply "${patchFile}" (or fix_finding with apply=true).`, { fix: rec, patch: patchFile });
       },
     },
     {
       name: 'background_runs',
-      title: 'Long checks: start, follow, stop',
+      title: ours('Long checks: start, follow, stop'),
       description: 'Checks of a whole app take long (every screen and state of an app can take an hour the first time). Start one in the background here, then follow it: what it is doing, how far, what it found so far. The same runs the person sees in `wrkr ui` and `wrkr status`. Stopped, a run keeps what it learned and resume goes on from there.',
       schema: {
         action: z.enum(['list', 'status', 'start', 'stop', 'resume']).optional().describe('list (default): recent runs; status: one run; start: a new run; stop / resume: that run'),
@@ -516,15 +568,15 @@ export function makeTools(deps) {
           let runs;
           try { runs = argsFor({ checks, scope, only, url }); } catch (e) { return problem(e.message); }
           const started = runs.map(({ args, label }) => j.startJob(root, args, { label }));
-          return result(`Started ${started.map((x) => `${x.label} (run ${x.id})`).join('; ')}. Follow it: background_runs action status.`, { started: started.map((x) => ({ id: x.id, label: x.label })) });
+          return result(ours`Started ${together(started.map((x) => ours`${x.label} (run ${its(x, 'id')})`), '; ')}. Follow it: background_runs action status.`, { started: started.map((x) => ({ id: x.id, label: x.label })) });
         }
         const all = j.listJobs(root);
         const pick = id ? all.find((x) => x.id === id || x.id.endsWith(id)) : all[0];
-        if (action === 'list') return result(all.length ? all.slice(0, 10).map((x) => `${x.id}: ${x.label}: ${x.state}`).join('\n') : 'No background runs here.', { runs: all.slice(0, 10).map(({ events, ...x }) => x) });
-        if (!pick) return problem(id ? `no run ${id} here` : 'no background run here');
+        if (action === 'list') return result(all.length ? all.slice(0, 10).map((x) => ours`${its(x, 'id')}: ${x.label}: ${its(x, 'state')}`).join('\n') : ours('No background runs here.'), { runs: all.slice(0, 10).map(({ events, ...x }) => x) });
+        if (!pick) return problem(id ? ours`no run ${id} here` : ours('no background run here'));
         try {
           if (action === 'stop') j.stopJob(root, pick.id);
-          if (action === 'resume') { const r = j.resumeJob(root, pick.id); return result(`Resumed as run ${r.id}: it goes on from what the last run saved.`, { id: r.id }); }
+          if (action === 'resume') { const r = j.resumeJob(root, pick.id); return result(ours`Resumed as run ${its(r, 'id')}: it goes on from what the last run saved.`, { id: r.id }); }
         } catch (e) { return problem(e.message); }
         const now = j.readJob(root, pick.id);
         const { events, ...x } = now;
@@ -533,7 +585,7 @@ export function makeTools(deps) {
     },
     {
       name: 'check_change',
-      title: 'Check a change (review + security)',
+      title: ours('Check a change (review + security)'),
       description: 'The one call for an agent loop: review and security on the current changes (working tree vs base, or a pull request). Returns {findings:[{id, check, file, line, severity, how_checked, fix}]}; fix them and call again until it is clean. With no AI set up, the review part comes back as a hand-off pack (handoff) for you to reason over with your own model.',
       schema: {
         path: z.string().optional().describe('repository folder (default: the current project)'),
@@ -549,27 +601,27 @@ export function makeTools(deps) {
         const out = { findings: [], checks: {} };
         for (const [check, r] of [['review', rv], ['security', sc]]) {
           const data = parse(r);
-          if (r.isError) { out.checks[check] = { status: 'could not run', why: r.content[0].text }; continue; }
-          if (data?.handoff) { out.checks[check] = { status: 'handed to you' }; out.handoff = data; continue; }
+          if (r.isError) { out.checks[check] = { status: ours('could not run'), why: r.content[0].text }; continue; }
+          if (data?.handoff) { out.checks[check] = { status: ours('handed to you') }; out.handoff = data; continue; }
           const fs = (data?.findings ?? []).map((f) => ({ id: f.id, check, file: f.file ?? null, line: f.line ?? null, severity: f.severity ?? 'info', title: f.title ?? f.rule ?? 'finding', how_checked: f.how_checked ?? f.confidence ?? (f.verified ? 'verified' : 'suspected'), fix: f.fix?.patch ?? f.fix?.description ?? null }));
           out.findings.push(...fs);
           const gaps = uncheckedLines(data?.details?.unchecked);
-          out.checks[check] = { status: fs.length ? 'problems' : 'clean', count: fs.length, ...(gaps.length ? { not_checked: gaps } : {}) };
+          out.checks[check] = { ...vouch({ status: fs.length ? 'problems' : 'clean', count: fs.length }), ...(gaps.length ? { not_checked: gaps } : {}) };
         }
         const order = ['critical', 'high', 'medium', 'low', 'info'];
         out.findings.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
         out.clean = !out.findings.length && !out.handoff && Object.values(out.checks).every((c) => c.status === 'clean');
-        const L = [out.clean ? 'Clean: review and security found nothing in this change.' : `${out.findings.length} problem(s) in this change.`];
-        for (const [c, s] of Object.entries(out.checks)) L.push(`${c}: ${s.status}${s.why ? ` (${s.why.split('\n')[0]})` : ''}`);
-        for (const f of out.findings.slice(0, 20)) L.push(`- [${f.severity}] ${f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}`);
-        for (const g of out.checks.security?.not_checked ?? []) L.push(`Dependencies not checked for known vulnerabilities: ${g}`);
-        if (out.handoff) L.push('The review is handed to you: see "handoff" (instructions, prompt, output_schema).');
+        const L = [out.clean ? ours('Clean: review and security found nothing in this change.') : ours`${own(out.findings.length)} problem(s) in this change.`];
+        for (const [c, s] of Object.entries(out.checks)) L.push(ours`${own(c)}: ${its(s, 'status')}${s.why ? ours` (${s.why.split('\n')[0]})` : ''}`);
+        for (const f of out.findings.slice(0, 20)) L.push(ours`- [${its(f, 'severity')}] ${its(f, 'check')}: ${f.title}${f.file ? ours` (${f.file}${f.line ? ours`:${its(f, 'line')}` : ''})` : ''}  id: ${its(f, 'id')}`);
+        for (const g of out.checks.security?.not_checked ?? []) L.push(ours`Dependencies not checked for known vulnerabilities: ${g}`);
+        if (out.handoff) L.push(out.handoff.step === 'texts' ? ours('The review is handed to you. Before you get the code, say which texts in it may be shown to you: answer the "questions" in "handoff" by its "instructions" with one call of clear_texts, then call check_change again.') : ours('The review is handed to you: see "handoff" (instructions, prompt, output_schema).'));
         return result(L.join('\n'), out);
       },
     },
     {
       name: 'list_findings',
-      title: 'List findings',
+      title: ours('List findings'),
       description: 'The findings of the latest run of each check in this project (review, security, accessibility, agent readiness), with their state (open or dismissed).',
       schema: {
         check: z.enum(['review', 'security', 'accessibility', 'agent-readiness', 'verify']).optional(),
@@ -578,20 +630,20 @@ export function makeTools(deps) {
       async run({ check, state = 'open' }) {
         const { latestFindings } = await import('./runs.js');
         const all = latestFindings(deps.root).filter((f) => (!check || f.check === check) && (state === 'all' || f.state === state));
-        if (!all.length) return result(`No ${state === 'all' ? '' : `${state} `}findings${check ? ` for ${check}` : ''} in the latest runs.`, { findings: [] });
-        return result([`${all.length} finding(s):`, ...all.slice(0, 30).map((f) => `- [${f.severity}] ${f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}${f.state === 'dismissed' ? ' (dismissed)' : ''}`)].join('\n'), { findings: all });
+        if (!all.length) return result(ours`No ${state === 'all' ? '' : ours`${own(state)} `}findings${check ? ours` for ${own(check)}` : ''} in the latest runs.`, { findings: [] });
+        return result([ours`${own(all.length)} finding(s):`, ...all.slice(0, 30).map((f) => ours`- [${its(f, 'severity')}] ${its(f, 'check')}: ${f.title}${f.file ? ours` (${f.file}${f.line ? ours`:${its(f, 'line')}` : ''})` : ''}  id: ${its(f, 'id')}${f.state === 'dismissed' ? own(' (dismissed)') : ''}`)].join('\n'), { findings: all });
       },
     },
     {
       name: 'dismiss_finding',
-      title: 'Dismiss a finding',
+      title: ours('Dismiss a finding'),
       description: 'Mark a finding as not a problem, with the reason. Remembered for this repository, so it is not raised again.',
       schema: { id: z.string().min(4).describe('finding id'), reason: z.string().min(3).describe('why it is not a problem') },
       async run({ id, reason }) {
         const { dismiss } = await import('./runs.js');
         const { learning } = dismiss(deps.root, id, reason);
-        const learned = learning ? ` Learned: findings like "${learning.pattern.title || learning.pattern.rule}" in ${learning.pattern.path} are skipped from now on (.wrkr/learnings.json; commit it to share with your team and CI).` : '';
-        return result(`Dismissed ${id} in this repository: ${reason}.${learned}`, learning ? { learning } : undefined);
+        const learned = learning ? ours` Learned: findings like "${learning.pattern.title || learning.pattern.rule}" in ${learning.pattern.path} are skipped from now on (.wrkr/learnings.json; commit it to share with your team and CI).` : '';
+        return result(ours`Dismissed ${id} in this repository: ${reason}.${learned}`, learning ? { learning } : undefined);
       },
     },
     fixTool,
@@ -608,23 +660,23 @@ export async function codeFixes(deps, { id, report, path, agent, ai: aiFlag } = 
   let items;
   if (report) {
     const p = resolve(deps.root, report);
-    if (!existsSync(p)) return { error: `No such report: ${p}` };
+    if (!existsSync(p)) return { error: ours`No such report: ${p}` };
     let j;
-    try { j = JSON.parse(readFileSync(p, 'utf8')); } catch (e) { return { error: `${p} is not a JSON report: ${e.message}` }; }
+    try { j = JSON.parse(readFileSync(p, 'utf8')); } catch (e) { return { error: ours`${p} is not a JSON report: ${e.message}` }; }
     items = code.findingsOf(j).filter((x) => code.isCodeArea(x.area));
     if (id) items = items.filter((x) => x.finding.id === id || String(x.finding.id).startsWith(id));
-    if (!items.length) return { error: `${p} has no code review or security finding${id ? ` with id ${id}` : ''} to fix.` };
+    if (!items.length) return { error: ours`${p} has no code review or security finding${id ? ours` with id ${id}` : ''} to fix.` };
   } else {
-    if (!id) return { error: 'Give a finding id or a report (report.json).' };
+    if (!id) return { error: ours('Give a finding id or a report (report.json).') };
     const hit = findFinding(deps.root, id);
-    if (!hit) return { error: `No finding ${id} in the latest reports. Run a check first, or pass the report file.` };
-    if (!code.isCodeArea(hit.area)) return { error: `${id} is an ${hit.area} finding; fix_finding fixes those.`, area: hit.area };
+    if (!hit) return { error: ours`No finding ${id} in the latest reports. Run a check first, or pass the report file.` };
+    if (!code.isCodeArea(hit.area)) return { error: ours`${id} is an ${its(hit, 'area')} finding; fix_finding fixes those.`, area: hit.area };
     items = [{ area: hit.area, finding: hit.finding }];
   }
   items = code.groupDependencies(items);
-  let ai = { source: 'none', label: 'no AI' };
+  let ai = { source: 'none', label: ours('no AI') };
   if (deps.resolveAi) {
-    try { ai = aiForCode(await deps.resolveAi({ flag: agent ? `agent:${agent}` : aiFlag ?? null }), deps.env); } catch (e) { return { error: e.message }; }
+    try { ai = aiForCode(await deps.resolveAi({ flag: agent ? ours`agent:${agent}` : aiFlag ?? null }), deps.env); } catch (e) { return { error: e.message }; }
   }
   let model = null;
   try { model = deps.fixModel ? await deps.fixModel(ai, { cwd: dir }) : await code.modelFor(ai, { cwd: dir, log: deps.log }); } catch (e) { return { error: e.message }; }
@@ -632,9 +684,9 @@ export async function codeFixes(deps, { id, report, path, agent, ai: aiFlag } = 
   const fixes = [];
   try {
     for (const it of items) {
-      deps.log?.(`Fixing ${it.finding.id}: ${it.finding.title ?? it.finding.rule ?? ''}`);
+      deps.log?.(ours`Fixing ${it.finding.id}: ${it.finding.title ?? it.finding.rule ?? ''}`);
       try { fixes.push(await code.fixOne({ root: dir, area: it.area, finding: it.finding, model, scan, log: deps.log ?? (() => {}) })); } catch (e) {
-        fixes.push({ id: it.finding.id, area: it.area, title: it.finding.title ?? it.finding.rule ?? 'finding', file: it.finding.file ?? null, line: it.finding.line ?? null, label: code.LABEL.suggestion, why: `the fix could not be made: ${e.message}`, explanation: it.finding.fix?.description ?? '', diff: '', steps: [] });
+        fixes.push({ id: it.finding.id, area: it.area, title: it.finding.title ?? it.finding.rule ?? 'finding', file: it.finding.file ?? null, line: it.finding.line ?? null, label: code.LABEL.suggestion, why: ours`the fix could not be made: ${e.message}`, explanation: it.finding.fix?.description ?? '', diff: '', steps: [] });
       }
     }
   } finally { model?.close?.(); }
@@ -652,7 +704,7 @@ export async function dependencyUpgrades(deps, { report, path } = {}) {
   let rep;
   if (report) {
     const p = resolve(deps.root, report);
-    try { rep = JSON.parse(readFileSync(p, 'utf8')); } catch (e) { return { error: `${p}: ${e.message}` }; }
+    try { rep = JSON.parse(readFileSync(p, 'utf8')); } catch (e) { return { error: ours`${p}: ${e.message}` }; }
   } else {
     const r = await run(dir);
     if (r.missing) return { error: notInstalled('security') };
@@ -660,8 +712,8 @@ export async function dependencyUpgrades(deps, { report, path } = {}) {
     rep = { check: 'security', ...r.data };
   }
   const fixes = await dependencyFixes({ root: dir, report: rep, scan: code.securityScanner(run), log: deps.log ?? (() => {}) });
-  if (!fixes.length) return { dir, ai: 'the advisories (no AI)', cost: 0, fixes, none: 'No vulnerable dependency in the report.' };
-  return { dir, ai: 'the advisories (no AI)', cost: 0, fixes };
+  if (!fixes.length) return { dir, ai: ours('the advisories (no AI)'), cost: 0, fixes, none: ours('No vulnerable dependency in the report.') };
+  return { dir, ai: ours('the advisories (no AI)'), cost: 0, fixes };
 }
 
 /**
@@ -671,7 +723,7 @@ export async function dependencyUpgrades(deps, { report, path } = {}) {
  */
 export async function shipFixes(deps, dir, fixes, { mode, prNumber = null, title, hostFor = null } = {}) {
   const pr = await import('../fix/pr.js');
-  if (!fixes.length) return { error: 'no fix to deliver' };
+  if (!fixes.length) return { error: ours('no fix to deliver') };
   if (mode === 'commit') return pr.commitToBranch(dir, fixes);
   let host;
   try {
@@ -684,9 +736,9 @@ export async function shipFixes(deps, dir, fixes, { mode, prNumber = null, title
   } catch (e) { return { error: e.message }; }
   let base;
   if (prNumber) {
-    try { base = (await host.getPr(Number(prNumber))).headRef; } catch (e) { return { error: `pull request ${prNumber}: ${e.message}` }; }
+    try { base = (await host.getPr(Number(prNumber))).headRef; } catch (e) { return { error: ours`pull request ${own(prNumber)}: ${e.message}` }; }
   } else base = pr.git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (!base || base === 'HEAD') return { error: 'the checkout has no branch (detached HEAD): pass --pr N, or check out the branch to fix' };
+  if (!base || base === 'HEAD') return { error: ours('the checkout has no branch (detached HEAD): pass --pr N, or check out the branch to fix') };
   // Into another pull request: start from its branch as the remote has it.
   let from = 'HEAD';
   if (prNumber && pr.git(dir, ['fetch', '-q', 'origin', base], { allowFail: true }).status === 0) from = pr.git(dir, ['rev-parse', 'FETCH_HEAD']);
@@ -695,14 +747,14 @@ export async function shipFixes(deps, dir, fixes, { mode, prNumber = null, title
 
 export function codeFixSummary(r) {
   const n = (l) => r.fixes.filter((f) => f.label === l).length;
-  return `${r.fixes.length} finding(s): ${n('proven')} proven, ${n('no proven fix')} without a proven fix, ${n('suggestion')} suggestion(s). AI: ${r.ai}; cost $${(r.cost ?? 0).toFixed(4)}.`;
+  return ours`${own(r.fixes.length)} finding(s): ${own(n('proven'))} proven, ${own(n('no proven fix'))} without a proven fix, ${own(n('suggestion'))} suggestion(s). AI: ${r.ai}; cost $${own((r.cost ?? 0).toFixed(4))}.`;
 }
 
 async function applyPatch(deps, dir, patch, id) {
   const check = await deps.exec('git', ['apply', '--check', '-'], { cwd: dir, input: patch });
-  if (check.code !== 0) return problem(`The patch for ${id} does not apply cleanly to ${dir}: ${check.stderr.trim()}`);
+  if (check.code !== 0) return problem(ours`The patch for ${id} does not apply cleanly to ${dir}: ${check.stderr.trim()}`);
   const r = await deps.exec('git', ['apply', '-'], { cwd: dir, input: patch });
-  return r.code === 0 ? result(`Applied the fix for ${id} to the working tree in ${dir}. Review it with git diff.`) : problem(`git apply failed: ${r.stderr.trim()}`);
+  return r.code === 0 ? result(ours`Applied the fix for ${id} to the working tree in ${dir}. Review it with git diff.`) : problem(ours`git apply failed: ${r.stderr.trim()}`);
 }
 
 // The tracked files under some paths (files or folders), relative to dir.
@@ -715,17 +767,17 @@ function filesUnder(dir, paths) {
 
 async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, whole = false, files = null, show = null, prove = null, start = null }) {
   const dir = resolve(deps.root, path ?? '.');
-  if (!existsSync(dir)) return problem(`No such folder: ${dir}`);
+  if (!existsSync(dir)) return problem(ours`No such folder: ${dir}`);
   // Who runs the AI: agent, key, endpoint, none. (Security scans without one; with one it also sorts
   // out false findings and reads every request handler for who may call it.)
-  let ai = { source: 'none', label: 'no AI needed', env: {} };
+  let ai = { source: 'none', label: ours('no AI needed'), env: {} };
   if (deps.resolveAi) {
-    try { ai = aiForCode(await deps.resolveAi({ flag: agent ? `agent:${agent}` : aiFlag ?? null }), deps.env); } catch (e) { return { ...problem(e.message), exitCode: e.exitCode ?? 2 }; }
-  } else if (area === 'review') ai = { source: agent ? 'agent' : 'auto', agent, label: agent ?? 'the review tool\'s own choice', env: agent ? { WRKR_AGENT: agent } : {} };
+    try { ai = aiForCode(await deps.resolveAi({ flag: agent ? ours`agent:${agent}` : aiFlag ?? null }), deps.env); } catch (e) { return { ...problem(e.message), exitCode: e.exitCode ?? 2 }; }
+  } else if (area === 'review') ai = { source: agent ? 'agent' : 'auto', agent, label: agent ?? ours('the review tool\'s own choice'), env: agent ? { WRKR_AGENT: agent } : {} };
   // The team's written rules (AGENTS.md, CLAUDE.md, .cursorrules, Copilot/Cursor rules, REVIEW.md,
   // review.instructions), scoped to the changed files: passed to the review as its rules (cli/rules.js).
   let rulesCfg = null;
-  if (area === 'review') { try { rulesCfg = (await import('./rules.js')).reviewConfigWithRules(dir, { base, pr }); } catch (e) { deps.log?.(`review rules: ${e.message}`); } }
+  if (area === 'review') { try { rulesCfg = (await import('./rules.js')).reviewConfigWithRules(dir, { base, pr }); } catch (e) { deps.log?.(ours`review rules: ${e.message}`); } }
   const withRules = rulesCfg ? ['--config', rulesCfg.file] : [];
   // (Whole: review reads every file as new (--whole); security scans the folder with no base.
   // files: only these; security takes files, so a folder is listed out.)
@@ -736,25 +788,34 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   if (area === 'review' && ai.source === 'none' && deps.handToCaller) {
     const pack = await runBinary(deps, area, ['context', '--json', '--path', dir, ...withRules, ...(base ? ['--base', base] : []), ...(pr ? ['--pr', pr] : [])], { cwd: dir, raw: true });
     if (pack.missing) return problem(notInstalled(area));
-    let data = null; try { data = JSON.parse(pack.stdout); } catch { /* below */ }
-    if (data?.prompt) return result(`No AI is set up for the wrkr review, so please do the review yourself: follow "instructions", read "prompt", and answer with JSON matching "output_schema". The free static results (checked facts, blast radius) are in "static". To have the wrkr run it instead: pass agent (e.g. "claude"), or run \`wrkr ai\`.`, { handoff: true, ...data });
+    let data = null; try { data = read(pack.stdout); } catch { /* below */ }
+    if (data?.prompt) {
+      // The caller is an AI: before it gets the code it says itself, seeing none of the texts in it, which may be shown.
+      deps.caller.project(dir);
+      const asked = await deps.caller.pending(data.prompt), key = asked.map((q) => q.id).join(' ');
+      if (asked.length && deps.askedTexts !== key) {
+        deps.askedTexts = key;
+        return result(ours`No AI is set up for the wrkr review, so you do the review yourself. First, before you get the code: say which texts in it may be shown to you, so that no secret of this project leaves it. Follow "instructions" for each of the ${own(asked.length)} "questions" and answer all of them with one call of clear_texts (name the numbers you clear one by one, a range over all of them is not taken). Then make this call again. (Making it again without that gives you the code with every one of these texts hidden.)`, { handoff: true, step: ours('texts'), instructions: QUESTION, questions: asked });
+      }
+      return result(ours`No AI is set up for the wrkr review, so please do the review yourself: follow "instructions", read "prompt", and answer with JSON matching "output_schema". ${own(NOTE)} The free static results (checked facts, blast radius) are in "static". To have the wrkr run it instead: pass agent (e.g. "claude"), or run \`wrkr ai\`.`, { handoff: true, ...data, prompt: deps.caller.out(data.prompt, 'prompt') });
+    }
   }
   // What security suspects is tried on a copy of the project, when the code scanned is the code here; for a change on the
   // version before it too.
   const copy = area === 'security' && ai.source !== 'none' && !pr && !diff ? (deps.alone ?? (await import('./verify/alone.js')).alone)(dir, { start, base: whole ? null : base ?? null, log: deps.log }) : null;
   let r;
   try { r = await runBinary(deps, area, args, { cwd: dir, input: diff, env: ai.env, answer: prove ?? copy?.ask }); } finally { await copy?.stop?.(); }
-  if (copy?.why && r.data?.details?.questions?.length) r.data.details.notes = [...(r.data.details.notes ?? []), `access: nothing was tried on a running copy: ${copy.why}`];
+  if (copy?.why && r.data?.details?.questions?.length) r.data.details.notes = [...(r.data.details.notes ?? []), ours`access: nothing was tried on a running copy: ${copy.why}`];
   if (r.missing) return problem(notInstalled(area));
   if (r.error) return problem(r.error);
   if (rulesCfg) r.data.rules = rulesCfg.sources;
   // The engine still gives a report when the AI answered nothing. That is not a review, so not a pass.
   const aiFailed = area === 'review' ? r.data.details?.ai_failed : null;
-  if (aiFailed && aiFailed.failed === aiFailed.calls) return problem(`the AI did not answer (${ai.label}): ${aiFailed.error}. The change was not reviewed.`);
+  if (aiFailed && aiFailed.failed === aiFailed.calls) return problem(ours`the AI did not answer (${ai.label}): ${aiFailed.error}. The change was not reviewed.`);
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
-    try { const { quickFindings, baseRef } = await import('./trust.js'); r.data.findings.push(...quickFindings(dir, base ?? baseRef(dir))); } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
+    try { const { quickFindings, baseRef } = await import('./trust.js'); const quick = quickFindings(dir, base ?? baseRef(dir)); r.data.findings.push(...quick.findings); const had = new Set((r.data.details?.unchecked ?? []).map((u) => u.file)), more = quick.unchecked.filter((u) => !had.has(u.file)); if (more.length) r.data.details = { ...r.data.details, unchecked: [...r.data.details?.unchecked ?? [], ...more] }; } catch (e) { deps.log?.(ours`quick rules: ${e.message}`); }
   }
   // The project's own linters (ESLint, Ruff, Hadolint, Gitleaks) on the changed lines, folded in
   // without repeating what the review said (cli/linters.js).
@@ -764,14 +825,14 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
       const L = deps.lint ? await deps.lint(dir, { base: r.data.target?.base ?? base, review: r.data.findings }) : (await import('./linters.js')).lintChange(dir, { base: r.data.target?.base ?? base, review: r.data.findings });
       r.data.findings.push(...L.findings);
       r.data.linters = { ran: L.ran, skipped: L.skipped };
-      const parts = [...L.ran.map((x) => `${x.tool} ${x.kept} on changed lines${x.problems > x.kept ? ` (${x.problems} in the files)` : ''}`), ...L.skipped.map((x) => `${x.tool} not run (${x.why})`)];
-      if (parts.length) lintLine = `\nLinters: ${parts.join('; ')}.${L.findings.length < L.ran.reduce((n, x) => n + x.kept, 0) ? ' Repeats of the review dropped.' : ''}`;
-    } catch (e) { deps.log?.(`linters: ${e.message}`); }
+      const parts = [...L.ran.map((x) => ours`${its(x, 'tool')} ${its(x, 'kept')} on changed lines${x.problems > x.kept ? ours` (${its(x, 'problems')} in the files)` : ''}`), ...L.skipped.map((x) => ours`${its(x, 'tool')} not run (${x.why})`)];
+      if (parts.length) lintLine = ours`\nLinters: ${together(parts, '; ')}.${L.findings.length < L.ran.reduce((n, x) => n + x.kept, 0) ? own(' Repeats of the review dropped.') : ''}`;
+    } catch (e) { deps.log?.(ours`linters: ${e.message}`); }
   }
   saveLatest(deps.root, area, { target: pr ?? dir, result: r.data });
   await deps.record?.(area, r.data, ai, { pr, noAi });
-  const rulesLine = rulesCfg ? `\nTeam rules used: ${rulesCfg.sources.map((x) => `${x.file}${x.scope !== 'all files' ? ` (${x.scope})` : ''}${x.base ? ' [base version]' : ''}`).join(', ')}.` : '';
-  return result(`${summarizeCode(area, r.data)}${area === 'review' ? `\nAI: ${ai.label}.${noAi ? ' The AI review did not run: only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.' : ''}${aiFailed ? ` ${aiFailedLine(aiFailed)}` : ''}${rulesLine}${lintLine}` : ''}`, r.data);
+  const rulesLine = rulesCfg ? ours`\nTeam rules used: ${together(rulesCfg.sources.map((x) => ours`${x.file}${x.scope !== 'all files' ? ours` (${x.scope})` : ''}${x.base ? own(' [base version]') : ''}`), ', ')}.` : '';
+  return result(ours`${summarizeCode(area, r.data)}${area === 'review' ? ours`\nAI: ${ai.label}.${noAi ? own(' The AI review did not run: only what needs no AI was checked: published key formats, eval, and calls and requests that this change breaks.') : ''}${aiFailed ? ours` ${aiFailedLine(aiFailed)}` : ''}${rulesLine}${lintLine}` : ''}`, r.data);
 }
 
 // MCP resources: the latest report of each area.
@@ -781,7 +842,7 @@ export function resources(deps) {
     uri: `wrkr://report/${area}`,
     title: `Latest ${area} report`,
     description: `The latest ${area} result from this project (.wrkr/latest/${area}.json)`,
-    read: () => readLatest(deps.root, area) ?? { area, none: true, hint: 'no run yet: call the matching tool first' },
+    read: () => readLatest(deps.root, area) ?? { area, none: true, hint: ours('no run yet: call the matching tool first') },
   }));
 }
 

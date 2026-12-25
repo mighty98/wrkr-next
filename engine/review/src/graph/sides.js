@@ -2,60 +2,60 @@
 //
 // Only what fitted before the change and certainly does not after it (engine/graph/ports/since.mjs), and only at a line
 // this change wrote or took away. A connection that is not certain is not mentioned.
-import { isTest } from '../source/lang.js';
 import { RESOLUTION } from './resolution.js';
+import { ours, own, together, reworded } from '../../../secrets/index.js';
 
 const KINDS = { string: 'a text', number: 'a number', boolean: 'true or false', list: 'a list', object: 'an object' };
-const list = (l) => l.map((x) => `\`${x}\``).join(', ');
+const list = (l) => together(l.map((x) => `\`${x}\``), ', ');
 
 /** What stands where, by which side was changed. `at` is the other side's place; `route` the address both speak of. */
 const TELL = {
   'not given': {
-    title: (m, r) => `${r} does not answer with \`${m.field}\``,
-    server: (m, at) => `${at} still reads \`${m.field}\` from the answer.${m.instead.length ? ` The server now sends ${list(m.instead)}.` : ' The server no longer sends it.'}`,
-    client: (m, at) => `This now reads \`${m.field}\` from the answer. What the server sends is at ${at}, and that is not in it.`,
-    then: 'Whoever reads it gets nothing.',
+    title: (m, r) => ours`${r} does not answer with \`${m.field}\``,
+    server: (m, at) => ours`${at} still reads \`${m.field}\` from the answer.${m.instead.length ? ours` The server now sends ${list(m.instead)}.` : own(' The server no longer sends it.')}`,
+    client: (m, at) => ours`This now reads \`${m.field}\` from the answer. What the server sends is at ${at}, and that is not in it.`,
+    then: ours('Whoever reads it gets nothing.'),
   },
   'not read': {
-    title: (m, r) => `${r} no longer reads \`${m.field}\``,
-    server: (m, at) => `${at} still sends \`${m.field}\`.${m.instead.length ? ` The server now reads ${list(m.instead)}.` : ''}`,
-    client: (m, at) => `This sends \`${m.field}\`, which the server at ${at} does not read.`,
-    then: 'The server goes on as if it had not been sent, or refuses the request.',
+    title: (m, r) => ours`${r} no longer reads \`${m.field}\``,
+    server: (m, at) => ours`${at} still sends \`${m.field}\`.${m.instead.length ? ours` The server now reads ${list(m.instead)}.` : ''}`,
+    client: (m, at) => ours`This sends \`${m.field}\`, which the server at ${at} does not read.`,
+    then: ours('The server goes on as if it had not been sent, or refuses the request.'),
   },
   'not sent': {
-    title: (m, r) => `${r} is not sent \`${m.field}\``,
-    server: (m, at) => `The server now needs \`${m.field}\`, and ${at} does not send it.`,
-    client: (m, at) => `The server still reads \`${m.field}\` at ${at}.${m.instead.length ? ` This now sends ${list(m.instead)}, which it does not know.` : ' This no longer sends it.'}`,
-    then: 'The server refuses the request, or goes on without the value.',
+    title: (m, r) => ours`${r} is not sent \`${m.field}\``,
+    server: (m, at) => ours`The server now needs \`${m.field}\`, and ${at} does not send it.`,
+    client: (m, at) => ours`The server still reads \`${m.field}\` at ${at}.${m.instead.length ? ours` This now sends ${list(m.instead)}, which it does not know.` : own(' This no longer sends it.')}`,
+    then: ours('The server refuses the request, or goes on without the value.'),
   },
   'no route': {
-    title: (m, r) => `Nothing answers ${r}`,
-    server: (m, at) => `${at} still asks for it.${m.now ? ` It is ${m.now} now.` : ''}`,
-    client: (m, at) => `This asked for ${m.was} before, which is still at ${at}.`,
-    then: 'The request fails: not found.',
+    title: (m, r) => ours`Nothing answers ${r}`,
+    server: (m, at) => ours`${at} still asks for it.${m.now ? ours` It is ${m.now} now.` : ''}`,
+    client: (m, at) => ours`This asked for ${m.was} before, which is still at ${at}.`,
+    then: ours('The request fails: not found.'),
   },
   'no method': {
-    title: (m, r) => `Nothing answers ${r}`,
-    server: (m, at) => `${at} still asks for it.${m.now ? ` It is ${m.now} now.` : ' The address is there, but not for this method.'}`,
-    client: (m, at) => `This asked with ${m.was} before, which is still at ${at}. The address does not take this method.`,
-    then: 'The request is refused.',
+    title: (m, r) => ours`Nothing answers ${r}`,
+    server: (m, at) => ours`${at} still asks for it.${m.now ? ours` It is ${m.now} now.` : own(' The address is there, but not for this method.')}`,
+    client: (m, at) => ours`This asked with ${m.was} before, which is still at ${at}. The address does not take this method.`,
+    then: ours('The request is refused.'),
   },
   'other route': {
-    title: (m, r) => `${r} goes to another route`,
-    server: (m, at) => `${at} still asks for it, and ${m.to.title} takes the request now.`,
-    client: (m, at) => `${m.to.title} takes the request now: ${at}.`,
-    then: 'The request is answered by code that was written for something else.',
+    title: (m, r) => ours`${r} goes to another route`,
+    server: (m, at) => ours`${at} still asks for it, and ${m.to.title} takes the request now.`,
+    client: (m, at) => ours`${m.to.title} takes the request now: ${at}.`,
+    then: ours('The request is answered by code that was written for something else.'),
   },
   'other kind': {
-    title: (m, r) => `\`${m.field}\` is not the same kind of value on both sides of ${r}`,
-    server: (m, at) => `It is ${KINDS[m.is]} at ${at} and ${KINDS[m.asked.is]} on the server now.`,
-    client: (m, at) => `It is ${KINDS[m.is]} here now and ${KINDS[m.asked.is]} on the server: ${at}.`,
-    then: 'One side works on a value it does not expect.',
+    title: (m, r) => ours`\`${m.field}\` is not the same kind of value on both sides of ${r}`,
+    server: (m, at) => ours`It is ${own(KINDS[m.is])} at ${at} and ${own(KINDS[m.asked.is])} on the server now.`,
+    client: (m, at) => ours`It is ${own(KINDS[m.is])} here now and ${own(KINDS[m.asked.is])} on the server: ${at}.`,
+    then: ours('One side works on a value it does not expect.'),
   },
 };
 
-/** @param broken what engine/graph/change.mjs found; @param files the parsed diff */
-export function brokenSides(broken, files) {
+/** @param broken what engine/graph/change.mjs found; @param files the parsed diff; @param isTest (path) => is it one of the project's tests */
+export function brokenSides(broken, files, isTest = () => false) {
   const change = new Changed(files), by = new Map();
   for (const m of broken) {
     const at = change.placeOf(m);
@@ -69,15 +69,15 @@ export function brokenSides(broken, files) {
   }
   return [...by.values()].map(({ m, at, asks, routes }) => {
     const told = TELL[m.kind], other = m.by === 'server' ? asks : m.asked ? [{ file: m.asked.path, line: m.asked.line }] : [];
-    const where = other.slice(0, 3).map((x) => `${x.file}:${x.line}`).join(', ') + (other.length > 3 ? ` and ${other.length - 3} more` : ''), several = other.length > 1;
+    const where = together(other.slice(0, 3).map((x) => ours`${x.file}:${own(x.line)}`), ', ', other.length > 3 ? ours` and ${own(other.length - 3)} more` : ''), several = other.length > 1;
     // what is asked for now is named by the request when the request changed, else by the route it used to reach
     const route = m.by === 'client' ? m.from.title : m.was || m.to?.title || m.from.title;
     if (!where) return null;
     let detail = told[m.by](m, where);
     // the line that changed is not the one that asks: say which does
-    if (m.by === 'client' && (at.file !== m.path || at.line !== m.line)) detail = detail.replaceAll('This ', `${m.path}:${m.line} `);
-    if (routes.size > 1) detail += ` The same goes for ${routes.size - 1} more address${routes.size > 2 ? 'es' : ''}.`;
-    if (several) detail = detail.replace(/ still (asks|sends|reads) /, (_, v) => ` still ${v.slice(0, -1)} `).replace(' does not send it', ' do not send it');
+    if (m.by === 'client' && (at.file !== m.path || at.line !== m.line)) detail = reworded(detail, 'This ', ours`${m.path}:${own(m.line)} `);
+    if (routes.size > 1) detail = ours`${detail} The same goes for ${own(routes.size - 1)} more address${routes.size > 2 ? own('es') : ''}.`;
+    if (several) for (const [one, more] of [[' still asks ', ' still ask '], [' still sends ', ' still send '], [' still reads ', ' still read '], [' does not send it', ' do not send it']]) detail = reworded(detail, one, own(more));
     return { kind: 'other-side', resolution: RESOLUTION.exact, file: at.file, line: at.line, symbol: m.field || route, elsewhere: other.slice(0, 3), title: told.title(m, route), scenario: told.then, detail };
   }).filter(Boolean);
 }
