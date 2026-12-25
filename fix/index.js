@@ -1,42 +1,75 @@
 // wrkr fix: detect -> fix -> prove -> hand back.
 //   1. measure the repository as it is (copy, build, serve, scan)
-//   2. plan fixes from the findings (fix/plan.js, fix/fixers.js)
-//   3. apply every automatic fix to a fresh copy, measure again, compare
+//   2. ask the pages where each finding is written (fix/places.js)
+//   3. plan fixes from the findings (fix/plan.js, fix/fixers.js)
+//   4. apply every automatic fix to a fresh copy, measure again, compare
 //      (fix/prove.js); if anything regressed, measure each patch unit alone
-//   4. measure the delivered set exactly as delivered
-//   5. write fixes.patch (proven only), suggestions.patch (never applied),
+//   5. measure the delivered set exactly as delivered
+//   6. write fixes.patch (proven only), suggestions.patch (never applied),
 //      fixes.json and FIXES.md (the pull-request body)
 import '../engine/env.js'; // .env, then .env.local
 import { mkdirSync, cpSync, existsSync, writeFileSync, rmSync, copyFileSync, readFileSync, readdirSync } from 'node:fs';
-import { join, resolve, dirname, relative } from 'node:path';
+import { basename, extname, join, resolve, dirname, relative } from 'node:path';
 import { explored } from '../cli/states.js';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { launchOptions, engineBrowser } from '../engine/browser.js';
-import { applyEdits, overlaps, plan } from './plan.js';
-import { OUTPUT_MARK } from './source.js';
-import { copyRepo, removeCopy, sourceHash } from './copy.js';
-import { buildCommand, projectChecks, run, suiteCommand, suiteWorse } from './suite.js';
-import { buildCopy, measure, probeFindings, evaluate, serve, serveDir, openKey } from './prove.js';
+import { applyEdits, makeContext, overlaps, plan } from './plan.js';
+import { OUTPUT_MARK, STYLE_EXT } from './source.js';
+import { copyRepo, filesOf, removeCopy, sourceHash } from './copy.js';
+import { buildCommand, kept, projectChecks, run, suiteCommand, testsRead, told } from './suite.js';
+import { buildCopy, measure, probeFindings, evaluate, unsteadyIn, coloursNow, mainNow, serve, serveDir, openKey } from './prove.js';
+import { placesOf } from './places.js';
+import { inPage, MISSING, placeOf as standsAt } from '../cli/find.js';
+import { changedBy } from './agent/validate.js';
+import { stillLost } from './keys.js';
+import { looksLost, switchedOn, takenBy } from './looks.js';
+import { inStandard } from '../cli/findings.js';
+import { ran } from '../cli/store.js';
+import { newByKeyboard, toPress, pressed as pressAll } from './press.js';
+import { afterFirst, beforeRun } from './time.js';
 import { Agent } from './agent/index.js';
 import { MODELS } from './agent/prompts.js';
 import { Ledger } from './agent/ledger.js';
 import { FixMemory } from './agent/memory.js';
 import { providerFrom } from './agent/providers.js';
 import { PNG } from 'pngjs';
+import { colorsIn, onlyColours, parseColor, toHex } from './color.js';
+import { familyOf, isLarge } from './fixers.js';
 import { usd } from './agent/pricing.js';
-import { testSuites, specsFor, runSuites, runTests, snapshotOnly, snapshotCommand, snapshotEdits, touchedAttributes, shoot, visualDiff, visualRegressed } from './agent/gates.js';
+import { testSuites, runSuites, runTests, leaveOut, partsWorse, testsSaid, testsText, snapshotOnly, snapshotCommand, snapshotEdits, touchedAttributes, shoot, visualDiff, visualRegressed } from './agent/gates.js';
 
 // Explored states a fix is re-measured in, per route (see the proof's scope in runFix).
 const TARGET_STATES = 2;
 // Pages a regressed set is isolated on (a sample of those that regressed).
 const ISOLATE_PAGES = 6;
+// How often the set to deliver is measured again after something in it had to go.
+const ROUNDS = 4;
+/** Repairs that change how something looks. */
+const STYLED = new Set(['contrast', 'target', 'focus']);
 class PastDeadline extends Error {}
+const OUT = '.wrkr/fix';
 // The copies of a run and what was measured on them (each copy's link to node_modules goes first: copy.js).
 const clearWork = (work) => { if (existsSync(work)) for (const n of readdirSync(work)) removeCopy(join(work, n)); rmSync(work, { recursive: true, force: true }); };
 
+/**
+ * One run. However it ends, its copies go: their node_modules are links into the project's own, and what is left behind would be
+ * deleted by somebody one day. (Killed outright, nothing can: the next run takes them away before it begins.)
+ */
 export async function runFix(opts) {
-  const { repo: repoIn, out: outIn = '.wrkr/fix', paths: pathsIn = ['/'], pages = 10, viewport = { width: 1280, height: 800 }, maxIsolation = 15, apply = false, log = () => {} } = opts;
+  if (opts.keepWork) return fixRun(opts);
+  const work = join(resolve(opts.out ?? OUT), 'work'), clear = () => { try { clearWork(work); } catch (e) { (opts.log ?? (() => {}))(`  ${work} could not be taken away: ${e.message.split('\n')[0]}`); } };
+  const quit = () => process.exit(130), signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  process.on('exit', clear); for (const s of signals) process.on(s, quit);
+  try { return await fixRun(opts); } catch (e) {
+    const patch = join(dirname(work), 'fixes.patch');
+    if (existsSync(patch) && readFileSync(patch, 'utf8').trim()) e.message += `\nThe changes proven until then are not lost: ${patch}`;
+    throw e;
+  } finally { process.off('exit', clear); for (const s of signals) process.off(s, quit); clear(); }
+}
+
+async function fixRun(opts) {
+  const { repo: repoIn, out: outIn = OUT, paths: pathsIn = ['/'], pages = 10, viewport = { width: 1280, height: 800 }, maxIsolation = 15, apply = false, log = () => {} } = opts;
   const repo = resolve(repoIn);
   const out = resolve(outIn);
   // The conformance target: a finding above it never rejects a fix (as it never blocks a check).
@@ -46,12 +79,14 @@ export async function runFix(opts) {
   const work = join(out, 'work');
   clearWork(work);
   mkdirSync(work, { recursive: true });
+  for (const f of ['fixes.patch', 'suggestions.patch', 'fixes.json', 'FIXES.md']) rmSync(join(out, f), { force: true }); // (those of an earlier run would pass for this one's)
   writeFileSync(join(out, OUTPUT_MARK), 'wrkr fix output: not source (wrkr skips this directory when reading the repository)\n');
   afterEvidence.clear();
   // An exploration of the app (engine/state/explore.js states.json): its kept states are measured and proven too.
   const states = typeof opts.states === 'string' ? JSON.parse(readFileSync(opts.states, 'utf8')) : opts.states ?? null;
   const build = opts.build === undefined ? buildCommand(repo) : opts.build || null;
-  const t0 = Date.now();
+  const t0 = Date.now(), bound = { rounds: ROUNDS, isolation: maxIsolation, agent: !!opts.agent };
+  for (const line of beforeRun({ ...bound, pages, minutes: opts.deadline ? Math.round((opts.deadline - t0) / 60_000) : null })) log(line);
   const runs = [];
   // (`only`: the pages to measure after a fix, when not the whole proof scope: isolation.)
   let longest = 0; // seconds, the longest measurement after a fix so far
@@ -67,7 +102,10 @@ export async function runFix(opts) {
     if (label !== 'before') cpSync(join(work, 'before-store'), storeDir, { recursive: true });
     const paths = label === 'before' ? pathsIn : only ?? proofPaths;
     log(`measure ${label}${edits ? ` (${new Set(edits.map((e) => e.id)).size} edits)` : ''}${only ? ` on ${only.length} page(s)` : ''}`);
-    const r = await measure(dir, { build, serveSubdir: opts.serve, paths, pages: label === 'before' ? pages : paths.length, exact: label !== 'before', outDir: join(out, 'reports', label), storeDir, viewport, log, during: opts.during, states });
+    let r;
+    try { r = await measure(dir, { build, serveSubdir: opts.serve, paths, pages: label === 'before' ? pages : paths.length, exact: label !== 'before', outDir: join(out, 'reports', label), storeDir, viewport, log, during: opts.during, states, checkOptions: opts.checkOptions }); } finally {
+      if (only && !opts.keepWork) { removeCopy(dir); rmSync(storeDir, { recursive: true, force: true }); } // (one try: nobody reads its copy again)
+    }
     runs.push({ label, pages: r.pages.length, clean: r.pages.filter((p) => p.status === 'ok' && !p.checkErrors.length).length, findings: r.findings.length, seconds: Math.round((Date.now() - t1) / 1000) });
     if (label !== 'before' && !only) longest = Math.max(longest, (Date.now() - t1) / 1000);
     return r;
@@ -78,7 +116,7 @@ export async function runFix(opts) {
   const mPatched = async (label, edits, only) => {
     try { return await m(label, edits, only); } catch (e) {
       if (!/^build failed/.test(e.message)) throw e;
-      log(`  ${label}: build failed with the edits applied`);
+      log(`  ${label}: build failed with the edits applied: ${e.message.split('\n').filter(Boolean).slice(-2).join(' / ').slice(0, 300)}`);
       runs.push({ label, pages: 0, clean: 0, findings: 0, buildFailed: true });
       return { pages: [], findings: [], buildFailed: e.message.slice(0, 600) };
     }
@@ -129,6 +167,8 @@ export async function runFix(opts) {
   basePaths = before.pages.filter((p) => p.status === 'ok').map((p) => p.key);
   if (!basePaths.length) throw new Error('no page of the baseline could be checked, so nothing can be proven');
   log(`baseline: ${before.findings.length} findings on ${basePaths.length} pages`);
+  const toPages = new Set(before.findings.filter((f) => opts.press !== false && toPress(f)).flatMap((f) => f.occurrences.find((o) => o.path && !o.page.includes(' @'))?.page ?? []));
+  log(afterFirst({ ...bound, first: runs[0].seconds ?? before.run?.seconds ?? 0, press: toPages.size }));
   {
     const server = await serve(serveDir(join(work, 'before'), opts.serve));
     try {
@@ -136,11 +176,30 @@ export async function runFix(opts) {
     } finally { server.close(); }
   }
 
-  // 2. Plan: the rule-based fixers first, then the agent for what they left.
-  const { fixes: detFixes, ctx } = plan(before, repo, { probes });
+  // 2. Where each finding is written: asked of the pages, in a copy with marks (places.js).
+  const { sheets, index: { left } } = makeContext(repo);
+  const where = await placesOf(before, repo, join(work, 'marked'), { sheets, build, serveSubdir: opts.serve, states, whole: (f) => familyOf(f.rule) === 'structure', log });
+  if (!opts.keepWork) removeCopy(join(work, 'marked'));
+  const more = before.findings.filter((f) => f.occurrences.filter((o) => o.page.includes(' @')).length > 2).length;
+  if (more) log(`  ${more} finding(s) are in more than two explored states: where they are written was asked in two of them, and on every page as loaded`);
+  if (where.failed) log(`  ${where.failed}: no finding can be led back to its source`);
+  if (left.length) log(`  not read: ${left.map((x) => `${x.at} (${x.why})`).join(', ')}`);
+  // What the controls without a name do: pressed in the copy as it is, never in the project or on a server that is somebody's.
+  let did = { of: new Map(), pages: new Map(), asked: [], reach: new Map() };
+  if (opts.press !== false && before.findings.some(toPress)) {
+    const server = await serve(serveDir(join(work, 'before'), opts.serve)), browser = await chromium.launch(launchOptions());
+    try { did = await pressAll(before, { browser, url: server.url, open: (key) => openKey(browser, server.url, key, { viewport: before.run.viewport }), end: opts.deadline, log }); } catch (e) { log(`  the controls could not be pressed: ${e.message.split('\n')[0]}`); } finally { await browser.close(); server.close(); }
+  }
+  if (did.pages.size) mkdirSync(join(out, 'pressed'), { recursive: true });
+  for (const [fp, { pictures }] of did.of) for (const [i, p] of (pictures ?? []).entries()) if (p) writeFileSync(join(out, 'pressed', `${fp}-${i ? 'after' : 'before'}.jpg`), p);
+  if (did.pages.size) writeFileSync(join(out, 'pressed.json'), JSON.stringify({ pages: [...did.pages.values()], controls: [...did.of].map(([fingerprint, { page, effect, why, places }]) => ({ fingerprint, page, effect, why, places })) }, null, 1));
+  // 3. Plan: the rule-based fixers first, then the agent for what they left.
+  const { fixes: detFixes, ctx } = plan(before, repo, { probes, places: where.of, pages: where.pages, pressed: did.of, reach: did.reach });
   let fixes = detFixes;
   let agent = null;
-  if (opts.agent) {
+  const late = !!opts.deadline && Date.now() > opts.deadline;
+  if (opts.agent && late) log('the model was not asked: the time of the whole run was over, and nothing it writes could be measured');
+  if (opts.agent && !late) {
     const a = opts.agent;
     const provider = a.provider ?? providerFrom(a);
     agent = new Agent({
@@ -149,7 +208,7 @@ export async function runFix(opts) {
       models: { ...MODELS, ...a.models }, batch: !!a.batch, estimateOnly: !!a.estimateOnly, log,
     });
     const server = await serve(serveDir(join(work, 'before'), opts.serve));
-    try { fixes = await agent.propose({ report: before, ctx, fixes: detFixes, serverUrl: server.url, reportDir: join(out, 'reports', 'before'), states }); } finally { server.close(); }
+    try { fixes = await agent.propose({ report: before, ctx, fixes: detFixes, serverUrl: server.url, reportDir: join(out, 'reports', 'before'), states, pages: did.pages }); } finally { server.close(); }
     // Estimate only: the grouped tasks and their context packs, priced; no model call, no proof.
     if (a.estimateOnly) {
       if (!opts.keepWork) clearWork(work);
@@ -187,71 +246,76 @@ export async function runFix(opts) {
   // and, for model and memory fixes, screenshots of every page.
   const own = suiteCommand(repo);
   const testCmd = opts.test === undefined ? own && (own.kind === 'npm' ? 'npm test' : [own.cmd, ...own.args].join(' ')) : opts.test || null;
-  const tests = { command: testCmd, baseline: null, runs: [] };
+  const tests = { command: testCmd, before: [], runs: [], held: [] }; // (held: the parts of `before` that can say something about a fix)
   const snapCmd = testCmd && opts.test === undefined ? snapshotCommand(repo, testCmd) : null;
-  // A test script with end-to-end specs runs as its parts: the unit runs
-  // whole, and of the specs those a change can reach (gates.js specsFor); the
-  // baseline runs them all.
+  // A test script with end-to-end specs runs as its parts, all of them: for the unchanged copy and for every set to deliver.
   const suites = opts.test === undefined && testCmd ? testSuites(repo) : null;
-  if (suites) tests.suites = { unit: suites.unit, e2e: suites.e2e.script, specs: suites.e2e.specs.length };
+  if (suites?.left.length) log(`  not run: ${suites.left.join(', ')}, part of npm test; no test runner was recognised in it`);
+  if (suites?.left.length) tests.left = suites.left;
   // (Each run's whole output is kept in <out>/tests/<label>.log.)
-  const testRun = (dir, units, label) => {
-    const log = join(out, 'tests', `${label}.log`);
-    if (!suites) return runTests(dir, testCmd, { log });
-    if (!units) return runSuites(dir, suites, suites.e2e.specs, { log });
-    const files = [...new Set(units.flatMap((u) => u.edits.map((e) => e.rel)))];
-    const pages = [...new Set(units.flatMap((u) => u.fixes.flatMap((fx) => fx.pages)))];
-    return runSuites(dir, suites, specsFor(repo, suites.e2e.specs, { files, pages: [...new Set(pages.map(route))], allPages: [...new Set(basePaths.map(route))] }).specs, { log });
-  };
-  const route = (k) => k.split(' @')[0];
-  const ran = (t) => (suites ? { specs: t.specs, e2e: t.e2e } : {});
+  const whole = (r) => ({ parts: [r], seconds: r.seconds });
+  const testRun = (dir, label, specs = suites?.e2e.specs) => (suites ? runSuites(dir, suites, specs, { log: join(out, 'tests', `${label}.log`) }) : whole(runTests(dir, testCmd, { log: join(out, 'tests', `${label}.log`) })));
+  const ranOn = (label, t, worse, more = {}) => tests.runs.push({ label, seconds: t.seconds, worse, parts: t.parts.map(kept), ...more });
+  const tail = (t) => t.parts.filter((p) => p.state !== 'passed').map((p) => p.tail).join('\n').split('\n').slice(-3).join(' / ').slice(0, 300);
   if (testCmd) {
     log(`tests: ${suites ? `${[...suites.unit, suites.e2e.script].join(', ')} (${suites.e2e.specs.length} specs)` : testCmd} on the unmodified copy`);
-    tests.baseline = testRun(join(work, 'before'), null, 'before');
-    // (Unreadable on the unmodified copy, a server that did not start: run once more before giving up the gate.)
-    if (!tests.baseline.ok && !tests.baseline.failing) {
-      log(`  failing tests unreadable (${(tests.baseline.unreadable ?? [tests.baseline.tail.split('\n')[0]]).join('; ').slice(0, 160)}; see tests/before*.log); running the baseline once more`);
-      tests.baseline = testRun(join(work, 'before'), null, 'before-again');
+    let t = testRun(join(work, 'before'), 'before');
+    // (Something ran and could not be read, a server that did not start in time: once more before it is left out.)
+    if (t.parts.some((p) => p.state === 'unreadable' || (p.state === 'no test' && p.code !== 0))) {
+      log(`  ${t.parts.filter((p) => !testsRead(p)).map((p) => `${p.cmd} ${told(p)}`).join('; ')}; running the unmodified copy once more`);
+      t = testRun(join(work, 'before'), 'before-again');
     }
-    tests.compare = !tests.baseline.ok && !!tests.baseline.failing;
-    log(`  ${tests.baseline.ok ? 'pass' : tests.compare ? `FAIL: ${tests.baseline.failing.length} failing tests by name; a fix may not add any` : 'FAIL, failing tests unreadable (not used as a gate)'} in ${tests.baseline.seconds}s${suites ? `; end-to-end: ${tests.baseline.e2e}` : ''}`);
+    tests.before = t.parts.map(kept);
+    tests.held = leaveOut(suites, t);
+    for (const p of t.parts) log(`  ${p.cmd}: ${told(p)} in ${p.seconds}s${tests.held.includes(p) ? '' : '; it says nothing about a fix and is left out'}`);
   }
   // The typecheck, when the project has one and it is green as it is (the build is part of every measurement).
   const typecheck = projectChecks(join(work, 'before')).find((c) => c.name === 'typecheck' && run(c.cmd, c.args, { cwd: join(work, 'before') }).code === 0) ?? null;
   if (typecheck) log('typecheck: green on the unmodified copy; it must stay so');
-  const visual = { runs: [], enabled: opts.visual ?? !!agent };
+  const visual = { runs: [], enabled: opts.visual ?? true }, noLooks = new Map(), alone = new Map(); // (noLooks: page -> why what looks say about a state was not compared there; alone: what each repair by itself changes outside its elements)
   let beforeShots = null;
-  const excerptsOn = (units) => {
+  const also = new Map(); // (fingerprint -> what was seen of everything else that takes its colour)
+  const placesOn = (units) => {
     const m = {};
     for (const u of units) for (const fx of u.fixes) {
       const f = before.findings.find((x) => x.fingerprint === fx.fingerprint);
-      for (const o of f.occurrences) (m[o.page] ??= []).push(f.evidence.excerpt);
+      for (const o of f.occurrences) (m[o.page] ??= []).push({ place: standsAt(f, o), but: changedBy(fx.edits) });
     }
     return m;
   };
-  // Every capture is kept in <out>/visual/ (with the fixed elements' boxes), for re-scoring by hand.
-  let shotN = 0;
-  const shootBuild = async (label, units) => {
+  // Every capture is kept in <out>/visual/ (and the same without the fixed elements), for re-scoring by hand.
+  const shootBuild = async (label, units, again = '') => {
     const server = await serve(serveDir(join(work, label), opts.serve));
     let shots;
-    try { shots = await shoot(server.url, proofPaths, before.run.viewport, excerptsOn(units), { states }); } finally { server.close(); }
+    try { shots = await shoot(server.url, proofPaths, before.run.viewport, placesOn(units), { states, built: label !== 'before' }); } finally { server.close(); }
+    for (const [page, s] of Object.entries(shots)) if (s.missing) log(`  ${label}: ${s.missing} of the elements with a repair were not found again on ${page}: what looks different there counts as a change`);
     const dir = join(out, 'visual');
     mkdirSync(dir, { recursive: true });
-    const tag = `${label}${label === 'before' ? `-${++shotN}` : ''}`;
     for (const [page, s] of Object.entries(shots)) {
       const slug = page.replace(/[^\w]+/g, '_').replace(/^_|_$/g, '') || 'root';
-      writeFileSync(join(dir, `${tag}-${slug}.png`), PNG.sync.write(s.png));
-      writeFileSync(join(dir, `${tag}-${slug}.boxes.json`), JSON.stringify(s.boxes));
+      writeFileSync(join(dir, `${label}${again}-${slug}.png`), PNG.sync.write(s.png));
+      if (s.without) writeFileSync(join(dir, `${label}${again}-${slug}-without.png`), PNG.sync.write(s.without));
     }
     return shots;
   };
+  // Repairs that let the keyboard get to a control: what happens when somebody uses it there (one for each place in the source).
+  const placeOf = (fx) => (fx.edits ?? []).map((e) => `${e.rel}:${e.start}`).join(), noKeys = new Map(); // (noKeys: where it could not be seen, and why)
+  const keyboard = async (label, fixes) => {
+    const one = [...new Map(fixes.filter((fx) => fx.edits?.some((e) => !STYLE_EXT.has(extname(e.rel).toLowerCase()))).map((fx) => [placeOf(fx), fx])).values()], not = (id, why) => noKeys.set(placeOf(one.find((fx) => fx.fingerprint === id)), why);
+    const wanted = one.flatMap((fx) => { const o = before.findings.find((f) => f.fingerprint === fx.fingerprint)?.occurrences.find((x) => x.path && !x.page.includes(' @')); return o ? [{ id: fx.fingerprint, page: o.page, place: standsAt(before.findings.find((f) => f.fingerprint === fx.fingerprint), o), but: changedBy(fx.edits) }] : []; });
+    const lost = fixes.flatMap((fx) => { const l = did.reach.get(fx.fingerprint)?.spots ?? []; return l.length ? [{ id: fx.fingerprint, spots: l, but: changedBy(fx.edits) }] : []; });
+    if ((!wanted.length && !lost.length) || opts.press === false) return new Map();
+    for (const w of wanted) noKeys.delete(placeOf(one.find((fx) => fx.fingerprint === w.id)));
+    const a = await serve(serveDir(join(work, 'before'), opts.serve)), b = await serve(serveDir(join(work, label), opts.serve)), browser = await chromium.launch(launchOptions());
+    try { const { wrong, unseen } = await newByKeyboard(wanted, { browser, before: a.url, after: b.url, open: (url, key) => openKey(browser, url, key, { viewport: before.run.viewport }), end: opts.deadline, log }); for (const [id, why] of unseen) not(id, why); for (const [id, why] of lost.length ? await stillLost(lost, { browser, url: b.url, end: opts.deadline }) : []) wrong.set(id, why); return wrong; } catch (e) { const why = e.message.split('\n')[0]; for (const w of wanted) not(w.id, why); log(`  what the keyboard does there could not be seen: ${why}`); return new Map(); } finally { await browser.close(); a.close(); b.close(); }
+  };
   const gate = async (label, units) => {
-    const drop = new Map();
+    const drop = new Map(), pieces = units.filter((u) => u.fixes.length).flatMap(partsOf); // (what is dropped is one repair, not all that share an edit with it)
     const redTypes = (dir) => { const r = run(typecheck.cmd, typecheck.args, { cwd: dir }); return r.code === 0 ? null : `the typecheck fails with it applied: ${r.out.trim().split('\n').slice(0, 3).join(' / ').slice(0, 300)}`; };
     const setRed = typecheck && redTypes(join(work, label));
     if (setRed) {
       log(`  ${label}: the typecheck fails; checking each unit alone`);
-      for (const [i, u] of units.entries()) {
+      for (const [i, u] of pieces.entries()) {
         const dir = join(work, `${label}-types-${i + 1}`);
         copyRepo(repo, dir);
         applyEdits(u.edits, dir, { join });
@@ -259,27 +323,26 @@ export async function runFix(opts) {
         if (why) drop.set(u, why);
         if (!opts.keepWork) removeCopy(dir);
       }
-      if (!drop.size) for (const u of units) drop.set(u, `${setRed} (with the whole set, though no fix fails it alone)`);
+      if (!drop.size) for (const u of pieces) drop.set(u, `${setRed} (with the whole set, though no fix fails it alone)`);
       return drop; // (what is left is measured again, and comes back here)
     }
-    if (testCmd && (tests.baseline?.ok || tests.compare)) {
-      // A failing baseline holds when nothing fails that passed there (unreadable now: it does not hold).
-      const broke = (r) => { const w = !r.ok && !r.failing ? 'failing tests unreadable' : suiteWorse(tests.baseline, r); return w ? [w] : []; };
-      const t = testRun(join(work, label), units, label);
-      tests.runs.push({ label, ok: t.ok, seconds: t.seconds, ...ran(t), newFailures: broke(t) });
+    if (tests.held.length) {
+      const broke = (r) => partsWorse(tests.held, r);
+      const t = testRun(join(work, label), label);
+      ranOn(label, t, broke(t));
       // Only snapshots failed (a style fix renames generated classes, e.g. styled-components'
       // hashes): rewrite them with the set applied, keep the rewrite when it touches nothing but
       // class names and declarations and the tests then pass, and deliver it with the fixes.
       let snapped = false;
-      if (broke(t).length && snapCmd && snapshotOnly(t)) {
+      if (broke(t).length && snapCmd && snapshotOnly(t.parts[0])) {
         const dir = join(work, `${label}-snapshots`);
         copyRepo(repo, dir);
         applyEdits(units.flatMap((u) => u.edits), dir, { join });
         runTests(dir, snapCmd, { log: join(out, 'tests', `${label}-snapshots-update.log`) });
         const allEdits = units.flatMap((u) => u.edits);
         const se = snapshotEdits(repo, dir, touchedAttributes(allEdits.filter((e) => !e.snapshot), (file) => readFileSync(file, 'utf8')));
-        const again = se && runTests(dir, testCmd, { log: join(out, 'tests', `${label}-snapshots.log`) });
-        if (again) tests.runs.push({ label: `${label}-snapshots`, ok: again.ok, seconds: again.seconds, newFailures: broke(again), snapshots: se.map((e) => e.rel) });
+        const again = se && whole(runTests(dir, testCmd, { log: join(out, 'tests', `${label}-snapshots.log`) }));
+        if (again) ranOn(`${label}-snapshots`, again, broke(again), { snapshots: se.map((e) => e.rel) });
         if (!opts.keepWork) removeCopy(dir);
         if (again && !broke(again).length) {
           log(`  ${label}: only snapshots failed (class names); ${se.length} snapshot file(s) rewritten, tests pass`);
@@ -289,51 +352,135 @@ export async function runFix(opts) {
       }
       if (broke(t).length && !snapped) {
         log(`  ${label}: the repository's tests fail; testing each unit alone`);
-        for (const [i, u] of units.entries()) {
+        // (The spec files the failures are in, as the run names them; when it names none, all.)
+        const red = suites?.e2e.specs.filter((x) => t.parts.some((p) => p.failing.some((n) => n.includes(basename(x))))) ?? [];
+        for (const [i, u] of pieces.entries()) {
           const dir = join(work, `${label}-test-${i + 1}`);
           copyRepo(repo, dir);
           applyEdits(u.edits, dir, { join });
-          const r = testRun(dir, [u], `${label}-test-${i + 1}`);
-          tests.runs.push({ label: `${label}-test-${i + 1}`, ok: r.ok, seconds: r.seconds, ...ran(r), newFailures: broke(r) });
-          if (broke(r).length && !(snapCmd && snapshotOnly(r))) drop.set(u, `the repository's tests fail with it applied (${broke(r).slice(0, 3).join('; ')}): ${r.tail.split('\n').slice(-3).join(' / ').slice(0, 300)}`);
+          const r = testRun(dir, `${label}-test-${i + 1}`, red.length ? red : undefined);
+          ranOn(`${label}-test-${i + 1}`, r, broke(r));
+          if (broke(r).length && !(snapCmd && snapshotOnly(r.parts[0]))) drop.set(u, `the repository's tests fail with it applied (${broke(r).slice(0, 3).join('; ')}): ${tail(r)}`);
           if (!opts.keepWork) removeCopy(dir);
         }
         if (!drop.size) {
           // No unit fails alone: run the set once more before blaming it (a flaky run, e.g. an unhandled error that stops the suite early).
-          const again = testRun(join(work, label), units, `${label}-again`);
-          tests.runs.push({ label: `${label}-again`, ok: again.ok, seconds: again.seconds, ...ran(again), newFailures: broke(again) });
-          if (broke(again).length) for (const u of units) drop.set(u, `the repository's tests fail with the delivered set applied (twice), though no fix fails them alone: ${again.tail.split('\n').slice(-3).join(' / ').slice(0, 300)}`);
+          const again = testRun(join(work, label), `${label}-again`);
+          ranOn(`${label}-again`, again, broke(again));
+          if (broke(again).length) for (const u of pieces) drop.set(u, `the repository's tests fail with the delivered set applied (twice), though no fix fails them alone: ${tail(again)}`);
           else log(`  ${label}: the set passes the tests on a second run (the first was flaky)`);
         }
       }
     }
-    const vu = units.filter((u) => !drop.has(u) && u.fixes.some((fx) => fx.source));
+    // The colour that was promised is the one the text has now? And can it be read when somebody points at it, tabs to it or
+    // presses it: the rule may hold there too, or another one that nobody looked at.
+    const promised = pieces.filter((u) => !drop.has(u)).flatMap((u) => u.fixes.flatMap((fx) => { const e = fx.edits.find((x) => x.contrast), colour = e ? parseColor(e.text) : fx.promise, f = before.findings.find((x) => x.fingerprint === fx.fingerprint); return colour ? [{ u, f, colour, needs: isLarge(f.evidence.styles ?? {}) ? 3 : 4.5 }] : []; }));
+    if (promised.length) {
+      const server = await serve(serveDir(join(work, label), opts.serve));
+      mkdirSync(join(out, 'visual', 'touched'), { recursive: true });
+      try { for (const [fp, why] of await coloursNow(promised, { keep: join(out, 'visual', 'touched'), serverUrl: server.url, viewport: before.run.viewport, states, pages: proofPaths })) drop.set(promised.find((x) => x.f.fingerprint === fp).u, why); } finally { server.close(); }
+    }
+    // What a look says about a state is still said? (Switched off, under the pointer, chosen: the repaired elements, and every control of their pages, for a colour with a name is taken elsewhere too.)
+    const styled = pieces.filter((u) => !drop.has(u) && u.fixes.some((fx) => STYLED.has(fx.family)));
+    if (styled.length) {
+      const wanted = styled.flatMap((u) => u.fixes.flatMap((fx) => { const f = before.findings.find((x) => x.fingerprint === fx.fingerprint), o = f.occurrences.find((x) => x.path && proofPaths.includes(x.page)), m = ctx.locate(f); return o ? [{ id: fx.fingerprint, page: o.page, place: standsAt(f, o), but: changedBy(fx.edits), switched: m.status === 'mapped' ? switchedOn(m.text.slice(m.tag.start, m.tag.end), f.evidence.excerpt) : [] }] : []; }));
+      const a = await serve(serveDir(join(work, 'before'), opts.serve)), b = await serve(serveDir(join(work, label), opts.serve)), browser = await chromium.launch(launchOptions());
+      try {
+        const { lost, unseen } = await looksLost(wanted, { before: a.url, after: b.url, pages: [...new Set(wanted.map((w) => w.page))], open: (url, key) => openKey(browser, url, key, { viewport: before.run.viewport, states }), end: opts.deadline });
+        for (const [k, why] of unseen) { noLooks.set(k, why); log(`  what looks tell about a state on ${k} was not compared: ${why}`); }
+        const said = new Map();
+        for (const x of lost) {
+          // (Of a control nobody repaired: whichever edit writes the colour it has now, else every one that changes a look.)
+          const wrote = styled.filter((u) => u.edits.some((e) => colorsIn(e.text).some((c) => x.colours.includes(toHex(c.color))))), by = x.id ? styled.filter((u) => u.fixes.some((fx) => fx.fingerprint === x.id)) : wrote.length ? wrote : styled;
+          log(`  ${label}: "${x.name}" on ${x.page}: ${x.why}`);
+          for (const u of by) said.set(u, new Set([...said.get(u) ?? [], `${x.id ? 'On this element' : `On "${x.name}" (${x.page})`}, ${x.why}`]));
+        }
+        for (const [u, l] of said) drop.set(u, { then: `But a look that tells a state is gone with it. ${[...l].slice(0, 3).join('. ')}${l.size > 3 ? `. And ${l.size - 3} more like these` : ''}.` });
+      } catch (e) { const why = e.message.split('\n')[0]; for (const w of wanted) noLooks.set(w.page, why); log(`  what looks tell about a state could not be compared: ${why}`); } finally { await browser.close(); a.close(); b.close(); }
+    }
+    // The main part that was written holds what a reader who did not see it picked?
+    const mains = pieces.filter((u) => !drop.has(u)).flatMap((u) => u.fixes.filter((fx) => fx.main).map((fx) => ({ u, main: fx.main })));
+    if (mains.length) {
+      const server = await serve(serveDir(join(work, label), opts.serve));
+      try { for (const { u, main } of mains) { const no = !drop.has(u) && await mainNow(main, { serverUrl: server.url, viewport: before.run.viewport, states }); if (no) drop.set(u, { then: no }); } } finally { server.close(); }
+    }
+    for (const [fp, why] of await keyboard(label, pieces.filter((u) => !drop.has(u)).flatMap((u) => u.fixes))) drop.set(pieces.find((u) => u.fixes.some((fx) => fx.fingerprint === fp)), why);
+    const vu = pieces.filter((u) => !drop.has(u));
     if (visual.enabled && vu.length) {
-      if (!beforeShots) beforeShots = [await shootBuild('before', units), await shootBuild('before', units)];
-      const d = visualDiff(beforeShots[0], await shootBuild(label, units), beforeShots[1]);
+      if (!beforeShots) {
+        // What differs between two builds of the unchanged project changes by itself: this page's own noise, pixel by pixel.
+        if (!existsSync(join(work, 'before-again'))) { copyRepo(repo, join(work, 'before-again')); buildCopy(join(work, 'before-again'), { build, serveSubdir: opts.serve, log }); }
+        beforeShots = [await shootBuild('before', units), await shootBuild('before-again', units)];
+        visual.cut = Object.entries(beforeShots[0]).filter(([, s]) => s.cut).map(([k]) => k);
+        visual.unsteady = Object.entries(visualDiff(beforeShots[0], beforeShots[1], null)).filter(([, d]) => d.unstable || d.heightChanged).map(([k]) => k);
+      }
+      // (What seems to have changed is looked at once more, on both sides, before a fix is held to it.)
+      const compare = async (name, us) => {
+        const shots = await shootBuild(name, us), d = visualDiff(beforeShots[0], shots, beforeShots[1]);
+        if (!visualRegressed(d).some((x) => x.outside)) return () => d;
+        const twice = { a: await shootBuild('before', units, '-twice'), b: await shootBuild(name, us, '-twice') };
+        return (known = null) => visualDiff(beforeShots[0], shots, beforeShots[1], twice, known);
+      };
+      const d = (await compare(label, units))();
       const bad = visualRegressed(d);
       visual.runs.push({ label, diff: d, regressed: bad.map((b) => b.page) });
       if (bad.length) {
-        log(`  ${label}: pixels changed outside the fixed elements on ${bad.map((b) => b.page).join(', ')}; checking each model/memory unit alone`);
+        log(`  ${label}: pixels changed outside the fixed elements on ${bad.map((b) => b.page).join(', ')}; checking each unit alone`);
         for (const [i, u] of vu.entries()) {
-          const vl = `${label}-visual-${i + 1}`;
+          const vl = `${label}-visual-${i + 1}`, id = u.edits.map((e) => `${e.rel}:${e.start}:${e.text}`).sort().join('\n');
+          // (By itself it changes the same each time it is tried by itself.)
+          if (alone.has(id)) { if (alone.get(id)) drop.set(u, alone.get(id)); continue; }
           copyRepo(repo, join(work, vl));
           applyEdits(u.edits, join(work, vl), { join });
           try { buildCopy(join(work, vl), { build, serveSubdir: opts.serve, log }); } catch (e) { drop.set(u, e.message.slice(0, 300)); continue; }
-          const du = visualDiff(beforeShots[0], await shootBuild(vl, [u]), beforeShots[1]);
-          const bu = visualRegressed(du);
+          const look = await compare(vl, [u]);
+          let du = look(), bu = visualRegressed(du), taken = null, unread = [];
+          // An edit that gives a name another colour changes everything that takes the name, and that was said before it was made. What
+          // the browser gives another colour is looked up: a pixel there is no surprise, if what stands there can be read.
+          const texts = (root) => [...new Set(u.edits.map((e) => e.rel))].map((rel) => readFileSync(join(root, rel), 'utf8'));
+          if (bu.some((b) => b.outside)) {
+            const [was, is] = [texts(join(work, 'before')), texts(join(work, vl))], styles = ctx.sheets.map((s) => s.text).join('\n');
+            if (was.every((t, k) => onlyColours(t, is[k], `${styles}\n${is.join('\n')}`))) {
+              const a = await serve(serveDir(join(work, 'before'), opts.serve)), b = await serve(serveDir(join(work, vl), opts.serve)), browser = await chromium.launch(launchOptions());
+              try { taken = await takenBy({ before: a.url, after: b.url, pages: bu.filter((x) => x.outside).map((x) => x.page), open: (url, key) => openKey(browser, url, key, { viewport: before.run.viewport, states, contextOptions: { reducedMotion: 'reduce' } }) }); } finally { await browser.close(); a.close(); b.close(); }
+              for (const [page, x] of taken) { log(`  ${vl}: ${x.why ? `what takes the colour on ${page} could not be told: ${x.why}` : `${x.taken} elements of ${page} take the colour, ${x.texts} texts among them${x.unread.length ? `; ${x.unread.join('; ')}` : ', and all of them can be read'}`}`); if (x.unread?.length) unread.push(...x.unread.map((t) => `${page}: ${t}`)); }
+              du = look(new Map([...taken].flatMap(([page, x]) => (x.why || x.unread.length ? [] : [[page, x.boxes]]))));
+              bu = visualRegressed(du);
+            }
+          }
+          if (!opts.keepWork) removeCopy(join(work, vl));
           visual.runs.push({ label: vl, diff: du, regressed: bu.map((b) => b.page) });
-          if (bu.length) drop.set(u, `pixels changed outside the fixed element on ${bu.map((b) => `${b.page} (${b.heightChanged ? 'page height changed' : `${b.outside} pixels`})`).join(', ')}`);
+          alone.set(id, null);
+          if (!bu.length && taken) for (const fx of u.fixes) { const l = [...taken]; also.set(fx.fingerprint, `the ${l.reduce((n, [, x]) => n + x.texts, 0)} texts that take the colour or stand on it (on ${l.map(([p]) => p).join(', ')}) can all be read, measured at rest`); }
+          // Whether that is worse, a person sees at once: a suggestion, not a failure.
+          if (bu.length) alone.set(id, { ...(unread.length && { unread: unread.slice(0, 3).join('; ') }), look: bu.map((b) => `${b.page} (${b.error ?? (b.heightChanged ? 'the page has another height' : `${b.outside} pixel${b.outside === 1 ? '' : 's'}, the first at ${b.at[0].x}, ${b.at[0].y}: ${b.at[0].was}, now ${b.at[0].is}`)})`).join(', '), run: vl }), drop.set(u, alone.get(id));
         }
       }
     }
     return drop;
   };
 
-  // 3-4. Prove a set of automatic fixes: all together; if anything
+  // 4-5. Prove a set of automatic fixes: all together; if anything
   // regressed, each patch unit alone; then the delivered set as delivered,
   // through the gates.
   let isolationRuns = 0;
+  // A regression is what the fixes bring and nothing else does. So before one is held against a fix, its pages are measured
+  // once more, unchanged and with the same edits: what one of the two pairs does not see twice comes and goes by itself,
+  // and is counted neither way from then on.
+  const unsteady = new Set();
+  let again = 0;
+  const caused = async (edits, r, fixes) => {
+    const judge = () => evaluate(before, r, fixes, { standard, unsteady });
+    const e = judge();
+    if (!e.regressions.length || r.buildFailed || !fits(1)) return e;
+    const pages = [...new Set(e.regressions.map((x) => x.page))].slice(0, ISOLATE_PAGES), n = ++again;
+    log(`  ${e.regressions.length} regression(s): measured once more, unchanged and with the edits, on ${pages.length} page(s)`);
+    for (const [first, second] of [[before, await m(`before-again${n > 1 ? `-${n}` : ''}`, null, pages)], [r, await mPatched(`again-${n}`, edits, pages)]]) for (const k of unsteadyIn(first, second, e.regressions)) unsteady.add(k);
+    const left = judge();
+    if (left.regressions.length < e.regressions.length) log(`  ${e.regressions.length - left.regressions.length} of them come and go by themselves`);
+    return left;
+  };
+
   // Isolation of a set that regressed (ev), measured on a sample of the pages
   // that regressed or stopped checking cleanly (ISOLATE_PAGES: each regressed
   // rule's first page, as loaded and base states first): each unit the
@@ -357,17 +504,20 @@ export async function runFix(opts) {
     const suspects = units.filter((u) => u.fixes.some((fx) => hit.has(landmark(fx.locator))));
     const ordered = [...suspects, ...units.filter((u) => !suspects.includes(u))];
     log(`  ${ev.regressions.length} regression(s)${ev.lost.length ? `, ${ev.lost.length} page(s) no longer checked cleanly` : ''} on ${bad.length} page(s): isolating on ${sample.length} of them, ${suspects.length} suspect unit(s) first`);
-    const culprits = new Map(), undecided = new Set();
+    const culprits = new Map(), undecided = new Set(), split = new Map();
     const regresses = async (group, label) => {
       const r = await mPatched(label, group.flatMap((u) => u.edits), sample);
       isolationRuns++;
-      const e = evaluate(before, r, group.flatMap((u) => u.fixes), { standard });
+      const fixes = group.flatMap((u) => u.fixes), e = group.length === 1 ? await caused(group[0].edits, r, fixes) : evaluate(before, r, fixes, { standard, unsteady });
       return { r, e, bad: !!(e.regressions.length || e.lost.length) };
     };
     const search = async (group, label) => {
       if (isolationRuns >= maxIsolation) { group.forEach((u) => undecided.add(u)); return; }
       const m = await regresses(group, label);
       if (!m.bad) return;
+      // (Repairs that share an edit, a new colour name say, stand in one unit, and one of them may be the culprit: each with all it needs.)
+      const parts = group.length === 1 ? partsOf(group[0]) : [];
+      if (parts.length > 1) { split.set(group[0], parts); const half = Math.ceil(parts.length / 2); await search(parts.slice(0, half), `${label}a`); await search(parts.slice(half), `${label}b`); return; }
       if (group.length === 1) { culprits.set(group[0], { ...m, why: m.r.buildFailed ? `the build failed with it applied: ${m.r.buildFailed.split('\n').filter(Boolean).slice(-3).join(' / ')}` : 'regressed when applied alone' }); return; }
       const half = Math.ceil(group.length / 2);
       await search(group.slice(0, half), `${label}a`);
@@ -392,7 +542,8 @@ export async function runFix(opts) {
     }
     for (const [u, { e, why }] of culprits) for (const fx of u.fixes) status.set(fx.fingerprint, { status: 'rejected', why, regressions: e.regressions, lost: e.lost });
     for (const u of undecided) for (const fx of u.fixes) status.set(fx.fingerprint, { status: 'not-proven', why: `the set regressed and isolation stopped after ${maxIsolation} measurements` });
-    return units.filter((u) => !culprits.has(u) && !undecided.has(u));
+    const left = (list) => list.filter((u) => !culprits.has(u) && !undecided.has(u));
+    return left(units).flatMap((u) => (split.has(u) ? unitsOf(left(split.get(u)).flatMap((p) => p.fixes)) : [u]));
   };
 
   const proveSet = async (set, prefix) => {
@@ -401,20 +552,20 @@ export async function runFix(opts) {
     let accepted = [];
     if (!units.length) return { status, accepted };
     const all = await mPatched(`${prefix}after-all`, units.flatMap((u) => u.edits));
-    const ev = evaluate(before, all, set, { standard });
+    const ev = await caused(units.flatMap((u) => u.edits), all, set);
     if (!ev.regressions.length && !ev.lost.length) {
       accepted = units.filter((u) => u.fixes.some((fx) => ev.gone.has(fx.fingerprint)));
     } else accepted = await isolate(units, ev, prefix, status);
     // The delivered set, measured as delivered. Units that do not hold up
     // (still measured, or failing a gate) are dropped and the rest measured again.
-    for (let round = 1; accepted.length && round <= 4; round++) {
+    for (let round = 1; accepted.length && round <= ROUNDS; round++) {
       const label = `${prefix}confirm-${round}`;
       const r = await mPatched(label, accepted.flatMap((u) => u.edits));
-      const e = evaluate(before, r, accepted.flatMap((u) => u.fixes), { standard });
+      const e = await caused(accepted.flatMap((u) => u.edits), r, accepted.flatMap((u) => u.fixes));
       if (e.regressions.length || e.lost.length) {
         // Units that passed isolation on its sample but regress as delivered:
         // isolated again on what regressed now (a last round claims nothing).
-        if (round < 4 && !r.buildFailed && isolationRuns < maxIsolation) { accepted = await isolate(accepted, e, `${prefix}c${round}-`, status); continue; }
+        if (round < ROUNDS && !r.buildFailed && isolationRuns < maxIsolation) { accepted = await isolate(accepted, e, `${prefix}c${round}-`, status); continue; }
         for (const u of accepted) for (const fx of u.fixes) status.set(fx.fingerprint, { status: 'not-proven', why: r.buildFailed ? 'units built alone but the build failed with all of them applied' : 'units passed alone but regressed together', regressions: e.regressions });
         accepted = [];
         break;
@@ -440,14 +591,21 @@ export async function runFix(opts) {
       accepted = ok;
       const dropped = await gate(label, accepted);
       if (dropped.size) {
-        for (const [u, why] of dropped) for (const fx of u.fixes) status.set(fx.fingerprint, { status: 'rejected', why });
-        accepted = accepted.filter((u) => !dropped.has(u));
+        for (const [u, why] of dropped) for (const fx of u.fixes) status.set(fx.fingerprint, why.then && e.gone.has(fx.fingerprint) ? { status: 'finding-gone', advice: `The finding is gone as the page stands. ${why.then}${fx.review && fx.advice ? ` ${fx.advice}` : ''}` } : why.look && e.gone.has(fx.fingerprint)
+          ? { status: 'finding-gone', advice: `The finding is gone, and something else looks different too: ${why.look}.${why.unread ? ` ${why.unread}.` : ''} Compare the pictures of ${why.run} and before in visual/ first.` }
+          : { status: 'rejected', why: why.look ? `something else looks different: ${why.look}${why.unread ? `. ${why.unread}` : ''}` : why.then ?? why });
+        const out = new Set([...dropped.keys()].flatMap((u) => u.fixes));
+        accepted = unitsOf(accepted.flatMap((u) => u.fixes.filter((fx) => !out.has(fx))));
         continue;
       }
       for (const u of accepted) for (const fx of u.fixes) status.set(fx.fingerprint, e.gone.has(fx.fingerprint) ? { status: 'proven', run: label, after: r } : { status: 'not-proven', why: 'its edit is in the patch for another finding, but this finding was still measured after it' });
       break;
     }
-    if (accepted.length && !accepted.some((u) => u.fixes.some((fx) => status.get(fx.fingerprint)?.status === 'proven'))) accepted = [];
+    if (accepted.length && !accepted.some((u) => u.fixes.some((fx) => status.get(fx.fingerprint)?.status === 'proven'))) {
+      // (The rounds were over: what was left had not been measured as it is.)
+      for (const u of accepted) for (const fx of u.fixes) if (!status.has(fx.fingerprint)) status.set(fx.fingerprint, { status: 'not-proven', why: `stopped after ${ROUNDS} rounds: in each something of the set had to go, and what is left was not measured by itself. Run it again` });
+      accepted = [];
+    }
     for (const fx of set) if (!status.has(fx.fingerprint)) status.set(fx.fingerprint, { status: 'not-proven', why: 'applied, but the finding was still measured (or its page was not re-checked cleanly)' });
     return { status, accepted };
   };
@@ -477,7 +635,7 @@ export async function runFix(opts) {
   const perPage = (before.run?.seconds ?? 0) / Math.max(1, new Set(before.pages.map((p) => p.key)).size) || 8;
   const scanEst = new Set(proofPaths).size * perPage;
   longest ||= scanEst;
-  const roundEst = 3 * scanEst + 4 * ISOLATE_PAGES * perPage + (tests.baseline?.seconds ?? 0);
+  const roundEst = 3 * scanEst + 4 * ISOLATE_PAGES * perPage + tests.held.reduce((n, p) => n + p.seconds, 0);
   const together = !opts.deadline || Date.now() + roundEst * 1000 < opts.deadline;
   if (cheap.length && byModel.length && !together) {
     log(`proving the ${cheap.length} rule-based and memory fixes first, then the model's ${byModel.length}`);
@@ -511,10 +669,19 @@ export async function runFix(opts) {
     for (const fx of auto) {
       if (fx.source !== 'agent' || status.get(fx.fingerprint)?.status === 'proven' || /deadline/.test(status.get(fx.fingerprint)?.why ?? '')) continue;
       const st = status.get(fx.fingerprint);
-      failures.set(fx.task, `${st.why}${st.regressions?.length ? `: ${st.regressions.map((x) => `${x.rule} +${x.excess} on ${x.page}${x.findings?.length ? ` (${x.findings.map((g) => g.locator).slice(0, 2).join('; ')})` : ''}`).join('; ')}` : ''}`);
+      failures.set(fx.task, `${st.why ?? st.advice}${st.regressions?.length ? `: ${st.regressions.map((x) => `${x.rule} +${x.excess} on ${x.page}${x.findings?.length ? ` (${x.findings.map((g) => g.locator).slice(0, 2).join('; ')})` : ''}`).join('; ')}` : ''}`);
     }
+    // (Which of its places are left: an edit that reached some of them is told so.)
+    for (const [id, l] of Map.groupBy(auto.filter((fx) => failures.has(fx.task)), (fx) => fx.task)) {
+      const left = l.filter((fx) => /still measured/.test(status.get(fx.fingerprint)?.why ?? ''));
+      if (left.length && left.length < l.length) failures.set(id, `${failures.get(id)}. It is gone at ${l.length - left.length} of the ${l.length} places this line is the cause of, and still there at: ${left.map((fx) => fx.locator).join('; ')}`);
+    }
+    // (One whose finding was gone is worth reading as it was: it comes back when the second edit is no better.)
+    const first = auto.filter((fx) => failures.has(fx.task) && status.get(fx.fingerprint)?.status === 'finding-gone').map((fx) => ({ fx, st: status.get(fx.fingerprint) }));
     for (const t of agent.tasks) if (failures.has(t.id)) { t.status = 'failed'; t.why = `proof: ${failures.get(t.id)}`; }
-    const retried = failures.size ? await agent.retry(failures) : [];
+    const server = failures.size ? await serve(serveDir(join(work, 'before'), opts.serve)) : null;
+    let retried = [];
+    try { if (server) retried = await agent.retry(failures, server.url); } finally { server?.close(); }
     fixes = agent.merge(detFixes);
     auto = fixes.filter((f) => f.mode === 'auto');
     if (retried.length) {
@@ -534,6 +701,17 @@ export async function runFix(opts) {
       }
       for (const t of retried) if (!t.findings.some((f) => status.get(f.fingerprint)?.status === 'proven')) { t.status = 'failed'; t.why = `retry: ${status.get(t.findings[0].fingerprint)?.why}`; }
     }
+    const back = new Map(first.filter(({ fx }) => !auto.some((f) => f.fingerprint === fx.fingerprint) || !['proven', 'finding-gone'].includes(status.get(fx.fingerprint)?.status)).map((x) => [x.fx.fingerprint, x]));
+    if (back.size) {
+      // (Numbered anew: the numbers of the first round were given again.)
+      const kept = new Set(fixes.filter((f) => !back.has(f.fingerprint)).flatMap((f) => f.edits ?? []));
+      let top = Math.max(0, ...[...kept].map((e) => e.id ?? 0));
+      for (const e of new Set([...back.values()].flatMap(({ fx }) => fx.edits))) if (!kept.has(e)) e.id = ++top;
+      fixes = fixes.map((f) => back.get(f.fingerprint)?.fx ?? f);
+      auto = fixes.filter((f) => f.mode === 'auto');
+      for (const { fx, st } of back.values()) { status.set(fx.fingerprint, st); const t = agent.tasks.find((x) => x.id === fx.task); Object.assign(t, { status: 'review', why: `the first edit was kept: ${t.why}` }); }
+      accepted = accepted.filter((u) => !u.fixes.some((fx) => back.has(fx.fingerprint)));
+    }
     // Fixes of tasks that failed and were not retried are out of the merged list: keep their round-1 verdict.
     for (const fx of auto) if (!status.has(fx.fingerprint)) status.set(fx.fingerprint, { status: 'not-proven', why: 'not measured' });
   }
@@ -541,13 +719,16 @@ export async function runFix(opts) {
 
   // 5. Deliver. A fix whose check cannot tell right words from wrong ones (fixers.js `measured`)
   // is a suggestion: its finding is gone, which proves only that something is written there.
-  for (const fx of auto) if (fx.review && status.get(fx.fingerprint)?.status === 'proven') status.set(fx.fingerprint, { ...status.get(fx.fingerprint), status: 'finding-gone' });
-  let delivered = accepted.filter((u) => !u.fixes.some((fx) => fx.review));
+  // So is one that changes a file of a submodule: this repository cannot take it, whoever keeps that one has to.
+  const ours = new Set(filesOf(repo).files), elsewhere = (fx) => { const e = fx.edits.find((x) => !ours.has(x.rel)); return e && `${e.rel}:${readFileSync(join(repo, e.rel), 'utf8').slice(0, e.start).split('\n').length}`; };
+  for (const fx of auto) if ((fx.review || elsewhere(fx)) && status.get(fx.fingerprint)?.status === 'proven') status.set(fx.fingerprint, { ...status.get(fx.fingerprint), status: elsewhere(fx) ? 'in-submodule' : 'finding-gone',
+    ...(elsewhere(fx) && { elsewhere: elsewhere(fx), advice: `Repaired in the submodule and measured: the finding is gone.${fx.review ? ` ${fx.advice ?? 'Whether it is right, nobody judged.'}` : ''}` }) });
+  let delivered = accepted.filter((u) => !u.fixes.some((fx) => fx.review || elsewhere(fx)));
   // (The set was measured with those suggestions in it: measured again as it is delivered, without.)
   if (delivered.length && delivered.length < accepted.length) {
     let r = null;
     try { r = await mPatched('delivered', delivered.flatMap((u) => u.edits)); } catch (e) { if (!(e instanceof PastDeadline)) throw e; }
-    const e = r && evaluate(before, r, delivered.flatMap((u) => u.fixes), { standard });
+    const e = r && await caused(delivered.flatMap((u) => u.edits), r, delivered.flatMap((u) => u.fixes));
     const holds = e && !e.regressions.length && !e.lost.length;
     for (const u of delivered) for (const fx of u.fixes) {
       if (status.get(fx.fingerprint)?.status !== 'proven') continue;
@@ -559,7 +740,7 @@ export async function runFix(opts) {
   const proven = auto.filter((fx) => status.get(fx.fingerprint)?.status === 'proven');
   const provenEdits = dedupe(delivered.flatMap((u) => u.edits));
   const patch = diffOf(repo, provenEdits, join(work, 'diff-proven'));
-  const reviewEdits = accepted.filter((u) => u.fixes.some((fx) => fx.review)).flatMap((u) => u.edits);
+  const reviewEdits = auto.filter((fx) => ['finding-gone', 'in-submodule'].includes(status.get(fx.fingerprint)?.status)).flatMap((fx) => fx.edits);
   const suggestEdits = [...reviewEdits, ...fixes.filter((f) => f.mode === 'suggest' && f.edits?.length).flatMap((f) => f.edits.map((e) => ({ ...e, fixes: [f.fingerprint] })))];
   // (Two suggestions for one spot: the first is in the file, both are in FIXES.md.)
   const spots = [];
@@ -567,6 +748,19 @@ export async function runFix(opts) {
   const suggestions = diffOf(repo, spots, join(work, 'diff-suggest'));
   writeFileSync(join(out, 'fixes.patch'), patch);
   writeFileSync(join(out, 'suggestions.patch'), suggestions);
+  // A repair nobody applies is tried as well where it lets the keyboard get to a control: what it breaks is said with it.
+  const tries = fixes.filter((f) => f.mode === 'suggest' && f.edits?.length && f.edits.every((e) => spots.some((x) => x.rel === e.rel && x.start === e.start && x.text === e.text)));
+  if (tries.length && opts.press !== false) {
+    const dir = join(work, 'suggested'), of = [];
+    try {
+      copyRepo(repo, dir);
+      applyEdits(dedupe(tries.flatMap((f) => f.edits)), dir, { join });
+      buildCopy(dir, { build, serveSubdir: opts.serve, log });
+      for (const [fp, why] of await keyboard('suggested', tries)) { const at = placeOf(tries.find((f) => f.fingerprint === fp)); of.push([at, why]); }
+    } catch (e) { log(`  the suggestions could not be tried: ${e.message.split('\n')[0]}`); }
+    for (const [at, why] of of) for (const f of tries) if (placeOf(f) === at) f.advice = `Not as it is: ${why}. ${f.advice}`;
+    if (!opts.keepWork) removeCopy(dir);
+  }
 
   // Before/after evidence for proven fixes.
   const evidenceDir = join(out, 'evidence');
@@ -578,40 +772,56 @@ export async function runFix(opts) {
     if (shot && existsSync(shot)) copyFileSync(shot, join(evidenceDir, `${fx.fingerprint}-before.jpg`));
   }
 
+  // What stands behind a proven fix: what was measured, and where it is about words or taste, that another AI judged it.
+  const seen = 'the same checks no longer find it on a rebuilt copy, and nothing new came up', stands = testCmd ? testsSaid(tests) : own ? 'the project\'s tests were left out' : testsSaid(null);
+  // (What a reader found is only as good as what was seen: each press was the first on its page. A colour the rules chose is one that can be read.)
+  const once = (fx) => (toPress(fx) ? `; each control was pressed only on a page just opened${did.asked.length ? `, and what the page only read there came from ${did.asked.join(', ')}` : ''}` : fx.family === 'contrast' ? '; whether it is the right colour, nobody judged' : '');
+  const backing = (fx) => `${seen}${fx.judged ? `; that it is right is not measured: ${fx.judged}${fx.family === 'contrast' ? '' : once(fx)}` : fx.kept ? `; ${fx.kept}` : fx.family === 'contrast' ? once(fx) : ''}${noKeys.has(placeOf(fx)) ? `; the keyboard may get to it now, and what Enter does there could not be looked at (${noKeys.get(placeOf(fx))})` : ''}${STYLED.has(fx.family) && [...noLooks.keys()].some((k) => fx.pages.includes(k) || k.startsWith(`${fx.fingerprint} `)) ? '; whether its look still tells its states apart could not be compared' : ''}${also.has(fx.fingerprint) ? `; ${also.get(fx.fingerprint)}` : ''}; ${stands}`;
+  // (What became of an answer of the AI that is not in the patch: what it was, and what refused it.)
+  const answers = new Map((agent?.tasks ?? []).filter((t) => t.tried).flatMap((t) => t.findings.map((f) => [f.fingerprint, t.tried])));
   const records = fixes.map((fx) => {
     const st = fx.mode === 'auto' ? status.get(fx.fingerprint) : null;
     const f = before.findings.find((x) => x.fingerprint === fx.fingerprint);
     return {
       fingerprint: fx.fingerprint, rule: fx.rule, kind: f.kind, sc: f.sc, family: fx.family, locator: fx.locator, pages: fx.pages,
-      by: fx.mode === 'auto' ? fx.source ?? 'rules' : null,
-      status: fx.mode === 'auto' ? st.status : fx.mode === 'suggest' ? 'suggested' : 'not-covered',
-      ...(st && !['proven', 'finding-gone'].includes(st.status) ? { why: st.why, ...(st.regressions?.length ? { regressions: st.regressions } : {}) } : {}),
-      ...(fx.agent ? { agent: fx.agent } : {}), ...(fx.task ? { task: fx.task } : {}),
+      by: fx.mode === 'auto' ? fx.source ?? 'rules' : null, ...(st?.elsewhere && { elsewhere: st.elsewhere }),
+      status: fx.mode === 'auto' ? st.status : fx.noFault ? 'no-fault' : fx.mode === 'suggest' ? 'suggested' : 'not-covered',
+      // (Why nothing was done: above what the project aims for, a question nobody has answered, or a fault no repair is built for.)
+      ...(fx.mode === 'none' && !fx.noFault && { uncovered: !inStandard(f.level, standard) ? 'above' : f.kind === 'review' ? 'asked' : 'unbuilt' }),
+      ...(st && !['proven', 'finding-gone', 'in-submodule'].includes(st.status) ? { why: st.why, ...(st.regressions?.length ? { regressions: st.regressions } : {}) } : {}),
+      ...(fx.agent ? { agent: fx.agent } : {}), ...(fx.task ? { task: fx.task } : {}), ...(answers.has(fx.fingerprint) && { tried: answers.get(fx.fingerprint) }),
       at: fx.at ?? null,
       mapping: fx.mapping ? { status: fx.mapping.status, ...(fx.mapping.status !== 'mapped' ? { reason: fx.mapping.reason, candidates: fx.mapping.candidates } : {}) } : fx.at ? { status: 'mapped' } : null,
-      change: fx.change ?? fx.suggestedChange ?? null, basis: fx.basis ?? null, advice: fx.advice ?? null,
+      change: fx.change ?? fx.suggestedChange ?? null, basis: fx.basis ?? null, advice: st?.status === 'proven' ? null : st?.advice ?? fx.advice ?? null, // (what somebody still has to do: nothing)
+      ...(st?.status === 'proven' && { backing: backing(fx) }),
       edits: (fx.edits ?? []).map((e) => e.id ?? null).filter(Boolean),
       evidence: st?.status === 'proven' ? {
         before: { page: f.evidence.page, excerpt: f.evidence.excerpt, details: f.occurrences[0]?.details ?? [], screenshot: existsSync(join(evidenceDir, `${fx.fingerprint}-before.jpg`)) ? `evidence/${fx.fingerprint}-before.jpg` : null },
-        after: { measured: `not found by the same checks on ${fx.pages.join(', ')} (checked cleanly)`, ...(afterEvidence.get(fx.fingerprint) ?? {}) },
+        after: { measured: `not found by the same checks on ${fx.pages.filter((p) => st.after.pages.some((q) => q.key === p && ran(q, fx.rule))).join(', ')}${((n) => (n ? `; ${n} more of its pages and states were not measured after the fix` : ''))(fx.pages.filter((p) => !st.after.pages.some((q) => q.key === p && q.status === 'ok' && !q.checkErrors.length)).length)}`, ...(afterEvidence.get(fx.fingerprint) ?? {}) },
       } : undefined,
     };
   });
-  // Findings no fix targeted that the delivered set made go away too (a
-  // heading level fixed for heading-order also ends heading-level-skipped).
-  // Counted apart, never as proven fixes.
+  // Findings no fix was made for that were not seen again: another fix ended them too (a heading level
+  // repaired for heading-order also ends heading-level-skipped), or they come and go. Counted apart, never as proven.
   if (proven.length) {
-    const ev = evaluate(before, status.get(proven[0].fingerprint).after, fixes.filter((f) => f.mode !== 'auto'), { standard });
-    for (const r of records) if (ev.gone.has(r.fingerprint) && (r.status === 'suggested' || r.status === 'not-covered')) r.goneWithPatch = true;
+    const ev = evaluate(before, status.get(proven[0].fingerprint).after, fixes.filter((f) => f.mode !== 'auto'), { standard, unsteady });
+    for (const r of records) if (ev.gone.has(r.fingerprint) && (r.status === 'suggested' || r.status === 'not-covered')) r.notSeenAgain = true;
   }
   const count = (s) => records.filter((r) => r.status === s).length;
+  // One repair is one change in the source, however many findings go away with it: the same edits, or the same advice for the same line.
+  const same = new Map();
+  for (const [i, fx] of fixes.entries()) {
+    const r = records[i], key = fx.edits?.length ? dedupe(fx.edits).map((e) => `${e.rel}:${e.start}:${e.end}:${e.text}`).sort().join('\n') : [r.rule, r.at ? `${r.at.rel}:${r.at.line}` : r.locator, r.change].join('\n');
+    if (!same.has(key)) same.set(key, same.size + 1);
+    r.repair = same.get(key);
+  }
+  const repairs = (s) => new Set(records.filter((r) => r.status === s).map((r) => r.repair)).size;
   const statusOf = (fp) => records.find((r) => r.fingerprint === fp)?.status;
   const provenBy = (by) => records.filter((r) => r.status === 'proven' && r.by === by).length;
   const summary = {
     findings: records.length,
-    // (Source edits: the places fixes.patch changes, its hunks; one often resolves the same finding on many pages and states.)
-    sourceEdits: (patch.match(/^@@/gm) ?? []).length, sourceFiles: new Set(provenEdits.map((e) => e.rel)).size,
-    auto: auto.length, proven: count('proven'), findingGone: count('finding-gone'), notProven: count('not-proven'), rejected: count('rejected'), suggested: count('suggested'), notCovered: count('not-covered'),
+    repairs: { proven: repairs('proven'), findingGone: repairs('finding-gone'), notProven: repairs('not-proven'), rejected: repairs('rejected'), suggested: repairs('suggested'), inSubmodule: repairs('in-submodule') }, sourceFiles: new Set(provenEdits.map((e) => e.rel)).size,
+    auto: auto.length, proven: count('proven'), findingGone: count('finding-gone'), notProven: count('not-proven'), rejected: count('rejected'), suggested: count('suggested'), noFault: count('no-fault'), inSubmodule: count('in-submodule'), notCovered: count('not-covered'), notCoveredBy: Object.fromEntries(['asked', 'unbuilt', 'above'].map((k) => [k, records.filter((r) => r.uncovered === k).length])),
     provenBy: { rules: provenBy('rules'), agent: provenBy('agent'), memory: provenBy('memory') },
     // Findings on a page as loaded vs only in explored states, and what became
     // of their automatic fixes: proven, not proven (still measured, regressed,
@@ -622,20 +832,26 @@ export async function runFix(opts) {
       const rs = records.filter((r) => (r.pages.some((p) => !p.includes(' @')) ? 'initial' : 'explored') === sc);
       const a = rs.filter((r) => r.by);
       const proven = a.filter((r) => r.status === 'proven');
-      const gone = a.filter((r) => r.status === 'finding-gone');
+      const gone = a.filter((r) => r.status === 'finding-gone' || r.status === 'in-submodule');
       const deferred = a.filter((r) => !proven.includes(r) && !gone.includes(r) && /deadline/.test(r.why ?? ''));
       const unreadable = a.filter((r) => !proven.includes(r) && !gone.includes(r) && !deferred.includes(r) && /checked cleanly|not measured/.test(r.why ?? ''));
       return [sc, { findings: rs.length, auto: a.length, proven: proven.length, ...(gone.length && { findingGone: gone.length }), notProven: a.length - proven.length - gone.length - unreadable.length - deferred.length, unreadable: unreadable.length, deferred: deferred.length }];
     })),
-    goneWithPatch: records.filter((r) => r.goneWithPatch).length,
+    notSeenAgain: records.filter((r) => r.notSeenAgain).length,
     mapped: records.filter((r) => r.mapping?.status === 'mapped').length,
     ambiguous: records.filter((r) => r.mapping?.status === 'ambiguous').length,
+    ...(left.length && { notReadSources: left }), ...(where.failed && { placesFailed: where.failed }), ...(where.unread.length && { notRead: where.unread }),
     regressionsDelivered: 0,
+    // (Pages checked completely before and in the last measurement of what is delivered.)
+    pagesTwice: proven.length ? (() => { const whole = (r) => new Set(r.pages.filter((p) => ran(p)).map((p) => p.key)), a = whole(before); return [...whole(status.get(proven[0].fingerprint).after)].filter((k) => a.has(k)).length; })() : 0,
     baseline, measurements: runs, isolationRuns,
     // (Which browser our scans launched, and how it was had: engine/browser.js.)
     browser: engineBrowser(),
-    tests: testCmd ? { command: testCmd, ...(tests.suites && { suites: tests.suites, e2e: suites.e2eOff ?? 'run', ...(suites.e2eBrowser?.ok && { e2eBrowser: (({ launch, ok, ...rec }) => rec)(suites.e2eBrowser) }) }), baseline: tests.baseline && { ok: tests.baseline.ok, seconds: tests.baseline.seconds, ...(tests.baseline.e2e && { e2e: tests.baseline.e2e }), ...(tests.baseline.passed && { passed: tests.baseline.passed }), ...(tests.baseline.failing?.length && { failing: tests.baseline.failing }), ...(tests.baseline.ok ? {} : { tail: tests.baseline.tail }) }, runs: tests.runs } : null,
-    visual: visual.enabled ? visual.runs.map((v) => ({ label: v.label, regressed: v.regressed, pages: Object.fromEntries(Object.entries(v.diff).map(([k, d]) => [k, d.unstable ? 'unstable' : d.error ?? `${d.outside} pixels outside${d.heightChanged ? ', height changed' : ''}`])) })) : null,
+    ...(did.pages.size && { pressed: { pages: did.pages.size, controls: did.of.size, asked: did.asked } }),
+    backing: `${seen}${((n) => (n ? `; that they are right is not measured for ${n} of them: a second AI judged those` : ''))(proven.filter((fx) => fx.judged).length)}; ${stands}`,
+    tests: testCmd ? { command: testCmd, ...(tests.left && { left: tests.left }), before: tests.before, held: tests.held.map((p) => p.cmd), runs: tests.runs, ...(suites?.e2eBrowser?.ok && { e2eBrowser: (({ launch, ok, ...rec }) => rec)(suites.e2eBrowser) }) } : null,
+    ...(visual.unsteady?.length && { unsteady: visual.unsteady }), ...(visual.cut?.length && { cut: visual.cut }), ...(unsteady.size && { unsteadyFindings: [...new Set([...unsteady].map((k) => { const p = k.split('\u0000'); return `${p[0]} on ${p.at(-1)}`; }))] }),
+    visual: visual.enabled && beforeShots ? visual.runs.map((v) => ({ label: v.label, regressed: v.regressed, pages: Object.fromEntries(Object.entries(v.diff).map(([k, d]) => [k, d.unstable ? 'unstable' : d.error ?? `${d.outside} pixels outside${d.at ? ` (${JSON.stringify(d.at)})` : ''}${d.heightChanged ? ', height changed' : ''}`])) })) : null,
     seconds: Math.round((Date.now() - t0) / 1000),
   };
   if (agent) {
@@ -646,7 +862,9 @@ export async function runFix(opts) {
   }
   const result = { schema: 'wrkr-fix/1', repo, patchRoot: patchRoot(repo), build, pages: basePaths, ...(states && { proofPages: proofPaths }), ...(typeof opts.states === 'string' && { states: resolve(opts.states) }), summary, fixes: records };
   writeFileSync(join(out, 'fixes.json'), JSON.stringify(result, null, 1));
-  writeFileSync(join(out, 'FIXES.md'), markdown(result, before));
+  const [text, fell] = inWords(result, before, out);
+  writeFileSync(join(out, 'FIXES.md'), text);
+  if (fell) { result.unwritten = fell; log(`  FIXES.md could not be written in full: ${fell}. The changes are in ${out}: fixes.patch (proven), suggestions.patch, fixes.json`); }
   if (apply && provenEdits.length) applyEdits(provenEdits, repo, { join });
   if (!opts.keepWork) clearWork(work);
   return result;
@@ -665,6 +883,11 @@ function unitsOf(auto) {
     units.push(u);
   }
   return units;
+}
+
+// The repairs of a unit apart: those with the same edits, each with all the edits it needs, shared ones too.
+function partsOf(u) {
+  return [...Map.groupBy(u.fixes, (fx) => fx.edits.map((e) => e.id).sort().join()).values()].map((fixes) => ({ fixes, edits: dedupe(fixes.flatMap((fx) => fx.edits)) }));
 }
 
 const dedupe = (edits) => [...new Map(edits.map((e) => [`${e.rel}:${e.start}:${e.end}:${e.text}`, e])).values()];
@@ -697,9 +920,8 @@ export function patchRoot(repo) {
   try { return execFileSync('git', ['rev-parse', '--show-prefix'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
 }
 
-// After a fix: the same element in the delivered build, its markup and a
-// screenshot with the element outlined (best effort: the fix may have
-// changed the attributes it is matched by, which are then ignored).
+// After a fix: the same element in the delivered build, its markup and a screenshot with the element outlined. (The attributes the
+// fix changed are not what it is found by; where another element stands in its place now, there is no picture, and that is said.)
 async function afterShots(dir, serveSubdir, before, proven, evidenceDir, states) {
   const server = await serve(serveDir(dir, serveSubdir));
   const browser = await chromium.launch(launchOptions());
@@ -712,24 +934,18 @@ async function afterShots(dir, serveSubdir, before, proven, evidenceDir, states)
         await opened?.close();
         opened = await openKey(browser, server.url, f.evidence.page, { viewport: before.run.viewport, states });
         const { page } = opened;
-        const changed = (fx.change?.match(/[\w-]+(?==")/g) ?? []).concat(['style', 'id', 'for']);
-        const found = await page.evaluate(([excerpt, changed]) => {
-          const clean = (html) => html.replace(/\s(data-wrkr[\w-]*)(="[^"]*")?/g, '').replace(/\s+/g, ' ').trim();
-          const openOf = (h) => h.slice(0, h.indexOf('>') + 1);
-          const strip = (open) => changed.reduce((s, a) => s.replace(new RegExp(`\\s${a}="[^"]*"`, 'g'), ''), open);
-          const want = strip(openOf(excerpt));
-          const tag = /^<([\w-]+)/.exec(want)?.[1];
-          const el = [...document.getElementsByTagName(tag ?? 'x')].find((e) => strip(openOf(clean(e.outerHTML))) === want);
+        const found = await inPage(page, (here, { place, but }) => {
+          const el = here(place, { built: true, but });
           if (!el) return null;
-          const markup = clean(el.outerHTML).slice(0, 400);
+          const markup = el.outerHTML.replace(/\s(data-wrkr[\w-]*)(="[^"]*")?/g, '').replace(/\s+/g, ' ').trim().slice(0, 400);
           el.scrollIntoView({ block: 'center' });
           const cs = getComputedStyle(el);
           const color = cs.color;
           el.style.outline = '3px solid #0a7d32';
           const r = el.getBoundingClientRect();
           return { excerpt: markup, color, rect: { x: r.left, y: r.top, width: r.width, height: r.height }, minSize: `${Math.round(r.width)}×${Math.round(r.height)} px` };
-        }, [f.evidence.excerpt, changed]);
-        if (!found) { afterEvidence.set(fx.fingerprint, { note: 'element not matched in the fixed build for a screenshot' }); continue; }
+        }, { place: standsAt(f, f.occurrences.find((o) => o.page === f.evidence.page)), but: changedBy(fx.edits) });
+        if (!found) { afterEvidence.set(fx.fingerprint, { note: `no picture after: ${MISSING}` }); continue; }
         const pad = 48, vp = before.run.viewport;
         const clip = { x: Math.max(0, found.rect.x - pad), y: Math.max(0, found.rect.y - pad) };
         clip.width = Math.min(vp.width - clip.x, found.rect.width + 2 * pad);
@@ -765,16 +981,27 @@ const grouped = (list) => {
   }
   return [...m.values()];
 };
+/** Repairs first, findings second: "2 changes, 62 findings gone". */
+export const changes = (n, findings, what = 'gone') => `${n} change${n === 1 ? '' : 's'}, ${findings} finding${findings === 1 ? '' : 's'} ${what}`;
 const countOf = (g) => (g.length > 1 ? ` (${g.length} findings)` : '');
+
+/** The report, or, when our own code falls over it, where the changes are: they are written by then. [text, why it fell | null]. */
+export function inWords(r, before, out) {
+  try { return [markdown(r, before), null]; } catch (e) {
+    const why = String(e?.message ?? e).split('\n')[0];
+    return [`# wrkr fixes\n\nThis report could not be written in full, which is a fault of the wrkr and not of your project: ${why}.\n\nNothing is lost. In ${out}: the proven changes are in fixes.patch, those to read first in suggestions.patch, and what stands behind each in fixes.json.\n`, why];
+  }
+}
 
 export function markdown(r, before) {
   const s = r.summary;
   const L = [];
   L.push('# wrkr fixes', '');
-  if (s.sourceEdits != null) L.push(`**${s.sourceEdits} source edit${s.sourceEdits === 1 ? '' : 's'}** in ${s.sourceFiles} file${s.sourceFiles === 1 ? '' : 's'} (fixes.patch) **resolve ${s.proven} findings**: one edit often resolves the same finding on many pages and states, so the findings count is not a count of fixes.`, '');
-  L.push(`${s.proven} of ${s.findings} findings resolved and **re-measured**: the same checks ran on the patched build and the finding was gone, with no new or extra finding on any page checked (${s.measurements.length} measurements${s.isolationRuns ? `, ${s.isolationRuns} of them isolating single fixes` : ''}). ${s.suggested} more are suggestions for a person. This is a set of measured fixes, not a statement of conformance.`, '');
-  L.push('| | count |', '|---|---|');
-  L.push(`| proven fixes (in this patch) | ${s.proven} |`, `| applied but not proven (left out) | ${s.notProven + s.rejected} |`, `| suggestions (not applied) | ${s.suggested + s.findingGone} |`, `| no fixer for the rule | ${s.notCovered} |`, '');
+  L.push(`**${changes(s.repairs.proven, s.proven)}**${s.proven ? `, in ${s.sourceFiles} file${s.sourceFiles === 1 ? '' : 's'} (fixes.patch). One change often takes the same finding away on many elements, pages and states, so the findings are not a count of fixes.` : '.'}`, '');
+  L.push(`${s.proven} of ${s.findings} findings resolved and **re-measured**: the same checks ran on the patched build and the finding was gone, with no new or extra failure at the level the project aims for on the ${s.pagesTwice} page(s) and state(s) checked completely before and after, and no new question there except on an element a fix changed (${s.measurements.length} measurements${s.isolationRuns ? `, ${s.isolationRuns} of them isolating single fixes` : ''}). ${s.suggested} more are suggestions for a person. This is a set of measured fixes, not a statement of conformance.`, '');
+  L.push('| | changes | findings |', '|---|---|---|');
+  L.push(`| proven fixes (in this patch) | ${s.repairs.proven} | ${s.proven} |`, `| applied but not proven (left out) | ${s.repairs.notProven + s.repairs.rejected} | ${s.notProven + s.rejected} |`, `| to read before use (finding gone, in suggestions.patch) | ${s.repairs.findingGone} | ${s.findingGone} |`, `| suggestions (not applied) | ${s.repairs.suggested} | ${s.suggested} |`, ...(s.inSubmodule ? [`| repaired in a submodule, not part of this pull request | ${s.repairs.inSubmodule} | ${s.inSubmodule} |`] : []), ...(s.noFault ? [`| looked at, and no fault | | ${s.noFault} |`] : []), ...[['asked', 'questions of the checks nobody has answered (for a person)'], ['unbuilt', 'faults the wrkr has no repair for yet'], ['above', 'above the standard the project aims for, left alone']].filter(([k]) => s.notCoveredBy?.[k]).map(([k, what]) => `| ${what} | | ${s.notCoveredBy[k]} |`), '');
+  if (s.notCovered) L.push(`Not dealt with, by check: ${[...Map.groupBy(r.fixes.filter((f) => f.uncovered), (f) => f.rule)].sort((a, b) => b[1].length - a[1].length).map(([rule, l]) => `${rule} ${l.length}`).join(', ')}.`, '');
   if (s.baseline?.reused) L.push(`The measurement before any fix is reused from an earlier run (${s.baseline.from}, measured ${s.baseline.date ?? 'at an unknown time'}): the repository's files and the explored states were checked to be the same. The measurements after the fixes are this run's.`, '');
   else if (s.baseline?.notReused) L.push(`The earlier measurement before any fix (${s.baseline.from}) was not reused: ${s.baseline.notReused}. Measured again in this run.`, '');
   if (s.byScope?.explored.findings) L.push('| findings | count | automatic | proven | not proven | unreadable |', '|---|---|---|---|---|---|', ...['initial', 'explored'].map((k) => { const b = s.byScope[k]; return `| ${k === 'initial' ? 'on a page as loaded' : 'only in explored states'} | ${b.findings} | ${b.auto} | ${b.proven} | ${b.notProven} | ${b.unreadable} |`; }), '');
@@ -787,32 +1014,52 @@ export function markdown(r, before) {
       L.push(`- ${g.length > 1 ? `findings ${g.slice(0, 3).map((x) => `\`${x.fingerprint}\``).join(', ')}${g.length > 3 ? ', …' : ''}` : `finding \`${f.fingerprint}\``} on ${pagesText(g.flatMap((x) => x.pages))} (${f.sc.length ? `WCAG ${f.sc.join(', ')}` : 'best practice'})`);
       if (f.at) L.push(`- source: \`${f.at.rel}:${f.at.line}\``);
       L.push(`- change: \`${f.change}\``, `- ${f.by === 'rules' ? 'why this value' : f.by === 'memory' ? 'from fix memory' : 'written by the model'}: ${f.basis}`);
+      L.push(`- what stands behind it: ${f.backing}`);
       L.push(`- before: \`${f.evidence.before.excerpt.slice(0, 200)}\`${f.evidence.before.screenshot ? ` (screenshot ${f.evidence.before.screenshot})` : ''}`);
       L.push(`- after: ${f.evidence.after.measured}${f.evidence.after.excerpt ? `; now \`${f.evidence.after.excerpt.slice(0, 200)}\`` : ''}${f.evidence.after.screenshot ? ` (screenshot ${f.evidence.after.screenshot})` : ''}`, '');
     }
   }
+  const tried = (f) => (f.tried ?? []).map((t) => ` An answer of the AI was used and taken back: \`${t.edit.replace(/\s+/g, ' ').trim().slice(0, 200)}\`. ${t.why.charAt(0).toUpperCase()}${t.why.slice(1)}.`).join('');
   const sug = r.fixes.filter((f) => f.status === 'suggested');
   if (sug.length) {
     L.push('## Suggestions (need a person; not applied)', '');
-    for (const f of grouped(sug).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\` (the closest match to its markup)` : ''}: ${f.advice}${f.change ? ` Proposed: \`${f.change}\` (in suggestions.patch).` : ''}${f.agent ? ` Fix agent: ${f.agent.status}${f.agent.why ? ` (${String(f.agent.why).slice(0, 200)})` : ''}.` : ''}`);
+    for (const f of grouped(sug).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: ${f.advice}${f.change ? ` Proposed: \`${f.change}\` (in suggestions.patch).` : ''}${tried(f)}${f.agent ? ` Fix agent: ${f.agent.status}${f.agent.why ? ` (${f.agent.why})` : ''}.` : ''}`);
+    L.push('');
+  }
+  const none = r.fixes.filter((f) => f.status === 'no-fault');
+  if (none.length) {
+    L.push('## Looked at, and no fault', '', 'The checks asked about these. What was seen answers it: nothing has to change.', '');
+    for (const f of grouped(none).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: ${f.advice}`);
+    L.push('');
+  }
+  const other = r.fixes.filter((f) => f.status === 'in-submodule');
+  if (other.length) {
+    L.push('## Repaired in a submodule, not part of this pull request', '', 'These files belong to a repository inside this one. The repair was measured like the others, and has to be made there, at the place given. It is in suggestions.patch.', '');
+    for (const g of grouped(other)) L.push(`- \`${g[0].elsewhere}\`: \`${g[0].change}\` (**${g[0].rule}** · ${short(g[0].locator)}${countOf(g)}). ${g[0].advice}`);
     L.push('');
   }
   const review = r.fixes.filter((f) => f.status === 'finding-gone');
   if (review.length) {
-    L.push('## To read before use (in suggestions.patch)', '', 'With these the finding is gone, which shows that something is written there, not that it is right.', '');
-    for (const f of grouped(review).map((g) => ({ ...g[0], n: countOf(g) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: \`${f.change}\`. ${f.advice}`);
+    L.push('## To read before use (in suggestions.patch)', '', 'With these the finding is gone. That shows that something is written there, not that it is right, or something else changed with it.', '');
+    for (const f of grouped(review).map((g) => ({ ...g[0], n: countOf(g) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: \`${f.change}\`. ${f.advice}${tried(f)}`);
     L.push('');
   }
   const left = r.fixes.filter((f) => f.status === 'not-proven' || f.status === 'rejected');
   if (left.length) {
     L.push('## Generated but not proven (left out of the patch)', '');
-    for (const f of grouped(left).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: \`${String(f.change).slice(0, 160)}\` - ${short(f.why)}${f.regressions?.length ? ` (${f.regressions.slice(0, 3).map((x) => `${x.rule} +${x.excess} on ${x.page}`).join('; ')}${f.regressions.length > 3 ? `; ${f.regressions.length - 3} more` : ''})` : ''}`);
+    for (const f of grouped(left).map((g) => ({ ...g[0], n: countOf(g), on: pagesText(g.flatMap((x) => x.pages)) }))) L.push(`- **${f.rule}** · ${short(f.locator)}${f.n} on ${f.on}${f.at ? ` · \`${f.at.rel}:${f.at.line}\`` : ''}: \`${String(f.change).slice(0, 160)}\` - ${short(f.why)}${f.regressions?.length ? ` (${f.regressions.slice(0, 3).map((x) => `${x.rule} +${x.excess} on ${x.page}`).join('; ')}${f.regressions.length > 3 ? `; ${f.regressions.length - 3} more` : ''})` : ''}${tried(f)}`);
     L.push('');
   }
+  if (s.placesFailed) L.push(`Where the findings are written is not known for any of them: ${s.placesFailed}.`, '');
+  if (s.notReadSources) L.push(`Not read: ${s.notReadSources.map((x) => `\`${x.at}\` (${x.why})`).join(', ')}.`, '');
+  if (s.tests?.left) L.push(`**Part of the project's \`npm test\` was not run:** ${s.tests.left.map((x) => `\`${x}\``).join(', ')}. No test runner was recognised in it. Run it yourself before merging.`, '');
+  if (s.agent?.failed) L.push(`**The part of the wrkr that asks the AI broke off**: ${s.agent.failed}. What needs no AI is in this report; for the rest, run it again, and tell us when it does the same.`, '');
+  if (s.pressed) L.push(`To see what they do, controls were pressed in a copy of the app, each from a page just opened: what a second press does was not seen. What changes data elsewhere was held back. Requests that only read were really sent${s.pressed.asked.length ? `, to ${s.pressed.asked.join(', ')}` : ''}; what a worker of the page says into a socket would not be held back.`, '');
+  if (s.unsteadyFindings) L.push(`Found in one measurement of the same source and not in the next, so held neither for nor against a fix: ${s.unsteadyFindings.slice(0, 5).join('; ')}${s.unsteadyFindings.length > 5 ? ` and ${s.unsteadyFindings.length - 5} more` : ''}.`, '');
+  if (s.visual) L.push(`Pictures of every page checked were compared with two builds of the unchanged project: what differs, by one pixel or more, and is not painted by a fixed element itself, is not delivered as proven.${s.unsteady?.length ? ` Not judged, because these change by themselves: ${pagesText(s.unsteady)}.` : ''}${s.cut?.length ? ` Compared only down to 4000 pixels: ${pagesText(s.cut)}.` : ''}`, '');
   if (s.tests) {
-    const failingBase = s.tests.runs.some((x) => x.newFailures) && !s.tests.baseline?.ok;
-    L.push(`Repository tests (\`${s.tests.suites ? [...s.tests.suites.unit, s.tests.suites.e2e].join(', ') : s.tests.command}\`): ${s.tests.baseline?.ok ? `passed unmodified and were a gate (${s.tests.runs.filter((x) => !x.ok).length} failing run(s) of ${s.tests.runs.length})` : failingBase ? 'failed on the unmodified copy; a gate by name (no test may fail that passed there)' : 'failed on the unmodified copy with failures that could not be read, so they were not a gate'}.${s.tests.e2e && s.tests.e2e !== 'run' ? ` End-to-end tests: ${s.tests.e2e}.` : ''}${s.tests.e2eBrowser ? ` They ran on ${s.tests.e2eBrowser.label}${s.tests.e2eBrowser.how === 'reused' ? '' : ' (not the build their playwright was made for: results can differ)'}, launched through a wrapper config extending the repository's (the app under test unchanged).` : ''}`, '');
-  if (s.browser) L.push(`Scans ran on ${s.browser.label}.`, '');
+    L.push(...testsText(s.tests), '');
+    if (s.browser) L.push(`Scans ran on ${s.browser.label}.`, '');
   }
   else L.push('Repository tests: none found (no `test` script), not run.', '');
   if (s.agent) {

@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 20,
+   "endLine": 26,
+   "replacement": "                <input\n                  formControlName=\"username\"\n                  name=\"username\"\n                  placeholder=\"Username\"\n                  class=\"form-control form-control-lg\"\n                  type=\"text\"\n                  aria-label=\"Username\"\n                />"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds aria-label=\"Username\" to the username input, which has only a placeholder, keeping the placeholder and adding no visible text."
+}

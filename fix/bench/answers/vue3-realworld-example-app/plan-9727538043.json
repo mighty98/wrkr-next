@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The email field on the sign-in form asks for the user's own email, so it takes the HTML autocomplete token email on its input; a one-place change.",
+ "sites": [
+  {
+   "file": "src/pages/Login.vue",
+   "startLine": 31,
+   "endLine": 38,
+   "change": "add autocomplete=\"email\" to the email input"
+  }
+ ],
+ "risk": "low"
+}

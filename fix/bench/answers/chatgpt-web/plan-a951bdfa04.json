@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The icon-only GitHub link has no visible text, and its href is the project repository, so a short aria-label naming where it leads (not the icon) on that one link is a one-place change.",
+ "sites": [
+  {
+   "file": "src/lib/Footer.svelte",
+   "startLine": 23,
+   "endLine": 23,
+   "change": "add aria-label naming the GitHub repository to the link"
+  }
+ ],
+ "risk": "low"
+}

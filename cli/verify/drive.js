@@ -1,5 +1,6 @@
 // Open the app in a browser, on the engine's stage (engine/state/stage.js): a visit, what goes wrong on it, a sign-in,
 // and a flow written as steps.
+import { STILL } from '../../engine/idle.js';
 import { STEPS } from '../../engine/reading/steps.js';
 import { EYES_SCRIPT } from '../../engine/flows/observe.js';
 import { PENDING_SCRIPT } from '../../engine/state/pending.js';
@@ -17,16 +18,6 @@ const SAME_MOMENT = 1000;   // so many looks at the clock are one moment; a loop
 
 // One moment and one seed for everything this run opens.
 const DICE = { now: Date.now(), seed: 20 };
-
-// In page: movement made in CSS is on the browser's own clock, and where a thing is while it moves depends on when one
-// looks. What moves to an end is there at once, with the events an app waits for; what moves for ever stands at its
-// start. Was there any? (The app is told with the next frame.)
-const STILL = () => {
-  const moving = document.getAnimations().filter((a) => a.playState === 'running' || a.pending);
-  if (!moving.length) return false;
-  for (const a of moving) try { if (Number.isFinite(Number(a.effect?.getComputedTiming().endTime))) a.finish(); else { a.pause(); a.currentTime = 0; } } catch { a.cancel(); }
-  return true;
-};
 
 /** A window of one side, used for one visit after another. */
 class Visit extends Stage {

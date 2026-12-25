@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The password field has only a placeholder and no visible label in the picture, and the same input in auth.component.html serves /login and /register, so one aria-label=\"Password\" on that input names it in one place without adding visible text.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 39,
+   "endLine": 45,
+   "change": "add aria-label=\"Password\" to the password input, keeping its placeholder"
+  }
+ ],
+ "risk": "low"
+}

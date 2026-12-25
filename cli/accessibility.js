@@ -110,6 +110,8 @@ Options
   --max-revealed N    revealed states checked per run (default: no limit)
   --reveal-minutes N  time ceiling on revealing one page state's interactions, in minutes
                       (default 10; 0: none); controls it leaves are listed as "time ceiling"
+  --check-seconds N   time a check has on one page (default 120); what it did not get to then is in the
+                      report. On a slow machine, or for a page with very many controls, give it more
   --best-practice     also report axe rules that cite no WCAG criterion (landmarks, heading
                       order, ...), as review; left out by default
   --flows             also run personas and flows (engine/flows): discover tasks, run them as
@@ -137,6 +139,8 @@ Fix (wrkr fix <repo-dir>)
                       opening the same state, in its world, on the rebuilt copy
   --apply             also apply the proven fixes to the working tree
   --max-isolation N   when the full set regresses, measure at most N patch units alone (default 15)
+  --max-minutes N     start no measurement of a change and no press after N minutes (default: no limit;
+                      how long it may take at worst is said at the start); what was not done is said
   --keep-work         keep the built copies under <out>/work
   --test CMD          the repository's test command, a gate for every delivered fix (default: npm test
                       when package.json has a real test script; "" for none)
@@ -190,6 +194,14 @@ function parse(argv) {
     } else opts._.push(a);
   }
   return opts;
+}
+
+/** --check-seconds, for the scan and for the fixer. */
+function checkTime(opts) {
+  if (opts['check-seconds'] === undefined) return {};
+  const seconds = Number(opts['check-seconds']);
+  if (!(seconds > 0)) usage('--check-seconds must be a number above 0');
+  return { seconds };
 }
 
 function usage(msg) {
@@ -369,7 +381,7 @@ export async function main(argv = process.argv.slice(2)) {
       prog.count({ failures: found.fail.size, 'to review': found.review.size });
       for (const f of fresh.filter((x) => x.kind === 'fail')) { if (jobDir) prog.found?.(f); }
     };
-    result = await scan({ onFound, url, urls, target: target ?? (urls.length > 1 ? `${new URL(url).origin} (${urls.length} pages)` : url), pages: provider ? urls.length : pages, byTemplate: !!opts['by-template'] && !provider, perTemplate: Number(opts['per-template'] ?? 3), viewport, outDir, formats, storeDir: resolve(store ?? '.wrkr'), log: scanLog, checkOptions: { bestPractice: !!opts['best-practice'] }, ...(checked ? { provider: checked, concurrency } : {}) });
+    result = await scan({ onFound, url, urls, target: target ?? (urls.length > 1 ? `${new URL(url).origin} (${urls.length} pages)` : url), pages: provider ? urls.length : pages, byTemplate: !!opts['by-template'] && !provider, perTemplate: Number(opts['per-template'] ?? 3), viewport, outDir, formats, storeDir: resolve(store ?? '.wrkr'), log: scanLog, checkOptions: { bestPractice: !!opts['best-practice'], ...checkTime(opts) }, ...(checked ? { provider: checked, concurrency } : {}) });
   } catch (e) {
     console.error(`wrkr: scan failed: ${e.stack ?? e}`);
     process.exit(2);
@@ -380,7 +392,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (jobDir) { const { emit } = await import('./jobs.js'); emit({ event: 'checked', check: 'accessibility', status: 'done', findings: report.findings.length, blocking: report.findings.filter((f) => f.kind === 'fail' && inStandard(f.level, standard)).length, report: join(outDir, 'report.html') }); }
   const d = s.delta;
   console.log(`wrkr ${CLI_VERSION}: ${report.pages.filter((p) => p.status === 'ok').length}/${report.pages.length} ${provider ? 'states' : 'pages'}, ${s.fail} failures, ${s.review} to review (${s.components} components)`);
-  if (d.previousRuns) console.log(`delta vs previous run: ${d.new} new, ${d.regressed} regressed, ${d.persisting} persisting, ${d.fixed} fixed, ${d.unverified} not re-checked`);
+  if (d.previousRuns) console.log(`delta vs previous run: ${d.new} new, ${d.regressed} regressed, ${d.persisting} persisting, ${d.notSeen} not seen again, ${d.unverified} not re-checked`);
   for (const p of report.pages) if (p.status !== 'ok') console.log(`  ${p.key}: ${p.status} ${p.error ?? ''}`);
   if (report.interactions) {
     const x = report.interactions;
@@ -419,7 +431,10 @@ export async function main(argv = process.argv.slice(2)) {
   const counted = [...report.findings.filter((f) => (!opts['new-only'] || f.delta === 'new' || f.delta === 'regressed')), ...flowFindings]
     .filter((f) => (failOn === 'review' || f.kind === 'fail') && inStandard(f.level, standard));
   if (counted.length) {
-    console.log(`exit 1: ${counted.length} ${opts['new-only'] ? 'new or regressed ' : ''}finding(s) at --fail-on ${failOn}`);
+    // (The same words as in the line above, and why the two numbers differ.)
+    const what = failOn === 'review' ? 'failures and findings to review' : 'failures', all = [...report.findings, ...flowFindings].filter((f) => failOn === 'review' || f.kind === 'fail'), more = all.filter((f) => !inStandard(f.level, standard)).length, old = all.length - more - counted.length;
+    const left = [more && `${more} ask for more than ${standard}`, old && `${old} were there before`].filter(Boolean);
+    console.log(`exit 1: ${counted.length}${left.length ? ` of ${all.length}` : ''} ${what} count (--fail-on ${failOn})${left.length ? `; ${left.join(', ')}` : ''}`);
     process.exitCode = 1;
   }
 }
@@ -456,6 +471,8 @@ async function fixCommand(rest, opts) {
   if (!m) usage('--viewport must look like 1280x800');
   const pages = Number(opts.pages ?? 10);
   if (!Number.isInteger(pages) || pages < 1) usage('--pages must be a positive integer');
+  const minutes = opts['max-minutes'] === undefined ? null : Number(opts['max-minutes']);
+  if (minutes !== null && !(minutes > 0)) usage('--max-minutes must be a number above 0');
   const { runFix } = await import('../fix/index.js');
   // --agent <name>: the fix agent runs on that coding agent over ACP (your plan pays, no key).
   let acp = null;
@@ -466,7 +483,7 @@ async function fixCommand(rest, opts) {
   }
   let r;
   try {
-    r = await runFix({ repo, out: opts.out ?? FIX_DIR, build: opts.build, serve: opts.serve, paths: (opts.paths ?? '/').split(',').map((p) => p.trim()).filter(Boolean), pages, viewport: { width: Number(m[1]), height: Number(m[2]) }, apply: !!opts.apply, maxIsolation: Number(opts['max-isolation'] ?? 15), keepWork: !!opts['keep-work'], test: opts.test, states: opts.explored ? resolve(opts.explored) : undefined, log,
+    r = await runFix({ repo, out: opts.out ?? FIX_DIR, build: opts.build, serve: opts.serve, paths: (opts.paths ?? '/').split(',').map((p) => p.trim()).filter(Boolean), pages, viewport: { width: Number(m[1]), height: Number(m[2]) }, apply: !!opts.apply, maxIsolation: Number(opts['max-isolation'] ?? 15), keepWork: !!opts['keep-work'], ...(minutes && { deadline: Date.now() + minutes * 60_000 }), test: opts.test, checkOptions: checkTime(opts), states: opts.explored ? resolve(opts.explored) : undefined, log,
       agent: opts.agent ? { ...(acp ? { provider: acp, paidBy: 'your plan' } : {}), cap: opts['max-cost'] != null ? Number(opts['max-cost']) : null, batch: !!opts.batch, memory: opts['no-memory'] ? false : undefined, memoryFile: opts.memory ? resolve(opts.memory) : undefined } : null });
   } catch (e) {
     acp?.close();
@@ -476,7 +493,9 @@ async function fixCommand(rest, opts) {
   acp?.close();
   const s = r.summary;
   const out = resolve(opts.out ?? FIX_DIR);
-  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.proven} fixed and proven, ${s.notProven + s.rejected} generated but not proven, ${s.suggested + s.findingGone} suggestions, ${s.notCovered} without a fixer`);
+  console.log(`wrkr fix: ${s.findings} findings on ${r.pages.length} pages: ${s.repairs.proven} change${s.repairs.proven === 1 ? '' : 's'} proven (${s.proven} findings gone), ${s.repairs.notProven + s.repairs.rejected} not proven (${s.notProven + s.rejected} findings), ${s.repairs.suggested + s.repairs.findingGone} to read (${s.suggested + s.findingGone} findings)${s.inSubmodule ? `, ${s.repairs.inSubmodule} repaired in a submodule and not part of this pull request (${s.inSubmodule} findings)` : ''}${s.noFault ? `, ${s.noFault} findings looked at that are no fault` : ''}, ${s.notCovered} findings without a fixer`);
+  if (r.unwritten) console.error(`wrkr: FIXES.md could not be written in full (${r.unwritten}). The changes are not lost: they are in the files below`);
+  if (s.proven) console.log(`what stands behind them: ${s.backing}`);
   if (s.agent) console.log(`fix agent: ${s.provenBy.agent} proven by the model, ${s.provenBy.memory} from fix memory, ${s.provenBy.rules} by rules; ${s.agent.ledger.calls} model calls, cost $${s.agent.ledger.cost.toFixed(4)} (paid by ${s.agent.ledger.paidBy})${s.agent.ledger.simulated ? ' (simulated)' : ''}`);
   console.log(`source located for ${s.mapped} findings, ambiguous for ${s.ambiguous} (${s.measurements.length} measurements, ${s.seconds} s)`);
   if (s.proven && !opts.apply) console.log(`review, then apply from the repository's top level: git apply ${join(out, 'fixes.patch')}`);

@@ -1,0 +1,25 @@
+{
+ "difficulty": "hard",
+ "reason": "The icon-only settings button (sliders icon) has no accessible name, and its action is shown: it opens the settings dialog. The word 'Settings' is in the dialog, but no key for it is shown, so the safe route is a new key 'openSettings' ('Open settings' in en, a Chinese equivalent in zh) used through t() on the button. That takes an aria-label in App.tsx and a key in each of the two locale files, three edits, so it is hard rather than one line.",
+ "sites": [
+  {
+   "file": "src/App.tsx",
+   "startLine": 257,
+   "endLine": 257,
+   "change": "add aria-label={t('openSettings')} to the settings icon-button"
+  },
+  {
+   "file": "src/locales/default/en.ts",
+   "startLine": 25,
+   "endLine": 25,
+   "change": "add openSettings: 'Open settings' key after recovery"
+  },
+  {
+   "file": "src/locales/default/zh.ts",
+   "startLine": 26,
+   "endLine": 26,
+   "change": "add openSettings key (Chinese text) after recovery"
+  }
+ ],
+ "risk": "low"
+}

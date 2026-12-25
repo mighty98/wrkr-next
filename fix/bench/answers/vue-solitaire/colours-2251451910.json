@@ -1,0 +1,1 @@
+{"names":[{"name":"--color-header-link","value":"new name","lines":[1],"why":"The header link is a different thing from the white card faces and dialogs that share --color-white, so it gets its own name and those keep --color-white."}],"apart":[]}

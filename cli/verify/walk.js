@@ -100,7 +100,7 @@ async function apply(v, a, passing) {
       if (!a.form.submit) await page.keyboard.press('Enter');
       else if (!(await point(page, a.form.submit.path, (x, y) => page.mouse.click(x, y)))) return false;
       break;
-    case 'keys': for (let n = 0; n < (a.rounds ?? 1); n++) for (const k of a.keys) { await page.keyboard.press(k); await v.pass(20); } break;
+    case 'keys': for (let n = 0; n < (a.rounds ?? 1); n++) for (const k of a.keys) { if (k) await page.keyboard.press(k); await v.pass(20); } break;
     // what every page offers, because the browser does
     case 'back': if (!(await page.goBack({ waitUntil: 'commit', timeout: LOAD_MS }).then(() => true, () => false))) return false; break;
     case 'reload': await page.reload({ waitUntil: 'load', timeout: LOAD_MS }); break;
