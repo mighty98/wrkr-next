@@ -1,5 +1,4 @@
 // The language of a file, by its name. Which of them the code graph reads: engine/graph/load.mjs.
-export { isGenerated, isTest } from '../../../graph/kinds.mjs';
 
 const EXT = {
   py: 'python', pyi: 'python',

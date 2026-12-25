@@ -83,7 +83,7 @@ function agentFindings(r) {
 const rank = (s) => SEVERITIES.indexOf(s);
 
 /**
- * What the security check could not look at (details.unchecked of its report: { file, ecosystem,
+ * What the security check or the review did not look at (details.unchecked of its report: { file, ecosystem,
  * reason, packages }), one line per reason. Nothing found and nothing looked at are not the same.
  */
 export function uncheckedLines(list) {
@@ -96,6 +96,10 @@ export function uncheckedLines(list) {
   }
   return [...by].map(([why, e]) => `${some([...e.files], 3)}: ${why}${e.packages.size ? ` (${e.packages.size} package${e.packages.size === 1 ? '' : 's'}: ${some([...e.packages].sort(), 8)})` : ''}`);
 }
+
+/** The same of several runs, each check under a title of its own: [title, lines]. */
+export const gapsOf = (runs) => [['Dependencies not checked for known vulnerabilities', 'security'], ['What the review did not look at, or not to the end', 'review']]
+  .map(([title, check]) => [title, runs.filter((r) => r.check === check).flatMap((r) => uncheckedLines(r.details?.unchecked))]).filter(([, l]) => l.length);
 
 /** Some of the review's AI calls failed (when all did, there is no review: cli/mcp-tools.js). */
 export const notListedLine = (n) => `${n} less important thing${n === 1 ? '' : 's'} in the review ${n === 1 ? 'is' : 'are'} not listed: nothing breaks. See ${n === 1 ? 'it' : 'them'} with --show all, or "show: all" under review in .wrkr.yml.`;
@@ -167,7 +171,7 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     dropped: (raw?.details?.dismissed ?? []).map((f) => ({ ...place(f), why: f.ai?.run ?? f.ai?.reason ?? null, ...(f.ai?.stopped_by ? { stopped_by: f.ai.stopped_by } : {}) })), notes: raw?.details?.notes ?? [],
   } : {};
   const kept = Object.fromEntries(Object.entries(security).filter(([, v]) => v.length));
-  const unchecked = name === 'security' ? raw?.details?.unchecked ?? [] : [];
+  const unchecked = name === 'security' || name === 'review' ? raw?.details?.unchecked ?? [] : [];
   const aiFailed = name === 'review' ? raw?.details?.ai_failed ?? null : null;
   const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = (name === 'review' ? raw?.details?.first_look : name === 'verify' ? raw?.first_look : null) ?? null;
   const unused = name === 'security' ? (raw?.details?.unreachable ?? []).map((f) => ({ id: f.id, title: f.title, file: f.file ?? null, severity: f.severity })) : [];
@@ -276,6 +280,6 @@ export function runLine(r) {
   const joined = all && mine.length < all.length, n = joined ? mine.length : r.summary.findings, count = joined ? Object.groupBy(mine, (f) => f.severity) : r.summary.bySeverity;
   const by = SEVERITIES.slice().reverse().filter((s) => count[s]).map((s) => `${count[s].length ?? count[s]} ${s}`).join(', ');
   const found = [n ? `${n} problem${n === 1 ? '' : 's'} (${by})` : '', away ? `${away} ${n ? 'more' : `problem${away === 1 ? '' : 's'}`} joined to what another check found` : ''].filter(Boolean).join(', ');
-  const gaps = r.details?.unchecked?.length ? ', some dependencies not checked' : '';
+  const gaps = r.check === 'security' && r.details?.unchecked?.length ? ', some dependencies not checked' : '';
   return `${name}: ${found ? found : r.summary.unproven ? `nothing found, but ${r.summary.unproven}` : 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
 }

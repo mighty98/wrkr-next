@@ -1,7 +1,7 @@
 // Files to facts, fast: in parallel, and only once for the same text.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, freemem } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deserialize, getHeapStatistics, serialize } from 'node:v8';
@@ -37,17 +37,19 @@ export const BY_FOLDER = new Set(['go']);
 const HERE = fileURLToPath(import.meta.url);
 const FEW = 150;     // below this many files, starting workers costs more than it saves
 const PACK = 30;     // files handed to a worker at a time
+const WORKER = 100e6;   // bytes: a worker with its grammars and a pack of files, at the most over four projects
+const DEEP = 'nested too deeply to be read';
 
 /** One file's facts, packed: { path, facts } or { path, reason }. */
 async function readOne({ path, text }) {
-  try { return { path, facts: new Uint8Array(serialize(await READERS[languageOf(path)].read(path, text))) }; } catch (e) { return { path, reason: String(e?.message || e) }; }
+  try { return { path, facts: new Uint8Array(serialize(await READERS[languageOf(path)].read(path, text))) }; } catch (e) { return { path, reason: e instanceof RangeError ? DEEP : String(e?.message || e) }; }
 }
 
 if (!isMainThread && parentPort) parentPort.on('message', async (files) => { const out = await Promise.all(files.map(readOne)); parentPort.postMessage(out, out.filter((x) => x.facts).map((x) => x.facts.buffer)); });
 
 /** Workers that read files, as long as there are more: each has to load the grammars first, so they stay for the next lot. */
 class Crew {
-  constructor(most) { this.workers = Array.from({ length: Math.max(1, Math.min(8, availableParallelism() - 1, Math.ceil(most / PACK))) }, () => new Worker(HERE)); }
+  constructor(most) { this.workers = Array.from({ length: Math.max(1, Math.min(8, availableParallelism() - 1, Math.ceil(most / PACK), Math.floor(freemem() / 2 / WORKER))) }, () => new Worker(HERE)); }
   async read(files) {
     const packs = [], out = [], lost = [];
     for (let i = 0; i < files.length; i += PACK) packs.push(files.slice(i, i + PACK));
@@ -120,21 +122,28 @@ export function roomNow() { const { heap_size_limit: limit, used_heap_size: used
  * @param store a folder to keep facts in, or null
  * @param read (paths) => Map path -> text, for files given without their text: asked only for what has to be read
  * @param limit files longer than this are left out and listed as failed
- * @param room see `roomNow`: files beyond it are left out, and it is marked as full
+ * @param room see `roomNow`: files beyond it are left out, it is marked as full, and `out` has their paths; `near()` says that there is no more, whatever was reckoned
+ * @param have Map path -> facts of files that were opened before, with the same room
  * @returns { mods, failed, read, config, more } where `read` counts the files that had to be parsed, and `more(path)` gives
  *   the facts of another file of `known`, when they are kept
  */
-export async function load(files, { store = null, read = null, limit = Infinity, known = null, room = null, crew = null } = {}) {
-  const wanted = files.filter((f) => languageOf(f.path)), mods = [], failed = [], todo = [];
+export async function load(files, { store = null, read = null, limit = Infinity, known = null, room = null, crew = null, have = null } = {}) {
+  const wanted = files.filter((f) => languageOf(f.path) && !have?.has(f.path)), mods = files.map((f) => have?.get(f.path)).filter(Boolean), failed = [], todo = [];
   const fill = (list) => { const none = list.filter((f) => f.text === undefined); if (none.length && read) { const got = read(none.map((f) => f.path)); for (const f of none) texts.set(f, got.get(f.path)); } };
   const texts = new Map(files.map((f) => [f, f.text]).filter(([, t]) => t !== undefined));
   fill(files.filter((f) => isConfig(f.path) || (languageOf(f.path) && !f.id)));
   const key = (f) => `${f.id || createHash('sha1').update(texts.get(f) ?? '').digest('hex')} ${f.path}`;
   const kept = new Store(placeOf(store, 'facts', readerVersion())), keys = new Map(store ? wanted.map((f) => [f, key(f)]) : []), had = kept.get(keys.values()), now = new Map(), strings = new Map();
-  const fits = (b) => { if (!room) return true; if (room.left < b.length) { room.full = true; return false; } room.left -= b.length; return true; };
+  // one file nested deeper than the machine can follow costs that file, not the run
+  const facts = (path, b) => { try { return opened(b, strings); } catch (e) { if (!(e instanceof RangeError)) throw e; failed.push({ path, reason: DEEP }); return null; } };
+  const taken = (path, b) => { const m = facts(path, b); if (m) mods.push(m); };
+  // (one that was left out stays out, also when two versions are opened with the same room: there in one and not in the other, it would look like a change)
+  // (one that is open is asked for again by whoever compares two versions: it has its room already)
+  const inside = new Set(have?.keys());
+  const fits = (path, b) => { if (!room || inside.has(path)) return true; const out = (room.out ||= new Set()); if (out.has(path) || room.near?.() || room.left < b.length) { room.full = true; out.add(path); return false; } room.left -= b.length; inside.add(path); return true; };
   for (const f of wanted) {
     const k = keys.get(f), b = k && had.get(k);
-    if (!b) todo.push({ f, path: f.path, k }); else if (fits(b)) mods.push(opened(b, strings));
+    if (!b) todo.push({ f, path: f.path, k }); else if (fits(f.path, b)) taken(f.path, b);
   }
   fill(todo.map((x) => x.f).filter((f) => !texts.has(f)));
   for (let i = todo.length - 1; i >= 0; i--) {
@@ -146,11 +155,11 @@ export async function load(files, { store = null, read = null, limit = Infinity,
   const given = todo.map(({ path, text }) => ({ path, text }));
   for (const r of await (crew ? crew.read(given) : todo.length > FEW ? parallel(given) : Promise.all(given.map(readOne)))) {
     if (!r.facts) { failed.push(r); continue; }
-    if (fits(r.facts)) mods.push(opened(r.facts, strings));
+    if (fits(r.path, r.facts)) taken(r.path, r.facts);
     if (store) now.set(names.get(r.path), r.facts);
   }
   kept.put(now, had.keys());
   mods.sort((a, b) => (a.path < b.path ? -1 : 1));
-  const fresh = new Map(files.map((f) => [f.path, f])), more = (path) => { const f = fresh.get(path) || known?.get(path), k = store && f && (f.id || texts.has(f)) && key(f), b = k && (now.get(k) || kept.get([k]).get(k)); return b && fits(b) ? opened(b, strings) : null; };
+  const fresh = new Map(files.map((f) => [f.path, f])), more = (path) => { const f = fresh.get(path) || known?.get(path), k = store && f && (f.id || texts.has(f)) && key(f), b = k && (now.get(k) || kept.get([k]).get(k)); return b && fits(path, b) ? facts(path, b) : null; };
   return { mods, failed, read: todo.length, more, config: files.filter((f) => isConfig(f.path) && texts.get(f) !== undefined).map((f) => ({ path: f.path, text: texts.get(f) })) };
 }

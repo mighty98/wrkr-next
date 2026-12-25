@@ -61,6 +61,20 @@ test('dependencies the security check could not look at are said, in the run lin
   assert.doesNotMatch(runLine(clean) + surfaceSummary([clean]), /not checked/);
 });
 
+test('what was found and could not be decided never ends as passed: the status is neutral and it stands near the top', () => {
+  const run = (findings) => { const r = makeRun({ root, check: 'review', raw: { findings, details: {} }, failOn: 'high' }); r.details = { ...r.details, undecided: [{ title: '`pay` is gone from a.rb but is still used at b.rb:4', why: 'far.rb could not be opened, and it can have what is missing here', file: 'a.rb', line: 2 }, { title: 'no line', why: 'x', file: 'c.rb' }] }; return r; };
+  const c = conclusion([run([])]), md = surfaceSummary([run([])]);
+  assert.deepEqual([c.conclusion, c.why], ['neutral', 'Review: 2 possible problems could not be decided']);
+  assert.match(md, /^## the wrkr\n\n\*\*Not everything could be decided\.\*\*[^\n]*\n\n\*\*Found, but not decided \(please look\)\*\*\n\n- `pay` is gone from a\.rb but is still used at b\.rb:4 \(a\.rb:2\)\. Not decided: far\.rb could not be opened/);
+  assert.match(md, /- no line \(c\.rb\)\./);
+  assert.match(md, /\| Review \| not decided \|/);
+  assert.doesNotMatch(md, /passes|Nothing blocks/);
+  // a check that does not decide whether the change goes in says it, and the status stays
+  assert.equal(conclusion([run([])], ['security']).conclusion, 'success');
+  // what blocks still blocks
+  assert.equal(conclusion([run([{ id: 'review:1', severity: 'high', title: 'x', file: 'a.rb', line: 1, kind: 'breaks' }])]).conclusion, 'failure');
+});
+
 for (const kind of Object.keys(HOSTS)) {
   test(`one surface on ${kind}: one status, one summary, max 10 inline, no repeats`, async () => {
     const state = prState({ baseSha: 'b'.repeat(40), headSha: 'a'.repeat(40), files: ['src/app.js'] });

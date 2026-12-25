@@ -177,6 +177,11 @@ function routersIn(source, context, state, range) {
   const tokens = source.tokens;
   if (tokens[range[0]]?.text === "[") return argumentsOf(tokens, range[0]).flatMap(item => routersIn(source, context, state, item));
   const chain = chainAt(tokens, range[0]);
+  // `require("./routes")()`: what the module gives is called, and what that returns is mounted
+  if (chain?.links.length === 1 && chain.links[0].name === "require" && tokens[chain.end]?.text === "(" && closing(tokens, chain.end) + 1 === range[1]) {
+    const module = literal(source, chain.links[0].args[0]), target = module ? resolveModule(context, source.path, module) : null;
+    return target ? returned(source, context, state, exportedRouters(context, state, { module: target, name: "default" }).returns, argumentsOf(tokens, chain.end)) : [];
+  }
   if (!chain || chain.end !== range[1]) return [];
   const [first, ...rest] = chain.links;
   if (!first || rest.some(link => !passthrough.has(link.name))) return [];
@@ -193,13 +198,20 @@ function routersIn(source, context, state, range) {
   const imported = importsOf(source, context, state).get(first.name);
   if (imported) {
     const exported = exportedRouters(context, state, imported);
-    return first.open !== null ? exported.returns : exported.routers;
+    return first.open !== null ? returned(source, context, state, exported.returns, first.args) : exported.routers;
   }
   const local = declared(source, first.name);
-  if (local && first.open !== null) return [returnRouter(source.path, local)];
+  if (local && first.open !== null) return returned(source, context, state, [returnRouter(source.path, local)], first.args);
   const arrow = arrowFunctions(source, state).find(item => item.name === first.name);
-  if (arrow && first.open !== null) return [`${source.path}@${arrow.at}:return`];
+  if (arrow && first.open !== null) return returned(source, context, state, [`${source.path}@${arrow.at}:return`], first.args);
   return [];
+}
+/** What a call returns; where that is what was handed to it (`routes(router)` with `return router`), it is that router. */
+function returned(source, context, state, returns, args) {
+  return returns.flatMap(id => {
+    const own = id.replace(/return$/u, "param"), same = context.mounts.filter(item => item.parent === id && item.child.startsWith(own)).flatMap(item => { const range = args[Number(item.child.slice(own.length))]; return range ? routersIn(source, context, state, range) : []; });
+    return same.length ? same : [id];
+  });
 }
 
 /** A plugin's router: an inline function's first parameter, or a local or imported plugin's. */
@@ -255,8 +267,10 @@ function returnedRouters(source, context, arrows) {
     if (!router || router === notRouter) continue;
     const owner = source.declarations.filter(item => item.start <= index && index <= item.end).sort((left, right) => (left.end - left.start) - (right.end - right.start))[0];
     const arrow = arrows.filter(item => item.at <= index && index <= item.end).sort((left, right) => (left.end - left.at) - (right.end - right.at))[0];
-    if (arrow && (!owner || arrow.at > owner.start)) context.mount(`${source.path}@${arrow.at}:return`, router, "");
-    else if (owner) context.mount(returnRouter(source.path, owner), router, "");
+    // `module.exports = function () {...}` is found as both, and asked for as either
+    const same = arrow && owner && arrow.end === owner.end;
+    if (arrow && (!owner || arrow.at > owner.start || same)) context.mount(`${source.path}@${arrow.at}:return`, router, "");
+    if (owner && (!arrow || arrow.at <= owner.start || same)) context.mount(returnRouter(source.path, owner), router, "");
   }
 }
 

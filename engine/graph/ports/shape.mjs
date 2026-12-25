@@ -93,12 +93,14 @@ export class Shapes {
   }
 
   /** What is put into a list after it was written: `all.append(order)`. */
-  added(e, frame) {
+  added(e, frame) { return this.putIn(e, frame).flatMap((x) => this.behind(x.e, x.frame)); }
+  /** The same as it stands there: [{ e, frame }]. */
+  putIn(e, frame) {
     const { mod } = frame.env, names = this.heldBy(e, mod), out = [];
     if (names.size) for (const site of this.r.sitesOf(mod.path)) for (const c of site.x.refs || []) {
       if (!c.call || !c.args?.length || !PUTS[mod.lang]?.[c.n] || c.o?.k !== 'name' || !names.has(c.o.n)) continue;
       const at = this.trace.frame(site.env());
-      if (this.trace.ends(c.o, at).some((y) => y.k === 'written' && y.e === e)) for (const a of c.args) out.push(...this.behind(a, at));
+      if (this.trace.ends(c.o, at).some((y) => y.k === 'written' && y.e === e)) for (const a of c.args) out.push({ e: a, frame: at });
     }
     return out;
   }
@@ -220,7 +222,7 @@ export class Shapes {
         if (Array.isArray(b.to)) trace.apart(b.to, this.behind(e, at), (p, ends) => part(p, ends, lineOf(e)));
       }
       for (const c of casts(x)) if (hit(c.e)) { const d = this.types.shape(c.t, at.env); if (d) say(d); }
-      (x.params || []).forEach((p, i) => { if (Array.isArray(p.n)) trace.apart(p.n, trace.ask(() => trace.param(p, i, at, new Set())), (t, ends) => part(t, ends, x.line)); });
+      (x.params || []).forEach((p, i) => { if (Array.isArray(p.n)) trace.apart(p.n, trace.ask((on) => trace.param(p, i, at, on)), (t, ends) => part(t, ends, x.line)); });
       for (const g of x.gets || []) { inside.add(g.o); if (!g.set && hit(g.o)) read(g.key, g.line, lang === 'python' && !g.maybe ? true : undefined); }
       for (const e of x.refs || []) {
         if (e.k === 'attr') {
@@ -284,9 +286,9 @@ const filed = (s, n) => [...s.fields.values()].some((f) => f.as === n);
 const parts = (e) => (e.k === 'obj' ? [...e.p.map(([, v]) => v), ...(e.spread || [])] : e.e || []).flatMap((v) => (GROUPS.has(v?.k) ? parts(v) : [v]));
 /** `body as Order`, wherever it is written in the values and results of some code. */
 function casts(x) {
-  const out = [], look = (e, deep) => { if (!e || deep > 4) return; if (e.k === 'cast' && e.t && e.e) out.push(e); if (e.e && !Array.isArray(e.e)) look(e.e, deep + 1); };
-  for (const b of x.binds || []) look(b.v?.e, 0);
-  for (const e of x.refs || []) if (e.call) for (const a of e.args || []) look(a, 0);
+  const out = [], look = (e) => { if (!e) return; if (e.k === 'cast' && e.t && e.e) out.push(e); if (e.e && !Array.isArray(e.e)) look(e.e); };
+  for (const b of x.binds || []) look(b.v?.e);
+  for (const e of x.refs || []) if (e.call) for (const a of e.args || []) look(a);
   return out;
 }
 /** A way to a field as it is told: `items.name` for the name of each of the items. */

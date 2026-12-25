@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { openGraph } from "./index.mjs";
 import { extractRoutes } from "./routes/index.mjs";
 import { citesRoute, joinRoutePath, normalizeRoutePath, resolveRoutes, routeRefs, verifyRouteProposals } from "./routes/route.mjs";
 
@@ -127,4 +128,26 @@ createServer(async (req, res) => {
   assert.deepEqual(server('"/orders" === url.pathname && "GET" === req.method'), ["GET /orders:4"]);
   assert.deepEqual(server('req.method === "GET" && other.pathname === "/orders"'), []);
   assert.deepEqual(server('req.method === "GET" && url.pathname === "/orders" && ready'), []);
+});
+
+test("Go's net/http goes by the name its import gives it, and a pattern may begin with a host", () => {
+  const route = (content) => render(extractRoutes([{ path: "main.go", content }])).map(line => line.split(" ").slice(0, 2).join(" "));
+  assert.deepEqual(route('package main\nimport web "net/http"\nfunc ready(w web.ResponseWriter, r *web.Request) {}\nfunc main() {\n\tweb.HandleFunc("/ready", ready)\n\tmux := web.NewServeMux()\n\tmux.HandleFunc("GET example.com/host", ready)\n\tmux.HandleFunc("example.com/any", ready)\n}\n'),
+    ["ANY /any", "GET /host", "ANY /ready"]);
+  assert.deepEqual(route('package main\nimport http "example.com/own/http"\nfunc main() { http.HandleFunc("/mine", nil) }\n'), []);
+});
+
+test("a router is found and put under its address when the library is loaded in a chain, and when it is handed on twice", async () => {
+  const of = async (files) => (await openGraph(Object.entries(files).map(([path, text]) => ({ path, text })))).routes().map(route => route.title);
+  assert.deepEqual(await of({
+    "server.js": "const express = require('express');\nconst app = express();\napp.use('/app', require('./routes/app')());\n",
+    "routes/app.js": "var router = require('express').Router();\nmodule.exports = function () {\n  router.get('/learn', (req, res) => res.send('x'));\n  return router;\n};\n",
+  }), ["GET /app/learn"]);
+  const twice = {
+    "routes/index.js": "const notes = require('./notes');\nmodule.exports = (router) => { notes(router); return router; };\n",
+    "routes/notes.js": "module.exports = (own) => { own.route('/notes').get((req, res) => res.json([])); };\n",
+  }, app = (use) => `const express = require('express');\nconst app = express();\nconst router = express.Router();\nconst routes = require('./routes/index.js');\n${use}\n`;
+  assert.deepEqual(await of({ ...twice, "app.js": app("app.use('/api', routes(router));") }), ["GET /api/notes"]);
+  assert.deepEqual(await of({ ...twice, "app.js": app("routes(router);\napp.use('/api', router);") }), ["GET /api/notes"]);
+  assert.deepEqual(await of({ ...twice, "app.js": app("routes(app);") }), ["GET /notes"]);
 });

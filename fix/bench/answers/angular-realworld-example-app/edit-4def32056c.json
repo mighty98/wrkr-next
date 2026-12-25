@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 44,
+   "endLine": 44,
+   "replacement": "  --text-muted: #999;\n  --text-muted-strong: #757575;"
+  },
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 1252,
+   "endLine": 1252,
+   "replacement": "  color: var(--text-muted-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added the token --text-muted-strong (#757575, 4.61:1) and pointed the banner paragraph rule at it; its two green links are already underlined, so they stay as they are."
+}

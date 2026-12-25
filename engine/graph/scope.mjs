@@ -1,5 +1,7 @@
 // What names mean where they are written: is there still something behind one, where does an import lead, and
 // where is a value read after it was set.
+import { declares } from './closes.mjs';
+import { everybodys, open } from './outside.mjs';
 
 /** Every scope around some code, inside out; the file itself is the last. */
 function* scopes(r, env) { for (let e = env; e; e = e.up) if (e.fn !== e.mod) yield r.table(e.fn); yield r.table(env.mod); }
@@ -13,16 +15,17 @@ function brings(r, i, mod) {
 /** One written name: true when something of the project, or a package, stands behind it; false when nothing does. */
 function meant(r, e, env) {
   if (e.k === 'name') for (const t of scopes(r, env)) { const b = t.get(e.n); if (b?.length) return b.some((s) => s.k !== 'import' || brings(r, s.i, env.mod)); }
-  return r.expr(e, env).size > 0 || r.targets(e, env).size > 0;
+  return r.expr(e, env).size > 0 || r.targets(e, env).size > 0 || (e.k === 'attr' && [...r.expr(e.o, env)].some((v) => (v.k === 'inst' || v.k === 'class') && declares(r, v, e.n)));
 }
 
-/** Does `name`, as written on a line of a file, still mean something there? null when the line does not use it. */
+/** Does `name`, as written on a line of a file, still mean something there? true, false, { why } where it may come from a place that is not seen (outside.mjs), null when the line does not use it. */
 export function alive(r, path, line, name) {
   let seen = null;
   for (const site of r.sitesOf(path)) for (const e of site.x.refs || []) {
     if (e.line !== line || e.n !== name) continue;
-    if (meant(r, e, site.env())) return true;
-    seen = false;
+    if (meant(r, e, site.env()) || (e.k !== 'attr' && everybodys(site.mod.lang, name))) return true;
+    const why = seen?.why || open(r, e, site);
+    seen = why ? { why } : false;
   }
   return seen;
 }
@@ -77,8 +80,10 @@ export function takesFrom(r, path) {
   if (!lang?.module) return [];
   const add = (i) => { for (const m of lang.module(r, i, mod) || []) if (m !== mod) out.add(m.path); };
   for (const s of mod.stars || []) add(s);
+  for (const from of mod.loads || []) add({ from, name: '*' });   // `make(() => import('./a'))`
   for (const { x } of r.sitesOf(path)) {
-    for (const i of x.imports || []) add(i);
+    // (Python: `from . import views` takes a file of the folder)
+    for (const i of x.imports || []) { add(i); if (mod.lang === 'python' && i.from && i.name && i.name !== '*') add({ ...i, from: `${i.from}${i.from.endsWith('.') ? '' : '.'}${i.name}`, name: '*' }); }
     // `const { a } = require('./a')`, `(await import('./a')).default`
     for (const b of x.binds || []) for (let v = b.v; v && typeof v === 'object'; v = v.e ?? v.of ?? v.o ?? v.f) if (v.k === 'call' && v.from) { add({ from: v.from, name: '*' }); break; }
   }

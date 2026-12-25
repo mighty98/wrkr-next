@@ -81,8 +81,9 @@ It prints one `wrkr.report/v1` report (the envelope every check of the wrkr prin
   "blast_radius": {
     "changed_symbols": [{ "name": "", "file": "", "line": 1, "kind": "function|method|type", "change": "added|body|signature|removed" }],
     "callers": [{ "symbol": "", "file": "", "line": 1, "caller": "", "in_pr": false, "test": false }],
-    "second_hop": [], "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
-    "cochange_missing": [{ "file": "", "with": "", "count": 3 }]
+    "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
+    "cochange_missing": [{ "file": "", "with": "", "count": 3 }],
+    "incomplete": "why not everything could be looked at: what is above is then only what was found"   // only there when it is so
   },
   "cost": { "total_usd": 0.21, "tokens": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 0 }, "calls": [{ "stage": "read|join|settle|same|summary", "model": "", "usd": 0 }] }
 }

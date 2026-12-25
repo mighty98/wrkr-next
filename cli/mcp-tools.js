@@ -15,6 +15,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'no
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { readConfig, gitRoot } from './start.js';
+import { UNDECIDED, undecidedCount, undecidedLine } from '../engine/review/src/report/undecided.js';
 import { ADVICE, QUESTIONS, accessLine, adviceLines, aiFailedLine, droppedLine, prefixed, questionLines, uncheckedLines, unusedLine } from './runs.js';
 
 export const AREAS = ['accessibility', 'agent-readiness', 'review', 'security', 'verify'];
@@ -135,7 +136,9 @@ function summarizeCode(area, data) {
   const by = {};
   for (const f of data.findings) by[f.severity ?? 'info'] = (by[f.severity ?? 'info'] ?? 0) + 1;
   const counts = SEV.filter((s) => by[s]).map((s) => `${by[s]} ${s}`).join(', ');
-  const L = [`${area === 'review' ? 'Code review' : 'Security'}: ${data.findings.length ? `${data.findings.length} findings (${counts})` : 'nothing found'}${data.target?.base ? ` on changes since ${data.target.base}` : ''}.`];
+  const undecided = data.details?.undecided ?? [];
+  const L = [`${area === 'review' ? 'Code review' : 'Security'}: ${data.findings.length ? `${data.findings.length} findings (${counts})` : undecided.length ? undecidedCount(undecided.length) : 'nothing found'}${data.target?.base ? ` on changes since ${data.target.base}` : ''}.`];
+  if (undecided.length) L.push(`${UNDECIDED}:`, ...undecided.map((x) => `- ${undecidedLine(x)}`));
   for (const f of [...data.findings].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity)).slice(0, 15)) {
     L.push(`- [${f.severity ?? 'info'}] ${f.title ?? f.rule ?? 'finding'}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}${f.fix?.patch ? '  (fix available)' : ''}`);
   }
@@ -145,6 +148,8 @@ function summarizeCode(area, data) {
   if (data.findings.length) L.push('Use explain_finding or fix_finding with an id.');
   const gaps = area === 'security' ? uncheckedLines(data.details?.unchecked) : [];
   if (gaps.length) L.push('Dependencies not checked for known vulnerabilities:', ...gaps.map((g) => `- ${g}`));
+  const apart = area === 'review' ? uncheckedLines(data.details?.unchecked) : [];
+  if (apart.length) L.push('What the review did not look at, or not to the end:', ...apart.map((g) => `- ${g}`));
   const unused = area === 'security' ? unusedLine(data.details?.unreachable) : '';
   if (unused) L.push(unused);
   if (area === 'security') {
@@ -553,8 +558,8 @@ export function makeTools(deps) {
           if (data?.handoff) { out.checks[check] = { status: 'handed to you' }; out.handoff = data; continue; }
           const fs = (data?.findings ?? []).map((f) => ({ id: f.id, check, file: f.file ?? null, line: f.line ?? null, severity: f.severity ?? 'info', title: f.title ?? f.rule ?? 'finding', how_checked: f.how_checked ?? f.confidence ?? (f.verified ? 'verified' : 'suspected'), fix: f.fix?.patch ?? f.fix?.description ?? null }));
           out.findings.push(...fs);
-          const gaps = uncheckedLines(data?.details?.unchecked);
-          out.checks[check] = { status: fs.length ? 'problems' : 'clean', count: fs.length, ...(gaps.length ? { not_checked: gaps } : {}) };
+          const gaps = uncheckedLines(data?.details?.unchecked), undecided = data?.details?.undecided ?? [];
+          out.checks[check] = { status: fs.length ? 'problems' : undecided.length ? 'not decided' : 'clean', count: fs.length, ...(undecided.length ? { undecided } : {}), ...(gaps.length ? { not_checked: gaps } : {}) };
         }
         const order = ['critical', 'high', 'medium', 'low', 'info'];
         out.findings.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
@@ -562,6 +567,7 @@ export function makeTools(deps) {
         const L = [out.clean ? 'Clean: review and security found nothing in this change.' : `${out.findings.length} problem(s) in this change.`];
         for (const [c, s] of Object.entries(out.checks)) L.push(`${c}: ${s.status}${s.why ? ` (${s.why.split('\n')[0]})` : ''}`);
         for (const f of out.findings.slice(0, 20)) L.push(`- [${f.severity}] ${f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}`);
+        for (const x of out.checks.review?.undecided ?? []) L.push(`${UNDECIDED}: ${undecidedLine(x)}`);
         for (const g of out.checks.security?.not_checked ?? []) L.push(`Dependencies not checked for known vulnerabilities: ${g}`);
         if (out.handoff) L.push('The review is handed to you: see "handoff" (instructions, prompt, output_schema).');
         return result(L.join('\n'), out);
@@ -754,7 +760,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
-    try { const { quickFindings, baseRef } = await import('./trust.js'); r.data.findings.push(...quickFindings(dir, base ?? baseRef(dir))); } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
+    try { const { quickFindings, baseRef } = await import('./trust.js'); const quick = quickFindings(dir, base ?? baseRef(dir)); r.data.findings.push(...quick.findings); const had = new Set((r.data.details?.unchecked ?? []).map((u) => u.file)), more = quick.unchecked.filter((u) => !had.has(u.file)); if (more.length) r.data.details = { ...r.data.details, unchecked: [...r.data.details?.unchecked ?? [], ...more] }; } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
   }
   // The project's own linters (ESLint, Ruff, Hadolint, Gitleaks) on the changed lines, folded in
   // without repeating what the review said (cli/linters.js).

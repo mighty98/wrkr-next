@@ -1,14 +1,16 @@
 // The code graph: who calls what, in every language it has a reader for, from source text alone.
+import { Sources } from './sources/index.mjs';
+import { Uses } from './sources/uses.mjs';
 import { field } from './field.mjs';
 import { READERS, isConfig, isPage, languageOf, load } from './load.mjs';
 import { Ports } from './ports/index.mjs';
-import { absent, loose, misfit, twice } from './proofs.mjs';
+import { absent, barred, gave, given, loose, misfit, taken, twice } from './proofs.mjs';
 import { Resolver } from './resolver.mjs';
 import { alive, broughtIn, readsAfter, takesFrom } from './scope.mjs';
+import { Tests } from './tests.mjs';
 import { kindsIn, namesIn } from './who.mjs';
 
 export { isConfig, isPage, languageOf };
-export { isGenerated, isTest } from './kinds.mjs';
 
 const POLICIES = Object.fromEntries(Object.entries(READERS).map(([lang, r]) => [lang, r.policy]));
 
@@ -31,7 +33,10 @@ const POLICIES = Object.fromEntries(Object.entries(READERS).map(([lang, r]) => [
 export async function openGraph(files, options = {}) {
   const { mods, failed, read, config, more } = await load(files, options);
   const texts = textOf(files, options.read), pages = { paths: () => [...(options.known?.keys() || files.map((f) => f.path))].filter(isPage), text: (p) => texts([p]).get(p) };
-  return new Graph(new Resolver(mods, POLICIES, config, options.known, options.known && more, options.around, pages), failed, read, texts, options);
+  const resolver = new Resolver(mods, POLICIES, config, options.known, options.known && more, options.around, pages);
+  const all = [...options.known?.keys() || files.map((f) => f.path)];
+  resolver.tests = options.tests || new Tests(all, texts, (marks) => { const how = new Map(Object.entries(marks).map(([l, x]) => [l, new RegExp(x, 'm')])); return [...texts(all.filter((p) => how.has(languageOf(p))))].filter(([p, t]) => t && how.get(languageOf(p)).test(t)).map(([p]) => p); });
+  return new Graph(resolver, failed, read, texts, options);
 }
 
 /** Text of files again, for what is read only when it is asked for: a graph from facts on disk has none. */
@@ -111,15 +116,22 @@ export class Graph {
   /**
    * What is certainly wrong in a file, on `lines` or anywhere: calls no version of the function can take, methods called
    * that do not exist, names imported from files that do not have them, and methods written twice where only the second
-   * counts.
+   * counts. `unsure` are imported names of which it is not known whether the file gives them.
    */
   proofs(path, lines = null) {
-    const r = this.resolver, calls = [], missing = [];
+    const r = this.resolver, calls = [], missing = [], taken = loose(r, path, lines);
     for (const site of r.sitesOf(path)) for (const e of site.x.refs || []) { if (lines && !lines.has(e.line)) continue; const m = misfit(r, e, site), a = !m && absent(r, e, site); if (m) calls.push({ ...m, to: this.place(m.to), from: this.place(site.from, site.mod) }); if (a) missing.push({ ...a, on: this.place(a.on), from: this.place(site.from, site.mod) }); }
-    return { calls, missing, loose: loose(r, path, lines), twice: twice(r, path).map((t) => ({ first: this.place(t.first), second: this.place(t.second) })) };
+    return { calls, missing, loose: taken.filter((t) => !t.unsure), unsure: taken.filter((t) => t.unsure), twice: twice(r, path).map((t) => ({ first: this.place(t.first), second: this.place(t.second) })) };
   }
 
-  /** Does `name`, as written on a line, still mean something there? null when the line does not use it. */
+  /** What a file takes from others by name, and the names it gives to them: see proofs.mjs. */
+  taken(path) { return taken(this.resolver, path); }
+  given(path) { return given(this.resolver, path); }
+  gives(path, name) { return gave(this.resolver, path, name); }
+
+  /** A file that this one hands on from and that could not be opened, or null. */
+  barred(path) { return barred(this.resolver, path); }
+  /** Does `name`, as written on a line, still mean something there? { why } where it may come from a place that is not seen, null when the line does not use it. */
   alive(path, line, name) { return alive(this.resolver, path, line, name); }
 
   /** Where what these lines set is read further on in the same function: [{ name, line }]. */
@@ -133,6 +145,18 @@ export class Graph {
 
   /** The files of the project a file imports, requires or passes on from. */
   takesFrom(path) { return takesFrom(this.resolver, path); }
+
+  /**
+   * Where a value comes from, whoever brings it: the ends of an argument of a call, or of a `field` written on a line, as
+   * sources/index.mjs has them; null when there is no such place. { path, line, call, arg, field }.
+   */
+  origins(place) { return (this.sources ||= new Sources(this)).of(place); }
+
+  /** Where a text that is written on a line ends up, or the setting on a line of a settings file, whose `text` is given along: { text, uses }, as sources/uses.mjs has them; null when there is no such file. */
+  uses(place) { const source = place.text ?? this.texts([place.path]).get(place.path); return source === undefined ? null : (this.used ||= new Uses(this.sources ||= new Sources(this))).of(place, source); }
+
+  /** Is this file one of the project's tests? See tests.mjs. */
+  isTest(path) { return this.resolver.isTest(path); }
 
   /** The routes the project answers: [{ title, at: { path, line }, handler: place or null }]. */
   routes() { return this.http.routes(); }
@@ -174,8 +198,9 @@ export class Graph {
   brokenSince(before) { return this.http.brokenSince(before.http).map((m) => ({ ...m, from: this.http.view(m.from), to: m.to && this.http.view(m.to) })); }
 
   /**
-   * What changed lines (Map path -> Set of line numbers) touch: { functions: [place + far], ports: [{ port, across }],
+   * What changed lines (Map path -> Set of line numbers) touch: { functions: [place + far, way], ports: [{ port, way, across }],
    * unseen: { calls, left, requests, libraries } }. Callers are followed to the end, or for `ms` milliseconds.
+   * `way`: how it gets there, [{ name, by, path, line }] down to the change: `by` 'calls' or 'reads' the next on that line, 'changed' for the last; with `may` it only may be reached.
    */
   impact(lines, options) { return this.http.impact(lines, options); }
 

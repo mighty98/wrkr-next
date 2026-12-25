@@ -2,7 +2,7 @@
 //
 // Types are written in the code, in the comment above it (`@return User[]`), or nowhere: then a parameter is what
 // callers pass. A property and a method may share a name, so a property is kept as `$name`.
-import { endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
 
 export const extensions = ['.php'];
 
@@ -182,7 +182,8 @@ function call(f, list, at, n) {
   const got = args(list, at);
   a.push(...got.a); if (got.kw && f) f.kw = got.kw;
   a.forEach((x, i) => { if (x?.k === 'fn') x.fn.arg = { call: e, i }; });
-  return got.a.first ? f : e;
+  if (got.a.first) { delete f.call; delete f.args; return f; }   // `$this->total(...)` names the function and does not call it
+  return e;
 }
 
 function expr(n, at) {
@@ -217,7 +218,7 @@ function expr(n, at) {
     case 'assignment_expression': case 'reference_assignment_expression': { const r = field(n, 'right'), e = expr(r, at); store(field(n, 'left'), { k: 'expr', e }, at); return e; }
     case 'augmented_assignment_expression': { const e = expr(field(n, 'right'), at), l = field(n, 'left'); if (/\?\?=/.test(n.text)) { store(l, { k: 'expr', e }, at); return any([expr(l, at), e]); } expr(l, at); return null; }
     case 'conditional_expression': { const c = expr(field(n, 'condition'), at), b = field(n, 'body'); return any([b ? expr(b, at) : c, expr(field(n, 'alternative'), at)]); }
-    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = field(n, 'right'), op = n.text.slice(field(n, 'left').text.length).trim(); if (/^instanceof\b/i.test(op)) { if (/name$/.test(r.type) && r.type !== 'variable_name') cls(r, at); return { k: 'lit', t: 'bool' }; } const e = expr(r, at); return op.startsWith('??') ? any([l, e]) : (op[0] === '.' && joined(l, e)) || { k: 'lit', t: 'mixed' }; }
+    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = field(n, 'right'), op = n.text.slice(field(n, 'left').text.length).trim(); if (/^instanceof\b/i.test(op)) { if (/name$/.test(r.type) && r.type !== 'variable_name') cls(r, at); return { k: 'lit', t: 'bool' }; } const e = expr(r, at); compared(at, /^[=!]=+/.exec(op)?.[0], l, e, n); return op.startsWith('??') ? any([l, e]) : (op[0] === '.' && joined(l, e)) || { k: 'lit', t: 'mixed' }; }
     case 'match_expression': { expr(field(n, 'condition'), at); const out = []; for (const m of kids(field(n, 'body'))) { const c = field(m, 'conditional_expressions'); if (c) many(kids(c)); out.push(expr(field(m, 'return_expression'), at)); } return any(out); }
     case 'array_creation_expression': {
       const l = kids(n), e = l.map((x) => { const y = kids(x); const key = y.length > 1 ? expr(y[0], at) : null; return y.length ? { key: y.length > 1, name: key?.v ?? null, e: y.at(-1).type === 'variadic_unpacking' ? { k: 'each', o: expr(kids(y.at(-1))[0], at) } : expr(y.at(-1), at), n: y.at(-1) } : null; }).filter(Boolean);

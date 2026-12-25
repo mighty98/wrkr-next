@@ -64,7 +64,8 @@ export function resolveRouteInventory(facts) {
   const prefixes = (router, seen) => {
     const known = memo.get(router);
     if (known) return known;
-    const mounts = parents.get(router) ?? [];
+    // a router that a function gives back stands under an address only where somebody mounts that; it counts when nothing else is known
+    const all = parents.get(router) ?? [], placed = all.filter(mount => parents.has(mount.parent) || !mount.parent.endsWith(":return")), mounts = placed.length ? placed : all;
     if (!mounts.length) return [""];
     if (seen.has(router) || seen.size >= routeLimits.depth) return [];
     const next = new Set(seen).add(router);

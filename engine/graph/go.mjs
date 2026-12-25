@@ -1,6 +1,6 @@
 // Go files to facts, and what Go needs from the resolver.
 import path from 'node:path';
-import { endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
 
 export const extensions = ['.go'];
 
@@ -50,6 +50,8 @@ function moduleOf(root, file) {
   const mod = { path: file, lang: 'go', pkg: '', fns: [], classes: [], imports: [], binds: [], refs: [], lambdas: [], methods: [], dots: [], names: [] };
   const at = { mod, fn: mod, scope: mod, q: '', vars: null, made: { n: 1 } };
   around = at; unnamed = 0;
+  // a program writes more of this package, perhaps into files that git does not have
+  if (root.descendantsOfType('comment').some((c) => /^\/\/go:generate\s/.test(c.text))) mod.generates = true;
   for (const n of kids(root)) {
     if (n.type === 'package_clause') mod.pkg = kids(n)[0].text;
     else if (n.type === 'import_declaration') for (const i of n.descendantsOfType('import_spec')) {
@@ -268,7 +270,7 @@ function expr(n, at) {
       return { k: 'cast', t, e: null, given: literal(field(n, 'body'), at) };
     }
     case 'unary_expression': { const op = n.text[0], e = expr(field(n, 'operand'), at); return /^<-/.test(n.text) ? { k: 'wait', e } : op === '&' || op === '*' ? e : { k: 'lit', t: op === '!' ? 'bool' : 'int' }; }
-    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); return field(n, 'operator')?.text !== '+' ? { k: 'lit', t: 'bool' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }; }
+    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); compared(at, field(n, 'operator')?.text, l, r, n); return field(n, 'operator')?.text !== '+' ? { k: 'lit', t: 'bool' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }; }
     case 'parenthesized_expression': { const x = kids(n)[0]; return expr(x?.type === 'pointer_type' ? kids(x)[0] : x, at); }
     case 'pointer_type': return expr(kids(n)[0], at);
     case 'index_expression': { const e = { k: 'sub', o: expr(field(n, 'operand'), at), i: null }; keyed(e, expr(field(n, 'index'), at), lineOf(n), at); return { k: 'any', e: [e, { k: 'generic', o: e.o }] }; }
@@ -348,13 +350,16 @@ export const policy = {
         for (const b of m.binds) for (const n of [b.to].flat()) put(n);
       }
       r.tables.set(p, t);
-      const classes = new Map(p.mods.flatMap((m) => m.classes.map((c) => [c.name, c])));
+      const classes = new Map();
+      for (const m of p.mods) for (const c of m.classes) { if (!classes.has(c.name)) classes.set(c.name, []); classes.get(c.name).push([m, c]); }
       for (const m of fresh) for (const { of, f } of m.methods) {
-        const c = classes.get(of);
+        // a type can be written once for each platform. One file is for one build: a method belongs to the type beside it, and where
+        // there is none beside it, to each of them
+        const all = classes.get(of) || [], beside = all.filter(([x]) => x === m), [c, ...more] = (beside.length ? beside : all).map(([, x]) => x).toReversed();
         if (!c) { m.fns.push(f); r.owners.set(f, { kind: 'fn', mod: m, cls: null, up: null }); r.own(f, m, null, f); continue; }
         // a method names the type's parameters itself: `func (s *Set[E]) Has(e E)`
         if (f.tps?.length && c.tps?.length) { f.bounds = f.tps.map((_, i) => ({ k: 't', n: c.tps[i] })); if (f.tps.every((x, i) => x === c.tps[i])) { f.tps = []; f.bounds = []; } } else f.tps = [];
-        c.fns.push(f);
+        for (const x of [c, ...more]) x.fns.push(f);
         r.owners.set(f, { kind: 'fn', mod: m, cls: c, up: null });
         r.own(f, m, null, f);
       }
