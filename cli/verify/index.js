@@ -21,15 +21,24 @@ import { shared } from './data.js';
 import { changes, checkoutBase, takeIn } from './git.js';
 import { startVersions, reachable, showsPage, ownApp } from './apps.js';
 import { touchedRoutes, matches } from './routes.js';
-import { side, load, signIn, runSteps } from './drive.js';
+import { side, load as openPage, signIn, runSteps } from './drive.js';
 import { plan as aiPlan, judge as aiJudge, spentBy } from './ai.js';
 import { writeRepro } from './repro.js';
 import { newProblems } from './own-address.js';
-import { Outside, allowing } from './outside.js';
+import { Seen, WHY } from './seen.js';
+import { unreadOf, unreadText } from './parts.js';
+import { Outside, portsOf, allowing } from './outside.js';
+import { linesThatRun } from '../../engine/graph/runs.mjs';
+import { languageOf } from '../../engine/graph/load.mjs';
+import { answerText, answers } from './answers.js';
 import { Ran, changedLines, fate } from './ran.js';
 import { Aim } from './aim.js';
-import { explore } from './reach.js';
-import { pool, settle, actionSteps, gather, severityOf, shapeOf } from './walk.js';
+import { Questions } from './questions.js';
+import { Empty } from './trial.js';
+import { explore as walkPages } from './reach.js';
+import { MINUTES, Watch, before, busy, leaving, reaching, sign } from './watch.js';
+import { pagesUsing } from './pages.js';
+import { pool, settle as settleWalk, actionSteps, gather, severityOf, toldWords } from './walk.js';
 import { detectSurfaces, surfacesSummary } from './surfaces.js';
 import { verifyCliSurfaces } from './drivers/run-cli.js';
 import { verifyLibrarySurfaces } from './drivers/run-library.js';
@@ -70,22 +79,45 @@ const readOnlyLine = (places) => `nothing that changes data was sent to ${places
 
 /**
  * opts: { root, base?, url?, baseUrl?, start?, goal?, login?: { path, user, password }, provider?, aiLabel?,
- *         log?, maxRoutes?, launch?: () => Promise<Browser>, install?: (cmd, dir) => any }
+ *         log?, maxRoutes?, maxMinutes?, launch?: () => Promise<Browser>, install?: (cmd, dir) => any }
  * Returns the raw result: { target, findings, flows, screens, notes, ai, cost, compared }.
+ * It always comes to an end: when nothing comes of it any more, with what was reached until then (watch.js).
  */
 export async function verifyLocal(opts) {
-  const cleanups = [], running = {};
+  const cut = before();
+  if (cut?.check === 'verify') return unfinished(cut.why, cut, opts.log);
+  const cleanups = [], stopAll = async () => { for (const c of cleanups.splice(0).reverse()) { try { await c(); } catch { /* best effort */ } } };
+  const watch = opts.watch ?? new Watch(), so = { cleanups, stopAll, reached: () => ({}) }, log = (l) => { so.last = l; sign(); opts.log?.(l); }, now = () => ({ ...so.reached(), last: so.last });
+  reaching(now); leaving(stopAll);
+  // (whoever shows the result can have it before the cleaning up)
+  const r = await watch.over(async () => { try { return await once({ ...opts, log }, watch, so); } finally { if (opts.later) opts.later(stopAll); else await stopAll(); } });
+  if (!r.ended) return r.value;
+  await watch.over(stopAll);   // nothing in there will come back to clean up
+  return unfinished(r.ended, now(), opts.log);
+}
+
+/** The result of a verify that was ended (watch.js): what had been found by then, and that it is not all. Never quiet. */
+function unfinished(why, { last, walk, findings = [], notes = [], target = {}, changed = [] }, log = () => {}) {
+  const said = `the check itself came to a stop: ${why}. That is a fault of the wrkr and not of your change`;
+  log(`verify: ${said}`);
+  const far = walk ? `The walk through the app had done ${walk.steps} step${walk.steps === 1 ? '' : 's'}${walk.apart.length ? ` and had seen the two versions differ, which was not looked at a second time: ${walk.apart.slice(0, 3).map((x) => short(x, 160)).join('; ')}${walk.apart.length > 3 ? ` and ${walk.apart.length - 3} more` : ''}` : ' and had seen no difference by then'}.` : null;
+  return { target, mode: 'code', flows: [], screens: [], changed, compared: false, findings, not_compared: said, screens_not_checked: said, notes: [...notes, `Not finished: ${said}.`, ...(far ? [far] : []), ...(last ? [`The last it said was: ${short(last.trim(), 200)}`] : [])] };
+}
+
+async function once(opts, watch, so) {
+  const { cleanups, stopAll } = so, running = {};
   // The old version is copied once for everything that needs it. (One without its packages will not do where they are asked for.)
   let copy = opts.versions?.copy ?? null;
   const checkout = (r, sha, dir, o = {}) => {
-    if (!copy || (o.install && !copy.linked && copy.installed !== 0)) { copy = checkoutBase(r, sha, dir, o); cleanups.push(copy.remove); }
+    if (!copy || (o.install && !copy.linked && copy.installed !== 0)) { copy = busy(() => checkoutBase(r, sha, dir, o)); cleanups.push(copy.remove); }
     return { ...copy, remove() {} };
   };
-  const { root, goal = null, login = null, provider = null, log = () => {}, maxRoutes = 5 } = opts;
+  const { root, goal = null, login = null, provider = null, log = () => {}, maxRoutes = 5, load = openPage, explore = walkPages, settle = settleWalk } = opts;   // (load, explore, settle: another one than ours, where there is no browser)
   const t0 = Date.now();
   const change = changes(root, opts.base);
   log(`verify: ${change.files.length} changed file${change.files.length === 1 ? '' : 's'} against ${change.base} (${change.mergeBase.slice(0, 8)})`);
   const notes = [];
+  so.reached = () => ({ target: { base: change.base, merge_base: change.mergeBase }, notes, changed: change.files.map((f) => f.path) });
   // Somebody reads the change while it is run (opts.read, the review's reading). What it suspects comes with a test:
   // code is run at once, a request or a page waits until the walk is done with the two apps.
   let apps; const walked = new Promise((ok) => { apps = ok; });
@@ -96,12 +128,12 @@ export async function verifyLocal(opts) {
     if (!at) return list;
     // as they were before anybody used them; a request may save or delete, so only to copies started here
     await Promise.all([at.base, at.head].map((s) => s?.app && s.again()));
-    if (at.ours) list = await proveRequests({ base: at.base?.origin ?? null, head: at.head.origin, suspicions: list, log });
+    if (at.ours) list = await proveRequests({ base: at.base?.origin ?? null, head: at.head.origin, suspicions: list, may: (x) => versions?.gate?.ask(x), log });
     return provePages({ base: at.base, head: at.head, suspicions: list, log });
   };
   const reading = change.files.length && opts.read ? opts.read(proveAll).catch((e) => { notes.push(`The change was not read by the AI (${short(e.message, 200)}).`); return null; }) : null;
   // What a test of a suspicion showed to be broken by this change.
-  const shown = async () => ((await reading)?.findings ?? []).filter((f) => f.kind === 'breaks' && /^(broken|new)$/.test(f.proof?.verdict)).map((f) => ({
+  const shown = async () => ((await watch.wait(reading))?.findings ?? []).filter((f) => f.kind === 'breaks' && /^(broken|new)$/.test(f.proof?.verdict)).map((f) => ({
     id: idOf('read', f.file, f.fingerprint ?? f.title), rule: 'verify/proven', severity: f.severity, title: f.title, file: f.file, line: f.line,
     message: `${f.why}${f.test?.must ? `\n\nThe test: ${f.test.must} ${f.proof.verdict === 'broken' ? 'It was so before the change and is not now.' : 'It is not so; before the change there was nothing to ask.'}` : ''}`,
     how_checked: f.proof.verdict === 'broken' ? 'a test for it ran on base and head: it passed before the change and fails now' : 'a test for it ran on the change and fails', evidence: { test: f.test, base: f.proof.base, head: f.proof.head },
@@ -110,58 +142,63 @@ export async function verifyLocal(opts) {
   const done = async (r) => {
     apps(null);
     const told = await shown();
+    // (The tests of the reading may have been what the app turned to its database for.)
+    if (!r.screens_not_checked) try { await versions?.gate?.ask({ sure: true }); } catch (e) { if (!e.stopped) throw e; r.notes = [...r.notes, `The tests of what the reading suspects were not finished: ${e.message}`]; log(`verify: ${e.message}`); }
     if (told.length) log(`verify: ${told.length} suspicion${told.length === 1 ? '' : 's'} of the reading shown to be broken`);
     return told.length ? { ...r, compared: true, skipped: undefined, findings: [...told, ...r.findings] } : r;
   };
   // Multi-surface (MULTI-SURFACE-DESIGN): name every entry point this repo exposes, so breadth is
-  // honest — a monorepo's CLI/GUI/library surfaces are visible even while web/api are driven here.
+  // honest: a monorepo's CLI/GUI/library surfaces are visible even while web/api are driven here.
   let surfaces = [];
   try { surfaces = detectSurfaces(root); } catch { /* detection never blocks verify */ }
   if (surfaces.length > 1) notes.push(surfacesSummary(surfaces, ['web', 'api', 'cli', 'library', 'gui']));
   if (!change.files.length) return { target: { base: change.base }, findings: [], flows: [], screens: [], notes: [`nothing changed against ${change.base}`], compared: false, skipped: `nothing changed against ${change.base}` };
-  // Phase 2 — drive each CLI surface the change touches on base and head. Diff-guided: a web/api-only
+  // Phase 2: drive each CLI surface the change touches on base and head. Diff-guided: a web/api-only
   // repo has no touched CLI surface, so this is a no-op and the paths below are untouched. Additive.
   let cli = { findings: [], notes: [] };
-  try { cli = await verifyCliSurfaces({ root, change, surfaces, log }); } catch (e) { cli = { findings: [], notes: [`CLI surface check skipped: ${e.message}`] }; }
+  try { cli = await watch.wait(verifyCliSurfaces({ root, change, surfaces, log })); } catch (e) { cli = { findings: [], notes: [`CLI surface check skipped: ${e.message}`] }; }
   notes.push(...cli.notes);
-  // Phase 2c — run each touched library's own test suite on base and head (bruno-js-style
+  // Phase 2c: run each touched library's own test suite on base and head (bruno-js-style
   // behavioural regressions). Diff-guided and additive, like the CLI pass above.
   let lib = { findings: [], notes: [] };
-  try { lib = await verifyLibrarySurfaces({ root, change, surfaces, log }); } catch (e) { lib = { findings: [], notes: [`library check skipped: ${e.message}`] }; }
+  try { lib = await watch.wait(verifyLibrarySurfaces({ root, change, surfaces, log })); } catch (e) { lib = { findings: [], notes: [`library check skipped: ${e.message}`] }; }
   notes.push(...lib.notes);
-  // Phase 2b — drive each touched desktop-GUI surface (Electron now, any framework with a
+  // Phase 2b: drive each touched desktop-GUI surface (Electron now, any framework with a
   // launcher) on base and head. Diff-guided and additive, like the CLI and library passes.
   let gui = { findings: [], notes: [] };
-  try { gui = await verifyGuiSurfaces({ root, change, surfaces, log }); } catch (e) { gui = { findings: [], notes: [`GUI surface check skipped: ${e.message}`] }; }
+  try { gui = await watch.wait(verifyGuiSurfaces({ root, change, surfaces, log })); } catch (e) { gui = { findings: [], notes: [`GUI surface check skipped: ${e.message}`] }; }
   notes.push(...gui.notes);
-  // Phase 2d — call the changed functions on base and head with the inputs the repo itself uses
+  // Phase 2d: call the changed functions on base and head with the inputs the repo itself uses
   // (and, with an AI, the probes it writes), comparing what comes back. No app needed.
   let calls = { findings: [], notes: [] };
   if (opts.calls !== false) {
-    try { calls = await verifyCalls({ root, change, log, provider, goal, checkout }); } catch (e) { if (process.env.WRKR_DEBUG) log(e.stack); calls = { findings: [], notes: [`call check skipped: ${e.message}`] }; }
+    try { calls = await watch.wait(verifyCalls({ root, change, log, provider, goal, checkout })); } catch (e) { if (process.env.WRKR_DEBUG) log(e.stack); calls = { findings: [], notes: [`call check skipped: ${e.message}`] }; }
     notes.push(...calls.notes);
   }
   const surfaceFindings = [...cli.findings, ...lib.findings, ...gui.findings, ...calls.findings];
+  { const last = so.reached; so.reached = () => ({ ...last(), findings: surfaceFindings, walk: so.walk?.() }); }
   const surfaceRan = surfaceFindings.length > 0 || [...cli.notes, ...lib.notes, ...gui.notes, ...calls.notes].length > 0;
   // ---- a world when Docker answers (world.js); otherwise the screen diff below, saying why ----
   if (opts.world !== false) {
     const { worldAvailability, verifyInWorld } = await import('./world.js');
     const availability = opts.worldAvailability ?? worldAvailability(root);
     if (availability.ok) {
-      const w = await verifyInWorld({ root, change, goal, provider, availability, log, authored: opts.worldAuthored ?? (process.env.WRKR_VERIFY_WORLD_PLAN ? JSON.parse(readFileSync(process.env.WRKR_VERIFY_WORLD_PLAN, 'utf8')) : null),
-        ...(opts.worldRun ? { run: opts.worldRun } : {}), ...(opts.worldRunner ? { runner: opts.worldRunner } : {}) });
+      const w = await watch.wait(verifyInWorld({ root, change, goal, provider, availability, log, authored: opts.worldAuthored ?? (process.env.WRKR_VERIFY_WORLD_PLAN ? JSON.parse(readFileSync(process.env.WRKR_VERIFY_WORLD_PLAN, 'utf8')) : null),
+        ...(opts.worldRun ? { run: opts.worldRun } : {}), ...(opts.worldRunner ? { runner: opts.worldRunner } : {}) }));
       // fold in CLI + library + GUI surface findings (the world drives the http service; these are separate surfaces)
       const extraNotes = [...cli.notes, ...lib.notes, ...gui.notes, ...calls.notes];
       return done({ ...w, findings: [...surfaceFindings, ...(w.findings || [])], notes: [...(w.notes || []), ...extraNotes] });
     }
     if (opts.url || opts.start || !surfaceRan) notes.push(`Ran the screen diff, not a world: ${availability.why}.`);
   }
-  const stopAll = async () => { for (const c of cleanups.splice(0).reverse()) { try { await c(); } catch { /* best effort */ } } };
   let old = null, now = null; // the folders of the two versions, when they were made here
   let versions = null;
   const copied = (v) => { versions = v; if (v.data?.left.length) notes.push(`Too big to be copied, so neither version had it: ${v.data.left.slice(0, 3).map((x) => `${x.path} (${Math.round(x.size / 1e6)} MB)`).join(', ')}.`); };
+  // Servers here that both versions may change although they share them: only the settings of the project say that.
+  let mayWrite = opts.mayWrite;
+  if (!mayWrite) try { mayWrite = (await import('#config')).loadConfig(root, { ref: process.env.WRKR_CONFIG_REF || null }).effective.verify.may_write; } catch { mayWrite = []; }
   const startBoth = async (o) => {
-    const v = await startVersions({ root, mergeBase: change.mergeBase, install: opts.install, checkout, log, keep: (stop) => cleanups.push(stop), ...o });
+    const v = await startVersions({ root, mergeBase: change.mergeBase, install: opts.install, checkout, allow: portsOf(mayWrite), log, keep: (stop) => cleanups.push(stop), ...o });
     old = v.old; now = v.now; copied(v); if (v.apps.head) running.head = v.apps.head; if (v.apps.base) running.base = v.apps.base;
     return { head: v.head, base: v.base };
   };
@@ -187,7 +224,7 @@ export async function verifyLocal(opts) {
         if (app.others.length) notes.push(`Started ${said}. Not started: ${app.others.join(', ')} (to check one of them, say how: --start).`);
       } catch (e) {
         await stopAll(); own = null; for (const k of Object.keys(running)) delete running[k];
-        unseen = `${said} was tried, and ${short(e.message, 200).replace(/\.$/, '')}. Say how to run the app with --start`;
+        unseen = e.stopped ? e.message : `${said} was tried, and ${short(e.message, 200).replace(/\.$/, '')}. Say how to run the app with --start`;
       }
     }
   }
@@ -206,6 +243,8 @@ export async function verifyLocal(opts) {
       changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) },
     });
   }
+  // An app that got through to what it should not (gate.js) was stopped: nothing its screens showed is held against the change.
+  const stopped = (why) => { unseen = why; log(`verify: ${why}`); return { target: { base: change.base, merge_base: change.mergeBase }, mode: 'code', compared: surfaceRan, screens: [], flows: [], findings: surfaceFindings, ...(surfaceFindings.length ? {} : { not_compared: `the screens were not checked: ${why}` }), screens_not_checked: why, notes: [...notes, `Screens not checked: ${why}.`], seconds: Math.round((Date.now() - t0) / 1000), changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) } }; };
   const flows = [];
   const differences = [];
   // (A difference belongs to the flow just recorded.)
@@ -229,24 +268,21 @@ export async function verifyLocal(opts) {
     let signInBroke = null;
     if (login) {
       for (const [name, url] of [['base', baseUrl], ['head', headUrl]].filter(([, u]) => u)) {
-        try { ways[name] = () => signIn(browser, { url, ...login }); states[name] = await ways[name](); log(`  signed in on ${name}`); }
+        try { ways[name] = async () => { await versions?.gate?.ask({ who: `sign in ${name}`, next: 'when somebody was signed in' }); return signIn(browser, { url, ...login }); }; states[name] = await ways[name](); log(`  signed in on ${name}`); }
         catch (e) {
           // Signed in on the base and not on the head: the change broke signing in.
           if (name === 'head' && states.base) { signInBroke = e.message; log('  could not sign in on head (it worked on base)'); } else throw new Error(`could not sign in on ${name} at ${login.path}: ${e.message}`);
         }
       }
     }
-    const lines = changedLines(root, change.mergeBase, change.files), watch = { head: new Ran(lines, 'head'), base: new Ran(lines, 'base') };
-    // Servers here that both versions may change although they share them: only the settings of the project say that.
-    let mayWrite = opts.mayWrite;
-    if (!mayWrite) try { mayWrite = (await import('#config')).loadConfig(root, { ref: process.env.WRKR_CONFIG_REF || null }).effective.verify.may_write; } catch { mayWrite = []; }
+    const lines = changedLines(root, change.mergeBase, change.files), ranOn = { head: new Ran(lines, 'head'), base: new Ran(lines, 'base') };
     const outside = new Outside({ mayWrite }), turns = outside.may.size > 0;
     const lineText = (p, set) => { try { return readFileSync(join(root, p), 'utf8').split('\n').filter((_, i) => set.has(i + 1)).join('\n'); } catch { return ''; } };
     // the ways back from the change, in the old version, where there is one: that is what the page is walked by
-    const aim = await Aim.at(root, baseUrl ? change.mergeBase : 'HEAD', new Map([...lines].map(([p, l]) => [p, baseUrl ? l.base : l.head])), { now: [...lines].map(([p, l]) => lineText(p, l.head)).join('\n'), log })
+    const aim = await Aim.at(root, baseUrl ? change.mergeBase : 'HEAD', new Map([...lines].map(([p, l]) => [p, baseUrl ? l.base : l.head])), { now: [...lines].map(([p, l]) => lineText(p, l.head)).join('\n'), fresh: new Map([...lines].map(([p, l]) => [p, l.head])), log })
       .catch((e) => { notes.push(`The code around the change could not be read (${short(e.message, 160)}): everything on the page was tried in its order.`); return null; });
-    let H = side(browser, { name: 'head', url: headUrl, storageState: states.head, signIn: states.head ? ways.head : null, turns, ours: !opts.url, ran: watch.head, outside, aim, app: running.head });
-    let B = baseUrl ? side(browser, { name: 'base', url: baseUrl, storageState: states.base, signIn: states.base ? ways.base : null, turns, ours: !opts.baseUrl, ran: watch.base, outside, aim, app: running.base }) : null;
+    let H = side(browser, { name: 'head', url: headUrl, storageState: states.head, signIn: states.head ? ways.head : null, turns, ours: !opts.url, ran: ranOn.head, outside, aim, ears: aim?.next, app: running.head });
+    let B = baseUrl ? side(browser, { name: 'base', url: baseUrl, storageState: states.base, signIn: states.base ? ways.base : null, turns, ours: !opts.baseUrl, ran: ranOn.base, outside, aim, app: running.base }) : null;
     // A server on this machine is an app's own when that app runs it (outside.js). To ask who listens takes seconds on
     // Windows: whoever needs the answer waits for it, nothing else does.
     const pids = [[H, running.head], [B, running.base]].filter(([s, a]) => s && a?.child?.pid);
@@ -255,6 +291,8 @@ export async function verifyLocal(opts) {
 
     // ---- the screens ----
     const touched = touchedRoutes(root, change.files);
+    // (Side by side: a page whose server never answers something is waited for as long as it takes, and once is enough.)
+    const first = turns || !B ? null : load(H, '/');
     let home = await load(B ?? H, '/');
     // The copies share the packages of the project. A server that refuses one, for lying outside the folder it serves,
     // gets it inside.
@@ -268,7 +306,7 @@ export async function verifyLocal(opts) {
       return first;
     };
     home = await inside(B ?? H, B ? old : now, home);
-    const other = B ? await inside(H, now, await load(H, '/')) : home;
+    const other = B ? await inside(H, now, await (first ?? load(H, '/'))) : home;
     // Does the app come up at all? Where it does not, in either version, nothing it shows says anything of the change.
     const blank = (x) => !!x.error || (x.status ?? 200) >= 500 || (!(x.outline?.textLength || x.outline?.sameOrigin?.length) && hasProblems(x.problems));   // (one that only draws has no words, and no trouble either)
     let down = blank(home) && blank(other) ? home : null;
@@ -282,44 +320,38 @@ export async function verifyLocal(opts) {
       else { const hit = known.find((k) => matches(t.route, k.split('?')[0])); if (hit) concrete.push({ path: hit, from: t.from, reason: `${t.from} changed (${t.route})` }); }
     }
     // (Asked now that both have served a page, and so talk to whatever they keep their data in.)
-    const common = async () => (running.head?.child?.pid && running.base?.child?.pid ? shared(running.head.child.pid, running.base.child.pid).then((l) => l.filter((x) => !outside.allows(x))) : []);
+    // What they reached for and did not get (gate.js) counts too; a report to somebody's web address does not.
+    const reached = () => (versions?.gate?.tried ?? []).filter((x) => !/^[A-Z]+$/.test(x.by) || x.to.startsWith('localhost:')).map((x) => x.to);
+    const common = async () => (running.head?.child?.pid && running.base?.child?.pid ? shared(running.head.child.pid, running.base.child.pid).then((l) => [...new Set([...l, ...reached()])].filter((x) => !outside.allows(x))) : []);
+    const closed = (list) => { const shut = (versions?.gate?.tried ?? []).filter((x) => !/^[A-Z]+$/.test(x.by) && list.includes(x.to)); return shut.length ? ` The way to ${[...new Set(shut.map((x) => `${x.to}${x.by === 'connection' ? '' : ` (${x.by})`}`))].join(', ')} was closed for both, since a connection does not say whether it only reads: what needs it did not work in either.` : ''; };
     const both = B ? common().catch(() => []) : null;
     // A guessed address counts when the app serves it. Then: which pages use the changed code? The guess first, then
     // the start page, then what they link to, until one is found.
     const opened = new Map([['/', home]]), look = async (paths) => { await pool(paths.filter((p) => !opened.has(p)), 4, async (p) => { opened.set(p, await load(B ?? H, p)); }); return [...new Set(paths)].filter((p) => opened.get(p)?.change?.files.length); };
     await look(concrete.map((c) => c.path));
     for (let i = concrete.length - 1; i >= 0; i--) if (opened.get(concrete[i].path)?.error || (opened.get(concrete[i].path)?.status ?? 200) >= 400) { log(`  ${concrete[i].path} is not a page of this app`); concrete.splice(i, 1); }
-    let using = await look([...concrete.map((c) => c.path), '/']);
-    const linked = () => [...new Set([...opened.values()].flatMap((x) => x.outline?.sameOrigin ?? []))].filter((p) => !opened.has(p));
-    // Read in is not at work: an app in one bundle reads every page's code on every page, and a list that is empty shows
-    // nothing of the code that draws it. Pages where it works come first; the others stay.
-    const working = (paths) => paths.filter((p) => opened.get(p)?.change?.work > 0);
-    for (let next = linked(), t = Date.now(), more = 2; !working(using).length && (!using.length || more-- > 0) && next.length && opened.size < 120 && Date.now() - t < 60_000; next = linked()) using = [...new Set([...using, ...await look(next.slice(0, 12))])];
-    using = [...working(using), ...using.filter((p) => !working(using).includes(p))];
+    // One time for all of it, the search and the walks: what is left of the minutes, in ms.
+    const minutes = opts.maxMinutes ?? watch.minutes;
+    let used = 0;
+    const left = () => minutes * 60_000 - used, search = async (more) => { const t = Date.now(), had = used, over = () => { used = had + Date.now() - t; return left() <= 0; }; const r = await pagesUsing({ opened, open: look, over, ...more }); over(); return r; };
+    const { using } = await search({ first: [...concrete.map((c) => c.path), '/'],
+      told: (n) => log(`  no page seen so far has the changed code at work; following the app's links (${n} so far)`) });
     for (const p of using) if (!concrete.some((c) => c.path === p)) concrete.push({ path: p, reason: 'it runs the changed code' });
     // An app that answers every address with its start page serves a wrong guess too: when the file is seen at work
     // elsewhere in the browser and not there, that is not its page.
-    for (let i = concrete.length - 1; i >= 0; i--) { const c = concrete[i]; if (using.length && c.from && !using.includes(c.path) && (watch.base.seen.has(c.from) || watch.head.seen.has(c.from))) { log(`  ${c.path} does not use ${c.from}`); concrete.splice(i, 1); } }
+    for (let i = concrete.length - 1; i >= 0; i--) { const c = concrete[i]; if (using.length && c.from && !using.includes(c.path) && (ranOn.base.seen.has(c.from) || ranOn.head.seen.has(c.from))) { log(`  ${c.path} does not use ${c.from}`); concrete.splice(i, 1); } }
     if (using.length) { const at = (p) => { const i = using.indexOf(p); return i < 0 ? using.length : i; }; concrete.sort((x, y) => at(x.path) - at(y.path)); log(`  the changed code is used on ${using.join(' ')}`); }
     else log('  no page seen so far uses the changed code');
-    const screenList = [];
-    const addScreen = (p, reason) => { const path = p.replace(/^https?:\/\/[^/]+/, '') || '/'; if (!screenList.some((s) => s.path === path)) screenList.push({ path, reason }); };
-    for (const c of concrete) addScreen(c.path, c.reason);
-    addScreen('/', 'the start page');
-    for (const k of known) if (screenList.length < 8) addScreen(k, 'linked from the start page');
-    const screens = [];
-    for (const s of screenList.slice(0, 8)) screens.push({ ...s, outline: (opened.get(s.path) ?? await load(B ?? H, s.path)).outline });
-
     // ---- one place for both? What one version writes there the other reads, and it may be somebody's data ----
     let places = [];
     // Then nothing that changes data is sent any more, not to the two apps either: what they try to send is compared.
     const onlyRead = (list) => {
       places = [...new Set([...places, ...list])];
       outside.why = `Both versions use ${places.join(', ')}. `;
-      const as = (s, ran) => side(browser, { name: s.name, url: s.url, storageState: s.storageState, ours: false, ran, outside, aim, app: s.app, signIn: s.signIn, turns });
-      H = as(H, watch.head); B = as(B, watch.base);
+      const as = (s, ran) => side(browser, { name: s.name, url: s.url, storageState: s.storageState, ours: false, ran, outside, aim, ears: s.ears, app: s.app, signIn: s.signIn, turns });
+      H = as(H, ranOn.head); B = as(B, ranOn.base);
       log(`  both versions use ${list.join(', ')}: nothing that changes data is sent`);
-      notes.push(`Both versions of the app use ${places.join(', ')}, which is one place for both: what one writes, the other reads. So nothing that changes data was sent to them, and what the two tried to send was compared. To check what happens after that too, give each version its own (another address in the environment).${list.some((x) => /^localhost:/.test(x)) ? ` ${allowing(list.filter((x) => /^localhost:/.test(x)).map((x) => `tcp://${x}`))}` : ''}`);
+      notes.push(`Both versions of the app use ${places.join(', ')}, which is one place for both: what one writes, the other reads. So nothing that changes data was sent to them, and what the two tried to send was compared.${closed(places)} To check what happens after that too, give each version its own (another address in the environment).${list.some((x) => /^localhost:/.test(x)) ? ` ${allowing(list.filter((x) => /^localhost:/.test(x)).map((x) => `tcp://${x}`))}` : ''}`);
     };
     if (B) { const list = [...await both, ...(versions?.data?.outside ?? []).map((n) => `the folder in ${n}`)]; if (list.length) onlyRead(list); }
 
@@ -327,19 +359,25 @@ export async function verifyLocal(opts) {
     let planned = { routes: [], flows: [] };
     if (provider && (opts.plan || !B)) { // (with the walk, the AI judges the differences; it plans flows only when asked)
       log(`  AI plan (${opts.aiLabel ?? provider.name})`);
+      // (It is shown eight pages: those that can use the change, and then what the start page links to.)
+      const screens = [], shows = new Map([...concrete.map((c) => [c.path, c.reason]), ['/', 'the start page']]);
+      for (const k of known) if (!shows.has(k)) shows.set(k, 'linked from the start page');
+      if (shows.size > 8) notes.push(`The AI made its plan from 8 of the ${shows.size} pages known here: those that can use the change first, then as the start page links to them.`);
+      for (const [path, reason] of [...shows].slice(0, 8)) screens.push({ path, reason, outline: (opened.get(path) ?? await load(B ?? H, path)).outline });
       try { planned = await aiPlan(provider, { change, goal, screens, signedIn: !!login, before: !!B }); log(`  AI: ${planned.routes.length} screen${planned.routes.length === 1 ? '' : 's'}, ${planned.flows.length} flow${planned.flows.length === 1 ? '' : 's'}`); } catch (e) { notes.push(`The AI plan failed (${short(e.message, 200)}); the engine's flows ran without it.`); }
     }
     const routes = [];
     for (const r of [...concrete.map((c) => c.path), ...planned.routes.map((r) => r.path)]) if (!routes.includes(r)) routes.push(r);
     if (!routes.length) routes.push('/');
-    const chosen = routes.slice(0, maxRoutes);
-    if (routes.length > maxRoutes) notes.push(`${routes.length} screens touched; the first ${maxRoutes} were driven.`);
+    // So many at once: first where the changed code is at work, then where it is read in, each in the order they were found.
+    // The others have their turn as long as there is time.
+    const chosen = routes.splice(0, maxRoutes);
     log(`  screens: ${chosen.join(' ')}`);
 
     for (const route of down ? chosen : []) if (down && route !== '/' && !(blank(await load(B ?? H, route)) && blank(await load(H, route)))) down = null;
 
     // ---- each screen: does it still load cleanly? ----
-    for (const route of down ? [] : chosen) {
+    const loads = async (list) => { for (const route of list) {
       const h = await load(H, route);
       const b = B ? await load(B, route) : null;
       const broke = (x) => !!x && (!!x.error || (x.status ?? 200) >= 500 || hasProblems(x.problems) || (x.outline?.textLength ?? 1) === 0);
@@ -349,10 +387,11 @@ export async function verifyLocal(opts) {
       if (headBad && !(b && broke(b) && !hasProblems(fresh) && !h.error)) {
         addDiff({ id: idOf('screen', route), kind: 'screen', name: `open ${route}`, route, steps: [{ do: 'goto', path: route }, { do: 'expect_no_errors' }],
           base: b ? (broke(b) ? `loaded with problems: ${short(JSON.stringify(b.problems), 200)}` : `loaded (status ${b.status}, ${b.outline?.textLength ?? 0} characters of text)`) : 'not run',
-          head: h.error ? `did not load: ${h.error}` : `status ${h.status}; ${[...fresh.thrown.map((t) => `threw ${t}`), ...fresh.failed].slice(0, 4).join('; ') || 'blank page'}`,
+          head: h.error ? `did not load: ${h.error}` : `status ${h.status}; ${[...fresh.thrown.map((t) => `threw ${t}`), ...fresh.failed].slice(0, 4).map((t) => short(t, 300)).join('; ') || 'blank page'}`,
           hard: true });
       }
-    }
+    } };
+    if (!down) await loads(chosen);
 
     if (signInBroke) {
       flows.push({ kind: 'screen', name: 'sign in', route: login.path, base: 'worked', head: 'failed' });
@@ -363,47 +402,85 @@ export async function verifyLocal(opts) {
     // ---- the walk: both versions side by side, every action done on both, what they show compared at once ----
     // When a page used every changed file, a state that ran none of it cannot differ because of the change.
     const plain = (p) => /\.(md|mdx|txt|rst)$/i.test(p) || /(^|\/)(tests?|__tests__|spec|e2e)\/|\.(test|spec)\.[jt]sx?$/.test(p);
-    const known2 = () => change.files.every((f) => plain(f.path) || watch.base.seen.has(f.path) || watch.head.seen.has(f.path));
-    const relevant = (seen) => !known2() || seen.some((s) => s.change.ran.length);
+    const known2 = () => change.files.every((f) => plain(f.path) || ranOn.base.seen.has(f.path) || ranOn.head.seen.has(f.path));
     const walks = [];   // what each walk did, and how long it took
-    const shown = new Set();   // what was told while the walk went on
+    const ledger = new Seen();   // every difference that is seen, and how it ended
+    const shown = new Set(), heard = new Set();   // what was told while the walk went on: as a finding, and to whom only follows (opts.hear)
     let lame = null;   // what is wrong with the old version from the start, and not with the new one
-    const walk = async (sides, from, where, work) => {
-      // Without an AI that has the last word a difference is shown as soon as it is certain, and stays.
-      const confirm = provider ? null : async (r, known) => {
-        const [d] = await settle({ sides, raw: [r], ...known, where, log: () => {} });
-        if (!d) return null;
-        d.early = true;
+    // What the graph says of the way to each changed line, in each version, and what asks its pages for what stands there.
+    const asks = [];
+    if (aim) try { for (const [which, ran, text] of [...(B ? [['base', ranOn.base, aim.text]] : []), ['head', ranOn.head, aim.next.text]]) asks.push({ of: asks.length, ran, reach: await aim.reaches(which), questions: (ran.questions = new Questions((p) => text.get(p))) });
+      if (B) asks[0].changed = { questions: asks[1].questions, empty: new Empty(browser), at: ({ path, line }) => { const text = aim.next.text.get(path); return text === undefined ? null : asks[0].reach.changed(path, line, text); } }; } catch (e) { asks.length = 0; log(`  the ways to the change could not be read: ${short(e.message, 160)}`); }
+    // (The number of steps grows with the time that is given.)
+    const WORKS = Math.round(WORK * Math.max(1, minutes / MINUTES));
+    const walk = async (sides, from, where, work, minutes) => {
+      const goals = asks.map(({ ran, ...g }, i) => ({ ...g, further: i === asks.length - 1, places: [...ran.lines].flatMap(([path, l]) => [...l].sort((a, b) => a - b).map((line) => ({ path, line }))).filter((p) => !ran.ran.has(`${p.path}:${p.line}`) || !walks.length) }));
+      // A difference is shown as soon as it is certain. Without an AI it stays; with one that has the last word it is only
+      // what was seen, and says so.
+      const confirm = async (r, more) => {
+        const [d] = await settle({ sides, raw: [r], ...more, ledger, where, log: () => {} });
+        if (!d || versions?.gate?.stopped) return null;
+        if (!provider) d.early = true;
         const at = d.cause?.[0];
         // Somebody at the terminal sees it now; it stands in the whole result as well (engine/first.js).
-        // (Signed out and signed in it may be met twice: one cause is told once.)
-        const cause = at ? `${at.file}:${at.line} ${shapeOf(d)}` : d.id;
-        if (opts.early && !shown.has(cause)) {
+        // (Signed out and signed in it may be met twice: one cause is told once, and what else it shows at the end.)
+        const cause = at ? `${at.file}:${at.line}` : d.id;
+        const what = `What changed: ${short(d.head, 300)}. (${Math.round((Date.now() - t0) / 1000)} s)`;
+        if (!heard.has(cause)) {
+          heard.add(cause);
+          opts.hear?.(`${provider ? 'Seen, will be judged at the end' : verdictOf(d)}: ${short(d.name, 160)}. ${what}`);
+          if (provider && opts.early) { log(`Seen, will be judged at the end: ${short(d.name, 160)}`); log(`  ${what}`); }
+        }
+        if (opts.early && !provider && !shown.has(cause)) {
           shown.add(cause);
-          tellFinding(log, { file: at?.file, line: at?.line, title: `${verdictOf(d)}: ${short(d.name, 160)}`, detail: `What changed: ${short(d.head, 300)}. (${Math.round((Date.now() - t0) / 1000)} s)` });
+          tellFinding(log, { file: at?.file, line: at?.line, title: `${verdictOf(d)}: ${short(d.name, 160)}`, detail: what });
           if (shown.size === 1) log(onlyFirst('the check is through'));
         }
         return d;
       };
-      let w = await explore(sides, from, { log, relevant, work, confirm });
+      // (Ended from outside, it gives what it came to, and that is looked at like any other walk.)
+      const go = async () => { let reached = null; const r = await watch.over(() => explore(sides, from, { log, ledger, where, work, minutes, confirm, goals, reached: (f, look) => { reached = f; so.walk = look; } }), minutes); if (!r.ended) return r.value; if (!reached) throw new Error(r.ended); log(`  the walk was ended: ${r.ended}`); return reached(r.ended); };
+      let w = await go();
       // (An app may first turn to its database when something is saved.)
       const late = sides.every((s) => s.ours && s.app) ? (await common()).filter((x) => !places.includes(x)) : [];
-      if (late.length) { onlyRead(late); sides = sides.map((s) => side(browser, { name: s.name, url: s.url, storageState: s.storageState, ours: false, ran: s.ran, outside, aim: s.aim, app: s.app })); const before = w.raw.filter((r) => r.sure); w = await explore(sides, from, { log, relevant, work, confirm }); w.raw.unshift(...before); }
+      if (late.length) { onlyRead(late); sides = sides.map((s) => side(browser, { name: s.name, url: s.url, storageState: s.storageState, ours: false, ran: s.ran, outside, aim: s.aim, ears: s.ears, app: s.app })); const before = w.raw.filter((r) => r.sure); w = await go(); w.raw.unshift(...before); }
       notes.push(...w.notes);
-      if (w.record) walks.push({ from, where: where.trim(), ...w.record });
       if (w.lame) { lame = w.lame; log(`  the old version did not come up properly: ${w.lame.slice(0, 3).join('; ')}`); }
-      const diffs = await settle({ sides, raw: w.raw, always: w.always, wavers: w.wavers, kept: w.kept, where, log });
-      if (diffs.unsure) notes.push(`${diffs.unsure} more difference${diffs.unsure === 1 ? ' was' : 's were'} seen once and not again on a second try, so ${diffs.unsure === 1 ? 'it is' : 'they are'} not reported.`);
-      if (diffs.untried) notes.push(`${diffs.untried} more difference${diffs.untried === 1 ? ' was' : 's were'} seen, and there was no time left to try ${diffs.untried === 1 ? 'it' : 'them'} again, so ${diffs.untried === 1 ? 'it is' : 'they are'} not reported.`);
+      const diffs = await settle({ sides, raw: w.raw, always: w.always, known: w.known, ledger, kept: w.kept, where, log });
+      if (diffs.same) notes.push(`Neither version was started a second time (${diffs.same}): something it sets anew at each start, as a time or a number, would look like a difference here.`);
+      if (w.record) walks.push({ from, where: where.trim(), ...w.record });
       flows.push({ kind: 'walk', name: `walk ${from.join(' ')}${where}`, route: from[0], base: `${w.states} states`, head: diffs.length ? `${diffs.length} different` : 'same' });
-      for (const d of diffs) addDiff({ id: idOf('walk', d.route, d.id), kind: 'state', name: d.states > 1 ? `${d.name} (and ${d.states - 1} other state${d.states > 2 ? 's' : ''})` : d.name, route: d.route, steps: actionSteps(d.route, d.actions, d), base: d.base, head: d.head, words: d.diff ? { onlyBase: d.diff.onlyBase, onlyHead: d.diff.onlyHead } : null, hard: d.kind === 'errors' || !!d.dead, core: d.core, walkKind: d.kind, cause: d.cause, shape: shapeOf(d), seen: d.seen, early: !!d.early });
+      for (const d of diffs) addDiff({ id: idOf('walk', d.route, d.id), kind: 'state', name: d.states > 1 ? `${d.name} (and ${d.states - 1} other state${d.states > 2 ? 's' : ''})` : d.name, route: d.route, steps: actionSteps(d.route, d.actions, d), base: d.base, head: d.head, words: d.diff ? toldWords(d.diff) : null, hard: d.kind === 'errors' || !!d.dead, core: d.core, walkKind: d.kind, cause: d.cause, lines: d.lines, seen: d.seen, early: !!d.early, entries: d.entries, like: d.like });
     };
-    if (!down) await walk(B ? [B, H] : [H], chosen, '', WORK);
+    if (!down) await walk(B ? [B, H] : [H], [...chosen], '', WORKS, minutes);
+    used += (walks[0]?.seconds ?? 0) * 1000;
+    // Other pages it can show on, unless the walk came by them itself; and while changed code of the browser has not run
+    // anywhere, the search goes on: along every link, until it runs or the time is over.
+    const code = [...lines].filter(([p, l]) => !plain(p) && l.head.size), runs = new Map(await Promise.all(code.map(async ([p]) => { try { return [p, await linesThatRun(p, readFileSync(join(root, p), 'utf8'))]; } catch { return [p, null]; } })));
+    const been = () => new Set([...chosen, ...walks.flatMap((w) => w.pages ?? [])]), others = () => routes.filter((p) => !been().has(p));
+    // (Of the languages a browser runs, the files with a changed line that can run and none that did.)
+    const idleFiles = () => code.filter(([p, l]) => languageOf(p) === 'ecma' && [...l.head].some((n) => runs.get(p)?.has(n)) && ![ranOn.base, ranOn.head].some((x) => [...x.ran].some((k) => k.startsWith(`${p}:`)))).map(([p]) => p);
+    while (!down && !lame && left() > 0 && !versions?.gate?.stopped) {
+      if (!others().length && idleFiles().length) { const had = new Set(opened.keys()); await search({ first: [], pause: false, done: () => !idleFiles().length }); routes.push(...[...opened.keys()].filter((p) => !had.has(p) && opened.get(p).change?.work > 0)); }
+      const next = others().slice(0, maxRoutes);
+      if (!next.length) break;
+      log(`  screens: ${next.join(' ')}`);
+      const n = walks.length; chosen.push(...next);
+      await loads(next);
+      await walk(B ? [B, H] : [H], next, '', WORKS, left() / 60_000);
+      used += (walks[n]?.seconds ?? 0) * 1000;
+    }
+    if (!down && !lame) {
+      const l = others(), open = idleFiles().length ? [...new Set([...opened.values()].flatMap((x) => x.outline?.sameOrigin ?? []))].filter((p) => !opened.has(p) && !been().has(p)) : [], some = (x) => `${x.slice(0, 8).join(', ')}${x.length > 8 ? ` and ${x.length - 8} more` : ''}`;
+      if (l.length) notes.push(`The change can show on ${l.length} more page${l.length === 1 ? '' : 's'}, not looked at because the time was over: ${some(l)}. With more time (--max-minutes) they are.`);
+      if (open.length) notes.push(`Changed code in ${idleFiles().slice(0, 3).join(', ')} did not run in the browser, and ${open.length} link${open.length === 1 ? ' was' : 's were'} not opened before the time was over: ${some(open)}. With more time (--max-minutes) they are.`);
+    }
     // Signed out too, when the app has a sign-in: the sign-in page, the sign-up link and what a visitor sees are states
     // only a signed-out walk reaches. (What a visitor sees cannot differ when none of it uses the change.)
     if (login && B && !down) {
-      const anon = [B, H].map((s) => side(browser, { name: s.name, url: s.url, ours: s.ours, ran: s.ran, aim: s.aim, outside, app: s.app, turns }));
-      if (!known2() || (await load(anon[0], chosen[0])).change?.files.length) await walk(anon, [chosen[0]], ' (signed out)', WORK / 3);
+      const anon = [B, H].map((s) => side(browser, { name: s.name, url: s.url, ours: s.ours, ran: s.ran, aim: s.aim, ears: s.ears, outside, app: s.app, turns }));
+      if (!known2() || (await load(anon[0], chosen[0])).change?.files.length) await walk(anon, [chosen[0]], ' (signed out)', WORKS / 3, minutes);
+      else notes.push(`What a visitor sees who is not signed in was not walked: ${chosen[0]} loads none of the changed files then.`);
     }
 
     // ---- the AI's flows: what the change should do, on both ----
@@ -421,28 +498,36 @@ export async function verifyLocal(opts) {
     // The walk is over: what the reading suspects can be tried on the two apps now.
     apps({ base: B, head: H, ours: !!running.head && (!B || !!running.base) && !places.length });
 
-    // ---- one cause is told once ----
-    const told = gather(differences);
-    if (told.length < differences.length) log(`  ${differences.length} differences have ${told.length} cause${told.length === 1 ? '' : 's'}`);
-
     // ---- the verdict ----
     let verdicts = {};
-    if (provider && told.length) {
-      log(`  AI judges ${told.length} difference${told.length === 1 ? '' : 's'}`);
+    // What is another each time in both versions was held against nothing. It is no alarm by itself: whether what the new
+    // one shows there is wrong only somebody can say who knows what it means.
+    const moving = provider ? ledger.all().filter((x) => x.how === 'open' && x.why === 'varies').map((x) => ({ id: idOf('varies', x.after, [...x.was].join()), kind: 'state', name: x.after, route: x.route, steps: actionSteps(x.route, x.acts), base: `showed something else each time: ${[...x.was].map((t) => short(t, 160)).join(' | ')}`, head: `the page shows something else each time in both versions; now ${[...x.now].map((t) => `"${short(t, 160)}"`).join(', ')}, before ${[...x.was].map((t) => `"${short(t, 160)}"`).join(', ')}`, words: null, hard: true, walkKind: 'state', lines: [...x.lines], entries: [x] })) : [];
+    if (provider && differences.length + moving.length) {
+      log(`  AI judges ${differences.length + moving.length} difference${differences.length + moving.length === 1 ? '' : 's'}`);
       try {
-        verdicts = await aiJudge(provider, { change, goal, differences: told.map(({ also: _, ...d }) => ({ ...d, stepsText: stepsText(d.steps), head: `${d.head}${d.words?.onlyHead?.length ? `; words only on head: ${d.words.onlyHead.join(' ')}` : ''}`, base: `${d.base}${d.words?.onlyBase?.length ? `; words only on base: ${d.words.onlyBase.join(' ')}` : ''}` })) });
+        verdicts = await aiJudge(provider, { change, goal, differences: [...differences, ...moving].map((d) => ({ ...d, stepsText: stepsText(d.steps), head: `${d.head}${d.words?.onlyHead?.length ? `; words only on head: ${d.words.onlyHead.join(' ')}` : ''}`, base: `${d.base}${d.words?.onlyBase?.length ? `; words only on base: ${d.words.onlyBase.join(' ')}` : ''}` })) });
       } catch (e) { notes.push(`The AI judgment failed (${short(e.message, 200)}); differences are reported for a person to look at.`); }
     }
 
+    differences.push(...moving.filter((d) => verdicts[d.id]?.verdict === 'broken'));
+    for (const d of differences) {
+      const v = verdicts[d.id], verdict = v?.verdict ?? (d.hard ? 'broken' : 'unsure');
+      Object.assign(d, { verdict, severity: d.kind === 'state' ? severityOf(verdict, { core: d.core, kind: d.walkKind }) : verdict === 'intended' ? null : verdict === 'broken' ? 'high' : 'medium' });
+      for (const f of flows) if (f.id === d.id) f.verdict = verdict;
+      for (const x of d.entries ?? []) ledger.end(x, d.severity ? 'told' : 'meant', d.severity ? null : v?.why ?? null);
+    }
+    // ---- one cause is told once, with everything different that it shows ----
+    // (Judged first: what was meant does not stand for something through the same line that was not.)
+    const wrong = differences.filter((d) => d.severity), told = gather(wrong);
+    if (told.length < wrong.length) log(`  ${wrong.length} differences have ${told.length} cause${told.length === 1 ? '' : 's'}`);
+
+    const like = (d, n) => `${[...d.like].slice(0, n).map(([what, after]) => `${short(after, 160)}: ${short(what, 240)}`).join(' | ')}${d.like.size > n ? ` | and ${d.like.size - n} more, in the evidence` : ''}`;
     const findings = [];
     for (const d of told) {
-      const v = verdicts[d.id];
-      const verdict = v?.verdict ?? (d.hard ? 'broken' : 'unsure');
-      for (const f of flows) if (f.id === d.id || d.also.some((x) => x.id === f.id)) f.verdict = verdict;
-      const rank = d.kind === 'state' ? severityOf(verdict, { core: d.core, kind: d.walkKind }) : verdict === 'intended' ? null : verdict === 'broken' ? 'high' : 'medium';
-      if (!rank) continue;
+      const v = verdicts[d.id], { verdict, severity: rank } = d;
       // (Nothing of the change ran in the browser there: then a page's own file is no guess either, only what no page read in.)
-      const onPage = (p) => watch.base.seen.has(p) || watch.head.seen.has(p), unread = d.kind === 'state' ? change.files.filter((f) => !onPage(f.path) && !plain(f.path)) : null;
+      const onPage = (p) => ranOn.base.seen.has(p) || ranOn.head.seen.has(p), unread = d.kind === 'state' ? change.files.filter((f) => !onPage(f.path) && !plain(f.path)) : null;
       const touchedFile = unread ? null : touched.routes.find((t) => t.route === d.route)?.from;
       // where the walk saw which changed lines ran as the two versions parted, that is the place, and no other file is named
       const [at, ...also] = d.cause ?? [];
@@ -455,18 +540,36 @@ export async function verifyLocal(opts) {
         title: verdict === 'broken' ? `Broken: ${d.name}` : `Changed, needs a look: ${d.name}`,
         // A walked state's head text already compares both sides ("the base showed ...; the head shows ..."):
         // say it once. A flow's base and head are each an outcome ("worked", "failed at step 3 ...").
-        message: [v?.why, d.kind === 'state' ? `What changed: ${d.head}.${also.length ? ` Other changed code that ran there: ${also.map((x) => `${x.file}:${x.line}`).join(', ')}.` : ''}` : B ? `Before the change it ${d.base}. With the change it ${d.head}.` : `With the change it ${d.head}.`, `Rerun: ${repro.command}`, d.also.length ? `\nAlso on ${d.also.length} more place${d.also.length === 1 ? '' : 's'}:\n${d.also.slice(0, 10).map((x) => `- ${short(x.name, 160)}`).join('\n')}${d.also.length > 10 ? `\n- and ${d.also.length - 10} more` : ''}` : null].filter(Boolean).join(' '),
+        message: [v?.why, d.kind === 'state' ? `What changed: ${d.head}.${also.length ? ` ${d.lines?.length ? 'Other changed code that ran there' : 'Other changed code that ran before it'}: ${also.map((x) => `${x.file}:${x.line}`).join(', ')}.` : ''}` : B ? `Before the change it ${d.base}. With the change it ${d.head}.` : `With the change it ${d.head}.`, `Rerun: ${repro.command}`, d.also.length ? `\nThe same line also makes this different:\n${d.also.slice(0, 10).map((x) => `- ${short(x.name, 160)}: ${short(x.head, 240)}`).join('\n')}${d.also.length > 10 ? `\n- and ${d.also.length - 10} more, in the evidence` : ''}` : null, d.like?.size ? `\nThe same place was different after other steps as well: ${like(d, 3)}` : null].filter(Boolean).join(' '),
         ...(file ? { file } : {}), ...(Number.isInteger(v?.line) && v.line > 0 ? { line: v.line } : !v?.file && at ? { line: at.line } : {}),
         how_checked: `${B ? 'ran on base and head in a browser' : 'ran on the change in a browser'}${v ? `; judged ${verdict} by the AI` : d.hard ? '; what worked before does nothing now, or the page failed' : ''}`,
-        url: d.route, repro, evidence: { steps: d.steps, base: d.base, head: d.head, ...(d.words ? { words: d.words } : {}), ...(d.seen ? { first_seen: [d, ...d.also].map((x) => x.seen).filter(Boolean).sort((a, b) => a.action - b.action)[0] } : {}), ...(d.also.length ? { also: d.also.map((x) => ({ name: x.name, route: x.route, steps: x.steps, head: x.head })) } : {}) },
+        url: d.route, repro, evidence: { steps: d.steps, base: d.base, head: d.head, ...(d.words ? { words: d.words } : {}), ...(d.seen ? { first_seen: [d, ...d.also].map((x) => x.seen).filter(Boolean).sort((a, b) => a.action - b.action)[0] } : {}), ...(d.also.length ? { also: d.also.map((x) => ({ name: x.name, route: x.route, steps: x.steps, head: x.head })) } : {}), ...(d.like?.size ? { like: [...d.like].map(([head, name]) => ({ name, head })) } : {}) },
       });
     }
     if (down) notes.unshift(`The app did not come up here, in ${B ? 'either version' : 'the change'}: its start page ${down.error ? `did not load (${short(down.error, 160)})` : (down.status ?? 200) >= 500 ? `answered ${down.status}` : 'shows nothing'}${hasProblems(down.problems) ? ` (${short([...down.problems.thrown, ...down.problems.failed, ...down.problems.console][0], 200)})` : ''}. What it showed says nothing about the change.`);
     if (lame) notes.unshift(`The two versions were not compared: the old one did not come up properly here (${lame.slice(0, 3).map((x) => short(x, 160)).join('; ')}). That is how its copy was set up, or something this change repairs; nothing is said about what the change breaks.`);
     // ---- did the change run at all? Nothing found means little when it did not ----
-    const exercised = fate(watch.base, watch.head);
+    const exercised = fate(ranOn.base, ranOn.head);
     if (exercised.state === 'not run') notes.unshift(`Your change was never run by this check: the app loaded ${exercised.files.slice(0, 3).join(', ')}, but nothing it tried reached the changed lines. This does not say the change works.`);
     else if (exercised.state === 'unseen') notes.unshift(`Your change was not seen running in the browser (${change.files.slice(0, 3).map((f) => f.path).join(', ')}): it runs on the server, or on a page this check did not reach.`);
+    // ---- what was seen and is no finding ----
+    const open = ledger.list('open'), meant = differences.filter((d) => !d.severity).map((d) => ({ name: d.name, route: d.route, head: d.head, lines: d.lines ?? [], why: verdicts[d.id]?.why ?? null })), told5 = (l, say) => `${l.slice(0, 5).map(say).join(' | ')}${l.length > 5 ? ` | and ${l.length - 5} more, in the result` : ''}`;
+    for (const [k, { one }] of Object.entries(WHY)) { const l = open.filter((x) => x.why === k); if (l.length) notes.push(`${l.length === 1 ? 'A difference was' : `${l.length} differences were`} seen and ${l.length === 1 ? 'is no finding' : 'are no findings'}: ${one}. ${told5(l, (x) => `${short(x.after, 120)}: ${short(x.what, 240)}`)}.`); }
+    if (meant.length) notes.push(`${meant.length === 1 ? 'A difference' : `${meant.length} differences`} the AI holds for what the change was made for: ${told5(meant, (d) => `${short(d.name, 120)}: ${short(d.head, 240)}${d.why ? ` (${short(d.why, 160)})` : ''}`)}.`);
+    // ---- every changed line has its answer ----
+    const became = B && !lame && !down ? answers({ lines: new Map(code.map(([p, l]) => [p, l.head])), instead: new Map(code.map(([p, l]) => [p, l.instead])), runs, ran: ranOn.head, walks, differences, open }) : [];
+    if (became.length) notes.push(`The changed lines, one by one:\n${became.slice(0, 8).map((x) => `- ${answerText(x)}`).join('\n')}${became.length > 8 ? `\n- and ${became.length - 8} more, in the result` : ''}`);
+    // (What does not run has no such answer: how it looks and what it says was only seen in passing.)
+    const rest = code.map(([p]) => p).filter((p) => runs.get(p) === null);
+    if (rest.length) notes.push(`No code, so there is no answer for ${rest.length === 1 ? 'it' : 'them'}: ${rest.slice(0, 5).join(', ')}${rest.length > 5 ? ` and ${rest.length - 5} more` : ''}. What the pages showed with ${rest.length === 1 ? 'it' : 'them'} was compared; how they look was not.`);
+    const unread = unreadOf(walks.flatMap((w) => w.unread.flatMap((x) => x.at.map((at) => ({ ...x, at })))));
+    if (unread.length) notes.push(`${unreadText(unread).replace(/^a/, 'A')}. Two versions that differ only in there look the same to this check.`);
+    await versions?.gate?.ask({ sure: true });
+    // A page on which nobody could do anything says nothing, unless all it has is what it opens with, and the change ran there.
+    const none = walks[0]?.nothing_done, idle = none && !findings.length && (none.blocked || exercised.state !== 'ran') ? none.why : null;
+    const stood = walks.some((w) => w.states_compared), blind = lame ? 'the old version did not come up properly, so the two were not compared' : down ? 'the app did not come up here' : idle ? `nothing could be done on the page: ${idle}` : !B ? 'there was no old version to compare it with: only errors count then'
+      : walks.some((w) => w.stopped === 'cut') ? 'the walk through the app came to a stop by a fault of the wrkr, and not all of it was checked'
+      : !stood ? `nothing the two versions showed could be compared${walks.some((w) => w.parted?.length) ? `: ${[...new Set(walks.flatMap((w) => w.parted ?? []))].join('; ')}` : ''}` : null;
     const held = outside.note();
     if (held) { notes.push(held); log(`verify: ${held}`); }
     const readOnly = outside.readOnly(places);
@@ -474,14 +577,15 @@ export async function verifyLocal(opts) {
     log(`verify: ${flows.length} flows on ${chosen.length} screen${chosen.length === 1 ? '' : 's'}, ${findings.length} problem${findings.length === 1 ? '' : 's'} (${secs} s)${readOnly.length ? `. Checked READ ONLY: ${readOnlyLine(readOnly)}` : ''}`);
     return await done({
       target: { base: change.base, merge_base: change.mergeBase, url: headUrl, base_url: baseUrl },
-      mode: 'screens', ...(shown.size ? { first_look: { shown: shown.size } } : {}), ...(readOnly.length ? { read_only: readOnlyLine(readOnly) } : {}), ...(lame || down ? { not_compared: lame ? 'the old version did not come up properly, so the two were not compared' : 'the app did not come up here' } : {}), compared: !!B && !lame && !down, exercised, screens: chosen, walks, flows, findings: [...surfaceFindings, ...findings], notes, seconds: secs,
+      mode: 'screens', ...(shown.size ? { first_look: { shown: shown.size } } : {}), ...(readOnly.length ? { read_only: readOnlyLine(readOnly) } : {}), ...(blind ? { not_compared: blind } : {}), compared: !blind, exercised, lines: became, unread, open, meant, screens: chosen, walks, flows, findings: [...surfaceFindings, ...findings], notes, seconds: secs,
       changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) },
     });
+  } catch (e) {
+    if (!e.stopped && !versions?.gate?.stopped) throw e;
+    return await done(stopped(versions?.gate?.stopped ? versions.gate.why() : e.message));
   } finally {
     apps(null);
-    await reading;
-    // (whoever shows the result can have it before the cleaning up)
-    if (opts.later) opts.later(stopAll); else await stopAll();
+    await watch.wait(reading);
   }
 }
 
@@ -489,7 +593,7 @@ async function defaultLaunch() {
   const { chromium } = await import('playwright');
   const { launchOptions } = await import('../../engine/browser.js');
   // (Frames as fast as they can be drawn: a page is at rest once two were, and nobody watches. What moves for ever is held still.)
-  return chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'] }));
+  return chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'], handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }));   // (watch.js ends it with everything else)
 }
 
 /** Rerun a repro test against an app: { ok, ...runSteps result }. */

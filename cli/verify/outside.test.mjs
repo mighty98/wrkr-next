@@ -6,12 +6,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { near, reads } from './outside.js';
+import { Outside, near, reads } from './outside.js';
 import { verifyLocal } from './index.js';
 
 test('outside: this machine is near, everything else is not', () => {
   for (const h of ['localhost', '127.0.0.1', '[::1]', '0.0.0.0', 'shop.localhost']) assert.ok(near(h), h);
   for (const h of ['api.example.com', '192.168.1.4', 'localhost.example.com', 'notlocalhost', '1270.0.0.1']) assert.ok(!near(h), h);
+});
+
+test('outside: a question that names the address of the version asking is one question, and each gets its own address back', async () => {
+  const o = new Outside(), asked = [], one = 'http://localhost:4001', two = 'http://localhost:4002';
+  const ask = (app) => { const url = `https://login.example.com/start?back=${encodeURIComponent(`${app}/in`)}`; return o.answer({ fetch: async () => { asked.push(url); return { status: () => 200, headers: () => ({ 'x-back': `${app}/in` }), body: async () => Buffer.from(`{"n":${asked.length},"back":"${app}/in"}`), url: () => url }; } }, { headers: () => ({ origin: app }), url: () => url }, 'GET', null, app); };
+  const [a, b] = [await ask(one), await ask(two)];
+  assert.equal(asked.length, 1); assert.equal(String(a.body), '{"n":1,"back":"http://localhost:4001/in"}'); assert.equal(String(b.body), '{"n":1,"back":"http://localhost:4002/in"}');
+  assert.equal(b.headers['x-back'], 'http://localhost:4002/in'); assert.match(b.at, /4002/);
 });
 
 test('outside: only what reads may go out; a GraphQL query reads though it is sent as POST', () => {
@@ -62,10 +70,10 @@ test('outside: a write to another server is held, compared between the versions 
     const same = await run('function like(id) {\n  const liked = true;\n  return { liked, post: id };\n}\n');
     assert.deepEqual(same.findings.map((f) => f.title), []);
     assert.equal(same.exercised.state, 'ran');
-    assert.match(same.notes.join(' '), /requests that do more than read were not sent \(POST [^)]*\/like[,)]/);
+    assert.match(same.notes.join(' '), /tried to save or change something \d+ times \(POST [^)]*\/like[,)]/);
     const broken = await run('function like(id) {\n  return { post: id, liked: false };\n}\n');
     assert.equal(broken.findings.length, 1);
-    assert.match(broken.findings[0].message, /tries to send POST .*\/like \{"liked":false,"post":7\} \(base: POST .*\/like \{"liked":true,"post":7\}\)/);
+    assert.match(broken.findings[0].message, /tries to send POST .*\/like \{"liked":false,"post":7\} \(before: POST .*\/like \{"liked":true,"post":7\}\)/);
     const words = await run('function like(id) {\n  setTimeout(() => { document.getElementById("said").textContent = "Thanks a lot"; }, 0);\n  return { post: id, liked: true };\n}\n');
     assert.equal(words.findings.length, 1, 'reports that never repeat do not hide a changed screen');
     assert.doesNotMatch(words.findings[0].message, /collect/);
@@ -96,4 +104,36 @@ test('outside: a socket of the app works on every visit, in order; into one that
       assert.deepEqual(outside.tried(v.context), ours ? [] : ['SEND app/talk']);
     }
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
+});
+
+test('outside: a file, data and the lack of an answer are the same for both; what a script from elsewhere reports on its own is not compared; news that arrive by themselves are closed', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 120_000 }, async (t) => {
+  const ip = Object.values(networkInterfaces()).flat().find((a) => a.family === 'IPv4' && !a.internal)?.address;
+  if (!ip) return t.skip('no network address to stand for another machine');
+  const { chromium } = await import('playwright'), { launchOptions } = await import('../../engine/browser.js'), { side } = await import('./drive.js'), { Outside } = await import('./outside.js'), { each, enter, look } = await import('./walk.js');
+  let n = 0; const got = [];
+  const far = createServer((q, r) => {
+    got.push(`${q.method} ${q.url}`); r.setHeader('access-control-allow-origin', '*');
+    if (q.url === '/lib.js') return r.setHeader('content-type', 'text/javascript').end(`window.version = ${++n}; setTimeout(() => fetch('http://${ip}:8099/collect', { method: 'POST', body: String(${n}) }).catch(() => {}), 50); window.report = (x) => fetch('http://${ip}:8099/app', { method: 'POST', body: x }).catch(() => {});`);
+    if (q.url === '/odd') { n++; return n % 2 ? r.destroy() : r.end('came'); }
+    r.setHeader('content-type', 'text/event-stream'); r.write(`data: ${++n}\n\n`);
+  });
+  await new Promise((ok) => far.listen(0, '0.0.0.0', ok));
+  const at = `http://${ip}:${far.address().port}`;
+  const page = (word) => `<!doctype html><p id="v"></p><p id="o"></p><p id="e">no news</p><p id="w"></p><script src="${at}/lib.js"></script><script>const put = (id, x) => { document.getElementById(id).textContent = x; };
+put('v', 'version ' + version); report('${word}'); const none = () => 'no answer';
+fetch('${at}/odd').then((r) => r.text(), none).then((x) => put('o', x));
+new EventSource('${at}/news').onmessage = (e) => put('e', 'news ' + e.data); const w = new WebSocket('ws://${ip}:${far.address().port}/talk'); w.onclose = () => put('w', 'closed ' + w.url);
+</script>`;
+  const servers = ['old', 'new'].map((word) => createServer((q, r) => r.setHeader('content-type', 'text/html').end(page(word))).listen(0, '127.0.0.1'));
+  await each(servers, (s) => new Promise((ok) => (s.listening ? ok() : s.once('listening', ok))));
+  const browser = await chromium.launch(launchOptions({ headless: true }));
+  try {
+    const outside = new Outside(), vs = await each(servers, (s, i) => side(browser, { name: String(i), url: `http://127.0.0.1:${s.address().port}/`, ours: true, outside }).window());
+    await each(vs, (v) => enter(v, '/'));
+    const [b, h] = (await look(vs)).map((x) => x.snap);
+    assert.deepEqual(h.lines, b.lines); assert.match(b.lines.join(' '), /version 1 .*no news closed ws:/);
+    assert.deepEqual([b.asked, h.asked], [[`POST ${ip}:8099/app old`], [`POST ${ip}:8099/app new`]], 'what the app itself sends through that script is');
+    assert.deepEqual(got.filter((x) => !x.startsWith('GET /odd')), ['GET /lib.js']); assert.equal(got.filter((x) => x === 'GET /odd').length, 1);
+    assert.match(outside.note(), /on their own was not compared.*news by itself/);
+  } finally { await browser.close(); far.closeAllConnections(); far.close(); for (const s of servers) { s.closeAllConnections(); s.close(); } }
 });

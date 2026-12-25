@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 23,
+   "endLine": 23,
+   "replacement": "                  placeholder=\"Username\"\n                  aria-label=\"Username\""
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The username input has only a placeholder and no visible label, so aria-label takes the placeholder's wording (Username) to name the field without adding visible text."
+}

@@ -1,15 +1,17 @@
 // TypeScript and JavaScript files to facts, and what the language needs from the resolver.
 import { posix } from 'node:path';
-import { codeOf } from './markup.mjs';
+import { letGo, sealed } from './commonjs.mjs';
+import { HTML } from './html.mjs';
+import { codeOf, isMarkup } from './markup.mjs';
 import { returnsNothing } from './narrow.mjs';
-import { endOf, field, grammar, hasError, joined, kids, lineOf, named, text } from './parse.mjs';
+import { compared, endOf, field, grammar, hasError, joined, kids, lineOf, named, noted, text } from './parse.mjs';
 
-export const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.es6'];
-const PAGES = /\.(vue|svelte)$/;   // files that hold a component: script and page in one
+export const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.es6',
+  '.html', '.htm', '.xhtml', '.ejs', '.erb', '.hbs', '.handlebars', '.mustache', '.njk', '.twig', '.liquid', '.jinja', '.jinja2', '.j2', '.jsp', '.ftl'];
 
 export async function read(path, source) {
-  const ext = posix.extname(path), part = PAGES.test(path) ? codeOf(path, source) : null, code = part ? part.text : source;
-  const parse = await grammar(/^\.[mc]?ts$/.test(ext) || part ? 'typescript' : 'tsx');
+  const ext = posix.extname(path), part = isMarkup(path) ? codeOf(path, source) : null, code = part ? part.text : source;
+  const parse = await grammar(/^\.[mc]?ts$/.test(ext) || (part && !part.jsx) ? 'typescript' : 'tsx');
   let broken = false;
   const first = parse(code, (root) => { broken = hasError(root); return broken ? null : moduleOf(root, path); });
   if (!broken) return first;
@@ -58,8 +60,9 @@ function type(n) {
     case 'lookup_type': { const [o, i] = kids(n), key = /^['"](.*)['"]$/.exec(i?.text || ''); return key ? { k: 'at', t: type(o), n: key[1] } : { k: 'at', t: type(o), n: null }; }
     case 'generic_type': {
       const h = field(n, 'name').text, a = kids(field(n, 'type_arguments')).map(type);
-      if (SEQ.has(h)) return { k: 'seq', t: a[0] };
-      if (MAP.has(h)) return { k: 'map', t: a.at(-1) };
+      // (`n`: a Set is gone through like a list and is none)
+      if (SEQ.has(h)) return { k: 'seq', t: a[0], n: h };
+      if (MAP.has(h)) return { k: 'map', t: a.at(-1), n: h };
       if (h === 'Promise' || h === 'PromiseLike') return { k: 'wait', t: a[0] };
       if (SAME.has(h)) {
         // the same type for what it can do; which fields it has is another matter
@@ -98,12 +101,15 @@ const blank = (name, q, n) => ({ name, q, start: lineOf(n), line: lineOf(n), end
 
 function moduleOf(root, path_) {
   const mod = { path: path_, lang: 'ecma', fns: [], classes: [], imports: [], binds: [], refs: [], lambdas: [], stars: [], exports: new Map(), typed: [], names: [] };
-  if (hasError(root) || PAGES.test(path_)) mod.open = true;   // part of it could not be read: what seems to be missing may be there
+  if (hasError(root) || isMarkup(path_)) mod.open = true;   // part of it could not be read: what seems to be missing may be there
   // `declare module 'x' { ... }` gives names to a module written elsewhere
   for (const m of root.descendantsOfType('module')) { const name = field(m, 'name'); if (name?.type === 'string') (mod.declares ||= []).push(name.text.slice(1, -1)); }
   // `function Game() { this.size = 4 }` with `Game.prototype.move = ...` is a class in two pieces: one `this` for both
   for (const a of root.descendantsOfType('assignment_expression')) { const m = /^([\w$]+)\.prototype\.[\w$]+$/.exec(field(a, 'left').text); if (m && isFn(bare(field(a, 'right')))) methodsOf(mod, m[1], a); }
   walk(root, { mod, fn: mod, scope: mod, cls: null, q: '' });
+  const whole = mod.binds.some((b) => b.to === '=') && sealed(root), lets = letGo(root);
+  if (whole) mod.whole = whole;
+  if (lets.length) mod.lets = lets;
   return mod;
 }
 
@@ -195,7 +201,7 @@ function param(p, f, own, at) {
   uses(field(p, 'type'), own);
   for (const c of kids(p)) if (c.type === 'decorator') expr(kids(c)[0], own);
   const is = plainly(field(p, 'type'));
-  f.params.push({ n: pattern(id, own), t, d: d ? expr(d, own) : null, rest, opt: opt || !!d, ...(is ? { is } : {}) });
+  f.params.push({ n: pattern(id, own), t, d: d ? expr(d, own) : null, rest, opt: opt || !!d, ...(is ? { is } : {}), ...noted(kids(p).filter((c) => c.type === 'decorator')) });
   // constructor(private readonly orders: Orders)
   if (f.is.ctor && at.cls && kids(p).some((c) => c.type === 'accessibility_modifier') || (f.is.ctor && at.cls && /^\s*readonly\b/.test(p.text))) at.cls.fields.push({ n: id.text, t, e: null });
 }
@@ -207,7 +213,7 @@ function pattern(n, at) {
     case 'object_pattern': return kids(n).map((c) => {
       if (c.type === 'shorthand_property_identifier_pattern') return { key: c.text, to: c.text };
       if (c.type === 'pair_pattern') return { key: field(c, 'key').text.replace(/^['"]|['"]$/g, ''), to: pattern(field(c, 'value'), at) };
-      if (c.type === 'object_assignment_pattern') { expr(field(c, 'right'), at); return { key: field(c, 'left').text, to: field(c, 'left').text }; }
+      if (c.type === 'object_assignment_pattern') { expr(field(c, 'right'), at); return { key: field(c, 'left').text, to: field(c, 'left').text, or: true }; }   // `{ pay = none }`: it may be missing
       if (c.type === 'rest_pattern') return { rest: kids(c)[0]?.text };
       return null;
     });
@@ -353,11 +359,21 @@ function assign(n, at) {
 /** An expression that is only looked at where it stands, a condition or something shown: its value goes nowhere from there. */
 function asked(n, at) { const e = expr(n, at); if (e?.k === 'name' || e?.k === 'attr') e.idle = true; else if (e?.k === 'fn') e.fn.idle = true; return e; }
 
+/**
+ * One expression by itself, for whoever reads a piece of a file again (reaches/syntax.mjs): `fnOf(node)` says which function
+ * of the facts one written in it is, `nameOf(text)` what a name goes by there.
+ */
+export function exprOf(n, { fnOf, nameOf } = {}) {
+  const fn = { ...blank('', '', n), returns: [], params: [] };
+  return expr(n, { mod: { ...fn, typed: [], names: [], exports: new Map() }, fn, scope: fn, cls: null, q: '', fnOf, nameOf });
+}
+
 function expr(n, at) {
   if (!n) return null;
+  if (at.fnOf && isFn(n)) { const f = at.fnOf(n); return f && { k: 'fn', fn: f }; }
   const many = (l) => l.map((x) => expr(x, at)).filter(Boolean);
   switch (n.type) {
-    case 'identifier': case 'shorthand_property_identifier': { if (n.text === 'undefined') return null; const e = { k: 'name', n: n.text, line: lineOf(n) }; at.fn.refs.push(e); return e; }
+    case 'identifier': case 'shorthand_property_identifier': { if (n.text === 'undefined') return null; const e = { k: 'name', n: at.nameOf ? at.nameOf(n.text) : n.text, line: lineOf(n) }; at.fn.refs.push(e); return e; }
     case 'this': return { k: 'this' };
     case 'super': return { k: 'super' };
     case 'member_expression': { const p = field(n, 'property'), e = { k: 'attr', o: expr(field(n, 'object'), at), n: p.text, line: lineOf(p) }; at.fn.refs.push(e); return e; }
@@ -385,11 +401,12 @@ function expr(n, at) {
     case 'ternary_expression': { const test = asked(field(n, 'condition'), at), e = many([field(n, 'consequence'), field(n, 'alternative')]); return { k: 'any', e, ...(e.length === 2 && (test?.k === 'name' || test?.k === 'attr') ? { test } : {}) }; }
     case 'binary_expression': {
       const op = field(n, 'operator')?.text, only = op !== '||' && op !== '??' && op !== '+', l = (only ? asked : expr)(field(n, 'left'), at), r = (only && op !== '&&' ? asked : expr)(field(n, 'right'), at);
+      compared(at, op, l, r, n);
       if (op === 'in' && l?.k === 'lit' && l.t === 'string' && r) at.fn.refs.push({ k: 'attr', o: r, n: l.v, line: lineOf(n) });   // `'total' in order` asks for the field
       return op === '||' || op === '??' ? { k: 'any', e: [l, r].filter(Boolean), else: true } : op === '&&' ? { k: 'any', e: [l, r].filter(Boolean), and: true } : op !== '+' ? { k: 'lit', t: 'number' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] };
     }
     case 'assignment_expression': return assign(n, at);
-    case 'augmented_assignment_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); const added = field(n, 'operator')?.text === '+=' && (joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }); if (field(n, 'left').type === 'identifier') at.fn.binds.push({ to: field(n, 'left').text, v: { k: 'expr', e: added || r, set: true } }); return { k: 'any', e: [l, r].filter(Boolean) }; }
+    case 'augmented_assignment_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); const added = field(n, 'operator')?.text === '+=' && (joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }); if (field(n, 'left').type === 'identifier') at.fn.binds.push({ to: field(n, 'left').text, v: { k: 'expr', e: added || r, set: true } }); else if (r && /^(\?\?|\|\||&&)=$/.test(field(n, 'operator')?.text)) { if (l?.k === 'attr' && l.o?.k !== 'this') (at.fn.stores ||= []).push({ to: l, e: r }); else if (l?.k === 'sub') (at.fn.puts ||= []).push({ o: l.o, e: r, line: lineOf(n) }); } return { k: 'any', e: [l, r].filter(Boolean) }; }
     case 'sequence_expression': return many(kids(n)).at(-1) || null;
     case 'string': return { k: 'lit', t: 'string', v: n.text.slice(1, -1) };
     case 'template_string': return template(n, at);
@@ -401,7 +418,10 @@ function expr(n, at) {
       const e = name && /^[A-Z]|\./.test(name.text) ? expr(name, at) : null, props = { k: 'obj', p: [], spread: [], line: lineOf(n), end: endOf(n) };
       for (const c of kids(n)) {
         const [as, v] = c.type === 'jsx_attribute' ? kids(c) : [null, c.type === 'jsx_expression' ? kids(c)[0] : null];
-        if (as) { const x = e ? expr(v?.type === 'jsx_expression' ? kids(v).find((y) => y.type !== 'comment') : v, at) : asked(v, at); if (x) props.p.push([as.text, x, { line: lineOf(c) }]); }
+        const was = at.fn.lambdas?.length;
+        if (as) { const x = e ? expr(v?.type === 'jsx_expression' ? kids(v).find((y) => y.type !== 'comment') : v, at) : asked(v, at); if (x) props.p.push([as.text, x, { line: lineOf(c) }]);
+          // `<input onChange={(event) => ...}>`: an element of the browser tells it, by that name
+          if (!e && v?.type === 'jsx_expression' && /^(arrow_function|function_expression|function)$/.test(kids(v)[0]?.type) && at.fn.lambdas.length > was) at.fn.lambdas[was].hears = as.text; }
         else if (v?.type === 'spread_element') { const x = expr(kids(v)[0], at); if (x) { props.spread.push(x); (props.over ||= []).push(props.p.length); } } else many(kids(c));
       }
       if (e) { e.call = true; e.args = null; if (props.p.length || props.spread.length) e.props = props; }
@@ -444,7 +464,7 @@ function callOf(n, at, fn = field(n, 'function') || field(n, 'constructor')) {
   // the grammar reads `await get<T>(x)` as `(await get)<T>(x)`; the language awaits the call
   if (fn.type === 'await_expression') return { k: 'wait', e: callOf(n, at, kids(fn)[0]) };
   const args = field(n, 'arguments'), made = n.type === 'new_expression';
-  if (fn.text === 'require' || fn.type === 'import') { const s = args && kids(args)[0]; if (s?.type === 'string') return { k: 'call', f: null, a: [], from: s.text.slice(1, -1), dynamic: fn.type === 'import' }; }
+  if (fn.text === 'require' || fn.type === 'import') { const s = args && kids(args)[0]; if (s?.type === 'string') { const from = s.text.slice(1, -1); (at.mod.loads ||= []).push(from); return { k: 'call', f: null, a: [], from, line: lineOf(n), dynamic: fn.type === 'import' }; } }
   const f = fn.type === 'super' ? { k: 'super' } : expr(fn, at), e = { k: 'call', f, a: [], kw: {}, line: lineOf(n), made };
   const targs = field(n, 'type_arguments');
   if (targs) { e.targs = kids(targs).map(type); uses(targs, at); }
@@ -509,6 +529,8 @@ function exports(n, at) {
 // ---- what TypeScript and JavaScript mean by these facts
 
 const none = () => new Set();
+/** Is this file one a page loads as it is, no module, or a page with scripts in it? */
+export const isScript = (m) => !!m.path && (HTML.test(m.path) || !m.imports.length && !m.exports.size && !m.stars.length);
 /** JSON with comments and trailing commas, as plain JSON; text inside strings ("@/*") is left alone. */
 const plain = (t) => t.replace(/^\uFEFF/, '').replace(/("(?:\\.|[^"\\])*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, s) => s || '').replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (m, s, end) => s || end);
 const TRY = ['.ts', '.tsx', '.d.ts', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.mts', '/index.js', '/index.jsx', '/index.mjs', '/index.cjs', '/index.d.ts', '.es6', '.js.es6'];
@@ -561,6 +583,13 @@ export const policy = {
     for (const m of mods) for (const x of m.kept || []) { const c = m.classes.find((y) => y.name === x.o); if (c) c.fields.push({ n: x.n, t: null, e: { k: 'expr', e: x.e }, fn: null }); else m.binds.push({ to: `${x.o}.${x.n}`, v: { k: 'expr', e: x.e } }); }
   },
 
+  /** A script without an import or an export shares what stands at its top with the other scripts of its page. */
+  global(r, n, env) {
+    if (!isScript(env.mod)) return none();
+    for (const p of r.rooted.beside(env.mod.path)) { const m = r.file(p), got = m && isScript(m) && r.exported(m, n, true); if (got?.size) return got; }
+    return none();
+  },
+
   file(r, p) {
     const at = posix.normalize(p).replace(/^\.\//, '');
     const bareName = at.replace(/\.(js|jsx|mjs|cjs)$/, '');
@@ -597,8 +626,10 @@ export const policy = {
       else { for (const x of p.main) { hit = this.file(r, posix.join(p.dir, x)); if (hit || r.lack) break; } if (!r.lack) hit ||= this.file(r, posix.join(p.dir, 'src/index')) || this.file(r, posix.join(p.dir, 'index')); }
       if (hit || r.lack) break;
     }
+    if (!hit && !near && !r.lack && s[0] !== '/') hit = r.named.of(from.path, s, (p) => this.file(r, p));
     const out = hit ? [hit] : [];
     if (r.lack) out.lack = r.lack;
+    if (r.named.busy && !hit && !near) return out;   // asked while the names are read
     r.found.set(key, out);
     return out;
   },

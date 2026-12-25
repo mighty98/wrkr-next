@@ -3,6 +3,7 @@
 //   .wrkr/verify/<name>.spec.ts   the same flow as a Playwright test for your own suite
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { WRITTEN } from './drive.js';
 
 export const reproDir = (root) => join(root, '.wrkr', 'verify');
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'flow';
@@ -13,7 +14,8 @@ function spec(name, steps) {
   const fieldLoc = (st) => (st.css ? `page.locator(${q(st.css)}).first()` : `page.getByLabel(${q(st.label)}).or(page.getByPlaceholder(${q(st.label)})).first()`);
   const lines = steps.map((st) => {
     switch (st.do) {
-      case 'say_yes': return "  page.on('dialog', (d) => d.accept());";
+      case 'wait': return `  await page.clock.runFor(${Number(st.ms)});`;
+      case 'say_yes': return `  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? d.defaultValue() || ${q(WRITTEN)} : undefined));`;
       case 'goto': return `  await page.goto(${q(st.path ?? '/')});`;
       case 'click': return `  await ${loc(st)}.click();`;
       case 'hover': return `  await ${loc(st)}.hover();`;
@@ -27,7 +29,7 @@ function spec(name, steps) {
       case 'expect_no': return `  await expect(page.getByText(${q(st.text)}).first()).toBeHidden();`;
       case 'expect_url': return `  await expect(page).toHaveURL((u) => (u.pathname + u.search).startsWith(${q(st.path)}));`;
       case 'expect_no_errors': return '  expect(problems, problems.join(\'\\n\')).toEqual([]);';
-      case 'expect_as_before': return [...st.lines.map(([text, n]) => `  await expect.poll(() => shown(${q(text)})).toBe(${n});`), ...(st.path ? [`  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }).toBe(${q(st.path)});`] : []), ...st.controls.map(([c, n]) => `  // (${n} of these: ${String(c).replace(/\s+/g, ' ')})`)].join('\n');
+      case 'expect_as_before': return [...st.lines.map(([text, n]) => `  await expect.poll(() => shown(${q(text)})).toBe(${n});`), ...(st.path ? [`  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }).toBe(${q(st.path)});`] : []), ...(st.title !== undefined ? [`  await expect(page).toHaveTitle(${q(st.title)});`] : []), ...(st.order ? [`  await expect.poll(async () => (await page.locator('body').innerText()).split('\\n').map((l) => l.replace(/\\s+/g, ' ').trim()).filter((l) => ${JSON.stringify(st.order)}.includes(l))).toEqual(${JSON.stringify(st.order)});`] : []), ...st.controls.map(([c, n]) => `  // (${n} of these: ${String(c).replace(/\s+/g, ' ')})`)].join('\n');
       default: return `  // (unknown step ${st.do})`;
     }
   });
@@ -40,8 +42,9 @@ function spec(name, steps) {
     `test(${q(name)}, async ({ page }) => {`,
     '  const problems: string[] = [];',
     "  page.on('pageerror', (e) => problems.push(String(e.message)));",
-    "  page.on('response', (r) => { if (r.status() >= 400 && new URL(r.url()).origin === new URL(page.url()).origin && !/favicon/.test(r.url())) problems.push(`${r.status()} ${r.url()}`); });",
+    "  page.on('response', (r) => { if (r.status() >= 400 && new URL(r.url()).origin === new URL(page.url()).origin) problems.push(`${r.status()} ${r.url()}`); });",
     ...(steps.some((st) => st.do === 'expect_as_before') ? ["  const shown = async (line: string) => (await page.locator('body').innerText()).split('\\n').filter((l) => l.replace(/\\s+/g, ' ').trim() === line).length;"] : []),
+    ...(steps.some((st) => st.do === 'wait') ? ['  await page.clock.install();'] : []),
     ...lines,
     '});',
     '',

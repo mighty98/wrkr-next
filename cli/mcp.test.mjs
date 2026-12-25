@@ -265,3 +265,14 @@ test('end to end: check_accessibility on a local fixture page', { timeout: 300_0
     await close();
   } finally { rmSync(deps.root, { recursive: true, force: true }); }
 });
+
+test('mcp: who asks for progress hears of a difference when it is seen, nobody else', async () => {
+  const given = [], c = await connect({ ...defaultDeps(), apart: async (file, args, { hear, given: g }) => { given.push(g.hear); await hear?.('Changed, needs a look: click "Pay"'); await hear?.('another'); return { result: { content: [{ type: 'text', text: 'all of it' }] } }; } });
+  try {
+    const heard = [], r = await c.client.callTool({ name: 'verify_change', arguments: {} }, undefined, { onprogress: (p) => heard.push([p.progress, p.message]) });
+    assert.equal(textOf(r), 'all of it');
+    assert.deepEqual(heard, [[1, 'Changed, needs a look: click "Pay"'], [2, 'another']]);
+    assert.equal(textOf(await call(c.client, 'verify_change')), 'all of it');
+    assert.deepEqual(given, [true, false]);
+  } finally { await c.close(); }
+});

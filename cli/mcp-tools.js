@@ -14,6 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { openOf, openText, seenText } from './verify/answers.js';
 import { readConfig, gitRoot } from './start.js';
 import { ADVICE, QUESTIONS, accessLine, adviceLines, aiFailedLine, droppedLine, prefixed, questionLines, uncheckedLines, unusedLine } from './runs.js';
 
@@ -145,6 +146,8 @@ function summarizeCode(area, data) {
   if (data.findings.length) L.push('Use explain_finding or fix_finding with an id.');
   const gaps = area === 'security' ? uncheckedLines(data.details?.unchecked) : [];
   if (gaps.length) L.push('Dependencies not checked for known vulnerabilities:', ...gaps.map((g) => `- ${g}`));
+  const apart = area === 'review' ? uncheckedLines(data.details?.unchecked) : [];
+  if (apart.length) L.push('What the review did not look at, or not to the end:', ...apart.map((g) => `- ${g}`));
   const unused = area === 'security' ? unusedLine(data.details?.unreachable) : '';
   if (unused) L.push(unused);
   if (area === 'security') {
@@ -402,12 +405,14 @@ export function makeTools(deps) {
         base_url: z.string().optional().describe('the base already running, to compare with'),
         base: z.string().optional().describe('the branch or commit to compare with (default: the default branch)'),
         goal: z.string().optional().describe('what the change should do, in plain words'),
+        max_minutes: z.number().optional().describe('how long the walk through the app may take (default: 5)'),
         path: z.string().optional().describe('repository folder (default: the current project)'),
         agent: z.enum(AGENT_NAMES).optional().describe(`run the AI on this coding agent on this computer over ACP`),
         ai: z.string().optional().describe('who runs the AI: auto, agent[:name], key, endpoint[:url], none'),
       },
-      async run({ path, url, base_url: baseUrl, start, base, goal, agent, ai: aiFlag}) {
+      async run({ path, url, base_url: baseUrl, start, base, goal, agent, ai: aiFlag, max_minutes: maxMinutes}) {
         const dir = resolve(deps.root, path ?? '.');
+        if (maxMinutes !== undefined && !(maxMinutes > 0)) return { ...problem('--max-minutes needs a number of minutes above 0.'), exitCode: 2 };
         start ??= deps.env.WRKR_VERIFY_START || undefined;
         if (!gitRoot(dir)) return problem(`${dir} is not in a git repository: verify compares your change with its base.`);
         // A world (cli/verify/world.js) when Docker answers and the repository has a service to run; else the screen diff.
@@ -430,7 +435,7 @@ export function makeTools(deps) {
             if (x.isError) throw new Error(x.content[0].text);
             return JSON.parse(x.content[1].text);
           };
-          r = await deps.verify({ root: dir, base, read, versions: start || url ? null : await deps.versions?.(), later: deps.later, early: !!deps.early, url, baseUrl, start, goal, login, provider, aiLabel: ai.label, log: deps.log, ...(world.ok ? { worldAvailability: world } : { world: false }) });
+          r = await deps.verify({ root: dir, base, read, versions: start || url ? null : await deps.versions?.(), later: deps.later, early: !!deps.early, hear: deps.hear, url, baseUrl, start, goal, maxMinutes, login, provider, aiLabel: ai.label, log: deps.log, ...(world.ok ? { worldAvailability: world } : { world: false }) });
         } catch (e) {
           return { ...problem(`Test & verify could not run: ${e.message}`), exitCode: 2 };
         } finally { try { provider?.close?.(); } catch { /* gone */ } }
@@ -438,7 +443,7 @@ export function makeTools(deps) {
         if (!provider && ai.source !== 'none') r.notes.push(`The AI source ${ai.source} is not used by test & verify on this computer; it ran without AI (set up a coding agent or a key, see \`wrkr ai\`).`);
         saveLatest(deps.root, 'verify', { target: dir, result: r });
         await deps.record?.('verify', r, ai);
-        const problems = (r.read_only ? `checked READ ONLY (${r.read_only}); ` : '') + (r.findings.length ? `${r.findings.length} problem${r.findings.length === 1 ? '' : 's'}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'nothing broke on the screens, but your change was not seen running in the browser' : 'nothing broke');
+        const rest = openOf(r.lines ?? [], r.unread, r), problems = (r.read_only ? `checked READ ONLY (${r.read_only}); ` : '') + (r.findings.length ? `${r.findings.length} problem${r.findings.length === 1 ? '' : 's'}${seenText(rest)}` : r.not_compared ? `nothing found, but ${r.not_compared}${seenText(rest)}` : r.exercised?.state === 'not run' ? 'not verified, your change was never run' : r.exercised?.state === 'unseen' ? 'no difference seen on the screens, but your change was not seen running in the browser' : openText(rest) ?? 'no difference seen');
         const L = r.mode === 'world'
           ? [`Test & verify in a world: ${r.flows.length} request${r.flows.length === 1 ? '' : 's'} to ${r.world.entry}, base (${r.target.base}) and the change: ${problems}.`, ...(await import('./verify/world.js')).worldLines(r.world)]
           : r.mode === 'code' ? [`Test & verify on the code (no app run): ${r.changed.length} changed file${r.changed.length === 1 ? '' : 's'}, base (${r.target.base}) and the change: ${problems}.`]
@@ -754,7 +759,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
-    try { const { quickFindings, baseRef } = await import('./trust.js'); r.data.findings.push(...quickFindings(dir, base ?? baseRef(dir))); } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
+    try { const { quickFindings, baseRef } = await import('./trust.js'); const quick = quickFindings(dir, base ?? baseRef(dir)); r.data.findings.push(...quick.findings); const had = new Set((r.data.details?.unchecked ?? []).map((u) => u.file)), more = quick.unchecked.filter((u) => !had.has(u.file)); if (more.length) r.data.details = { ...r.data.details, unchecked: [...r.data.details?.unchecked ?? [], ...more] }; } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
   }
   // The project's own linters (ESLint, Ruff, Hadolint, Gitleaks) on the changed lines, folded in
   // without repeating what the review said (cli/linters.js).

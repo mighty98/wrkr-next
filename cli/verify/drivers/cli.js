@@ -34,7 +34,7 @@ export function normalize(s) {
 // injectable for tests; the default spawns `cmd baseArgs… argv…` in `dir`.
 function runOne(dir, launch, argv, run) {
   const exec = run || ((d, l, a) => {
-    const r = spawnSync(l.cmd, [...(l.baseArgs || []), ...a], { cwd: d, encoding: 'utf8', timeout: 60_000, shell: true, windowsHide: true });
+    const r = spawnSync(l.cmd, [...(l.baseArgs || []), ...a], { cwd: d, encoding: 'utf8', timeout: 60_000, shell: true, windowsHide: true, maxBuffer: Infinity });
     return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr, timedOut: r.error?.code === 'ETIMEDOUT' };
   });
   const o = exec(dir, launch, argv) || {};

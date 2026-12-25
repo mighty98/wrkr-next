@@ -6,19 +6,20 @@
 // only the files it changed and those a question leads to, once for every question. A file that following a value leads to
 // is taken in when it is needed; one that has to be read first is added, and the graphs are opened again.
 import { serialize } from 'node:v8';
-import { BY_FOLDER, BY_PATH, isConfig, isPage, languageOf, load, prepare } from './load.mjs';
+import { BY_FOLDER, BY_PATH, isConfig, isPage, languageOf, load, prepare, roomNow } from './load.mjs';
 import { look } from './ports/look.mjs';
-import { LONG, changedBetween, filesWith, treeIdOf } from './project.mjs';
+import { LONG, changedBetween, filesWith, oursOf, treeIdOf } from './project.mjs';
 import { extractRouteInventory } from './routes/index.mjs';
-import { isGenerated, isTest } from './kinds.mjs';
 import { WAIT } from './early.mjs';
 import { givenOut } from './roots.mjs';
+import { openReaches } from './reaches/index.mjs';
 import { REST, changedUnits, pathOf, unit } from './units.mjs';
 import { rounds, versionsRead } from './rounds.mjs';
 import { differ, ids, read, reads, side } from './version.mjs';
 import { FEW, SHORT, lasts, looking, looksOf, wholeLook } from './whole.mjs';
 import { Who } from './who.mjs';
 
+const MANY = 'this change leads to more files than there is memory for';
 
 /** Is this file one that others find by the names in it? Then those a name leads to are added, and all is opened again. */
 const byName = (p) => { const l = languageOf(p); return !!l && !BY_PATH.has(l) && !BY_FOLDER.has(l); };
@@ -26,16 +27,18 @@ const byName = (p) => { const l = languageOf(p); return !!l && !BY_PATH.has(l) &
 export class Change {
   /**
    * @param say (text) => void: told what takes long, and why, before it does
+   * @param room () => how much may be open at once: see `roomNow`
    * @param about the changed files that will be asked about, when not all: of a project that is all new, only those are opened
    */
-  constructor(root, base, head, { say = () => {}, about = null } = {}) {
-    this.say = say;
-    this.root = root; this.base = base; this.head = head; this.first = false; this.opened = 0; this.asked = new Map(); this.alone = null; this.room = null;
+  constructor(root, base, head, { say = () => {}, about = null, room = roomNow } = {}) {
+    this.say = say; this.roomOf = room;
+    this.root = root; this.base = base; this.head = head; this.first = false; this.opened = 0; this.asked = new Map(); this.alone = this.missed = null; this.room = null;
     this.between = changedBetween(root, base, head);
-    this.paths = [...this.between.keys()].filter((p) => languageOf(p) && !isGenerated(p));
+    const ours = [oursOf(root, base), oursOf(root, head)], theirs = (p) => !!ours[this.between.get(p) ? 1 : 0].not(p);
+    this.paths = [...this.between.keys()].filter((p) => languageOf(p) && !theirs(p));
     const store = this.store = looksOf(root), key = this.key = treeIdOf(root, base), same = this.same = read(store, key), texts = new Map();
     const was = side(root, base, same ? new Map(same.ids.map((f) => [f.path, f])) : null, texts), files = new Map(was.files);
-    for (const [p, f] of this.between) if (!f) files.delete(p); else if (reads(p)) files.set(p, f);
+    for (const [p, f] of this.between) if (!f) files.delete(p); else if (reads(p) && !theirs(p)) files.set(p, f);
     this.versions = [was, side(root, head, files, texts)];
     // (what was kept is of the older version: there nothing has changed)
     was.changed = new Set(); this.versions[1].changed = new Set(this.paths);
@@ -47,15 +50,21 @@ export class Change {
   /** What was kept of the project at `base`, looked at now if it never was. */
   async kept() {
     this.look ??= await (this.looked ||= this.lookNow());
-    if (!this.look) throw new Error(this.alone);
+    if (!this.look) throw new Error(this.missed || this.alone);
     return this.look;
   }
   async lookNow() {
     const { store, key, root, base, versions: [was] } = this, older = this.older, last = older && read(store, older);
-    const got = this.same || (last && await caughtUp(last, was, store, key, read(store, `${older} who`)));
+    const got = this.same || (last && await caughtUp(last, was, store, key, read(store, `${older} who`), this.roomOf));
     if (got) return got;
     this.first = true;
-    return this.orAlone(() => wholeLook(root, base, key, { heard: this.say, begun: this.begun }));
+    if (this.alone) return null;
+    try { return await wholeLook(root, base, key, { heard: this.say, begun: this.begun }); } catch (e) {
+      // (who uses what may have been found all the same)
+      const why = String(e?.message || e);
+      if (looksOf(root).has(`${key} who`)) this.missed = why; else this.alone = why;
+      return null;
+    }
   }
   /** An earlier look at another commit, to go on from. */
   get older() { return this.same ? null : this.store.keys().filter((k) => !k.endsWith(' who')).at(-1); }
@@ -86,16 +95,18 @@ export class Change {
     const { root, head, store } = this, id = treeIdOf(root, head), key = id || `now ${process.pid} ${Date.now()}`, kept = id && read(store, `${key} who`);
     return kept || wholeLook(root, head, `${key} who`, { heard: this.say });
   }
+  /** Files that were left out because there was no memory for them. */
+  get out() { return this.room?.out || new Set(); }
   /** Why other files than the changed ones were not all looked at, or null. */
-  get unseen() { return this.alone || (this.room?.full ? 'this change leads to more files than there is memory for' : null); }
+  get unseen() { return this.alone || (this.room?.full ? MANY : null); }
   async orAlone(work) {
     if (this.alone) return null;
     try { return await work(); } catch (e) { this.alone = String(e?.message || e); return null; }
   }
 
-  /** Misfits between two sides that this change brought: see Graph.brokenSince. Throws when the project could not be looked at. */
+  /** Misfits between two sides that this change brought: see Graph.brokenSince. Throws when they could not be compared: the project could not be looked at, or there was no room for all it takes. */
   async broken() {
-    const changed = this.paths.filter((p) => !isTest(p));
+    const changed = this.paths.filter((p) => !this.versions.some((v) => v.tests.is(p)));
     if (!changed.length || this.whole) return [];
     const kept = await this.kept(), touched = await touchedBy(kept, ...this.versions, changed);
     if (!touched.length) return [];
@@ -105,6 +116,10 @@ export class Change {
       this.said = b.brokenSince(a);
     });
     this.opened = graphs[1].resolver.mods.size;
+    // a file that is there in one version and was left out in the other is no change: "no route" would be said of one that is there
+    if (this.room?.full) { this.said = []; throw new Error(MANY); }
+    // where a value could not be followed to its end, connections that hang on it were not compared
+    this.short = graphs.flatMap((g) => [...g.http.trace?.short || []]).filter((p, i, l) => p && l.indexOf(p) === i).sort();
     return this.said;
   }
 
@@ -135,7 +150,7 @@ export class Change {
       this.graphs = graphs;
       // everything that will be asked of these files later: what is missing for it is opened in the next round
       for (const p of this.again(graphs[1], now.around)) if (byName(p) && graphs[1].opened.has(p)) { graphs[1].inFile(p); graphs[1].proofs(p); }
-    }, true);
+    }, this.roomOf, this.paths);
     this.graphs = got.graphs; this.room = got.room;
     return this.graphs;
   }
@@ -166,14 +181,18 @@ export class Change {
     return { users, inFile: (path) => (asked.has(path) ? fresh : who).inFile(path, find), takers: (paths) => [...who.takers(paths).filter((p) => !asked.has(p)), ...fresh.takers(paths)].sort() };
   }
 
-  /** What was kept of one commit, for another one; null when there is too much between them. */
-  static async onwards(then, now, who) {
+  /** What has to be true for a line of one version to run (reaches/index.mjs). */
+  async reaches(which) { return openReaches(await this.graph(which), await this.links(which)); }
+
+  /** What was kept of one commit, for another one; null when there is too much between them, or no room for it here. */
+  static async onwards(then, now, who, roomOf = roomNow) {
     const c = Object.create(Change.prototype), paths = differ(then, now);
     if (paths.length * 2 > now.files.size) return null;
-    Object.assign(c, { versions: [then, now], paths, whole: false, alone: null, asked: new Map([['base', who]]), between: new Map(differ(then, now, () => true).map((p) => [p, null])) });
+    Object.assign(c, { versions: [then, now], paths, whole: false, alone: null, roomOf, asked: new Map([['base', who]]), between: new Map(differ(then, now, () => true).map((p) => [p, null])) });
     now.changed = new Set(paths); then.changed = new Set();
-    const graph = await c.graph('head'), asked = c.again(graph, who);
-    return who.without([...paths, ...asked]).hierarchy(graph.resolver, asked).ask(graph.resolver, asked).data();
+    const graph = await c.graph('head'), asked = c.again(graph, who), next = who.without([...paths, ...asked]).hierarchy(graph.resolver, asked).ask(graph.resolver, asked);
+    // (what was answered while a file had to be left out is not kept)
+    return c.room.full ? null : next.data();
   }
 
   /** Both ends of a field in one version: see Graph.field. Looked for in the files that have its name in them. */
@@ -256,18 +275,19 @@ async function askedAll({ root, base, versions: [was], store, key, say }) {
   return wholeLook(root, base, name, { heard: say });
 }
 
-/** A kept look, brought from its commit to this one: what the files between them decide is looked at again. */
-async function caughtUp(kept, now, store, key, who) {
+/** A kept look, brought from its commit to this one: what the files between them decide is looked at again. null when there is too much between them, or no room for it here: then it is looked at as a whole, in a process of its own. */
+export async function caughtUp(kept, now, store, key, who, roomOf = roomNow) {
   const v = { ...now }, then = { ...v, files: new Map(kept.ids.map((f) => [f.path, f])) }, between = differ(then, v);
   // most of it is another project now
   if (between.length * 2 > v.files.size) return null;
   if (who) { v.around = new Who(who); v.changed = new Set(between); }
-  const old = await touchedBy(kept, then, v, between.filter((p) => !isTest(p))), gone = new Set(old), stay = kept.joins.filter((j) => !gone.has(j)), had = new Set(stay.map((j) => j.key));
-  const always = [...between.filter((p) => !isTest(p)), ...kept.joins.flatMap((j) => j.inner)], found = [[kept, stay]], tried = new Set();
+  const old = await touchedBy(kept, then, v, between.filter((p) => !v.tests.is(p))), gone = new Set(old), stay = kept.joins.filter((j) => !gone.has(j)), had = new Set(stay.map((j) => j.key));
+  const always = [...between.filter((p) => !v.tests.is(p)), ...kept.joins.flatMap((j) => j.inner)], found = [[kept, stay]], tried = new Set();
   let routes = kept.routes;
   for (let start = old.flatMap((j) => filesOf(kept, j)); start;) {
     for (const p of start) tried.add(p);
-    const { value, graphs: [{ resolver }] } = await rounds([v], [...start, ...always], routes, ([g]) => g.resolver.alone(() => look(g.http, had)));
+    const { value, room, graphs: [{ resolver }] } = await rounds([v], [...start, ...always], routes, ([g]) => g.resolver.alone(() => look(g.http, had)), roomOf);
+    if (room?.full) return null;
     // a new request can reach a route whose handler is not here yet: that one is asked again, with it
     const missing = (j) => filesOf(value, j).filter((p) => v.known.has(p) && languageOf(p) && !tried.has(p) && !resolver.mods.has(p)), whole = value.joins.filter((j) => !missing(j).length), rest = value.joins.filter((j) => missing(j).length);
     found.push([value, whole]);

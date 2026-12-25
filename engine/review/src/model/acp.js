@@ -159,8 +159,14 @@ export class AcpAgent {
     return fail(`${m.method} is not offered by thewrkr`);
   }
 
-  /** One prompt in a fresh session; returns the agent's full text answer. model: a value from the agent's own choice, applied when it offers one. */
-  async prompt(text, { model = process.env.WRKR_AGENT_MODEL } = {}) {
+  /** Does the agent take pictures? It says so when it starts. */
+  async takesPictures() { return (await this.start())?.agentCapabilities?.promptCapabilities?.image === true; }
+
+  /**
+   * One prompt in a fresh session; returns the agent's full text answer. model: a value from the agent's own choice,
+   * applied when it offers one; pictures: as the API takes them, sent beside the text in their order.
+   */
+  async prompt(text, { model = process.env.WRKR_AGENT_MODEL, pictures = [] } = {}) {
     await this.start();
     const ns = await this.request('session/new', { cwd: this.cwd, mcpServers: [] });
     const { sessionId } = ns;
@@ -172,7 +178,7 @@ export class AcpAgent {
     const s = { text: '', usage: null, tools: 0, model: this.model }, t0 = Date.now();
     this.sessions.set(sessionId, s);
     try {
-      const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${NOTE}\n\n${text}` }] });
+      const r = await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${NOTE}\n\n${text}` }, ...pictures.map((p) => ({ type: 'image', mimeType: p.source.media_type, data: p.source.data }))] });
       return { text: s.text, stopReason: r?.stopReason, usage: s.usage || r?.usage || null, ms: Date.now() - t0, model: s.model || this.model, tools: s.tools };
     } finally { this.sessions.delete(sessionId); }
   }

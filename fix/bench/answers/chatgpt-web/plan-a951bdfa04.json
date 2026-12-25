@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The link holds only the GitHub icon, so its name comes from the icon. It leads to the project's GitHub repository. Name the destination with aria-label on the link itself. No visible text changes.",
+ "sites": [
+  {
+   "file": "src/lib/Footer.svelte",
+   "startLine": 23,
+   "endLine": 23,
+   "change": "add aria-label=\"View source on GitHub\" to the GitHub link"
+  }
+ ],
+ "risk": "low"
+}

@@ -28,10 +28,10 @@ export const OWN_SCRIPT = (origin) => `(${OWN})(${JSON.stringify(finder(origin)?
 // The two sides run on different ports, and error texts quote their address ("Refused to execute script from
 // http://127.0.0.1:8081/base.js"): the same error on both is not a new one. Compared with the address blanked.
 export const sameAddress = (s) => String(s).replace(/(https?:\/\/)(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):\d+/gi, '$1app');
-const newOnes = (b = [], h = []) => { const have = new Set(b.map(sameAddress)); return h.filter((x) => !have.has(sameAddress(x))); };
-/** What head has that base did not: { thrown, console, failed }. origins { b, h }: each side's own address, blanked first (problems already blanked are unharmed). */
-export function newProblems(b, h, origins = {}) {
+const newOnes = (b = [], h = [], often) => { const have = new Map(); for (const x of b.map(sameAddress)) have.set(x, (have.get(x) ?? 0) + 1); return h.filter((x) => { const k = sameAddress(x), n = have.get(k) ?? 0; if (often && n) have.set(k, n - 1); return !n; }); };
+/** What head has that base did not: { thrown, console, failed }. origins { b, h }: each side's own address, blanked first (problems already blanked are unharmed). often: one that came once and comes twice now is new as well; only where both stand at the same moment, for what comes every second comes more often to who waits longer. */
+export function newProblems(b, h, origins = {}, often = false) {
   const bb = origins.b && b ? blankOwn(b, origins.b) : b;
   const hh = origins.h && h ? blankOwn(h, origins.h) : h;
-  return { thrown: newOnes(bb?.thrown, hh?.thrown), console: newOnes(bb?.console, hh?.console), failed: newOnes(bb?.failed, hh?.failed) };
+  return { thrown: newOnes(bb?.thrown, hh?.thrown, often), console: newOnes(bb?.console, hh?.console, often), failed: newOnes(bb?.failed, hh?.failed, often) };
 }

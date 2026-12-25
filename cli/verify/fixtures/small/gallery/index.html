@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gallery</title>
+<style>@keyframes turn { to { transform: rotate(1turn) } } .busy { animation: turn 1s linear infinite; display: inline-block }</style></head>
+<body>
+<h1>Gallery</h1>
+<svg class="busy" width="20" height="20" aria-label="Busy"><circle cx="10" cy="10" r="8"><animate attributeName="r" values="4;8;4" dur="1s" repeatCount="indefinite"/></circle></svg>
+<p><img id="show" width="60" height="40" alt="Of the week"></p>
+<p><button id="next">Next</button> <button id="like"><img id="heart" width="16" height="16" alt="Like"></button></p>
+<p id="liked"></p>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

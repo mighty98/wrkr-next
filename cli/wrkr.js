@@ -72,13 +72,14 @@ Flags
                                  one status "the wrkr", one summary, inline comments
   --start CMD  --url URL  --base-url URL  --goal TEXT
                                  with verify: how to run your app, or where it runs; what the change should do
+  --max-minutes N                with verify: how long the walk through your app may take (default: 5)
   --repro FILE                   with verify: rerun a repro test (.wrkr/verify/*.json) against --url
 
 Everything runs on this computer. Exit codes: 0 pass, 1 blocking findings, 2 could not run.`;
 
 // wrkr check --review --verify: only these checks, each by its own name.
 const PICK = { review: 'review', security: 'security', accessibility: 'accessibility', a11y: 'accessibility', verify: 'verify' };
-const GLOBAL_VALUE = ['ai', 'base', 'pr', 'path', 'diff', 'url', 'goal', 'agent', 'out', 'checks', 'start', 'base-url', 'repro', 'scope', 'only', 'show', 'weeks', 'format', 'product', 'port'];
+const GLOBAL_VALUE = ['ai', 'base', 'pr', 'path', 'diff', 'url', 'goal', 'agent', 'out', 'checks', 'start', 'base-url', 'max-minutes', 'repro', 'scope', 'only', 'show', 'weeks', 'format', 'product', 'port'];
 const GLOBAL_FLAG = ['pre-commit', 'pre-push', 'commit', 'deps', 'json', 'sarif', 'apply', 'force', 'agents', 'yes', 'help', 'version', 'quiet', 'no-open', 'write', 'dry-run', 'post', 'whole', 'background', ...Object.keys(PICK)];
 
 export function parseArgs(argv) {
@@ -141,7 +142,7 @@ function depsFor(opts) {
     const runs = [];
     const d = defaultDeps({ root: process.cwd(), where: 'laptop', aiFlag: opts.ai ?? null });
     const record = d.record;
-    d.record = async (...a) => { const r = await record(...a); runs.push(r); return r; };
+    d.record = async (...a) => { const r = await record(...a); runs.push(r); (await import('./verify/watch.js')).tell({ run: r }); return r; };
     d.log = opts.quiet || opts.json ? () => {} : err;
     // Only somebody who sits in front of it gets a first part; everything else waits for the whole, one result.
     d.early = inFront(opts);
@@ -221,7 +222,7 @@ const isLocal = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.t
 let own = null;
 function ownUrl(files, log, base = null) {
   return own ??= (async () => {
-    const { ownApp, startApp, startVersions, showsPage } = await import('./verify/apps.js'), { gitRoot } = await import('./start.js');
+    const { ownApp, startApp, startVersions, showsPage } = await import('./verify/apps.js'), { Gate } = await import('./verify/gate.js'), { gitRoot } = await import('./start.js');
     const app = ownApp(process.cwd(), files ?? []);
     if (!app) return { why: null };
     if (app.barred) return { why: `${app.barred}. Give --url, where a copy without real data runs` };
@@ -230,7 +231,7 @@ function ownUrl(files, log, base = null) {
       process.on('exit', stop);
       // for a change, the version before it too: what was there already is not the change's
       const v = base ? await startVersions({ root: gitRoot(process.cwd()), mergeBase: base, start: app.start, dir: app.dir, log, keep: (f) => undo.push(f) })
-        : await startApp({ cmd: app.start, cwd: app.dir, log }).then((x) => { undo.push(x.stop); return { head: x.url, base: null }; });
+        : await Gate.open().then((gate) => { undo.push(() => gate.close()); return startApp({ cmd: app.start, cwd: app.dir, log, env: gate.env('head', process.env), begun: (child) => gate.copy('head').pids.add(child.pid) }); }).then((x) => { undo.push(x.stop); return { head: x.url, base: null }; });
       return await showsPage(v.head) ? { url: v.head, baseUrl: v.base, versions: v.base ? v : null, stop } : (stop(), { why: `${app.said} was tried, and it serves no page at /` });
     } catch (e) { return { why: `${app.said} was tried, and ${e.message.split('\n')[0].slice(0, 200)}` }; }
   })();
@@ -316,7 +317,7 @@ async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
     const url = opts.url ?? (process.env.WRKR_PREVIEW_URL || undefined);
     // No app to start: a world can still run the service (cli/verify/world.js) when Docker answers,
     // and the code itself is checked either way (the changed functions called on base and head).
-    r = await tool(deps, 'verify_change', { url, base_url: opts['base-url'] ?? (url && !opts.url ? process.env.WRKR_BASE_URL || undefined : undefined), start, base: opts.base, goal: opts.goal, ai: opts.ai });
+    r = await tool(deps, 'verify_change', { url, base_url: opts['base-url'] ?? (url && !opts.url ? process.env.WRKR_BASE_URL || undefined : undefined), start, base: opts.base, goal: opts.goal, ai: opts.ai, max_minutes: opts['max-minutes'] === undefined ? undefined : Number(opts['max-minutes']) });
   }
   if (r.exitCode === 2) { if (alone || check === 'review') { err(textOf(r)); process.exit(2); } }
   if (runs.length > before) return runs.at(-1);
@@ -408,7 +409,9 @@ function printRuns(rs, opts, ai) {
   const notRun = rs.filter((r) => r.summary.status === 'skipped' || r.summary.status === 'error');
   const ran = rs.filter((r) => !notRun.includes(r));
   const why = (r) => { const t = (r.summary.note ?? r.summary.headline ?? '').replace(/\s+/g, ' '); const m = /without a JSON report: (.*)$/.exec(t); return (m ? m[1] : t).slice(0, 170); };
-  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : 'Nothing found.';
+  // (What is open in one of them stands here as well: "nothing found" is said only where nothing is.)
+  const first = (say) => rs.map((r) => say(r.summary)).find(Boolean), but = first((s) => s.unproven), left = first(runsMod.openText), aside = first(runsMod.seenText) ?? '';
+  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}${aside}.` : !ran.length ? 'Nothing was checked.' : `${notRun.length ? 'No problems in what ran' : 'Nothing found'}${but ? `, but ${but}${aside}` : left ? `; ${left}` : ''}.`;
   out(head);
   const noAiReview = rs.some((r) => r.check === 'review' && r.ai?.source === 'none' && !notRun.includes(r));
   if (noAiReview) out('Not run: AI review (no AI): only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.');
@@ -417,8 +420,7 @@ function printRuns(rs, opts, ai) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);
@@ -527,18 +529,22 @@ async function checkCommand(checks, opts) {
     if (!opts.json && !opts.sarif) err(line);
     jobs.emit({ event: 'scope', mode: s.mode, line, base: s.base, only: s.only });
   }
+  const { before, tell } = await import('./verify/watch.js'), cut = before();   // (what an earlier program of this command had finished, when it had to be ended)
   const rs = [], later = [];
   deps.versions = async () => (await own)?.versions ?? null;
   deps.later = (f) => later.push(f);
   // Verify reads the change as a review does, and proves what it can: with both asked for, one reading serves both.
   const once = checks.includes('review') && checks.includes('verify') && opts.scopeOf?.mode === 'change' && !opts.pr && ai && ai.source !== 'none';
+  runs.push(...cut?.runs ?? []);
   for (const c of once ? [...checks.filter((x) => x !== 'review'), 'review'] : checks) {
+    tell({ check: c });
     if (!opts.json && !opts.sarif) err(`${NAMES[c]}...`);
     jobs.emit({ event: 'check', check: c, name: NAMES[c] });
-    const run = (once && c === 'review' && runs.findLast((r) => r.check === 'review')) || await runCheck(c, opts, deps, runs, { alone: checks.length === 1 });
+    const had = (once && c === 'review') || cut ? runs.findLast((r) => r.check.replace('-', '_') === c) : null;
+    const run = had ?? (cut?.check === c && c !== 'verify' ? await skippedRun(c, `the check itself came to a stop: ${cut.why}. That is a fault of the wrkr`, 'error') : null) ?? await runCheck(c, opts, deps, runs, { alone: checks.length === 1 });
     rs.push(run);
     const open = (run?.findings ?? []).filter((f) => !f.dismissed && !f.merged_into && f.state !== 'fixed');
-    jobs.emit({ event: 'checked', check: c, status: ['skipped', 'error'].includes(run?.summary?.status) ? run.summary.status : 'done', findings: open.length, blocking: run?.summary?.blocking ?? 0, note: run?.summary?.note ?? (run?.summary?.unproven ? run.summary.headline : null), unproven: !!run?.summary?.unproven, gap: run?.details?.screens_not_checked ? `Screens not checked: ${run.details.screens_not_checked}` : null, runId: run?.id ?? null });
+    jobs.emit({ event: 'checked', check: c, status: ['skipped', 'error'].includes(run?.summary?.status) ? run.summary.status : 'done', findings: open.length, blocking: run?.summary?.blocking ?? 0, note: run?.summary?.note ?? (run?.summary && (run.summary.unproven || runsMod.openText(run.summary)) ? run.summary.headline : null), unproven: runsMod.unsure(run?.summary), gap: run?.details?.screens_not_checked ? `Screens not checked: ${run.details.screens_not_checked}` : null, runId: run?.id ?? null });
   }
   // One problem, one finding: flows broken by one line, and one line found by several checks (cli/root-cause.js).
   rs.sort((a, b) => checks.indexOf(a.check.replace('-', '_')) - checks.indexOf(b.check.replace('-', '_')));
@@ -870,8 +876,9 @@ export async function run(argv = process.argv.slice(2)) {
   const rest = opts._.slice(1);
   if (opts.help && cmd) { out(HELP); return; }
   if (!opts.json && !opts.sarif && !opts.quiet && !opts.hookRun && cmd !== 'init' && existsSync(join(process.cwd(), '.wrkr', 'graph', 'looking.json'))) {
-    const { looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd());
+    const { fell, looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd()), no = !now && fell(process.cwd());
     if (now) err(`The first look at this project goes on in the background: ${told(now)}.`);
+    if (no) err(`The first look at this project ended: ${no.why}. ${no.again === null ? 'The next check tries it again' : 'It is tried again when more memory is free'}.`);
   }
   // --background: the same command, run without the terminal (cli/jobs.js).
   if (opts.background && ['check', 'review', 'security', 'verify'].includes(cmd)) {
@@ -948,6 +955,16 @@ export async function run(argv = process.argv.slice(2)) {
   }
 }
 
-import { pathToFileURL } from 'node:url';
+/** A command that verifies runs as a program of its own, and this one looks on (cli/verify/watch.js). */
+async function start(argv) {
+  if (!['check', 'verify'].includes(ALIASES[argv[0]] ?? argv[0])) return run(argv);
+  const { apart, inside } = await import('./verify/watch.js');
+  if (await inside()) return run(argv);
+  const { code, silent } = await apart(fileURLToPath(import.meta.url), argv);
+  if (silent) err(`wrkr: the check came to a stop a second time and was ended. That is a fault of the wrkr and not of your change; nothing is said about your change.`);
+  process.exitCode = silent ? 2 : code;
+}
+
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) run();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) start(process.argv.slice(2));
