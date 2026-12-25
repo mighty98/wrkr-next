@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHost, detectHost, describeHost, withGhToken } from './githost/index.js';
 import { walkthroughMarkdown, assessmentLine } from './walkthrough.js';
-import { QUESTIONS, notListedLine, questionLines, uncheckedLines } from './runs.js';
+import { QUESTIONS, notListedLine, questionLines, gapsOf } from './runs.js';
 
 const MARK = 'wrkr:state';
 const STATE_RE = /<!-- wrkr:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr:state (\{.*?\})\)/s;
@@ -99,8 +99,7 @@ export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['rev
   // (asked, not claimed: they stay in the summary and never become a comment on a line)
   const asked = runs.flatMap((r) => questionLines(r.details?.questions));
   if (asked.length) L.push('', ...(html ? [`<details><summary><b>${QUESTIONS}</b></summary>`, ''] : [`### ${QUESTIONS}`, '']), ...asked.map((q) => `- ${esc(q)}`), ...(html ? ['', '</details>'] : []));
-  const gaps = runs.flatMap((r) => uncheckedLines(r.details?.unchecked));
-  if (gaps.length) L.push('', '**Dependencies not checked for known vulnerabilities**', '', ...gaps.map((g) => `- ${esc(g)}`));
+  for (const [title, lines] of gapsOf(runs)) L.push('', `**${title}**`, '', ...lines.map((g) => `- ${esc(g)}`));
   const learned = runs.flatMap((r) => r.findings).filter((f) => f.learned).length;
   if (learned) L.push('', `${learned} finding${learned === 1 ? ' is' : 's are'} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (\`wrkr learnings\`, .wrkr/learnings.json).`);
   L.push('', `${html ? '<sub>' : '*'}One comment, updated on every push.${runUrl ? ` [Build](${runUrl}).` : ''} Settings: .wrkr.yml (pr.block_on, pr.max_inline).${html ? '</sub>' : '*'}`);

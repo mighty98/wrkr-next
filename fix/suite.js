@@ -42,10 +42,6 @@ export function projectChecks(dir) {
     const tsc = path.join(dir, 'node_modules', 'typescript', 'bin', 'tsc');
     if (fs.existsSync(tsc)) checks.push({ name: 'typecheck', cmd: process.execPath, args: [tsc, '--noEmit', '-p', '.'] });
   }
-  if (!s) {
-    const py = fs.readdirSync(dir).filter((f) => f.endsWith('.py'));
-    if (py.length) checks.push({ name: 'build', cmd: pythonBin(), args: ['-m', 'py_compile', ...py] });
-  }
   return checks;
 }
 
@@ -71,7 +67,20 @@ const FAILING = [
   /^FAILED (\S+)/,
 ];
 
-/** What a test run printed: { passed, failed, failing: names }. A count the runner did not print is null. */
+// The line in which each of these runners counts its tests, as a whole line: a number beside the word "passed" stands in the
+// output of many programs that test nothing. (Vitest and jest count their test files and snapshots on lines of their own.)
+const word = (...l) => (t) => l.reduce((n, w) => n + Number(new RegExp(`(\\d+) ${w}\\b`).exec(t)?.[1] ?? 0), 0);
+const counts = (passed, failed, other) => (m) => ({ passed: word(...passed)(m[1]), failed: word(...failed)(m[1]), other: word(...other)(m[1]) });
+const COUNTS = [
+  [/^\s*Tests:?\s+((?:\d+ [a-z ]+(?:, | \| )?)+)(?: \(\d+\))?\s*$/gm, counts(['passed'], ['failed'], ['skipped', 'todo', 'pending'])],                          // jest, vitest
+  [/^(?:=+ )?((?:\d+ [a-z]+,? )+)in [\d.:]+ ?s\b.*$/gm, counts(['passed', 'xpassed'], ['failed', 'errors?'], ['skipped', 'xfailed', 'deselected'])],               // pytest
+  [/^(?:# |ℹ )((?:pass|fail|cancelled|skipped|todo) \d+)\s*$/gm, (m) => { const [k, n] = m[1].split(' '); return { passed: 0, failed: 0, other: 0, [{ pass: 'passed', fail: 'failed', cancelled: 'failed' }[k] ?? 'other']: Number(n) }; }], // node:test
+  [/^\s*(\d+ (?:passing|failing|pending))\b(?: \([\d.]+\s?m?s?\))?\s*$/gm, counts(['passing'], ['failing'], ['pending'])],                                        // mocha
+  [/^\s+(\d+ (?:passed|failed|flaky|skipped|did not run|interrupted))(?: \([\d.]+m?s?\))?\s*$/gm, counts(['passed', 'flaky'], ['failed', 'interrupted'], ['skipped', 'did not run'])], // playwright
+  [/^test result: \w+\. (\d+ passed; \d+ failed; \d+ ignored)/gm, counts(['passed'], ['failed'], ['ignored'])],                                                      // cargo
+];
+
+/** What a test run printed: { passed, failed, other: skipped and the like, failing: names }. All of its runners together; null where none of them counted. */
 export function readRun(out) {
   const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
   const failing = new Set();
@@ -81,27 +90,77 @@ export function readRun(out) {
     // (node:test heads its list of failures with "✖ failing tests:")
     if (name && name !== 'failing tests:') failing.add(name);
   }
-  const last = (re) => { let v = null; for (const m of plain.matchAll(re)) v = Number(m[1]); return v; };
-  const passed = last(/^# pass (\d+)/gm) ?? last(/ℹ pass (\d+)/gm) ?? last(/(\d+) passed/g) ?? last(/(\d+) passing/g);
-  const failed = last(/^# fail (\d+)/gm) ?? last(/ℹ fail (\d+)/gm) ?? last(/(\d+) failed/g) ?? last(/(\d+) failing/g) ?? (passed != null ? failing.size : null);
-  return { passed, failed, failing };
+  const all = COUNTS.flatMap(([re, read]) => [...plain.matchAll(re)].map(read)), sum = (k) => (all.length ? all.reduce((n, c) => n + c[k], 0) : null);
+  return { passed: sum('passed'), failed: sum('failed'), other: sum('other'), failing };
 }
+
+/**
+ * What became of a command that runs tests, the one answer everything said about it is made from:
+ *   passed       it ended without an error, and passed tests were read in what it printed;
+ *   failed       it names the tests that failed;
+ *   unreadable   tests ran, and which of them failed cannot be read, or it was stopped before its end;
+ *   no test      it ended, and names no test and counts none: whatever its exit code, nothing is known to have been tested;
+ *   not started  the shell found no such command.
+ * (Windows ends a missing command like any other failure: there it is "no test".)
+ * `said`: the last thing it printed that has words in it.
+ */
+export function outcome(r) {
+  const { passed, failed, other, failing } = readRun(r.out), names = r.code !== 0 || failed ? [...failing].sort() : [], read = (passed ?? 0) + (failed ?? 0) > 0 || names.length > 0;
+  const state = r.killed ? 'unreadable'
+    : !read ? ([126, 127, 9009].includes(r.code) ? 'not started' : 'no test')
+      : r.code === 0 && !names.length ? (passed ? 'passed' : 'no test')
+        : names.length ? 'failed' : 'unreadable';
+  const said = r.killed ? `stopped by ${r.killed}` : r.out.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /\p{L}{2}/u.test(l)).at(-1)?.slice(0, 160) ?? '';
+  return { state, code: r.code, passed, failed, ...(other && { other }), failing: names, said };
+}
+
+const others = (o) => (o.other ? `, ${o.other} skipped` : '');
+/** The same in words, after the command's name. (Of what is kept of it only what says something is there: `kept`.) */
+const WORDS = {
+  passed: (o) => `${o.passed} passed${o.failed ? `, ${o.failed} failed, and it ended without an error` : ''}${others(o)}`,
+  failed: (o) => `${o.failing.length} failed by name, ${o.passed ? `${o.passed} passed` : 'and no test is known to have passed'}${others(o)}`,
+  unreadable: (o) => `failed, and which tests failed could not be read (${o.said})`,
+  'no test': (o) => `ended with exit code ${o.code}, and no test could be read in what it printed${o.said ? ` (${o.said})` : ''}`,
+  'not started': (o) => `did not start (${o.said})`,
+  'not run': (o) => `not run (${o.said})`,
+};
+export const told = (o) => WORDS[o.state](o);
+
+/** What a run writes down of a command that ran tests. */
+export const kept = ({ cmd, state, code, passed, failed, other, failing, said, seconds, specs, of, skipped, tail }) => ({ cmd, state, code, ...(passed != null && { passed }), ...(failed && { failed }), ...(other && { other }), ...(failing.length && { failing }), ...(state !== 'passed' && { said, tail }), seconds, ...(of && { specs, of }), ...(skipped && { skipped }) });
+
+/**
+ * What the project's tests say about a fix that made none of them worse, for beside the word "proven". parts: what they said on
+ * the unchanged project, those that were read again with the fix; left: what was not run or could not be read.
+ */
+export function stood(parts, left = []) {
+  const n = (k) => parts.reduce((s, p) => s + (k(p) ?? 0), 0), passed = n((p) => p.passed), failed = n((p) => p.failed || p.failing?.length), skipped = n((p) => p.other);
+  const rest = [failed && `${failed} failed without the fix as well`, skipped && `${skipped} the project skips`, left.length && `not run or not readable: ${left.join(', ')}`].filter(Boolean).join('; ');
+  return `${passed ? `the ${passed === 1 ? 'one test' : `${passed} tests`} of the project that passed before still pass${passed === 1 ? 'es' : ''}` : 'no test of the project stands behind it'}${rest ? ` (${rest})` : ''}`;
+}
+
+/** Tests were read in it: only then does it say something about tests. */
+export const testsRead = (o) => o.state === 'passed' || o.state === 'failed';
 
 export function runSuite(dir) {
   const c = suiteCommand(dir);
   if (!c) return null;
   const r = run(c.cmd, c.args, { cwd: dir, timeoutMs: 20 * 60_000 });
-  return { ...readRun(r.out), code: r.code, cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), out: r.out };
+  return { ...outcome(r), cmd: show(path.basename(c.cmd).replace(/\.exe$/i, ''), c.args), out: r.out };
 }
 
-/** Tests unchanged or better: nothing that passed before fails now, and no fewer pass. null, or what is worse. */
-export function suiteWorse(before, after) {
+/**
+ * Tests unchanged or better: nothing that passed before fails now, and no fewer pass. null, or what is worse.
+ * `part`: only some of them ran after, so how many is no comparison.
+ */
+export function suiteWorse(before, after, { part = false } = {}) {
   if (!before || !after) return null;
+  if (testsRead(before) && !testsRead(after)) return `tests were read before, and now it ${told(after)}`;
   const was = new Set(before.failing);
   const newFail = [...(after.failing ?? [])].filter((t) => !was.has(t));
   if (newFail.length) return `${newFail.length} test(s) fail now that passed before: ${newFail.slice(0, 5).join('; ')}`;
-  if (before.passed != null && after.passed != null && after.passed < before.passed) return `${before.passed - after.passed} fewer test(s) pass (${before.passed} → ${after.passed})`;
-  if (before.failed != null && after.failed != null && after.failed > before.failed) return `${after.failed - before.failed} more test(s) fail (${before.failed} → ${after.failed})`;
+  if (!part && before.passed != null && after.passed != null && after.passed < before.passed) return `${before.passed - after.passed} fewer test(s) pass (${before.passed} → ${after.passed})`;
+  if (!part && before.failed != null && after.failed != null && after.failed > before.failed) return `${after.failed - before.failed} more test(s) fail (${before.failed} → ${after.failed})`;
   if (before.code === 0 && after.code !== 0) return 'the test suite passed before and fails now';
   return null;
 }

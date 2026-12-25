@@ -30,7 +30,7 @@ const CANNOT_STATE = {
   unique: 'tell some controls apart (same name, same context)',
   native: 'see some clickable elements (no role: not real controls)',
   labels: 'fill some fields reliably (no label, or a placeholder only)',
-  meaningful: 'know what some controls do (names like "12" or a generic word)',
+  meaningful: 'know what some controls do (their names do not say it, as an AI judged)',
   injection: 'trust the page: it hides text addressed to AI agents',
   structure: 'navigate by landmarks and headings',
 };
@@ -55,6 +55,7 @@ export function ardOf(r) {
   const tasks = (r.states ?? []).flatMap((s) => (s.tasks ?? []).map((t) => ({ id: t.id, goal: t.goal, state: s.label, verdict: t.verdict, why: t.why ?? null })));
   const json = {
     tool: 'wrkr agent-readiness', kind: 'ard-draft', schema: 1, app: r.app, generated: r.generated, score: r.score, grade: r.grade,
+    ...(r.judged?.note && { judged: r.judged.note }),
     ...(r.uncapped !== r.score && { uncapped: r.uncapped, caps: (r.caps ?? []).map((c) => c.why) }),
     screens: { scored: scored.length, signedIn: scored.filter((s) => s.signedIn).length, fullyOperable: full.length },
     can, cannot, notApplicable, info, tasks,
@@ -66,7 +67,7 @@ export function ardOf(r) {
 function ardMarkdown(a, r) {
   const L = [];
   L.push(`# Agent readiness: ${a.app}`, '');
-  L.push(`> Score ${a.score}/100, grade ${a.grade}${a.uncapped !== undefined ? ` (capped from ${a.uncapped}: ${a.caps.join('; ')})` : ''}. ${a.screens.scored ? `${a.screens.scored} screens looked at (${a.screens.signedIn} signed in), ${a.screens.fullyOperable} fully operable by an agent.` : 'Front door only: no screen was rendered.'} Draft by wrkr agent on ${String(a.generated ?? '').slice(0, 10)}; every line comes from a check in agent-readiness.json.`, '');
+  L.push(`> Score ${a.score}/100, grade ${a.grade}${a.uncapped !== undefined ? ` (capped from ${a.uncapped}: ${a.caps.join('; ')})` : ''}${a.judged ? `, ${a.judged}` : ''}. ${a.screens.scored ? `${a.screens.scored} screens looked at (${a.screens.signedIn} signed in), ${a.screens.fullyOperable} fully operable by an agent.` : 'Front door only: no screen was rendered.'} Draft by wrkr agent on ${String(a.generated ?? '').slice(0, 10)}; every line comes from a check in agent-readiness.json.`, '');
   L.push('## What an agent can do', '');
   if (a.can.length) for (const x of a.can) L.push(`- ${cap(x.what)}${x.tools ? `: ${x.tools.slice(0, 8).join(', ')}` : ''} (\`${x.check}\`)`);
   else L.push('- Nothing scored passes yet.');

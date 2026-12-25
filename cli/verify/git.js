@@ -1,7 +1,7 @@
 // What changed: the base the change is compared with, the files and the diff; and a checkout of
 // the base in its own git worktree (so base and head run side by side).
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, symlinkSync, mkdirSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, symlinkSync, mkdirSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 const git = (cwd, args, { max = 64 * 1024 * 1024 } = {}) => {
@@ -79,13 +79,13 @@ const linksIn = (nm) => (isLink(nm) ? [nm] : packages(nm).flatMap((n) => { const
  * must be the base's, or the base would run the change it is compared with.
  */
 export function linkModules(root, dir) {
-  const real = realpathSync(root), at = (git(root, ['ls-files', '--', 'package.json', '*/package.json']) ?? '').split('\n').filter(Boolean).map((p) => dirname(p)).filter((d) => existsSync(join(root, d, 'node_modules')) && existsSync(join(dir, d)));
-  const link = (to, from) => { try { symlinkSync(to, from, lstatSync(realpathSync(to)).isDirectory() ? 'junction' : 'file'); } catch { /* a stale entry, or files cannot be linked here */ } };
+  const lead = realpathSync.native, real = lead(root), at = (git(root, ['ls-files', '--', 'package.json', '*/package.json']) ?? '').split('\n').filter(Boolean).map((p) => dirname(p)).filter((d) => existsSync(join(root, d, 'node_modules')) && existsSync(join(dir, d)));
+  const link = (to, from) => { try { symlinkSync(to, from, statSync(to).isDirectory() ? 'junction' : 'file'); } catch { /* a stale entry, or files cannot be linked here */ } };
   for (const d of new Set(['.', ...at])) {
     const from = join(root, d, 'node_modules'), to = join(dir, d, 'node_modules');
     if (!existsSync(from) || existsSync(to)) continue;
     const entries = folders(from).flatMap((n) => (n.startsWith('@') ? folders(join(from, n)).map((m) => join(n, m)) : /^\.(?!bin$|pnpm$|store$)/.test(n) ? [] : [n]));
-    const target = new Map(entries.map((n) => { try { return [n, realpathSync(join(from, n))]; } catch { return [n, null]; } }));
+    const target = new Map(entries.map((n) => { try { return [n, lead(join(from, n))]; } catch { return [n, null]; } }));
     mkdirSync(to, { recursive: true });
     for (const [n, t] of target) {
       if (!t) continue;

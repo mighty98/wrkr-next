@@ -42,6 +42,29 @@ export function scoreAll({ site = [], states = [] }) {
   return { score, grade: gradeOf(score), uncapped: raw, caps, parts };
 }
 
+/**
+ * How much of a score was judged: { of, judged, by, note }. of: the checks of a screen. by: who read the ones that need reading
+ * (null: nobody). note: in words, null when all were judged. The checks that nobody judged are in no score, so a score says so
+ * wherever it is shown.
+ */
+export function judgedOf(states, ids) {
+  const all = states.flatMap((s) => s.checks ?? []), open = [...new Set(all.filter((c) => c.open?.length).map((c) => c.id))], none = open.filter((id) => !all.some((c) => c.id === id && c.score !== null)), part = open.filter((id) => !none.includes(id));
+  if (!all.length) return { of: ids.length, judged: 0, by: null, note: null };
+  const say = (l, w) => `${l.length} of ${ids.length} checks of its screens ${w} (${l.map((id) => all.find((c) => c.id === id).title.toLowerCase()).join('; ')})`;
+  return { of: ids.length, judged: ids.length - none.length, by: all.find((c) => c.by)?.by ?? null, note: [none.length ? say(none, 'not judged') : '', part.length ? say(part, 'judged in part') : ''].filter(Boolean).join(', ') || null };
+}
+/** The score in words, never without what is not in it. */
+export const scoreText = (r) => `${r.score}/100, grade ${r.grade}${r.uncapped !== undefined && r.uncapped !== r.score ? ` (capped from ${r.uncapped})` : ''}${r.judged?.note ? `, ${r.judged.note}` : ''}`;
+/**
+ * Two results of one app beside each other: { was, is, why } where why says what was counted in one and not in the other. Then
+ * nothing is said of better or worse. Before 25 December 2026 names were judged by a list of 50 English words (no `judged` in it).
+ */
+export function compared(before, now) {
+  const how = (r) => (!r.judged ? 'by a list of English words' : r.judged.by ? `by ${r.judged.by}` : null), read = 'whether the names of controls say what they do', [a, b] = [how(before), how(now)];
+  const why = a === b ? null : `${read} was ${a ? `judged ${a}` : 'not judged'} then and is ${b ? `judged ${b}` : 'not judged'} now`;
+  return { was: before.score, is: now.score, why };
+}
+
 const round = (n) => Math.round(n * 10) / 10;
 
 // Operability check averages over states (for the summary table).

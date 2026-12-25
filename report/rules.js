@@ -112,14 +112,9 @@ export const WRKR_RULES = {
     fix: 'Do not autoplay audio, or stop it within 3 seconds, or offer a control at the start of the page to pause or mute it.',
   },
   'wrkr/alt-is-filename': {
-    title: 'Image alternative text is a file name',
-    why: 'The `alt` text of this image is a file name or a camera-generated name, which tells the user nothing about the image.',
+    title: 'Image alternative text is the name of its file',
+    why: 'The text of this image is exactly the name of its file. That says something only where the page is about the file itself, for example a list of files.',
     fix: 'Write `alt` text that conveys what the image shows or does in context, or use `alt=""` if it is purely decorative.',
-  },
-  'wrkr/alt-is-generic': {
-    title: 'Image alternative text may be meaningless',
-    why: 'The `alt` text is a generic word such as "image" or "photo". It might be adequate (rarely), so a person must judge.',
-    fix: 'Describe the purpose or content of the image, or use `alt=""` if it is decorative.',
   },
   'wrkr/decorative-image-with-title': {
     title: 'Decorative image has a title',
@@ -128,7 +123,7 @@ export const WRKR_RULES = {
   },
   'wrkr/autocomplete-missing': {
     title: 'Personal-data field may need an autocomplete purpose',
-    why: 'This field appears to collect information about the user (name, email, address, phone…) but has no `autocomplete` token, so browsers and assistive tools cannot fill it or show its purpose with icons.',
+    why: 'An AI read what this field asks for, and it is something about the person who fills it in. It has no valid `autocomplete` value, so browsers and assistive tools cannot fill it or show its purpose with icons.',
     fix: 'Add the matching token, e.g. `autocomplete="email"`, `autocomplete="given-name"`. If the field is not about the user, no change is needed.',
   },
   'wrkr/click-not-keyboard-accessible': {
@@ -161,24 +156,19 @@ export const WRKR_RULES = {
     why: 'This heading is more than one level below the previous heading (e.g. h2 then h4). Screen-reader users navigating by headings may think content is missing. Whether the structure is still correct needs a person.',
     fix: 'Use heading levels that reflect the outline (h2 under h1, h3 under h2…); style headings with CSS rather than choosing levels by size.',
   },
-  'wrkr/main-heading-misplaced': {
-    title: 'Main heading is not at the start of the main content',
-    why: 'The `h1` is not the first heading, or more than half of the page text comes before it, so it may not describe the page\'s main content.',
-    fix: 'Put one `h1` naming the page at the start of the main content.',
-  },
   'wrkr/link-purpose-unclear': {
-    title: 'Link text does not say where it goes',
-    why: 'The accessible name of this link is generic ("click here", "more", "read more"). When there is no surrounding sentence that explains it, the purpose cannot be determined; when there is, a person must judge whether that context is enough.',
+    title: 'Link does not say where it goes',
+    why: 'An AI read the name of this link with what stands around it (its sentence, list item, table cell, the heading above it, its description) and could not tell from them where it goes.',
     fix: 'Make the link text describe the destination, e.g. "Read the 2026 annual report", or add context with `aria-label` / `aria-describedby`.',
   },
   'wrkr/page-title-not-descriptive': {
     title: 'Page title does not describe the page',
-    why: 'The `<title>` is a placeholder such as "Untitled" or "Home page", so users cannot tell pages or tabs apart.',
+    why: 'An AI read the `<title>` with the headings and the start of the page: it does not say what the page is about, so users cannot tell pages or tabs apart.',
     fix: 'Give every page a unique title that names its topic, e.g. "Tickets – City Lights".',
   },
   'wrkr/instructions-rely-on-senses': {
     title: 'Instructions may rely on shape, colour, size or location',
-    why: 'This text refers to something only by how it looks or where it is ("the red button", "on the right"). Users who cannot see the layout cannot follow it.',
+    why: 'An AI read an instruction here that names something only by how it looks, where it is or how it sounds. Users who do not see or hear that cannot follow it.',
     fix: 'Name the thing as well, e.g. "Select Submit (the red button)".',
   },
   'wrkr/field-boundary-contrast': {
@@ -243,12 +233,12 @@ export const WRKR_RULES = {
   },
   'wrkr/text-styled-as-heading': {
     title: 'Text looks like a heading but is not marked up as one',
-    why: 'This short text is much larger (or larger and bold) than the body text and is followed by content, so it looks like a heading. Screen reader users navigate by headings and will not find it.',
+    why: 'This text stands out against the text after it, and an AI that got both took it for the heading of what follows. Screen reader users navigate by headings and will not find it.',
     fix: 'If it heads the content after it, use a heading element (`<h2>`…`<h6>`) at the right level and style that.',
   },
   'wrkr/list-not-marked-up': {
     title: 'Lines look like a list but are not marked up as one',
-    why: 'Consecutive lines start with a bullet character, a number or a small bullet image. Screen readers do not announce them as a list or say how many items it has.',
+    why: 'Consecutive lines start with a bullet character, a number or the same picture. Screen readers do not announce them as a list or say how many items it has.',
     fix: 'Use `<ul>` or `<ol>` with `<li>` items, and style the markers with CSS.',
   },
   'wrkr/moving-content-no-pause': {
@@ -258,12 +248,12 @@ export const WRKR_RULES = {
   },
   'wrkr/colour-only-groups': {
     title: 'Items may be told apart by colour alone',
-    why: 'Items in this list or table fall into groups that differ only in text colour, and the text before them gives the colours a meaning. People who cannot tell those colours apart cannot tell which item is which.',
+    why: 'Items in this list or table differ only in their text colour, and an AI that read them with the text around them found that the colour means something the words do not say. People who cannot tell those colours apart cannot tell which item is which.',
     fix: 'Add a cue that is not colour: a word ("poisonous"), an icon with a text alternative, or separate lists with headings.',
   },
   'wrkr/frame-title-unrelated': {
     title: 'Frame title may not describe the frame',
-    why: 'The frame\'s `title` shares no word with the title or main heading of the page inside it, so it may not tell screen reader users what the frame holds.',
+    why: 'An AI compared the frame\'s `title` with a picture of the frame and what could be read in it: it does not tell screen reader users what the frame holds.',
     fix: 'Give the frame a title that names its content, e.g. "Map of the venue".',
   },
   'wrkr/content-disappears-on-timer': {
@@ -288,7 +278,7 @@ export const WRKR_RULES = {
   },
   'wrkr/link-name-not-text': {
     title: 'Link text has no words',
-    why: 'The link\'s accessible name is only punctuation or symbols (such as "." or "»"), which tells a screen reader user nothing about where it goes.',
+    why: 'The link\'s accessible name is only punctuation or symbols (such as "." or "»"). Whether what stands around it says where it goes, a person has to judge.',
     fix: 'Put the words that describe the destination inside the link.',
   },
   'wrkr/link-colour-only-on-hover': {

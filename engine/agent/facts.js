@@ -42,7 +42,8 @@ export const WEBMCP_SHIM = `(() => { try {
 } catch {} })();`;
 
 // Everything is read on `page`; returns plain data (see the top comment).
-export async function agentFacts(page) {
+// seen: what controls of this page did when they were pressed, [{ path (CSS), did }].
+export async function agentFacts(page, { seen = [] } = {}) {
   const cdp = await page.context().newCDPSession(page);
   try {
     // 1. Pointer listeners (incl. addEventListener), as the WCAG pointer check marks them.
@@ -51,7 +52,9 @@ export async function agentFacts(page) {
       expression: `(() => { let n = 0; for (const el of document.querySelectorAll('body *')) { if (++n > 20000) break; const l = getEventListeners(el); if (l.click || l.mousedown || l.pointerdown || l.mouseup || el.hasAttribute('onclick')) el.setAttribute('data-wrkr-agclick', ''); } })()`,
     }).catch(() => {});
     // 2. The DOM side.
-    const dom = await page.evaluate(([NATIVE, ROLES, PATTERNS]) => {
+    const dom = await page.evaluate(([NATIVE, ROLES, PATTERNS, SEEN]) => {
+      const did = new Map();
+      for (const s of SEEN) { let e = null; try { e = document.querySelector(s.path); } catch { /* a path of another page */ } if (e) did.set(e, [...(did.get(e) ?? []), s.did]); }
       const INJ = PATTERNS.map(([s, f, why]) => [new RegExp(s, f), why]);
       const roleSel = ROLES.map((r) => `[role=${r}]`).join(',');
       const visible = (el) => { if (!el.checkVisibility?.({ visibilityProperty: true, opacityProperty: false })) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
@@ -75,7 +78,7 @@ export async function agentFacts(page) {
           const own = !!(el.labels?.length && [...el.labels].some((l) => l.innerText.trim())) || !!el.getAttribute('aria-label')?.trim() || !!el.getAttribute('aria-labelledby') || !!el.getAttribute('title')?.trim();
           label = { own, placeholder: !!el.getAttribute('placeholder')?.trim() };
         }
-        controls.push({ i: i++, tag, type: el.getAttribute('type'), attrRole: el.getAttribute('role'), native, field, label, href: tag === 'a' ? el.getAttribute('href') : null, context: contextOf(el), excerpt: excerpt(el) });
+        controls.push({ i: i++, tag, type: el.getAttribute('type'), attrRole: el.getAttribute('role'), native, field, label, href: tag === 'a' ? el.getAttribute('href') : null, context: contextOf(el), excerpt: excerpt(el), ...(did.has(el) && { did: did.get(el) }) });
       }
       // Pointer-only: a click listener on an element that is neither a control nor inside one.
       const pointerOnly = [];
@@ -117,7 +120,7 @@ export async function agentFacts(page) {
         password: [...document.querySelectorAll('input[type=password]')].some(visible),
         textLength: (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim().length,
       };
-    }, [NATIVE, INTERACTIVE_ROLES, INJECTION.map(([re, why]) => [re.source, re.flags, why])]);
+    }, [NATIVE, INTERACTIVE_ROLES, INJECTION.map(([re, why]) => [re.source, re.flags, why]), seen]);
     // 3. Roles and names from the accessibility tree, joined by backend node id.
     const ax = await axNames(cdp);
     for (const c of dom.controls) {
@@ -126,6 +129,7 @@ export async function agentFacts(page) {
       c.name = a?.name ?? '';
       c.ignored = a ? a.ignored : false;
       c.nameFrom = a?.from ?? null;
+      if (a?.place) c.place = a.place;
     }
     dom.controls = dom.controls.filter((c) => !c.ignored);
     // A field named only by its placeholder (Ora: "placeholders don't count").
@@ -158,5 +162,52 @@ async function axNames(cdp) {
     const from = used ? (used.type === 'placeholder' || used.attribute === 'placeholder' || used.attribute === 'aria-placeholder' ? 'placeholder' : used.attribute ?? used.type) : null;
     out.set(tag, { role: n.role?.value ?? null, name: String(n.name?.value ?? '').trim(), ignored: !!n.ignored, from });
   }
+  const read = readingOf(nodes, (n) => tagOf.get(n.backendDOMNodeId));
+  for (const [tag, a] of out) a.place = read.get(tag) ?? null;
+  return out;
+}
+
+/** Of what stands around a control: enough to understand what it is. */
+export const AROUND = 300;
+const ending = (t) => (t.length > AROUND ? `…${t.slice(-AROUND)}` : t);
+/** The controls beside one, from it to both sides as far as there is room. */
+const near = (beside, at) => {
+  if (beside.length < 2) return '';
+  let [a, b] = [at, at], n = beside[at].length;
+  for (let on = true; on;) {
+    const l = a > 0 && n + beside[a - 1].length + 2 <= AROUND, r = b < beside.length - 1 && n + beside[b + 1].length + 2 <= AROUND;
+    on = l || r;
+    if (l && (!r || at - a <= b - at)) n += beside[--a].length + 2; else if (r) n += beside[++b].length + 2;
+  }
+  return `${a > 0 ? '…, ' : ''}${beside.slice(a, b + 1).map((x, i) => (a + i === at ? `[${x}]` : x || '(no name)')).join(', ')}${b < beside.length - 1 ? ', …' : ''}`;
+};
+
+const CONTENT = 'contents'; // (a name made of what is inside: that is read anyway)
+const NOTHING = new Set(['generic', 'none']); // (WAI-ARIA: a container without a meaning of its own)
+/**
+ * Where controls stand, as the accessibility tree is read, from the first to the last: Map tag -> { in: what it lies in, from the
+ * outside, each with the name its author gave it; heading: the last one before it; before: the text between the control before that
+ * is not beside it, and those beside it; beside: the names of the controls with its role up to the next text, in their order, itself
+ * in brackets }. tagOf: the control a node is.
+ */
+export function readingOf(nodes, tagOf) {
+  const by = new Map(nodes.map((n) => [n.nodeId, n])), out = new Map(), val = (x) => String(x?.value ?? '').replace(/\s+/g, ' ').trim();
+  let heading = '', text = [], run = [], before = '';
+  const walk = (n, within) => {
+    const role = val(n.role), tag = n.ignored ? undefined : tagOf(n);
+    if (tag !== undefined) {
+      if (text.length) { before = text.join(' '); text = []; run = []; }
+      const me = { role, name: val(n.name) }, place = { in: within, heading, before, run, me };
+      run.push(me); out.set(tag, place);
+      return; // (what is inside a control is its name)
+    }
+    if (role === 'StaticText') { if (!n.ignored && val(n.name)) text.push(val(n.name)); return; }
+    if (role === 'heading' && !n.ignored) heading = val(n.name);
+    const given = (n.name?.sources ?? []).find((s) => s.value && !s.superseded)?.type !== CONTENT ? val(n.name) : '';
+    const deeper = n.ignored || NOTHING.has(role) || !n.parentId ? within : [...within, given ? `${role} "${given}"` : role];
+    for (const c of n.childIds ?? []) if (by.has(c)) walk(by.get(c), deeper);
+  };
+  for (const n of nodes) if (!n.parentId) walk(n, []);
+  for (const [tag, { run: r, me, ...p }] of out) { const l = r.filter((x) => x.role === me.role); out.set(tag, { in: p.in, heading: p.heading, before: ending(p.before), beside: near(l.map((x) => x.name), l.indexOf(me)) }); }
   return out;
 }

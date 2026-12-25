@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/components/BoardList.tsx",
+   "startLine": 58,
+   "endLine": 60,
+   "replacement": "          <button\n            type=\"reset\"\n            aria-label=\"Clear filter\"\n            class=\"h-6 w-6 border-solid border-1 border-color-primary bg-primary text-secondary text-medium cursor-pointer\""
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The icon-only reset button sits beside the Filter field inside the filter form, so it clears the filter, and aria-label=\"Clear filter\" names that action without adding visible text."
+}

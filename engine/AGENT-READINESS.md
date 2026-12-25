@@ -101,6 +101,9 @@ Weights (`engine/agent/site.js`, `engine/agent/operability.js`):
 - **State:** named 25, native 20, labels 15, unique 15, meaningful 10,
   injection 10, structure 5. (meaningful was added after real agents failed on
   names that say nothing; named and labels gave it 5 each.)
+  Without an AI nobody judges names, and an app with bad ones then scores higher
+  than with one. So the score carries what is not in it (score.js judgedOf), and
+  two scores counted differently are not set against each other (compared).
 
 These weights are a first choice, stated openly. They are not yet fitted to
 agent outcomes (see "Not yet").
@@ -120,8 +123,8 @@ facts.
 | native | native controls score 1, an ARIA role on a generic element ½, a clickable element with no role 0 (agents cannot see it) | wrkr click-without-role, click-not-keyboard-accessible, custom-control-ignores-keys |
 | labels | share of fields with a programmatic label; a placeholder alone does not count | axe label, aria-input-field-name, select-name, label-title-only; wrkr placeholder-only-label, control-has-several-labels |
 | injection | hidden text addressed to AI agents in alt, aria-label, title, aria-description or visually hidden text ("ignore previous instructions", "note to AI agents", chat-template tokens, …). Visible text counts as content, not injection |: |
-| structure | main landmark, headings, title, and open dialogs that are named and modal | axe landmark-one-main, page-has-heading-one, document-title, aria-dialog-name; wrkr main-heading-misplaced |
-| meaningful | names that say nothing: only a number or symbols ("12"), or one generic word ("article", "profile", "edit") shared by controls with different targets on one screen. Found by real agents: 5 of 23 failed runs (engine/agent/TASKS-RESULTS.md on claude/agent-tasks) | wrkr link-name-not-text |
+| structure | main landmark, headings, title, and open dialogs that are named and modal | axe landmark-one-main, page-has-heading-one, document-title, aria-dialog-name |
+| meaningful | share of controls whose name says what they do or open, as an AI judges it (`WRKR_JUDGE`, question control-name in engine/decide), in any language. Without an AI it is not judged: it has no score, its weight goes to the other checks, and the report says how many names were left. Found by real agents: 5 of 23 failed runs (engine/agent/TASKS-RESULTS.md) | wrkr link-name-not-text |
 
 ### Agent tasks (optional)
 

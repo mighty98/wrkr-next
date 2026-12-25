@@ -194,6 +194,9 @@ Same rules as above (truth = the labels, no false fail, universal rules, measure
 | **round 2, defaults** | **37 of 104** | **78** | **0** | **0** | 2 |
 | round 2, with the judge (`WRKR_JUDGE=claude`) | 37 of 104 | **83** (not reported: 3) | 0 | 0 | 2 |
 
+(Since 25 December 2026 the judge is asked whether colour tells items apart and whether the title of a frame fits. Without an AI both are
+"not judged". The row "defaults" was measured with the two review rules named below, and has not been measured again.)
+
 What changed:
 - **Not reported at all (11 → 8 with defaults).** For each: can the wrkr see it, and can it decide it?
   - Colour as the only cue (GOV.UK): seen, not decided. New review rule `colour-only-groups` (1.4.1):
@@ -230,6 +233,9 @@ What changed:
   are installed (not in this build: skipped and logged), then Claude (`WRKR_JUDGE_MODEL`, default
   `claude-sonnet-5-5`). Off by default; every call's tokens and cost go to `WRKR_JUDGE_LOG`; the
   test suite uses the mock provider (`node --test engine/decide/judge.test.mjs`).
+
+(Since 25 December 2026 the questions are worded anew and asked of every link and picture. The numbers here are of the old
+ones; those of the new are in [HEURISTICS.md](HEURISTICS.md), "The judge".)
 
 **Judge precision and recall** (`node bench/judge/measure.mjs`; per question, answers "not met"):
 

@@ -11,7 +11,8 @@
 //   fixed       open, not seen, and a page it was seen on was scanned again
 //               without check errors (so its absence is a measurement)
 //   unverified  open, not seen, but none of its pages was re-checked cleanly
-//               (page not scanned this run, or a check errored there)
+//               (page not scanned this run, a check errored there, or only a judge finds
+//               it and nobody was asked)
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha, FINGERPRINT_SCHEME } from './findings.js';
@@ -75,7 +76,7 @@ export class Store {
 
   // Classify this run's findings against the registry; returns the delta
   // without writing anything.
-  delta(findings, cleanPages) {
+  delta(findings, cleanPages, lookedFor = () => true) {
     const reg = this.registry(findings);
     const current = new Set(findings.map((f) => f.fingerprint));
     const status = {};
@@ -87,7 +88,7 @@ export class Store {
     for (const [fp, r] of Object.entries(reg.findings)) {
       if (r.status !== 'open' || current.has(fp)) continue;
       const item = { fingerprint: fp, rule: r.rule, sc: r.sc, kind: r.kind, locator: r.locator, pages: r.pages };
-      (r.pages.some((p) => cleanPages.has(p)) ? fixed : unverified).push(item);
+      (r.pages.some((p) => cleanPages.has(p) && lookedFor(r.rule, p)) ? fixed : unverified).push(item);
     }
     return { status, fixed, unverified, previousRuns: this.ledger().length };
   }

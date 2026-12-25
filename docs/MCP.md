@@ -16,7 +16,7 @@ Code: [cli/mcp.js](../cli/mcp.js) (transport), [cli/mcp-tools.js](../cli/mcp-too
 | `check_accessibility` | `url` or `app` (folder with a built site), `pages`, `routes` | WCAG 2.2 failures, each with an id |
 | `check_agent_readiness` | `url`, `pages[]` | can AI agents find, read and use the site |
 | `list_findings`, `explain_finding`, `dismiss_finding` | `id` | act on a finding of the latest runs |
-| `fix_finding` | `id`, `path`, `apply`, `use_model` | a fix for one finding |
+| `fix_finding` | `id`, `path`, `apply`, `use_model`, `max_minutes` | a fix for one finding |
 | `fix` | `id` or `report`, `path`, `agent`, `apply`, `deliver`, `deps` | review and security fixes, proven on a copy |
 | `background_runs` | `action`, `id`, `checks`, `scope`, `only`, `url` | start, follow, stop and resume long checks |
 

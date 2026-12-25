@@ -23,44 +23,6 @@
     }
    }
   },
-  "wrkr/alt-is-filename": {
-   "fail": true,
-   "basis": "certain",
-   "certain": "F30 (1.1.1): an image whose alt, the name AT receives (no aria-label, no presentation role), is exactly a file name (\"chart.png\"). Informative, it has no description; decorative, it is not ignorable (F39). Camera-style names without an extension (\"dsc 1234\"): review.",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
-  "wrkr/alt-is-generic": {
-   "fail": true,
-   "basis": "certain",
-   "certain": "F30 (1.1.1): an image whose alt is exactly a placeholder word: image, picture, photo, graphic, icon, img, spacer, blank (failing as above). \"arrow\", \"bullet\" (may describe the picture) and generic action words on image controls: review.",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
   "wrkr/animated-gif-no-pause": {
    "fail": true,
    "basis": "pooled",
@@ -128,24 +90,6 @@
    }
   },
   "wrkr/audio-needs-transcript": {
-   "fail": false,
-   "basis": "unmeasured",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
-  "wrkr/autocomplete-missing": {
    "fail": false,
    "basis": "unmeasured",
    "evidence": {
@@ -642,24 +586,6 @@
     }
    }
   },
-  "wrkr/instructions-rely-on-senses": {
-   "fail": false,
-   "basis": "unmeasured",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
   "wrkr/keyboard-trap": {
    "fail": true,
    "basis": "act",
@@ -816,44 +742,6 @@
     }
    }
   },
-  "wrkr/link-name-not-text": {
-   "fail": true,
-   "basis": "certain",
-   "certain": "F89-like (2.4.4, 4.1.2): a link whose name has no letter or digit (not an emoji) and that has no programmatically determined context at all (as above). With some context: review.",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
-  "wrkr/link-purpose-unclear": {
-   "fail": true,
-   "basis": "certain",
-   "certain": "F63/F84 in context (2.4.4): a link named only by a generic phrase (\"read more\", \"click here\"; single words such as \"go\" or \"info\" are never certain) with no programmatically determined context at all: no other word in its whole landmark or section (which holds its sentence, paragraph, list item, cell and headings, H77-H81), in the region's name, in its header cells or in aria-describedby (ARIA1). With any context: review.",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
   "wrkr/list-item-outside-list": {
    "fail": true,
    "basis": "certain",
@@ -874,24 +762,6 @@
    }
   },
   "wrkr/list-not-marked-up": {
-   "fail": false,
-   "basis": "unmeasured",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
-  "wrkr/main-heading-misplaced": {
    "fail": false,
    "basis": "unmeasured",
    "evidence": {
@@ -996,24 +866,6 @@
     },
     "independent": {
      "TP": 1,
-     "FP": 0
-    }
-   }
-  },
-  "wrkr/page-title-not-descriptive": {
-   "fail": false,
-   "basis": "unmeasured",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
      "FP": 0
     }
    }
@@ -1276,24 +1128,6 @@
    "evidence": {
     "realSites": {
      "TP": 1,
-     "FP": 0
-    },
-    "act": {
-     "TP": 0,
-     "FP": 0
-    },
-    "independent": {
-     "TP": 0,
-     "FP": 0
-    }
-   }
-  },
-  "wrkr/text-styled-as-heading": {
-   "fail": false,
-   "basis": "unmeasured",
-   "evidence": {
-    "realSites": {
-     "TP": 0,
      "FP": 0
     },
     "act": {

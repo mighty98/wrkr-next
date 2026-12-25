@@ -1,6 +1,7 @@
 // The HTML report: one self-contained file (inline CSS, JS and screenshots),
 // readable without JavaScript (filters are progressive enhancement), built to
 // pass the wrkr's own scan.
+import { openWords } from '../engine/decide/questions.js';
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Inline `code` in templated explanations.
 const md = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -237,7 +238,7 @@ export function renderHtml(report, shots = {}) {
 <li><strong>${firstRun ? '–' : d.new + d.regressed}</strong> new or regressed${firstRun ? ' (first run)' : ''}</li>
 <li><strong>${firstRun ? '–' : d.fixed}</strong> fixed since last run</li>
 </ul>
-<p>A <strong>failure</strong> is a measured violation of a WCAG 2.2 success criterion. An item that <strong>needs review</strong> is something the wrkr detected but cannot decide: a person must judge it. Findings with the same rule and the same markup are grouped as one component. Severity is reported as the outcome and the WCAG conformance level of the criterion (A is the minimum level); the wrkr does not invent impact scores.</p>
+<p>A <strong>failure</strong> is a measured violation of a WCAG 2.2 success criterion. Where an AI judged something, the finding says so and names the words it went by. An item that <strong>needs review</strong> is something the wrkr detected but cannot decide: a person must judge it. Findings with the same rule and the same markup are grouped as one component. Severity is reported as the outcome and the WCAG conformance level of the criterion (A is the minimum level); the wrkr does not invent impact scores.</p>
 <div class="table-wrap" tabindex="0" role="group" aria-label="Findings by WCAG criterion (scrolls sideways on small screens)"><table>
 <caption>Findings by WCAG criterion</caption>
 <thead><tr><th scope="col">Criterion</th><th scope="col">Level</th><th scope="col" class="n">Failures</th><th scope="col" class="n">Needs review</th></tr></thead>
@@ -288,6 +289,7 @@ ${failCount ? section('fail', report.findings, report, shots) : '<p>No failures 
 <section data-section="review" aria-labelledby="review">
 <h2 id="review">Needs human review</h2>
 <p class="note">These items are <strong>not</strong> failures. The wrkr found something that may fail a criterion but cannot decide on its own (for example whether alternative text is meaningful or whether a link's context explains it). Each needs a person to judge; record the decision and it will persist across runs.</p>
+${(s.notJudged ?? []).length ? `<p class="note"><strong>Not judged, neither passed nor failed.</strong> ${openWords(s.notJudged).map((w) => esc(`${w[0].toUpperCase()}${w.slice(1)}.`)).join(' ')} A person has to look at these, or an AI you name with <code>WRKR_JUDGE</code>.</p>` : ''}
 ${reviewCount ? section('review', report.findings, report, shots) : '<p>Nothing needs review.</p>'}
 <p class="empty-filtered" hidden>No review items match the filters.</p>
 </section>

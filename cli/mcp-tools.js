@@ -9,6 +9,8 @@
 // Every result is also kept as the latest report of its area (.wrkr/latest/<area>.json),
 // served as an MCP resource. The JSON of the review and security engines: docs/MCP.md.
 import { hide } from '../engine/secrets/index.js';
+import { openWords } from '../engine/decide/questions.js';
+import { scoreText } from '../engine/agent/score.js';
 import { z } from 'zod';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
@@ -145,6 +147,8 @@ function summarizeCode(area, data) {
   if (data.findings.length) L.push('Use explain_finding or fix_finding with an id.');
   const gaps = area === 'security' ? uncheckedLines(data.details?.unchecked) : [];
   if (gaps.length) L.push('Dependencies not checked for known vulnerabilities:', ...gaps.map((g) => `- ${g}`));
+  const apart = area === 'review' ? uncheckedLines(data.details?.unchecked) : [];
+  if (apart.length) L.push('Not looked at:', ...apart.map((g) => `- ${g}`));
   const unused = area === 'security' ? unusedLine(data.details?.unreachable) : '';
   if (unused) L.push(unused);
   if (area === 'security') {
@@ -324,6 +328,7 @@ export function makeTools(deps) {
           if (before) deps.log?.(`  ${before} there before this change, not listed (all of them: ${join(outDir, 'report.html')})`);
           const L = [`Accessibility of ${app ?? url}: ${s.fail} failures, ${s.review} to review, on ${ok}/${report.pages.length} pages checked.`];
           if (s.delta?.previousRuns) L.push(`Since the last check: ${s.delta.new} new, ${s.delta.regressed} regressed, ${s.delta.fixed} fixed.`);
+          for (const w of openWords(s.notJudged ?? [])) L.push(`${w[0].toUpperCase()}${w.slice(1)}.`);
           for (const p of report.pages.filter((x) => x.status !== 'ok')) L.push(`Not checked: ${p.key}: ${p.error ?? p.status}`);
           for (const f of report.findings.slice(0, 15)) L.push(`- [${f.kind}, ${f.level}] ${f.explanation?.title ?? f.rule} (WCAG ${f.sc.join(', ') || 'best practice'}): ${f.locator}  id: ${f.fingerprint.slice(0, 12)}`);
           if (report.findings.length > 15) L.push(`... and ${report.findings.length - 15} more (resource wrkr://report/accessibility).`);
@@ -352,11 +357,12 @@ export function makeTools(deps) {
         const r = await deps.agentReadiness({ urls: [url, ...pages], log: deps.log });
         saveLatest(deps.root, 'agent-readiness', { target: url, result: r });
         await deps.record?.('agent_readiness', { result: r });
-        const L = [`Agent readiness of ${r.app}: ${r.score}/100, grade ${r.grade}${r.uncapped !== r.score ? ` (capped from ${r.uncapped})` : ''}.`];
+        const L = [`Agent readiness of ${r.app}: ${scoreText(r)}.`];
         for (const c of r.caps ?? []) L.push(`Capped at ${c.max}: ${c.why}`);
         for (const c of r.site.filter((x) => x.status === 'fail' || x.status === 'partial')) L.push(`- ${c.status}: ${c.title}  id: agent:${c.id}`);
+        for (const n of r.notJudged ?? []) L.push(`- not judged, because ${n.why}: whether ${n.names} names of controls say what the control does. They are in no score.`);
         if (r.next?.length) { L.push('Fixes worth the most:'); for (const n of r.next.slice(0, 5)) L.push(`- +${n.gain} points: ${n.fix}  (id: agent:${n.check})`); }
-        return result(L.join('\n'), { score: r.score, grade: r.grade, caps: r.caps, parts: r.parts, site: r.site.map((c) => ({ id: `agent:${c.id}`, status: c.status, title: c.title, points: c.points })), operability: r.operability, next: r.next });
+        return result(L.join('\n'), { score: r.score, grade: r.grade, judged: r.judged ?? null, caps: r.caps, parts: r.parts, site: r.site.map((c) => ({ id: `agent:${c.id}`, status: c.status, title: c.title, points: c.points })), operability: r.operability, next: r.next });
       },
     },
     {
@@ -469,8 +475,9 @@ export function makeTools(deps) {
         path: z.string().optional().describe('repository folder (default: the current project)'),
         apply: z.boolean().optional().describe('apply the patch to the working tree (default false: return it only)'),
         use_model: z.boolean().optional().describe('accessibility: also let the fix agent write fixes with your own model key (ANTHROPIC_API_KEY; costs model calls). Default false: rule-based fixes only'),
+        max_minutes: z.number().positive().optional().describe('accessibility: start no measurement of a change and no press after this many minutes (default: no limit); what was not done because of it is said'),
       },
-      async run({ id, path, apply = false, use_model = false}) {
+      async run({ id, path, apply = false, use_model = false, max_minutes }) {
         const dir = resolve(deps.root, path ?? '.');
         const hit = findFinding(deps.root, id);
         if (!hit) return problem(`No finding ${id} in the latest reports. Run a check first.`);
@@ -484,7 +491,7 @@ export function makeTools(deps) {
         const out = join(deps.root, '.wrkr', 'fix');
         const pagesOf = [...new Set(hit.finding.occurrences.map((o) => o.page ?? o.key ?? '/').map((p) => String(p).split(' @')[0]))];
         let r;
-        try { r = await deps.runFix({ repo: dir, out, paths: pagesOf.length ? pagesOf : ['/'], pages: Math.max(1, pagesOf.length), viewport: { width: 1280, height: 800 }, apply: false, maxIsolation: 15, keepWork: false, log: deps.log, agent: use_model ? {} : null }); } catch (e) {
+        try { r = await deps.runFix({ repo: dir, out, paths: pagesOf.length ? pagesOf : ['/'], pages: Math.max(1, pagesOf.length), viewport: { width: 1280, height: 800 }, apply: false, maxIsolation: 15, keepWork: false, ...(max_minutes && { deadline: Date.now() + max_minutes * 60_000 }), log: deps.log, agent: use_model ? {} : null }); } catch (e) {
           return problem(`${explainText(hit)}\n\nNo proven fix: ${e.message}. An accessibility fix is proven on a copy of the built site (a folder with index.html, or what npm run build writes); a site only your server renders cannot be served that way.`);
         }
         const rec = r.fixes.find((x) => x.fingerprint === hit.finding.fingerprint);
@@ -493,7 +500,7 @@ export function makeTools(deps) {
         if (!rec) return result(`${explainText(hit)}\n\nThe fix run did not see this finding on the rebuilt copy (it checked ${r.pages.join(', ')}). Report: ${join(out, 'FIXES.md')}`);
         if (rec.status !== 'proven') return result(`${explainText(hit)}\n\nNo proven fix: ${rec.status}${rec.why ? ` (${rec.why})` : ''}.${rec.advice ? ` ${rec.advice}` : ''}${rec.change ? ` To read before use: ${rec.change}` : ''}\nReport: ${join(out, 'FIXES.md')}`);
         if (apply) return applyPatch(deps, dir, patchText, id);
-        return result(`Fixed and proven: the finding is gone on the rebuilt copy and nothing regressed.\nPatch (all proven fixes of this run; not applied): ${patchFile}\nApply from the repository's top level: git apply "${patchFile}" (or fix_finding with apply=true).`, { fix: rec, patch: patchFile });
+        return result(`Fixed and proven. What stands behind it: ${rec.backing}.\nPatch (all proven fixes of this run; not applied): ${patchFile}\nApply from the repository's top level: git apply "${patchFile}" (or fix_finding with apply=true).`, { fix: rec, patch: patchFile, backing: rec.backing });
       },
     },
     {
@@ -695,7 +702,8 @@ export async function shipFixes(deps, dir, fixes, { mode, prNumber = null, title
 
 export function codeFixSummary(r) {
   const n = (l) => r.fixes.filter((f) => f.label === l).length;
-  return `${r.fixes.length} finding(s): ${n('proven')} proven, ${n('no proven fix')} without a proven fix, ${n('suggestion')} suggestion(s). AI: ${r.ai}; cost $${(r.cost ?? 0).toFixed(4)}.`;
+  const tested = r.fixes.filter((f) => f.label === 'proven' && f.steps?.some((s) => s.name === 'tests' && s.result === 'unchanged or better')).length;
+  return `${r.fixes.length} finding(s): ${n('proven')} proven${n('proven') ? ` (for ${tested} of them the project's own tests came out no worse than before)` : ''}, ${n('no proven fix')} without a proven fix, ${n('suggestion')} suggestion(s). AI: ${r.ai}; cost $${(r.cost ?? 0).toFixed(4)}.`;
 }
 
 async function applyPatch(deps, dir, patch, id) {
@@ -754,7 +762,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
-    try { const { quickFindings, baseRef } = await import('./trust.js'); r.data.findings.push(...quickFindings(dir, base ?? baseRef(dir))); } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
+    try { const { quickFindings, baseRef } = await import('./trust.js'); const quick = quickFindings(dir, base ?? baseRef(dir)); r.data.findings.push(...quick.findings); const had = new Set((r.data.details?.unchecked ?? []).map((u) => u.file)), more = quick.unchecked.filter((u) => !had.has(u.file)); if (more.length) r.data.details = { ...r.data.details, unchecked: [...r.data.details?.unchecked ?? [], ...more] }; } catch (e) { deps.log?.(`quick rules: ${e.message}`); }
   }
   // The project's own linters (ESLint, Ruff, Hadolint, Gitleaks) on the changed lines, folded in
   // without repeating what the review said (cli/linters.js).

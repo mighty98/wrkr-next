@@ -2,6 +2,7 @@
 // the WCAG report is untouched; a scan report can be cited (--report).
 import { resolve, join } from 'node:path';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { compared, scoreText } from '../engine/agent/score.js';
 
 export const AGENT_HELP = `wrkr agent: can AI agents find, read and operate this app? (0-100, A+..F)
 
@@ -57,16 +58,22 @@ export async function agentCommand(rest, opts, { usage, onReport }) {
   if (!['script', 'jev', 'claude'].includes(backend)) usage('--backend must be script, jev or claude');
   let r;
   try {
-    r = await agentReadiness({ urls, statesFile, statemapFile: opts.statemap ? resolve(opts.statemap) : null, reportDir: opts.report ? resolve(opts.report) : null, tasks, backend, allowLive: !!opts['allow-live'], maxStates: opts.states ? Number(opts.states) : Infinity, site: !opts['no-site'], ...(opts['no-registry'] && { registry: null }), log });
+    r = await agentReadiness({ urls, statesFile, statemapFile: opts.statemap ? resolve(opts.statemap) : null, reportDir: opts.report ? resolve(opts.report) : null, tasks, backend, allowLive: !!opts['allow-live'], maxStates: opts.states ? Number(opts.states) : Infinity, site: !opts['no-site'], judgedFile: join(outDir, 'judged.jsonl'), ...(opts['no-registry'] && { registry: null }), log });
   } catch (e) {
     console.error(`wrkr: agent readiness failed: ${e.stack ?? e}`);
     process.exit(2);
   }
   mkdirSync(outDir, { recursive: true });
   const file = join(outDir, 'agent-readiness.json');
+  let last = null;
+  try { last = JSON.parse(readFileSync(file, 'utf8')); } catch { /* the first one here */ }
   writeFileSync(file, JSON.stringify(r, null, 1));
   try { await onReport?.('agent_readiness', r, outDir, opts); } catch (e) { console.error(`wrkr: could not record the run: ${e.message}`); }
   console.log(opts.json ? JSON.stringify(r, null, 1) : `${renderText(r, { verbose: !!opts.verbose })}\n\nwritten: ${file}`);
+  if (last?.app === r.app && typeof last.score === 'number') {
+    const d = compared(last, r);
+    (opts.json ? (s) => console.error(s) : (s) => console.log(s))(d.why ? `the run before said ${d.was}/100. It cannot be compared with this one: ${d.why}` : `the run before said ${d.was}/100`);
+  }
   if (opts.ard) {
     const { ardOf } = await import('../engine/agent/ard.js');
     const { json, markdown } = ardOf(r);
@@ -85,5 +92,5 @@ export async function agentCommand(rest, opts, { usage, onReport }) {
     for (const n of notes) say(`  note: ${n}`);
   }
   if (!r.states.some((s) => s.score !== null) && !r.site.some((c) => c.points?.max)) { console.error('wrkr: nothing could be checked, so this run proves nothing.'); process.exit(2); }
-  if (minScore !== null && r.score < minScore) { console.log(`exit 1: agent-readiness score ${r.score} is below --min-score ${minScore}`); process.exitCode = 1; }
+  if (minScore !== null && r.score < minScore) { console.log(`exit 1: agent-readiness score ${scoreText(r)} is below --min-score ${minScore}`); process.exitCode = 1; }
 }

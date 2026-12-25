@@ -1,0 +1,4 @@
+{
+ "belongs": "C",
+ "why": "It is a link in the form footer, and C (--brand-dark, the link colour token) keeps it looking like the other green links while passing contrast."
+}
