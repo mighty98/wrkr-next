@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { openGraph } from './index.mjs';
 import { Store, placeOf } from './store.mjs';
 
 const bytes = (s) => Buffer.from(s), text = (m) => [...m].map(([k, b]) => `${k}=${b}`);
@@ -38,4 +39,12 @@ test('a part that is gone, a list that is broken and another version only cost t
     assert.deepEqual(readdirSync(top), []);
     new Store(null).put(new Map([['a', bytes('x')]]));
   } finally { rmSync(top, { recursive: true, force: true }); }
+});
+
+test('a file nested too deeply costs that file and is named; the others are read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'deep-'));
+  try {
+    const files = [{ path: 'deep.js', text: `export const x = ${'('.repeat(9000)}1${')'.repeat(9000)};\n` }, { path: 'own.js', text: 'export const y = () => 1;\ny();\n' }];
+    for (let i = 0; i < 2; i++) { const g = await openGraph(files, { store: dir }); assert.deepEqual([g.failed, g.all().refs.length], [[{ path: 'deep.js', reason: 'nested too deeply to be read' }], 1]); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
 });

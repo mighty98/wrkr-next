@@ -48,6 +48,14 @@ async function runAxe(page, { bestPractice = false } = {}) {
     // with it, and the conformance report keeps a Level AAA table: they run.)
     const r = await window.axe.run(document, { rules: { 'color-contrast-enhanced': { enabled: true }, 'meta-refresh-no-exceptions': { enabled: true }, 'identical-links-same-purpose': { enabled: true } } });
     const out = [];
+    // What the check read off the page and held against a number of the standard. A check that has none says that
+    // something is there or not, never whether it is right (`measure`: fix/ counts only those as proof).
+    const measure = (id, n, el) => {
+      const d = [...n.any, ...n.all, ...n.none].map((c) => c.data).find((x) => x && (x.expectedContrastRatio ?? x.requiredContrastRatio ?? x.minSize) != null);
+      if (id === 'tabindex') return { measure: { what: 'tabindex', is: el.tabIndex, needs: '0 or none' } };
+      // (A "cannot tell" says so with a contrast of 0, which no two colours have: nothing was measured then.)
+      return !d || (d.minSize == null && !d.contrastRatio) || (d.minSize != null && !(d.width > 0)) ? {} : { measure: d.minSize != null ? { what: 'size in px', is: `${d.width} x ${d.height}`, needs: d.minSize } : { what: 'contrast', is: d.contrastRatio, needs: d.expectedContrastRatio ?? d.requiredContrastRatio } };
+    };
     const add = (list, kind) => {
       for (const v of list) {
         if (skip.includes(v.id)) continue;
@@ -58,7 +66,7 @@ async function runAxe(page, { bestPractice = false } = {}) {
         if (!sc.length && !bestPractice) continue;
         for (const n of v.nodes) {
           const el = document.querySelector(n.target[0]);
-          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el });
+          if (el) out.push({ rule: `axe/${v.id}`, kind: sc.length ? kind : 'review', sc, el, ...(list === r.incomplete && { detail: `axe could not tell: ${[...n.any, ...n.all, ...n.none].map((c) => c.message).filter(Boolean).join(' ')}` }), ...measure(v.id, n, el) });
         }
       }
     };
@@ -498,7 +506,7 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     if ((await active()) !== id) await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.focus({ preventScroll: true }), [MARK, id]);
     await resync();
     prof.shots += Date.now() - ts;
-    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'] });
+    if (!visible) await report(page, id, { rule: 'wrkr/focus-not-visible', kind: 'fail', sc: ['2.4.7'], measure: { what: 'pixels that change with the focus', is: 0, needs: 'any' } });
     // Measured: focus changes the element's pixels (answers IBM's style_focus_visible review).
     else await page.evaluate(([MARK, id]) => document.querySelector(`[${MARK}="${id}"]`)?.setAttribute('data-wrkr-focus-pass', ''), [MARK, id]).catch(() => {});
   }
@@ -756,13 +764,13 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
     }
   }).catch(() => {});
   // Reviews another check answered by measurement: axe's colour-contrast
-  // "incomplete" (it cannot read text over a background image) on an element
-  // whose text the pixel check measured as enough (data-wrkr-px-pass).
+  // "incomplete" (it cannot read text over a background image, or of one character) on an element
+  // whose text the pixel check measured, as enough or as a failure of its own (data-wrkr-px-said).
   await page.evaluate(() => {
     const list = window.__wrkr?.findings ?? [];
     for (let i = list.length - 1; i >= 0; i--) {
       const f = list[i];
-      if (f.rule === 'axe/color-contrast' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-px-pass')) list.splice(i, 1);
+      if (f.rule === 'axe/color-contrast' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-px-said')) list.splice(i, 1);
       // IBM asks a person to confirm a focus indicator the focus check measured on pixels.
       else if (f.rule === 'ibm/style_focus_visible' && f.kind === 'review' && f.el?.hasAttribute?.('data-wrkr-focus-pass')) list.splice(i, 1);
     }

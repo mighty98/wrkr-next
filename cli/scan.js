@@ -167,7 +167,7 @@ export async function scan(opts) {
   const findings = finalize(mergeInstances(lists), { wcag: WCAG.criteria, axeMeta });
   // Every state a finding was seen in (one finding per fingerprint, across states).
   for (const f of findings) f.states = [...new Set(f.occurrences.map((o) => o.state))];
-  // A page whose checks all ran is a measurement: absence of a finding there means fixed.
+  // A page whose checks all ran is a measurement: a finding that is not there was not seen again.
   const cleanPages = new Set(pageRecords.filter((p) => p.status === 'ok' && !p.checkErrors.length).map((p) => p.key));
   const store = new Store(storeDir);
   const delta = store.delta(findings, cleanPages);
@@ -202,9 +202,9 @@ export async function scan(opts) {
     ...(pageRecords.some((p) => p.replay) ? { replays: replaysOf(pageRecords) } : {}),
     summary: summarize(findings, delta),
     findings,
-    fixed: delta.fixed,
+    notSeen: delta.notSeen,
     unverified: delta.unverified,
-    wcag: Object.fromEntries([...new Set(findings.flatMap((f) => f.sc).concat(delta.fixed.flatMap((f) => f.sc)))].sort(scOrder).map((c) => [c, WCAG.criteria[c]])),
+    wcag: Object.fromEntries([...new Set(findings.flatMap((f) => f.sc).concat(delta.notSeen.flatMap((f) => f.sc)))].sort(scOrder).map((c) => [c, WCAG.criteria[c]])),
     wcagSource: { source: WCAG.source, license: WCAG.license },
   };
   const reportDigest = sha(JSON.stringify({ ...report, run: { ...report.run, seconds: undefined, browser: undefined } }));
@@ -237,7 +237,7 @@ function summarize(findings, delta) {
     components: new Set(findings.map((f) => f.group)).size,
     byCriterion: Object.values(by).sort((a, b) => (a.sc === 'best-practice') - (b.sc === 'best-practice') || (a.sc === 'best-practice' ? 0 : scOrder(a.sc, b.sc))),
     bySeverity: sev,
-    delta: { previousRuns: delta.previousRuns, new: count('new'), persisting: count('persisting'), regressed: count('regressed'), fixed: delta.fixed.length, unverified: delta.unverified.length },
+    delta: { previousRuns: delta.previousRuns, new: count('new'), persisting: count('persisting'), regressed: count('regressed'), notSeen: delta.notSeen.length, unverified: delta.unverified.length },
   };
 }
 

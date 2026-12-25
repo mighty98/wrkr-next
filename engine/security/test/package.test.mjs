@@ -12,13 +12,16 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PLATFORMS, forHost } from "../scripts/platforms.mjs";
 import { findBinary, validateReport, scan } from "../lib/index.mjs";
+import { PLATFORM_PACKAGE } from "../lib/binary.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, "..");
 const WRAPPER = path.join(PKG, "bin", "thewrkr-security.mjs");
 const readJSON = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 const engine = findBinary();
-const needsEngine = engine ? false : "no wrkr-security engine here (stage one with packages/security/scripts/stage.mjs or set WRKR_SECURITY_BIN)";
+const needsEngine = engine ? false : "no wrkr-security engine here (stage one with engine/security/scripts/stage.mjs or set WRKR_SECURITY_BIN)";
+// The published engine is as old as its release: what this source learned since is not in it.
+const needsOwnEngine = needsEngine || (engine.from === PLATFORM_PACKAGE ? `the engine here is the published ${PLATFORM_PACKAGE}, which may be older than this source (install Rust, and npm run test:security builds it)` : false);
 
 const BASE = {
   "views.py": 'import sqlite3\nfrom flask import Flask, request\n\napp = Flask(__name__)\n\n@app.route("/user2")\ndef user2():\n    conn = sqlite3.connect("app.db")\n    return str(conn.cursor().execute("SELECT * FROM users WHERE name = ?", (request.args.get("name"),)).fetchall())\n',
@@ -167,7 +170,7 @@ test("sbom: CycloneDX and SPDX through the wrapper, licence policy in the scan",
   for (const r of ["malicious-package", "typosquat-suspect", "license-denied", "license-warn", "vulnerable-dependency"]) assert.ok(rules.includes(r), r + " in " + rules.join(","));
 });
 
-test("lock files of npm, yarn, pnpm and bun, and a pom.xml: read, checked, and what was not is in details.unchecked", { skip: needsEngine }, async () => {
+test("lock files of npm, yarn, pnpm and bun, and a pom.xml: read, checked, and what was not is in details.unchecked", { skip: needsOwnEngine }, async () => {
   const dir = path.join(PKG, "crate", "tests", "fixtures", "locks");
   const env = { ...process.env, WRKR_OSV_DIR: path.join(dir, "osv"), WRKR_DEPSDEV_DIR: path.join(dir, "none") };
   const run = (p) => JSON.parse(wrap(["--json", "--path", path.join(dir, p)], { env }).out);

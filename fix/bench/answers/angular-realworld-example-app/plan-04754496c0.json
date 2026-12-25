@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The picture shows the default smiley avatar, which is the image inside a link to the author's profile. The link has no other text, so the alt must name its target. The same profile link with the username sits right beside it. So the alt is the author's username, bound from the data, not an invented description. Plain alt=\"\" would leave the link with no name.",
+ "sites": [
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "startLine": 12,
+   "endLine": 12,
+   "change": "bind alt to article.author.username on the avatar img"
+  }
+ ],
+ "risk": "low"
+}

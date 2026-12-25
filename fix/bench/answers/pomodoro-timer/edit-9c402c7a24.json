@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/components/DeskNotes.tsx",
+   "startLine": 70,
+   "endLine": 70,
+   "replacement": "            type=\"submit\"\n            aria-label={t('park')}"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Names the send icon button after the form's action with the existing park key (\"Park it\"), so no new locale key is needed."
+}

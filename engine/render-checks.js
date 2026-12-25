@@ -5,7 +5,7 @@
 import { PNG } from 'pngjs';
 import { textLines } from './text-in-pixels.js';
 import { francAll } from 'franc-min';
-import { installIdleTracker, settle, baseline, overBudget, deadline, SETTLE_BUDGET_MS } from './idle.js';
+import { atRest, installIdleTracker, settle, baseline, overBudget, deadline, SETTLE_BUDGET_MS } from './idle.js';
 
 const push = (page, finding, selectorAttr, value) => page.evaluate(([f, attr, v]) => {
   const el = document.querySelector(`[${attr}="${v}"]`);
@@ -14,7 +14,8 @@ const push = (page, finding, selectorAttr, value) => page.evaluate(([f, attr, v]
 
 // ---------- 1.4.3 contrast over gradients and images, measured on pixels ----------
 // Text whose background isn't one flat colour (an image or gradient behind
-// it). Measured as ACT rule afw4f7 defines it, per visible character:
+// it), and text axe left open for another reason (one character, something
+// lying near it). Measured as ACT rule afw4f7 defines it, per visible character:
 //   foreground colours = the pixels of the character that change colour when
 //     the CSS color property changes (anti-aliased pixels included): the
 //     difference between a capture with the text painted and one with its
@@ -37,10 +38,13 @@ export async function contrastOnPixels(page) {
     const parse = (c) => (c.match(/[\d.]+/g) ?? []).map(Number);
     const out = [];
     let n = 0;
+    const open = new Set((window.__wrkr?.findings ?? []).filter((f) => f.rule === 'axe/color-contrast' && f.kind === 'review').map((f) => f.el));
     for (const el of document.querySelectorAll('body *')) {
       // ACT afw4f7 excepts text that doesn't express anything in human
       // language: nodes with no letter or digit (a lone '.', '|', '-').
-      const texts = [...el.childNodes].filter((t) => t.nodeType === 3 && /[\p{L}\p{N}]/u.test(t.textContent));
+      // (One that axe asks about is measured all the same: a sign that can be read needs nobody to look at it.)
+      const words = [...el.childNodes].filter((t) => t.nodeType === 3 && /[\p{L}\p{N}]/u.test(t.textContent));
+      const sign = !words.length && open.has(el), texts = sign ? [...el.childNodes].filter((t) => t.nodeType === 3 && t.textContent.trim()) : words;
       if (!texts.length || !el.checkVisibility?.()) continue;
       // Walk up until an opaque flat background or an image/gradient is found.
       let complex = false;
@@ -50,19 +54,21 @@ export async function contrastOnPixels(page) {
         const bg = parse(cs.backgroundColor);
         if (bg.length >= 3 && (bg[3] ?? 1) === 1) break;
       }
-      if (!complex) continue;
+      if (!complex && !open.has(el)) continue;
       const docW = document.documentElement.scrollWidth, docH = document.documentElement.scrollHeight;
       // One box per visible character, in document coordinates.
       const chars = [];
       const range = document.createRange();
       for (const t of texts) {
         const s = t.textContent;
-        for (let i = 0; i < s.length; i++) {
+        for (let i = 0, next = 0; i < s.length; i = next) {
           // Letters and digits: punctuation glyphs are thin strokes that
           // rasterise to blends of text and background, and carry the
           // text's meaning only with the letters around them.
-          if (!/[\p{L}\p{N}]/u.test(s[i])) continue;
-          range.setStart(t, i); range.setEnd(t, i + 1);
+          const c = String.fromCodePoint(s.codePointAt(i));
+          next = i + c.length;
+          if (sign ? !c.trim() : !/[\p{L}\p{N}]/u.test(c)) continue;
+          range.setStart(t, i); range.setEnd(t, next);
           const q = range.getBoundingClientRect();
           const x = q.left + scrollX - 1, y = q.top + scrollY - 1, w = q.width + 2, h = q.height + 2;
           if (q.width < 1 || q.height < 1 || x < 0 || y < 0 || x + w > docW || y + h > docH) continue;
@@ -87,7 +93,7 @@ export async function contrastOnPixels(page) {
         if (Number(as.opacity) < 1 || as.filter !== 'none' || as.mixBlendMode !== 'normal') plain = 0;
       }
       out.push({
-        id, text: el.textContent.trim().slice(0, 30), large: size >= 24 || (bold && size >= 18.66), color: plain === 1 ? parse(cs.color).slice(0, 3) : null,
+        id, sign, open: open.has(el), text: el.textContent.trim().slice(0, 30), large: size >= 24 || (bold && size >= 18.66), color: plain === 1 ? parse(cs.color).slice(0, 3) : null,
         box: { x: left, y: top, width: right - left, height: bottom - top },
         chars: chars.map((c) => ({ x: Math.round(c.x - left), y: Math.round(c.y - top), w: Math.round(c.w), h: Math.round(c.h) })),
       });
@@ -210,11 +216,17 @@ export async function contrastOnPixels(page) {
         // (Enhanced contrast, 1.4.6 AAA, from the same measurement: 7:1, 4.5:1 for large text.
         // Text below the minimum fails both; text between the two fails only the enhanced.)
         const needAAA = it.large ? 4.5 : 7;
-        if (worst !== null && worst < need) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)` }, 'data-wrkr-px', it.id);
-        else if (worst !== null && worst < needAAA) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
-        // Measured and enough: check.js drops axe's "incomplete" (it can't
-        // read text over a background image) for this element.
-        else if (worst !== null && worst !== Infinity) await page.evaluate(([id, w]) => document.querySelector(`[data-wrkr-px="${id}"]`)?.setAttribute('data-wrkr-px-pass', w), [it.id, worst.toFixed(2)]);
+        const was = worst === null || worst === Infinity ? null : Number(worst.toFixed(2));
+        if (was !== null && worst < need && !it.sign) await push(page, { rule: 'wrkr/contrast-on-pixels', kind: 'fail', sc: ['1.4.3', '1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, needs ${need}:1 (ACT afw4f7)`, measure: { what: 'contrast', is: was, needs: need } }, 'data-wrkr-px', it.id);
+        else if (was !== null && worst < needAAA && !it.sign) await push(page, { rule: 'wrkr/contrast-enhanced-on-pixels', kind: 'fail', sc: ['1.4.6'], detail: `highest possible contrast of the worst character ${worst.toFixed(2)}:1, enhanced contrast needs ${needAAA}:1 (ACT 09o5cg)` }, 'data-wrkr-px', it.id);
+        // What was measured answers axe's "cannot tell" about this element: check.js drops that. A sign that is no letter and cannot
+        // be read well is a question still (it may tell something, or only decorate), and so is what could not be measured: said with it.
+        await page.evaluate(([id, open, was, need, asks, why]) => {
+          const el = document.querySelector(`[data-wrkr-px="${id}"]`), f = open && window.__wrkr.findings.find((x) => x.el === el && x.rule === 'axe/color-contrast' && x.kind === 'review');
+          if (!asks) el?.setAttribute('data-wrkr-px-said', was);
+          else if (f && was !== null) Object.assign(f, { detail: `a sign, not a letter or a digit: ${was}:1 measured on the pixels, where text needs ${need}:1`, measure: { what: 'contrast', is: was, needs: need } });
+          else if (f) f.detail = `${f.detail ? `${f.detail} ` : ''}On the pixels it could not be measured either: ${why}`;
+        }, [it.id, it.open, was, need, was === null || (it.sign && worst < need), worst === null ? 'the place changed by itself while it was looked at' : 'nothing of it is painted when the page opens, so something lies on it or it is hidden']);
       }
       prof.px += Date.now() - t1;
     }
@@ -617,7 +629,7 @@ export async function layerFocus(page) {
       }, id);
       if (!start) continue;
       const startUrl = start.url;
-      P.state.navs = []; P.state.popups = [];
+      P.state.navs = []; P.state.popups = []; P.state.asked.clear();
       await probe.keyboard.press('Enter');
       mark('pre');
       const after = await probe.evaluate(async ([id, cause, budget]) => {
@@ -645,6 +657,7 @@ export async function layerFocus(page) {
           .filter((e) => !e.contains(t));
         if (!layers.length) return { fx, res: null };
         const path = (e) => { const p = []; for (; e && e !== document.body; e = e.parentElement) p.unshift(`${e.tagName.toLowerCase()}:nth-child(${[...e.parentElement.children].indexOf(e) + 1})`); return `body > ${p.join(' > ')}`; };
+        window.__wrkrLayers = layers;
         return { fx, res: { focusInside: layers.some((l) => l.contains(document.activeElement)), trigger: path(t), layer: path(layers[0]), layers: layers.map(path) } };
       }, [id, start.cause, SETTLE_BUDGET_MS]).catch(() => ({ fx: { tokens: ['unknown'] }, res: null }));
       mark('settle');
@@ -652,13 +665,17 @@ export async function layerFocus(page) {
       const changed = fx.tokens.length > 0 || P.state.popups.length > 0;
       const res = after.res;
       mark('res');
-      if (res && !res.focusInside) {
+      // Outside so far. An app moves the focus once its layer is drawn, has slid in, or what it shows is there: looked at in between,
+      // that is a fault that comes and goes. So it is looked at again at rest; a layer that never comes to rest in the time there is, nobody says anything about.
+      const inside = () => probe.evaluate(() => window.__wrkrLayers.some((l) => l.contains(document.activeElement)));
+      const rest = async (cause) => { try { return (await atRest(probe, { cause, asked: P.state.asked, until })) ? { inside: await inside() } : null; } catch { return null; } };
+      const now = res && !res.focusInside ? await rest(start.cause) : null;
+      if (now && !now.inside && await probe.evaluate(() => window.__wrkrLayers.some((l) => l.isConnected && l.checkVisibility?.())).catch(() => false)) {
         // A layer that comes next in the focus order (a disclosure menu right
         // after its button) keeps the order meaningful: one Tab reaches it.
-        const nextInside = await probe.evaluate(() => { window.__wrkrTabFrom = document.activeElement; }).then(async () => {
-          await probe.keyboard.press('Tab');
-          return probe.evaluate((layers) => layers.some((p) => document.querySelector(p)?.contains(document.activeElement)), res.layers);
-        }).catch(() => false);
+        const tab = await baseline(probe);
+        await probe.keyboard.press('Tab');
+        const nextInside = (await rest(tab))?.inside ?? true;
         if (!nextInside) {
           await page.evaluate((r) => {
             const el = document.querySelector(r.trigger);
@@ -791,7 +808,7 @@ export async function layerFocus(page) {
 // recorded and closed.
 export async function openProbe(page) {
   const url = page.url();
-  const state = { navs: [], popups: [], dialogs: [], errors: [], armed: false };
+  const state = { navs: [], popups: [], dialogs: [], errors: [], asked: new Set(), armed: false };
   const P = { state };
   // A page copy, loaded and armed. The events of a copy count only while it
   // is the current probe.
@@ -803,6 +820,9 @@ export async function openProbe(page) {
     pg.on('dialog', (d) => { if (current()) state.dialogs.push(d.type()); d.dismiss().catch(() => {}); });
     pg.on('pageerror', (e) => { if (current()) state.errors.push(String(e.message ?? e).slice(0, 100)); });
     pg.on('popup', (p) => { if (current()) state.popups.push(p.url()); p.close().catch(() => {}); });
+    // (Nobody waits for the answer to a ping, and a stream of events is open for as long as the page is.)
+    pg.on('request', (rq) => { if (current() && !['ping', 'eventsource'].includes(rq.resourceType())) state.asked.add(rq); });
+    for (const e of ['requestfinished', 'requestfailed']) pg.on(e, (rq) => state.asked.delete(rq));
     await pg.route('**/*', (route) => {
       const req = route.request();
       if (me.armed && req.isNavigationRequest() && req.frame() === pg.mainFrame()) {

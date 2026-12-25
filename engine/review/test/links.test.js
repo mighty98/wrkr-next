@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeRepo } from './helpers.js';
 import { Repo } from '../src/source/repo.js';
-import { diffText, revParse } from '../src/source/git.js';
+import { diffText, grepMany, revParse } from '../src/source/git.js';
 import { parseDiff } from '../src/source/diff.js';
 import { analyzeChange } from '../src/graph/analyze.js';
 import { aboutChange, partsOf } from '../../reading/parts.js';
@@ -110,6 +110,41 @@ test('a question shows the definition the new code really uses, and who really c
   assert.match(of('src/orders.ts'), /WHO CALLS IT[^]*src\/checkout\.ts:3 uses save inside pay[^]*\[test\]/);
   assert.doesNotMatch(of('src/orders.ts'), /signup/);
   assert.match(aboutChange({ title: 'T', commits: ['one'] }, files, a.changedSymbols), /src\/orders\.ts \(modified, \+2\/-2\): save/);
+});
+
+test('what a reader is not shown is said: how many there are, and how to see the rest', async () => {
+  const calls = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`src/use${i}.ts`, `import { tax } from './tax';\nexport function total${i}() {\n  return tax(${i});\n}\n`]));
+  const { repo, files } = open(makeRepo({ 'src/tax.ts': 'export function tax(n: number) {\n  return n * 2;\n}\n', ...calls }, { 'src/tax.ts': 'export function tax(n: number) {\n  return n * 3;\n}\n' }));
+  const [{ text }] = await partsOf(repo, files, await analyzeChange(repo, files));
+  assert.match(text, /WHO CALLS IT\n\(8 of 11 are shown here; the others you would have to look up\)\n-- src\/use/);
+  assert.equal(text.match(/^-- src\/use\d+\.ts:3 uses tax/gm).length, 8);
+});
+
+test('the changed methods of a long class and the things used on one line are never cut without a word', async () => {
+  const names = Array.from({ length: 8 }, (_, i) => `step${i}`), long = (by) => `export class Plan {\n${Array.from({ length: 45 }, (_, i) => `  a${i} = ${i};\n`).join('')}${names.map((n) => `  ${n}(n: number) {\n    return n * ${by};\n  }\n`).join('')}}\n`;
+  const parts = Object.fromEntries(names.map((n) => [`src/${n}.ts`, `export function ${n}(n: number) {\n  return n;\n}\n`])), all = `${names.map((n) => `import { ${n} } from './${n}';\n`).join('')}export function run() {\n  return ${names.map((n) => `${n}(1)`).join(' + ')};\n}\n`;
+  const use = (v) => `import { Plan } from './plan';\nexport function go(p: Plan) {\n  return p.step0(${v});\n}\nexport const made = (): Plan => new Plan();\n`;
+  const { repo, files } = open(makeRepo({ 'src/plan.ts': long(1), 'src/go.ts': use(1), ...parts, 'src/all.ts': all }, { 'src/plan.ts': long(2), 'src/go.ts': use(2).replace('=> new Plan()', '=> { return new Plan(); }') }));
+  const text = (await partsOf(repo, files, await analyzeChange(repo, files))).find((q) => q.file === 'src/go.ts').text;
+  assert.match(text, /not shown, and changed too: step5, step6, step7\)/);
+  assert.match(await lookUp(repo, 'defined_at', { path: 'src/all.ts', line: 10 }), /\n\n2 more: step6 \(src\/step6\.ts:1\), step7 \(src\/step7\.ts:1\)$/);
+});
+
+test('a search that fails ends the question, not the review, and never says that there is nothing', async () => {
+  const dir = makeRepo(BASE, CHANGED);
+  await assert.rejects(grepMany(dir, 'no-such-commit', ['save']), /could not be searched/);
+  assert.deepEqual(await grepMany(dir, 'HEAD', ['nowhere to be found']), { hits: [], broke: null });
+  const wide = makeRepo({ 'b.js': '' }, { 'a.js': `const packed = "${'x'.repeat(3000)}";\n` });
+  assert.equal((await grepMany(wide, 'HEAD', ['packed'])).hits[0].line, 1, 'a long line is cut, not left out');
+});
+
+test('a search that broke off gives what it found and says that there may be more, to the question and to who looks something up', async () => {
+  const text = 'set -e\necho one\n', { repo, files } = open(makeRepo({ 'ship.sh': text, 'a.txt': 'ship.sh\n', 'b.txt': 'nothing\n' }, { 'ship.sh': text.replace('one', 'two') })), find = repo.find.bind(repo);
+  repo.find = async (...a) => ({ hits: (await find(...a)).hits, broke: 'maxBuffer length exceeded' });
+  const [part] = await partsOf(repo, files, { changedSymbols: [] });
+  assert.match(part.text, /WHERE ship\.sh IS NAMED\n\(1 of at least 1 are shown here; the search broke off, so there may be more: maxBuffer length exceeded\)\na\.txt:1/);
+  assert.match(await lookUp(repo, 'search', { text: 'ship.sh' }), /^a\.txt:1 ship\.sh\nThe search broke off \(maxBuffer length exceeded\): there may be more/);
+  assert.match(await lookUp(repo, 'search', { text: 'not in it' }), /^Nothing found so far\. The search broke off/);
 });
 
 test('a call through an interface names the class that answers', async () => {

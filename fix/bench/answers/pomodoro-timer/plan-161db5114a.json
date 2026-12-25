@@ -1,0 +1,25 @@
+{
+ "difficulty": "hard",
+ "reason": "The icon-only theme button (moon/sun) has no accessible name; its action is shown in the source (it switches settings.theme between light and dark), so it can be named 'Switch theme' through the repo's t() function with a new key added to both the en and zh locale files, plus an aria-label on the button. It takes three small edits in three files, so it is hard rather than a one-line change.",
+ "sites": [
+  {
+   "file": "src/App.tsx",
+   "startLine": 242,
+   "endLine": 242,
+   "change": "add aria-label={t('switchTheme')} to the theme icon-button"
+  },
+  {
+   "file": "src/locales/default/en.ts",
+   "startLine": 23,
+   "endLine": 23,
+   "change": "add switchTheme: 'Switch theme' key after tryDemo"
+  },
+  {
+   "file": "src/locales/default/zh.ts",
+   "startLine": 24,
+   "endLine": 24,
+   "change": "add switchTheme: '切换主题' key after tryDemo"
+  }
+ ],
+ "risk": "low"
+}

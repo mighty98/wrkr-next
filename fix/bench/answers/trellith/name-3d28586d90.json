@@ -1,0 +1,14 @@
+{
+ "names": [
+  {
+   "control": 1,
+   "name": "Toggle dark mode",
+   "why": "Pressed twice, it switches the page between white and dark grey and stores the choice, and the sun/moon icon only shows which theme is active."
+  },
+  {
+   "control": 2,
+   "name": "Create new board",
+   "why": "Pressed twice, it opens the board dialog with a Board title field, and the same wording names the existing Create new board button on the page."
+  }
+ ]
+}

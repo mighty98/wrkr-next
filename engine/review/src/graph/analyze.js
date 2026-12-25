@@ -1,7 +1,7 @@
 // Graph analysis of a change: which definitions changed and how (what others see of them, or only the inside), who
 // depends on them (blast radius), which tests and routes sit in that radius, and what can be proven wrong without a
 // model. All of it is read from the code graph. Files in a language it has no reader for bring none of this.
-import { isTest, isCode, isGenerated } from '../source/lang.js';
+import { isTest, isCode } from '../source/lang.js';
 import { coChange } from '../source/git.js';
 import { RESOLUTION } from './resolution.js';
 import { Links } from './links.js';
@@ -9,7 +9,7 @@ import { byWeight, changedIn, dangling, misfits, stillThere } from './proven.js'
 import { brokenSides } from './sides.js';
 
 export async function analyzeChange(repo, files, { maxCallersPerSymbol = 8, maxSymbols = 40 } = {}) {
-  const code = files.filter((f) => !f.binary && !isGenerated(f.path) && isCode(f.path));
+  const code = files.filter((f) => !f.binary && isCode(f.path));
   repo.warm(code.filter((f) => f.status !== 'deleted').map((f) => f.path), 'head');
   repo.warm(code.filter((f) => f.status !== 'added').map((f) => f.oldPath || f.path), 'base');
   const read = code.filter((f) => Links.reads(f.path)), covered = (file) => !!links?.covers(file);
@@ -29,7 +29,12 @@ export async function analyzeChange(repo, files, { maxCallersPerSymbol = 8, maxS
 
   // ---- blast radius: callers of changed symbols, transitive for interface changes
   const callers = [], prFiles = new Set(files.map((f) => f.path));
-  const ranked = byWeight(changedSymbols).slice(0, maxSymbols);
+  const byThem = byWeight(changedSymbols), ranked = byThem.slice(0, maxSymbols);
+  // of a very large change not everything is followed to who uses it: that is said
+  const unchecked = [...new Set(byThem.slice(maxSymbols).map((s) => s.file))].map((file) => ({ file, reason: `who uses what changed in it was not looked at: ${byThem.length} functions and types changed, the ${maxSymbols} that weigh most were followed` }));
+  // a file the graph could not read is read by the reviewer all the same, but nobody knows who uses what is in it
+  const mine = new Set(read.map((f) => f.path));
+  if (links) for (const x of links.graph.failed) if (mine.has(x.path)) unchecked.push({ file: x.path, reason: `who uses what changed in it is not known: ${x.reason}` });
   for (const s of ranked) {
     if (s.change === 'added') continue;
     const side = s.change === 'removed' ? old : links, def = side.find(s.file, s.change === 'removed' ? { name: s.name, start: s.oldStart, end: s.oldEnd } : s);
@@ -71,5 +76,5 @@ export async function analyzeChange(repo, files, { maxCallersPerSymbol = 8, maxS
 
   if (links && repo.change.unseen) { sides.alone = repo.change.unseen; delete sides.failed; }
   const affectedFiles = [...new Set([...callers.map((c) => c.file), ...secondHop.map((c) => c.file)])].filter((f) => !prFiles.has(f));
-  return { changedSymbols, callers, secondHop, facts, tests: [...tests].slice(0, 40), cochange, routes, affectedFiles, sides };
+  return { changedSymbols, callers, secondHop, facts, tests: [...tests].slice(0, 40), cochange, routes, affectedFiles, sides, unchecked };
 }

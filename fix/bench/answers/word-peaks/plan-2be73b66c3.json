@@ -1,0 +1,25 @@
+{
+ "difficulty": "hard",
+ "reason": "The 30 tile controls are role=button divs with no name, and the click sets the current tile, so each needs an aria-label like \"Select letter {tile.letter}\" through $t, which needs a new key added to all eight translation files shown (de, en, es, fr, nl, pl, pt, tr), plus the label on the Tile.svelte element; the list of sites is capped at three ranges, so only Tile.svelte and the en and de files are listed here, and the other six files need the same key. The two recorded presses disagree (one shows an S, the other shows nothing), so the name rests on the source alone.",
+ "sites": [
+  {
+   "file": "src/components/Tile.svelte",
+   "startLine": 33,
+   "endLine": 35,
+   "change": "add aria-label bound to $t of the new key with tile.letter, on the role=button div"
+  },
+  {
+   "file": "src/lib/translations/en/main.json",
+   "startLine": 111,
+   "endLine": 112,
+   "change": "add the new key with its English text after can_change_in_settings line"
+  },
+  {
+   "file": "src/lib/translations/de/main.json",
+   "startLine": 104,
+   "endLine": 105,
+   "change": "add the same key in German after the back line"
+  }
+ ],
+ "risk": "medium"
+}
