@@ -10,15 +10,23 @@
 // and many; below, at and above each number the changed lines name; and a word that is written in the project's own
 // code more than once is itself, while any other text is data.
 
+import { deskOf } from './questions.js';
+import { WRITTEN } from './trial.js';
+
 const MOST = 200;    // how many runs of one changed place are looked at between two actions; the rest are counted by coverage alone
 const NODES = 400;   // how much of one value is looked at
 const ENTRIES = 20;  // how many entries of a table are tried in a field
+const LISTED = 500;  // how much of a list is told that something is asked of
 
 /** In page: keeps what the changed lines name, and says what kind of values they are. */
-export const HOLD = ([cuts, words, values]) => {
+export const HOLD = ([cuts, words, values], written) => {
   if (window.__wrkrHold) return;
-  const known = new Set(words), own = new Set(values), last = new Map(), runs = new Map();
-  let given = [];
+  const known = new Set(words), own = new Set(values), last = new Map(), runs = new Map(), answers = new Map(), mine = new Map(), round = new Map(), many = new Set(), came = new Map(), live = new Set(), whole = new Map();
+  let given = [], met = {};
+  // (A date is said as such, whatever library made it: it gives the text of a date to JSON.)
+  const dated = (v) => { try { const t = v instanceof Date ? v : new Date(typeof v.toJSON === 'function' ? v.toJSON() : NaN); return Number.isNaN(+t) || (!(v instanceof Date) && t.toJSON() !== v.toJSON()) ? null : t.toJSON(); } catch { return null; } };
+  // A value as it is said to a person: numbers, words of the code itself, how many of something; other texts are data, and stay here.
+  const spoken = (v) => (v === null || v === undefined || ['boolean', 'number', 'bigint'].includes(typeof v) ? String(v) : typeof v === 'string' ? (v === '' || own.has(v) ? JSON.stringify(v) : 'a text') : dated(v) ?? (Array.isArray(v) || v instanceof Set || v instanceof Map ? ((n) => `${n} ${n === 1 ? 'entry' : 'entries'}`)(v.length ?? v.size) : null));
   const at = (n) => { if (Number.isNaN(n)) return 'NaN'; for (const c of cuts) { if (n < c) return `<${c}`; if (n === c) return `${c}`; } return `>${cuts.at(-1)}`; };
   const text = (t) => (t === '' || own.has(t) ? JSON.stringify(t) : 'text');
   const opaque = (v) => typeof v === 'function' || v instanceof Node || v instanceof Event || v === window || v instanceof Promise;
@@ -55,20 +63,36 @@ export const HOLD = ([cuts, words, values]) => {
     try { of(value, ''); } catch (e) { exact.push(e.name); }
     return { parts: [...parts].sort(), exact: exact.join(' '), sizes };
   };
+  /** A place was run once more; false when that was too often: then the question is taken away (questions.js). */
+  const often = (place) => { const n = (runs.get(place) ?? 0) + 1; runs.set(place, n); if (n === MOST_RUNS + 1) window.__wrkrEnough?.(place); return n > MOST_RUNS; };
+  /** A value as it can be told: itself, a list as what is in it (of a map: its keys), any other thing as one that is there. */
+  const plain = (v) => { const one = (x) => (x === null || (typeof x !== 'object' && typeof x !== 'function' && typeof x !== 'symbol') ? x : {}), l = v instanceof Map ? [...v.keys()] : v instanceof Set ? [...v] : Array.isArray(v) ? v : null; return l ? l.slice(0, LISTED).map(one) : one(v); };
+  const asked = (get, was) => { try { return get(); } catch { return was; } };   // (gone: as it was)
   window.__wrkrHold = {
+    /** The answers to what is asked here. One that cannot be given here, the name being another function's, is left to where it can. around: those asked in a function around their own. That may run once for every row of a list, and then each row has an answer of its own. */
+    ask(place, get, around) {
+      if (often(place)) return;
+      for (const k in get) try {
+        const was = get[k](), own = !around.includes(k);
+        if (k.startsWith('whole ')) { const t = written(was, NODES); (whole.get(k) ?? whole.set(k, new Set()).get(k)).add(t); continue; }
+        if (own) { const had = mine.get(k); mine.set(k, { was, get: get[k], anew: true, old: had?.anew ? had.old : had?.get }); (came.get(k) ?? came.set(k, new Set()).get(k)).add(!!was); } else (round.get(k) ?? round.set(k, []).get(k)).push(get[k]);
+        if (own || !many.has(k)) answers.set(k, own ? mine.get(k) : { was, get: get[k], around: true });
+      } catch { /* not here */ }
+    },
     /** Is this text a value of its own? */
     own: (t) => t === '' || own.has(t),
     hit(place, get) {
-      const n = (runs.get(place) ?? 0) + 1; runs.set(place, n);
-      if (n > MOST_RUNS) { if (n === MOST_RUNS + 1) window.__wrkrEnough?.(place); return false; }   // (Visit takes the question away)
+      if (often(place)) return;
       const now = {};
       for (const k in get) try { now[k] = get[k](); last.set(`${place.slice(0, place.lastIndexOf('|'))} ${k}`, { was: now[k], get: get[k] }); } catch { /* not there, or not yet */ }
       given.push(now);
-      return false;   // never stop here
+      const at = (met[place.replace(/\|(\d+):\d+$/, ':$1')] ??= {});
+      for (const [k, v] of Object.entries(now)) { const p = spoken(v); if (p !== null && !(at[k] ??= []).includes(p)) at[k].push(p); }
     },
     /**
      * What is held now, by file and name, and the kinds of values the code was given since the last look; and what the
-     * app has stored in the browser. entries: the keys of a table, the texts of a list: what a field may be asked for.
+     * app has stored in the browser. met: with which values each changed line ran since then.
+     * told: what was asked for (`ask`), by its key; whether that is known without its own function being run; as what it came out since then, true or false; and if its function ran since then, { was: as what it was read, old: what the thing read before has now }: another row of a list is another thing. whole: of what was asked for as a whole, every value since the last look, as code, or null for one that cannot be written. entries: the keys of a table, the texts of a list: what a field may be asked for.
      */
     look(stored = []) {
       const held = {}, kinds = new Set();
@@ -76,12 +100,26 @@ export const HOLD = ([cuts, words, values]) => {
       for (const [k, { was, get }] of last) { let v = was; try { v = get(); } catch { /* gone: as it was */ } if (!opaque(v)) { const t = new Set(); held[k] = { ...look(v, t), entries: [...t].slice(0, ENTRIES) }; } }
       for (const [k, v] of stored) { let x = v; try { x = JSON.parse(v); } catch { /* a text */ } held[`stored ${k}`] = look(x); }
       for (const g of given) for (const [k, v] of Object.entries(g)) if (!opaque(v)) for (const p of look(v).parts) kinds.add(`${k}${p}`);
-      given = []; runs.clear();
-      return { held, given: [...kinds] };
+      const values = met; given = []; met = {}; runs.clear();
+      const told = [];
+      // (Asked around its own function, for several rows that do not say the same: that is an answer for none of them.)
+      for (const [k, l] of round) if (new Set(l.map((get) => JSON.stringify(plain(asked(get))))).size > 1) { many.add(k); if (mine.has(k)) answers.set(k, mine.get(k)); else answers.delete(k); }
+      round.clear();
+      for (const [k, x] of answers) {
+        const now = plain(asked(x.get, x.was)), was = plain(x.was), old = x.old ? plain(asked(x.old)) : undefined;
+        if (x.old && JSON.stringify(old) !== JSON.stringify(now)) many.add(k);
+        if (x.around || JSON.stringify(now) !== JSON.stringify(was)) live.add(k);
+        if (many.has(k)) live.delete(k);
+        told.push([k, now, live.has(k), [...came.get(k) ?? []], ...(x.anew ? [{ was, ...(x.old ? { old } : {}) }] : [])]);
+        x.anew = false; x.old = undefined;
+      }
+      came.clear();
+      const texts = [...whole].map(([k, l]) => [k, [...l]]); whole.clear();
+      return { held, given: [...kinds], told, whole: texts, met: values };
     },
   };
 };
-export const HOLD_SCRIPT = ({ cuts, words, values }) => `(${String(HOLD).replaceAll('MOST_RUNS', MOST).replace('left = NODES', `left = ${NODES}`).replace('ENTRIES', ENTRIES)})(${JSON.stringify([cuts, words, [...values]])})`;
+export const HOLD_SCRIPT = ({ cuts, words, values }) => `(${String(HOLD).replaceAll('MOST_RUNS', MOST).replaceAll('NODES', NODES).replace('ENTRIES', ENTRIES).replace('LISTED', LISTED)})(${JSON.stringify([cuts, words, [...values]])}, ${WRITTEN})`;
 
 const RESERVED = new Set('arguments async await break case catch class const continue debugger default delete do else enum eval export extends false finally for from function get if implements import in instanceof interface let new null of package private protected public return set static super switch throw true try typeof undefined var void while with yield window document globalThis console Math JSON Object Array String Number Boolean Date Promise Map Set Symbol React Error RegExp parseInt parseFloat isNaN'.split(' '));
 /** The names some code uses, as they stand in it: not what follows a dot, nor words of the language or of the browser. */
@@ -92,35 +130,26 @@ export function namesIn(code) {
 
 /**
  * Ask the browser for these values whenever a changed place runs. places: what ran.js found in one script. The question
- * is a condition of a breakpoint that never holds, so nothing stops, whatever wrote or packed the script. It stays for
- * every document this page opens. A place that runs very often is slow to ask: then the question is taken away until the
- * next visit (Visit.goto calls cdp.askAgain).
+ * stays for every document this page opens (questions.js).
  * functions: the script's, as the browser counts them. Only inside one is there something to ask: a line outside of all
  * runs once, when the file is read, and a question to a module just then brings the browser down.
  */
 export async function ask(cdp, meta, places, functions) {
   const inner = functions.map((x) => x.ranges[0]).filter((r) => r.startOffset > 0 || r.endOffset < meta.length);
-  if (!cdp.questions) {
-    cdp.questions = new Map();
-    cdp.askAgain = () => Promise.all([...cdp.questions].filter(([, q]) => !q.id).map(([k]) => put(cdp, k)));
-    cdp.on('Runtime.bindingCalled', ({ name, payload }) => { const q = name === '__wrkrEnough' && cdp.questions.get(payload); if (q?.id) { cdp.send('Debugger.removeBreakpoint', { breakpointId: q.id }).catch(() => {}); q.id = null; } });
-    await cdp.send('Runtime.enable').catch(() => {});
-    await cdp.send('Runtime.addBinding', { name: '__wrkrEnough' }).catch(() => {});
-  }
+  const desk = deskOf(cdp);
   for (const f of places) {
     const names = [...new Set(f.lines.flatMap((l) => namesIn(l.text)))].slice(0, 60), get = [...names.map((n) => `${JSON.stringify(n)}:()=>${n}`), 'this:()=>this'].join(',');
     for (const l of f.lines) {
       const at = inner.some((r) => r.startOffset < l.at && l.at < r.endOffset) ? [l.at] : inner.filter((r) => r.startOffset >= l.at && r.startOffset < l.at + l.text.length).map((r) => r.startOffset + 1);
       for (const from of at) {
         const place = `${f.path}|${l.line}:${from}`;
-        if (cdp.questions.has(place)) continue;
+        if (desk.at.has(place)) continue;
         const start = { scriptId: meta.scriptId, ...f.where(from) }, end = { scriptId: meta.scriptId, ...f.where(Math.min(meta.length, l.at + Math.max(l.text.length, 1))) };
         const spot = (await cdp.send('Debugger.getPossibleBreakpoints', { start, end, restrictToFunction: true }).catch(() => null))?.locations?.[0];
         if (!spot) continue;
-        cdp.questions.set(place, { id: null, ask: { scriptHash: meta.hash, lineNumber: spot.lineNumber, columnNumber: spot.columnNumber, condition: `globalThis.__wrkrHold&&__wrkrHold.hit(${JSON.stringify(place)},{${get}})` } });
-        await put(cdp, place);
+        desk.put(meta.hash, spot, place, `__wrkrHold.hit(${JSON.stringify(place)},{${get}})`);
       }
     }
   }
+  await desk.flush();
 }
-const put = async (cdp, place) => { const q = cdp.questions.get(place); q.id = (await cdp.send('Debugger.setBreakpointByUrl', q.ask).catch(() => null))?.breakpointId ?? 'none'; };

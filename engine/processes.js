@@ -4,6 +4,7 @@
 // out again. So a program of the user can carry the number of a process of ours as its parent's, and what follows these
 // numbers alone (taskkill /T) would stop it. A child is no older than its parent: that tells them apart.
 import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const LIST = 'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate';
 // (Until nobody is left: one may be started while the others are being stopped.)
@@ -22,6 +23,13 @@ export const stopNow = (pid, { by = null } = {}) => {
   spawnSync('powershell.exe', [...SHELL, `${STOP}; ${run}`], { windowsHide: true, stdio: 'ignore', timeout: 30_000 });
 };
 
+/** Stop all this process has started, now: for when it is told to go in the middle of something. */
+export function stopStarted() {
+  if (process.platform !== 'win32') { for (const p of treeOf(here(), process.pid)) if (p !== process.pid) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } } return; }
+  const kids = `$me = ${LIST} -Filter 'ProcessId=${process.pid}'; $kids = @(${LIST} -Filter 'ParentProcessId=${process.pid}' | Where-Object { $_.ProcessId -ne $PID -and $_.CreationDate -ge $me.CreationDate } | ForEach-Object { $_.ProcessId }); if ($kids) { Stop-Own $kids }`;
+  spawnSync('powershell.exe', [...SHELL, `${STOP}; ${kids}`], { windowsHide: true, stdio: 'ignore', timeout: 30_000 });
+}
+
 // Starting PowerShell takes longer than what it is asked, so one stays, for as long as we do.
 let helper = null, batch = null;
 const waiting = [];
@@ -35,8 +43,15 @@ function start() {
   p.unref(); p.stdout.unref(); p.stdin.unref();
   return p;
 }
+/** Elsewhere than on Windows: every process here, [{ pid, up }]. */
+function here() {
+  if (process.platform !== 'linux') return spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter(([, up]) => up).map(([pid, up]) => ({ pid, up }));
+  return readdirSync('/proc').filter((n) => /^\d+$/.test(n)).flatMap((n) => { try { return [{ pid: +n, up: +/^PPid:\s+(\d+)/m.exec(readFileSync(`/proc/${n}/status`, 'utf8'))[1] }]; } catch { return []; } });
+}
+
 /** Stop a process and all it started; resolves when they are gone. */
 export async function stopTree(pid) {
+  if (process.platform !== 'win32') { for (const p of treeOf(here(), Number(pid))) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } } return; }
   // (the two versions are stopped together: one look at all processes does for both)
   if (!batch) {
     const pids = [];

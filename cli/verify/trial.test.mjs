@@ -1,0 +1,72 @@
+// Where the old and the new code of a line give something else, worked out in a window that has nothing of the app in it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { openGraph } from '../../engine/graph/index.mjs';
+import { openReaches } from '../../engine/graph/reaches/index.mjs';
+import { HOLD_SCRIPT } from './held.js';
+import { SEARCH, Trial, WRITTEN } from './trial.js';
+
+// (a window without the app: here one of node's)
+const empty = { run: async (fn, arg, ms) => { try { return JSON.parse(JSON.stringify(vm.runInNewContext(`(${fn})(${JSON.stringify(arg)})`, { performance }, { timeout: ms }))); } catch { return null; } } };
+const trial = async (was, now, around = (c) => `const out = ${c};`) => { const text = (c) => `export function f(p, list, n, a, b) {\n  ${around(c)}\n}\n`; return Trial.of((await openReaches(await openGraph([{ path: 'a.js', text: text(was) }]))).changed('a.js', 2, text(now)).formula); };
+/** The first place where they part, as text; how many were tried when none was found; null when nobody can say. */
+const parts = async (was, now, met, around) => { const t = await trial(was, now, around), r = t && await t.run(empty, (x) => met[x.code] ?? []); return r && (r.ways.length ? r.ways[0].map((w) => `${w.node.code} is ${w.code}`).join(', ') || 'there now' : r.all ? 'nowhere' : 'none found'); };
+
+test('two versions of an expression: the values for which they give something else', async () => {
+  // the border itself is the one place where < and <= part
+  assert.equal(await parts('n < 9', 'n <= 9', { n: ['0'] }), 'n is 9');
+  assert.equal(await parts('n < 9', 'n <= 9', { n: ['0', '9'] }), 'there now');
+  // two values that have to be others together
+  assert.equal(await parts("a === 'in' && n > 5", "a === 'in' && n > 50", { a: ['"out"'], n: ['0'] }), 'a is "in", n is 6');
+  // what is calculated, a text that is put together, a function of the language, a list and what is in it
+  assert.equal(await parts('a * 3 + b', 'a * 2 + b', { a: ['0'], b: ['4'] }), 'a is 3');
+  assert.equal(await parts("`${n} ${n === 1 ? 'note' : 'notes'}`", "`${n} ${n <= 1 ? 'note' : 'notes'}`", { n: ['3'] }), 'n is 0');
+  assert.equal(await parts('Math.ceil(p.pieces / 25)', 'Math.floor(p.pieces / 25)', { 'p.pieces': ['25'] }), 'p.pieces is 26');
+  assert.equal(await parts('list[0].length', '(list.length > 3 ? 0 : list[0].length)', { list: ['[[1],[2]]'] }), 'list is [[1],[2],[1],[2]]');
+  // of a condition only whether it holds counts
+  assert.equal(await parts('a && b', 'b && a', { a: ['1'], b: ['"x"'] }, (c) => `if (${c}) go();`), 'none found');
+});
+
+test('the same for everything tried is not the same for everything there is', async () => {
+  assert.equal(await parts('n * 2', 'n + n', { n: ['0', '7'] }), 'none found');
+  assert.equal(await parts('a && b', 'b && a', { a: ['true'], b: ['false'] }), 'nowhere');
+  // no difference is made of what cannot be told apart: NaN, two lists of the same
+  assert.equal(await parts('[n, Number(a)]', '[n, parseFloat(a)]', { n: ['1'], a: ['"x"'] }), 'a is ""');
+  assert.equal(await parts('list.slice(0)', 'list.concat()', { list: ['[1,{a:NaN}]'] }), 'none found');
+});
+
+test('the code of the project is worked out with nothing in reach but the language', async () => {
+  const pair = (was, now) => { const f = (c, name) => ({ code: ['', 0, c, 1], constants: [], reads: [name ? { name } : { code: 'n' }, { code: 'a' }] }); return { was: f(was[0], was[1]), now: f(now[0], now[1]) }; };
+  // what a window has and the language has not is no formula at all, and stands for nothing should it get there all the same
+  assert.equal(Trial.of(pair(['.max(', 'localStorage'], ['.min(', 'localStorage'])), null);
+  const run = (was, now) => empty.run(SEARCH, { was, now, test: false, names: {}, met: [['1']], constants: [], language: ['undefined', 'Math'], until: 1000 }, 2000);
+  assert.deepEqual((await run('typeof performance + typeof globalThis + typeof Function', '"undefined".repeat(3)')).ways, []);
+  assert.deepEqual((await run('typeof Math', '"object"')).ways, []);
+});
+
+test('what nobody can work out is not worked out', async () => {
+  assert.equal(await parts('a + 1', 'a + 2', {}), null);          // never seen
+  assert.equal(await parts('a + 1', 'a + 2', { a: [null] }), null);   // nothing that can be written down
+  assert.equal(await parts('n * 2', 'a * 2', { n: ['1'], a: ['1'] }), null);   // each reads another thing: they may be one by two names
+  assert.equal(await parts("'x'.repeat(n * 1e8).length > 1", "'x'.repeat(n * 1e8).length > 2", { n: ['0'] }) !== undefined, true);   // it ends
+});
+
+test('the page keeps every value of what is asked for as a whole, until somebody looks', () => {
+  const page = vm.createContext({ Node: class {}, Event: class {} });
+  vm.runInContext(`globalThis.window = globalThis; ${HOLD_SCRIPT({ cuts: [0, 1], words: [], values: [] })}; globalThis.rows = [{ n: 1 }, { n: 2, on: [3] }, { n: 1 }, { f: () => 1 }];`, page);
+  vm.runInContext("for (const r of rows) __wrkrHold.ask('a.js 1', { 'whole r': () => r, r: () => r.n }, ['whole r'])", page);
+  const look = () => JSON.parse(vm.runInContext('JSON.stringify(__wrkrHold.look())', page));
+  const { whole, told } = look();
+  assert.deepEqual([whole, told.map(([k]) => k)], [[['whole r', ['{["n"]:1}', '{["n"]:2,["on"]:[3]}', null]]], ['r']]);
+  assert.deepEqual(look().whole, []);
+});
+
+test('a value as code that makes the same one again, or none', () => {
+  class Own { constructor() { this.a = 1; } }
+  const of = (v, most = 50) => WRITTEN(v, most), back = (v) => (0, eval)(`(${of(v)})`);   // eslint-disable-line no-eval
+  for (const v of [1, -0, NaN, 'a "b"\n', null, undefined, true, 12n, [1, , 3], { a: { 'b-c': [new Date(5)] }, ['__proto__']: 1 }, new Map([['a', new Set([1])]])]) assert.deepEqual(back(v), v?.length === 3 && !(1 in v) ? [1, undefined, 3] : v);   // eslint-disable-line no-sparse-arrays
+  const round = {}; round.on = round;
+  for (const v of [() => 1, new Own(), { a: new Own() }, round, Symbol('a')]) assert.equal(of(v), null);
+  assert.equal(of([1, 2, 3, 4], 3), null);
+});

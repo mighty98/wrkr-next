@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The text is faded by the global .is-disabled rule (opacity .50), which every disabled control in the app shares. Recolouring only this span would not fix it, because opacity blends the colour with the background. Changing the shared disabled style is a design-token decision for the authors, so it is not a one-place fix.",
+ "sites": [],
+ "risk": "medium"
+}

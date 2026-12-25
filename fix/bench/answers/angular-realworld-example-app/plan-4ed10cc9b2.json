@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The username field on the register form asks for the user's own data, so the HTML autocomplete token applies. Adding autocomplete=\"username\" to the existing input is one attribute, with no visible change. The field is the username input of the register form (authType register) only.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 20,
+   "endLine": 26,
+   "change": "add autocomplete=\"username\" attribute to the username input"
+  }
+ ],
+ "risk": "low"
+}

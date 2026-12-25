@@ -38,6 +38,7 @@
 
 import { PYTHON_CODE } from '../../../engine/reading/prompts.js';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, posix, sep } from 'node:path';
@@ -167,9 +168,10 @@ const placesOf = (work, root) => [[work, '<tmp>'], [root, '<root>'], [tmpdir(), 
 /** What was printed or written into a file, as it reads: without colours and traces. */
 // eslint-disable-next-line no-control-regex
 const readable = (text, lang) => { const t = text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n/g, '\n'); return TRACE[lang] ? t.replace(TRACE[lang], '') : t; };
+const PRINTED = 4000;   // letters of what was printed that are kept as they are; the rest only as a mark that says whether it is the same
 /** The answer to one input, with what it printed and left behind made readable. */
-function tidy(r, lang) {
-  const { printed, ...rest } = r, said = printed ? readable(printed, lang).trim().slice(0, 4000) : '';
+export function tidy(r, lang) {
+  const { printed, ...rest } = r, all = printed ? readable(printed, lang).trim() : '', said = all.length > PRINTED ? `${all.slice(0, PRINTED)}\n(and ${all.length - PRINTED} more letters, ${createHash('sha1').update(all).digest('hex').slice(0, 8)})` : all;
   for (const [f, text] of Object.entries(rest.effects?.files ?? {})) if (typeof text === 'string') rest.effects.files[f] = readable(text, lang);
   if (rest.again) rest.again = tidy(rest.again, lang);
   return said ? { ...rest, printed: said } : rest;

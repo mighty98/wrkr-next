@@ -13,6 +13,7 @@ function spec(name, steps) {
   const fieldLoc = (st) => (st.css ? `page.locator(${q(st.css)}).first()` : `page.getByLabel(${q(st.label)}).or(page.getByPlaceholder(${q(st.label)})).first()`);
   const lines = steps.map((st) => {
     switch (st.do) {
+      case 'wait': return `  await page.clock.runFor(${Number(st.ms)});`;
       case 'say_yes': return "  page.on('dialog', (d) => d.accept());";
       case 'goto': return `  await page.goto(${q(st.path ?? '/')});`;
       case 'click': return `  await ${loc(st)}.click();`;
@@ -40,8 +41,9 @@ function spec(name, steps) {
     `test(${q(name)}, async ({ page }) => {`,
     '  const problems: string[] = [];',
     "  page.on('pageerror', (e) => problems.push(String(e.message)));",
-    "  page.on('response', (r) => { if (r.status() >= 400 && new URL(r.url()).origin === new URL(page.url()).origin && !/favicon/.test(r.url())) problems.push(`${r.status()} ${r.url()}`); });",
+    "  page.on('response', (r) => { if (r.status() >= 400 && new URL(r.url()).origin === new URL(page.url()).origin) problems.push(`${r.status()} ${r.url()}`); });",
     ...(steps.some((st) => st.do === 'expect_as_before') ? ["  const shown = async (line: string) => (await page.locator('body').innerText()).split('\\n').filter((l) => l.replace(/\\s+/g, ' ').trim() === line).length;"] : []),
+    ...(steps.some((st) => st.do === 'wait') ? ['  await page.clock.install();'] : []),
     ...lines,
     '});',
     '',

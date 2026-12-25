@@ -2,34 +2,40 @@
 //
 // The two versions are walked side by side: every action is done on both, and what they show is compared at once. What
 // can be done on a page, and which function answers, is read from the page (discover.js, aim.js). The question here is
-// what to do next, and when enough has been done. No number of steps answers that; the code does:
+// what to do next, and when enough has been done.
 //
-//   - An action LEADS to the change when the code graph says so (aim.js), or when it was seen to: the changed code ran, or
-//     something it holds became another value (held.js).
-//   - A state is not only what the page shows. It is what the changed code holds, on either version, what the controls are
-//     set to, and what can be done there. Two pages that look alike and hold different things are two states.
-//   - So: everything a page offers is done once. What leads to the change is done again where two things come together that
-//     were not together when it was done before (one payment is kept, and the good card is chosen); a choice, where one
-//     thing is new. Every combination would be without end; pairs are what combinatorial testing counts, and they run out. A state where the two versions hold something different, and
-//     show nothing of it yet, comes before all others: it is carried to every place of the app that is known, and everything
-//     is done again there, since any of it may show it.
-//   - What is known to lead there comes first, the shortest way before the others. Then what is not known to: not knowing a
-//     way is not knowing that there is none.
-//   - A long row of actions of one kind that brings nothing new ends that kind (REVEAL.stale, measured in reveal.js).
+//   - The changed lines that have not run come first. The code graph says what is asked on the way to each, the page says
+//     what stands there now, and line.js which step changes it (goals.js). Where neither says anything, one thing nobody
+//     has done yet is done, and it is asked again. It ends when no known way has a wrong condition left that a step changes;
+//     that condition is named.
+//   - Then, and in between, everything a page offers is done once. A state is not only what the page shows: it is what the
+//     changed code holds, on either version, what the controls are set to, and what can be done there. Two pages that look
+//     alike and hold different things are two states.
+//   - What leads to the changed code (the graph says so, or it was seen to run it or to change a value it reads) is done
+//     again where it meets something it has not met yet (one payment is kept, and the good card is chosen). What was not is
+//     done once, and once for all that is alike: the same code answers for it.
+//   - The order is the way. What nobody has done comes before what was done before, what has a way to the changed lines
+//     before what has none; then what takes the fewest steps to get to; then as it stands on the page. What lies on top of
+//     something is on the way to it. A state where the two versions hold something different, and show nothing of it yet,
+//     comes before all others: any place of the app may show it.
 //
-// It ends when nothing is left to do. For an app without end there is a limit, counted in what is done and not in time, so
-// that a busy machine finds the same; only a machine so slow that five minutes go by before that is stopped by the clock.
-// When either cuts something off, that is said.
+// It ends when nothing is left to do. For an app without end there is a limit on what is done without an aim, counted in
+// steps and not in time, so that a busy machine finds the same; the time there is for it (watch.js) stops everything. When either cuts something
+// off, that is said.
+import { createHash } from 'node:crypto';
 import { freemem } from 'node:os';
 import { CANDIDATES, usable } from '../../engine/flows/discover.js';
+import { pursue, stepId } from './goals.js';
 import { valueFor } from '../../engine/flows/forms.js';
-import { REVEAL } from '../../engine/flows/reveal.js';
+import { MINUTES } from './watch.js';
+import { ANSWER_MS, DICE } from './drive.js';
 import { newProblems } from './own-address.js';
-import { actionsText, besides, both, compare, differentlyHeld, each, enter, go, inTurn, kindOf, look, requests, shapeOf, sigOf, steady, together, without } from './walk.js';
+import { unreadOf } from './parts.js';
+import { actionsText, alone, besides, both, compare, deed, differentlyHeld, each, enter, go, kindOf, learnt, level, look, requests, sigOf, span, steady, together, without } from './walk.js';
 
 const KEYS = ['keydown', 'keyup', 'keypress'];
 const SETTLES = 4; // how often a page is opened at most before its files stand still
-const START = 4;   // what opening a page costs, in actions
+const ALIKE = 31;  // of things alike on one page so many are looked at; that there were more is said
 
 const PRIMES = [7, 13, 5, 11, 17, 3, 19];
 /**
@@ -57,7 +63,7 @@ export function sample(f, nth, at = 0) {
   return valueFor(f).value;
 }
 const DATES = { date: (d) => d, 'datetime-local': (d) => `${d}T09:30`, month: (d) => d.slice(0, 7), time: () => '09:30' };
-const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n) => new Date(DICE.now + n * 86_400_000).toISOString().slice(0, 10);
 
 /** The words an action put in: what to look for later, and how to see that it created something. */
 const wordsOf = (a) => (a.kind === 'form' ? Object.values(a.values) : a.kind === 'type' ? [a.value] : []).filter((v) => typeof v === 'string' && /[a-z]/i.test(v));
@@ -71,6 +77,8 @@ function told(f, aim) {
   return [];
 }
 
+const digest = (t) => createHash('sha1').update(t).digest('hex').slice(0, 12);
+
 /** An element's place without its number among its like: every row of a list has the same. */
 const like = (path) => path.replace(/:nth-of-type\(\d+\)/g, '');
 
@@ -78,16 +86,16 @@ const like = (path) => path.replace(/:nth-of-type\(\d+\)/g, '');
 const pressed = (a) => (a.form ? a.form.submit?.path ?? a.form.fields[0]?.path ?? a.form.path : a.path);
 
 /** Everything that can be done on the page as it is: actions with `far`, `at` and `group`, those the same code serves on elements that are alike. */
-export async function offers(v, { route, acts, stored, hold }) {
-  const { aim } = v.side, heard = aim && v.take?.page ? await v.within(aim.listeners(v.page, v.take.page), 'did not say what it listens to').catch(() => []) : [];
-  const c = await v.ev(CANDIDATES, usable(REVEAL.stale + 1)), out = [], home = v.side.origin;
+export async function offers(v, { route, acts, stored, hold, later = [] }) {
+  const { aim } = v.side, ears = v.side.ears, heard = aim && v.take?.page ? await v.within(ears.listeners(v.page, v.take.page), 'did not say what it listens to').catch(() => []) : [];
+  const c = await v.ev(CANDIDATES, usable(ALIKE)), out = [], home = v.side.origin;
   const created = acts.filter((a) => a.made), nth = created.length + 1, made = created.flatMap(wordsOf)[0], own = (t) => (!aim || aim.written(t) ? t : '');
   // what the change looks up in a table: its entries are what a field may be asked for
   const entries = [...new Set(Object.entries(hold.held).flatMap(([k, x]) => (aim?.tables.has(k.split(' ').at(-1)) ? x.entries ?? [] : [])))];
   const say = (f) => [...new Set([...told(f, aim), ...(TEXT.has(f.type ?? '') ? entries.filter((t) => (f.maxlength ?? -1) < 0 || t.length <= f.maxlength) : [])])];
   // One of the choices of a list is a thing of its own when the code asks for it by name; the others are entries, all alike.
   const named = (...t) => t.find((x) => x && (!aim || aim.values.has(x))) ?? '';
-  const put = (kind, x, more = {}) => out.push({ kind, path: x.path, text: x.text || x.name || '', far: x.far ?? null, at: x.at ?? null, shown: x.shown, ...more });
+  const put = (kind, x, more = {}) => out.push({ kind, path: x.path, text: x.text || x.name || '', far: x.far ?? null, at: x.at ?? null, ears: x.ears ?? [], shown: x.shown, ...more });
   for (const form of c.forms) {
     const base = Object.fromEntries(form.fields.map((f, i) => { const v0 = valueFor(f).value; return [f.path, v0 === undefined || v0 === true ? v0 : sample(f, nth, i)]; }));
     const dates = Object.fromEntries(form.fields.filter((f) => DATES[f.type]).map((f) => [f.path, DATES[f.type](day(nth))]));
@@ -110,28 +118,43 @@ export async function offers(v, { route, acts, stored, hold }) {
   for (const x of c.fields) if (!x.inForm || x.heard) {
     // a field may look for things as well as create them: one that exists already is the better question
     if (made) put('type', x, { value: made, about: 'exists' });
-    put('type', x, { value: sample(x.meta, nth), creates: true });
+    put('type', x, { value: sample(x.meta, nth), creates: true, meta: x.meta, now: x.value, name: x.name });
     for (const t of say(x.meta)) put('type', x, { value: t, about: t });
     if (x.filled) put('type', x, { value: '', about: 'nothing' });
   }
   for (const x of c.others) put(x.kind, x);
   for (const x of c.hovers) put('hover', x);
-  for (const h of heard) if (KEYS.includes(h.event)) for (const k of aim.keys(h)) put('keys', { ...h, path: `key ${k}`, text: k, shown: true }, { keys: [k] });
-  // What something else lies on is not to be had (touch.js); what lies on it comes first.
-  const { covered, over } = await v.ev((paths) => window.__wrkrTouch.sort(paths), [...new Set(out.filter((a) => a.shown !== false && a.kind !== 'keys').map(pressed))]), gone = new Set(covered), first = new Set(over);
-  for (let i = out.length - 1; i >= 0; i--) if (gone.has(pressed(out[i])) && out[i].shown !== false) out.splice(i, 1); else if (first.has(pressed(out[i]))) out[i].over = true;
+  for (const h of heard) if (KEYS.includes(h.event)) for (const k of ears.keys(h)) put('keys', { ...h, ears: [{ event: h.event, at: h.at, to: h.place.to }], path: `key ${k}`, text: k, shown: true }, { keys: [k] });
+  // What something else lies on is not to be had (touch.js): the way there leads through what lies on it.
+  const { covered, over, by } = await v.ev((paths) => window.__wrkrTouch.sort(paths), [...new Set(out.filter((a) => a.shown !== false && a.kind !== 'keys').map(pressed))]), gone = new Set(covered), first = new Set(over);
+  const under = out.filter((a) => gone.has(pressed(a)) && a.shown !== false), far = under.reduce((n, a) => (a.far === null ? n : Math.min(n ?? a.far, a.far)), null), onto = (a) => { a.over = true; a.far ??= far; };
+  for (const a of under) out.splice(out.indexOf(a), 1);
+  const below = under.map((a) => [`${a.kind} ${like(a.path)}`, a]);
+  for (const a of out) if (first.has(pressed(a))) onto(a);
+  // What lies on the page may have nothing to press that is seen here (a tool of the development server draws into a part of
+  // its own): Escape is what closes such a thing for anybody (the dialog pattern of the ARIA Authoring Practices).
+  if (covered.length) { const own = out.find((a) => a.kind === 'keys' && a.text === 'Escape'); if (own) onto(own); else put('keys', { path: 'key Escape', text: 'Escape', shown: true, far }, { keys: ['Escape'], over: true }); }
+  out.under = covered.length ? { many: covered.length, by, below } : null;
   // what the browser offers on every page
   if ((await v.cdp.send('Page.getNavigationHistory').catch(() => null))?.currentIndex > 0) put('back', { path: 'back', text: 'back', shown: true }, { choice: true });
   if (stored !== '[]' || v.writes) put('reload', { path: 'reload', text: 'reload', shown: true }, { choice: true });
+  // A timer the changed files have set, too far off to be waited for after each step (a session that ends after five
+  // minutes): somebody waits for it. In both versions until the first of them goes off. And for the next time of one that
+  // goes off over and over, as a countdown does: what it changes is seen, and so whether to wait for it once more.
+  for (const l of [later.filter((x) => !x.again), later.filter((x) => x.again)]) if (l.length) {
+    const { ms, at, again } = l.reduce((x, y) => (y.ms < x.ms ? y : x));
+    put('wait', { path: `wait ${at}`, at, text: `${span(ms)} (a timer ${again ? 'that goes on, ' : ''}set in ${at})`, timer: `a timer ${again ? 'that goes on, ' : ''}set in ${at}`, ears: [{ event: 'timer', at: `${at}:1`, to: Number(at.split(':').at(-1)) }], shown: true }, { ms });
+  }
   const rows = new Map();
   for (const a of out) {
     a.group = [a.kind, like(a.path), a.at ?? '', a.kind === 'form' || a.kind === 'type' ? '' : own(a.text), a.choice || a.kind === 'form' ? a.same ?? a.about ?? '' : a.kind === 'type' ? (a.about === undefined ? '' : a.about === made ? 'exists' : a.about) : ''].join(' ');
     a.what = [a.kind, like(a.path), a.at ?? '', own(a.text)].join(' ');
-    a.nth = rows.get(a.group) ?? 0;
-    rows.set(a.group, a.nth + 1);
+    const nth = rows.get(a.group) ?? 0;
+    rows.set(a.group, nth + 1);
+    a.id = `${a.group}|${nth}`; a.route = route;
   }
-  // of many that are alike, the first and the last say most
-  for (const a of out) { a.id = `${a.group}|${a.nth === 0 ? 'first' : a.nth === rows.get(a.group) - 1 ? 'last' : a.nth}`; a.middle = a.nth > 0 && a.nth < rows.get(a.group) - 1; a.route = route; }
+  out.keyboard = heard.filter((h) => KEYS.includes(h.event) && h.place).map((h) => ({ event: h.event, at: h.at, to: h.place.to }));
+  out.more = c.more;
   return out;
 }
 
@@ -139,18 +162,14 @@ export async function offers(v, { route, acts, stored, hold }) {
 // takes is measured when it is opened, and is never taken to be less than this.
 const MOST_PARKED = 3, FREE_BYTES = 1 << 30, PAIR_BYTES = 200 << 20;
 
+/** Why two versions could not be held against each other somewhere (`apart`, walk.js). */
+export const PARTED = { endless: 'the page there never came to rest', waiting: 'the two versions waited there for different answers', clock: 'the time on the two pages could not be brought to the same moment', dice: 'the two versions asked for chance differently often there, and what hangs on it could not be told from the rest', alone: 'only the new version could do the step before it', differs: 'the two versions already showed something different there' };
 const text = (o) => JSON.stringify(o);
 /** What the changed code holds, as kinds: on the base, and on the head where that is another kind. */
 function partsOf([b, h]) {
   const of = (s) => (s ? Object.entries(s.hold.held).flatMap(([k, x]) => x.parts.map((p) => `${k}${p}`)) : []), base = new Set(of(b));
   return [...base, ...of(h).filter((p) => !base.has(p)).map((p) => `head: ${p}`)];
 }
-/** Numbers for names, and for two of them together. */
-class Pairs {
-  ids = new Map();
-  of(list) { const n = [...new Set(list)].map((x) => this.ids.get(x) ?? (this.ids.set(x, this.ids.size + 1), this.ids.size)).sort((a, b) => a - b); return { ones: n, twos: n.flatMap((x, i) => n.slice(i).map((y) => x * 65536 + y)) }; }
-}
-
 /**
  * Walk an app from some of its pages, on both sides at once. sides: [base, head], or only [head].
  * { raw: differences seen (for settle in walk.js), always: the changed lines that run whenever a page opens, kept: does the
@@ -161,15 +180,23 @@ class Pairs {
  * confirm(difference, { always, wavers }): asked at the first difference of every kind that comes through other changed
  *   lines, before the walk goes on; its time is not the walk's. Not where a server keeps what it is sent: there it would be
  *   started anew under the walk.
+ * goals: [{ of, places, reach, questions }]: the changed lines of a side (its number) to get to, what the graph says of
+ *   them, and what asks its pages (goals.js). They come first; what became of each is in the record.
  */
-export async function explore(sides, routes, { work = 300, budgetMs = 300_000, relevant = () => true, log = () => {}, confirm = null } = {}) {
-  const t0 = Date.now(), left = () => (actions + (opens + loads) * START < work ? budgetMs - (Date.now() - t0 - elsewhere) : 0);
+export async function explore(sides, routes, { work = 300, minutes = MINUTES, relevant = () => true, log = () => {}, confirm = null, goals = [], reached = () => {} } = {}) {
+  let cut = null;   // why it was ended from outside (watch.js)
+  const t0 = Date.now(), budgetMs = minutes * 60_000, clock = () => budgetMs - (Date.now() - t0 - elsewhere), units = () => actions - aimed + opens + loads, stopped = () => !!cut || sides.some((s) => s.app?.gate?.stopped), left = () => (!stopped() && units() < work ? clock() : 0);
   let vs = await each(sides, (s) => s.window());
-  const states = new Map(), raw = [], notes = [], did = new Map(), pairs = new Pairs(), learned = new Set(), always = new Set();
-  const roots = new Map(), ground = new Set(), given = new Set(), fixed = new Map(), known = new Set(), shown = new Set(), dull = new Map();
-  const spent = {}, lame = new Set(), restless = new Set();
+  const states = new Map(), raw = [], notes = [], did = new Map(), learned = new Set(), always = new Set();
+  const roots = new Map(), shown = new Set(), kinds = new Set(), alike = new Map();
+  const spent = {}, lame = new Set(), restless = new Map(), trace = [], met = { compared: 0, not: 0 };
   const first = new Map();
-  let server = false, keeps = false, dirty = false, asked = false, sends = '', loads = 0, actions = 0, opens = 0, firstRan = null, here = null, turn = 0, time = { open: 0, act: 0, offers: 0 };
+  let server = false, keeps = false, dirty = false, asked = false, sends = '', wide = false, loads = 0, actions = 0, aimed = 0, worked = 0, opens = 0, firstRan = null, here = null, stood = null, time = { open: 0, act: 0, offers: 0 };
+  // How often each changed line has run on each side, not counting what runs when a file is read; and what came as far as the function around it.
+  const hits = sides.map(() => new Map()), about = sides.map(() => new Map()), near = new Set();
+  const count = (seen, act = null) => { for (const [i, { did: d }] of seen.entries()) { for (const l of d.done) hits[i].set(l, (hits[i].get(l) ?? 0) + 1); if (act && d.close.length + d.done.length) near.add(stepId(act)); if (act) for (const l of [...d.close, ...d.done]) (about[i].get(l) ?? about[i].set(l, new Set()).get(l)).add(stepId(act)); } };
+  // When what was to be seen of the change was seen, and when a first difference was: how much of the walk came after that.
+  const marks = {}, mark = (k) => { marks[k] ??= { actions, seconds: Number(((Date.now() - t0 - elsewhere) / 1000).toFixed(1)) }; };
   const clocked = async (k, p) => { const t = Date.now(); try { return await p; } finally { time[k] += Date.now() - t; } };
 
   const leads = (a) => (a.far !== null ? a.far : learned.has(a.group) ? 0 : null);
@@ -200,29 +227,31 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   };
   /** Where the page is and what is held there, as one state; new or known. Its way is the shortest one seen. */
   const arrive = async (route, acts, seen, was) => {
-    const [b, h = b] = seen, quiet = !h || together(b, h), hidden = quiet ? differentlyHeld(b, h) : [];
+    const [b, h = b] = seen, quiet = !h || alone(acts) || together(b, h), hidden = quiet ? differentlyHeld(b, h) : [];
     // of what kind the values are that only one version holds: other values can show where these do not
     const load = text(hidden.map((k) => { const [x, y] = [b, h].map((s) => s.hold.held[k]?.parts ?? []); return [k, x.filter((p) => !y.includes(p)), y.filter((p) => !x.includes(p))]; }));
-    if (!quiet) restless.add(`${b.snap.path} (${b.waits || h.waits})`);
+    if (h) met[quiet && !alone(acts) ? 'compared' : 'not']++;
+    if (!quiet) restless.set(b.snap.path, [...new Set([...restless.get(b.snap.path) ?? [], b.apart ?? 'waiting'])]);
     const memory = partsOf(seen), found = await compareAll(seen, was, route, acts);
-    const list = await clocked('offers', offers(vs[0], { route, acts, stored: b.stored, hold: b.hold })), what = text([...new Set(list.map((a) => a.what))].sort());
-    const place = b.snap.path.replace(/\d+/g, '#'), where = text([place, what]), key = text([place, memory, b.set, what]);
+    const list = await clocked('offers', each(vs, (v) => v.later()).then((l) => offers(vs[0], { route, acts, stored: b.stored, hold: b.hold, later: l.flat() }))), what = text([...new Set(list.map((a) => a.what))].sort());
+    const place = b.snap.path.replace(/\d+/g, '#'), where = text([place, what]), key = text([place, memory, b.set, what, ...(quiet ? [] : ['apart'])]);
     let s = states.get(key);
     const news = !s;
-    if (!s) { s = { id: states.size, key, where, load, route, acts, list, apart: hidden, held: pairs.of(memory), all: [...pairs.of([place, ...memory.filter((x) => !x.includes('stored ')), ...b.kinds, ...hidden.map((k) => `apart ${k}`)]).twos, ...pairs.of(b.set).ones], kept: pairs.of([...memory.filter((x) => x.includes('stored ')), `sent ${sends}`]).ones, used: new Set(), again: new Map(), differs: found.now, lost: 0, edges: [] }; states.set(key, s); if (process.env.WRKR_DEBUG) log(`    ${s.id}${s.apart.length ? ` holds other ${s.apart.join(', ')}` : ''}${s.differs ? ' DIFFERS' : ''} ${actionsText(acts)}`); }
+    if (!s) { s = { id: states.size, key, where, load, route, acts, list, apart: hidden, all: [...new Set([place, ...memory, ...b.kinds, ...hidden.map((k) => `apart ${k}`), ...b.set, `sent ${sends}`])], used: new Set(), differs: found.now, lost: false, edges: [] }; states.set(key, s); if (process.env.WRKR_DEBUG) log(`    ${s.id}${s.apart.length ? ` holds other ${s.apart.join(', ')}` : ''}${s.differs ? ' DIFFERS' : ''} ${actionsText(acts)}`); }
     else if (acts.length < s.acts.length) { s.acts = acts; s.route = route; }
     if (!acts.length) roots.set(route, s);
+    // Two that do not stand at the same moment say nothing from here on: nobody goes on from there.
+    if (!quiet) s.lost = true;
+    if (process.env.WRKR_DEBUG && news) log(`    offers ${list.length}, covered ${JSON.stringify(list.under && [list.under.many, list.under.by])}`);
     if (secret(s)) carried.add(`${s.load}\n${where}`);
-    // New is what has not been seen at all: a value of another kind, a setting, something else to do. The same things put
-    // together in another way are worth trying, but a long row of that which leads to nothing ends.
-    let fresh = false;
-    for (const x of [...memory, ...b.set, ...hidden, ...list.map((a) => a.what)]) if (!known.has(x)) { known.add(x); fresh = true; }
-    return { state: s, news, fresh, route, acts, seen, list, differs: found.now, found: found.raw };
+    return { state: s, news, route, acts, seen, list, second: wide ? await others(seen, route, acts) : null, differs: found.now, found: found.raw };
   };
+  /** What the new version offers there, which may have more to do, and has its functions elsewhere in its files. */
+  const others = ([, h], route, acts) => clocked('offers', offers(vs[1], { route, acts, stored: h.stored, hold: h.hold }));
   /** What is different here, and whether it was already before the last action. */
   const compareAll = async (seen, was, route, acts) => {
     const [b, h] = seen;
-    let c = h ? without(compare(b, h), wavers) : b.problems.thrown.length || b.problems.failed.length ? { kind: 'errors', d: null, h: b.problems } : null;
+    let c = h ? without(compare(b, h, alone(acts)), wavers) : b.problems.thrown.length || b.problems.failed.length ? { kind: 'errors', d: null, h: b.problems } : null;
     if (c && noise.has(kindOf(c))) c = null;
     if (c && h && !was && !doubted.has(kindOf(c))) { const k = kindOf(c); c = await stands(c, h, route, acts); if (!c) noise.add(k); }
     const now = c ? kindOf(c) : null;
@@ -249,7 +278,7 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   const sure = async () => {
     const r = raw.at(-1);
     if (!confirm || !r || server || turns || r.sure !== undefined) return;
-    const k = text([(r.change?.ran ?? []).filter((l) => !always.has(l)).sort(), shapeOf({ kind: r.kind, diff: r.d })]), n = confirmed.get(k) ?? 0;
+    const k = text((r.change?.ran ?? []).filter((l) => !always.has(l)).sort()), n = confirmed.get(k) ?? 0;
     r.sure = null;
     if (n >= 2) return;   // told already, or twice not shown again: with all the others at the end
     const t = Date.now();
@@ -259,35 +288,50 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   };
   let bywhat = 'opening a page';
   const steps = {};
+  /** What was done, in its order, and where both sides stood after it: the same in two runs of the same check. */
+  const traced = (route, act) => {
+    const [b, h] = here.seen, s = here.found;
+    trace.push({ route, act: act && actionsText([act]), state: digest(here.state.key), clocks: vs.map((v) => (v.at ?? NaN) - v.from), dice: vs.map((v) => Object.values(v.rolled ?? {}).reduce((n, x) => n + x, 0)), differs: s ? digest(kindOf(s)) : null, apart: b.apart ?? h?.apart ?? null });
+  };
   const report = (c, more) => { if (c) raw.push({ ...c, ...more, sent: server, at: { action: actions, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), by: bywhat } }); };
 
   // What the app's own server was sent it may keep, and then no page is again what it was: a way is only true from the
   // first data. Whether it keeps anything shows once, on the pages opened before; from then on nobody starts from data
   // that somebody has used.
   const turns = sides[0].turns, renewable = sides.every((x) => x.ours && x.app) && !turns;
-  const step = async (v, a, how) => { const ok = await go(v, a, how); dirty ||= v.posted; return ok; };
+  // (What only the new version has, the old one leaves out: walk.js `alone`.)
+  const step = async (v, a, how) => { if (a.alone && v === vs[0]) return true; const ok = await go(v, a, how); dirty ||= v.posted; return ok; };
   const clean = async () => {
     if (!dirty || !renewable) return;
-    if (!asked) { asked = true; for (const [route, sig] of first) { opens++; await each(vs, (v) => enter(v, route)); if (sigOf((await look(vs))[0].snap) !== sig) { keeps = true; break; } } }
+    if (!asked) { asked = true; for (const [route, sig] of first) { opens++; await each(vs, (v) => enter(v, route)); await level(vs); if (sigOf((await look(vs))[0].snap) !== sig) { keeps = true; break; } } }
     if (keeps) { await each(sides, (x) => x.again()); dirty = false; }
   };
+  /** The same way from the start, on both; could it be gone? */
+  const anew = async (route, acts) => { opens++; await each(vs, (v) => enter(v, route)); await level(vs); for (const [i, a] of acts.entries()) if (!(await deed(vs, (v) => step(v, a, {}), { alone: alone(acts.slice(0, i + 1)) })).every(Boolean)) return false; return true; };
   /** Go to a page from outside. */
   const open = async (route, acts = []) => {
     here = null; opens++;
     try {
+      const loops = sides[0].loops.size;
       await clocked('open', clean());
-      await clocked('open', each(vs, (v) => enter(v, route)));
-      for (const [i, a] of acts.entries()) { const ok = await clocked('open', inTurn(vs, (v) => step(v, a, { passing: i < acts.length - 1 }))); if (!ok.every(Boolean)) return false; }
+      const enters = () => clocked('open', each(vs, (v) => enter(v, route)).then(() => level(vs)));
+      // (Once more when they part: what goes on for good there, and what hangs on the dice, is known now.)
+      let known = learnt(sides);
+      await enters();
+      for (let more = true, last = loops; (vs[0].apart && more) || last !== sides[0].loops.size; more = learnt(sides) > known) { known = learnt(sides); last = sides[0].loops.size; await enters(); }
+      for (const [i, a] of acts.entries()) { const ok = await clocked('open', deed(vs, (v) => step(v, a, { passing: i < acts.length - 1 }), { alone: alone(acts.slice(0, i + 1)) })); if (!ok.every(Boolean)) return false; }
       const seen = await look(vs);
       here = await arrive(route, acts, seen, null);
+      count(seen);
       if (!acts.length) {
         const sig = sigOf(seen[0].snap);
         if (!first.has(route)) first.set(route, sig); else if (server && first.get(route) !== sig) keeps = true;
         for (const s of seen) for (const l of s.change.ran) always.add(l);
-        report(here.found, { route, acts, act: null, change: merged(seen) });
+        if (!trace.some((x) => x.route === route && !x.act)) traced(route, null);
+        report(here.found, { route, acts, act: null, change: merged(seen), did: justRan(seen) });
         if (here.found) await sure();
       }
-      note(seen, null);
+      note(here, null);
       return true;
     } catch (e) { if (process.env.WRKR_DEBUG) log(`    ${e.message.split('\n')[0]}`); await renew(); return false; }
   };
@@ -333,14 +377,14 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
   };
   /** Go to a known state: on from here where a way is known that is no longer than a new start and its own way; else from a window that stands there, else from the start. */
   const reach = async (s) => {
-    const whole = wayOf(s), most = whole.length + START;
+    const whole = wayOf(s), most = whole.length + 1;
     let way = here && wayTo(here.state, s, most);
     if (!way && await swap(s, most)) { if (here.state === s) return true; way = wayTo(here.state, s, most); }
     if (way) {
       const from = here; here = null;
       try {
         let ok = true;
-        for (const [i, a] of way.entries()) if (!(ok = (await clocked('open', inTurn(vs, (v) => step(v, a, { passing: i < way.length - 1 })))).every(Boolean))) break;
+        for (const [i, a] of way.entries()) if (!(ok = (await clocked('open', deed(vs, (v) => step(v, a, { passing: i < way.length - 1 }), { alone: alone([...from.acts, ...way.slice(0, i + 1)]) }))).every(Boolean))) break;
         if (ok) { here = await arrive(from.route, [...from.acts, ...way], await look(vs), s.differs); if (here.state === s) return true; }
       } catch (e) { if (process.env.WRKR_DEBUG) log(`    ${e.message.split('\n')[0]}`); await renew(); }
     }
@@ -352,178 +396,203 @@ export async function explore(sides, routes, { work = 300, budgetMs = 300_000, r
     keeps = true;
     return (await open(s.route, s.acts)) && here.state === s;
   };
+  const justRan = (seen) => [...new Set(seen.flatMap((s) => s.did?.ran ?? []))];
   const merged = (seen) => ({ ran: [...new Set(seen.flatMap((s) => s.change.ran))] });
   const renew = async () => { for (const [i, v] of vs.entries()) if (v.stuck || v.page.isClosed()) { await sides[i].back(v); vs[i] = await sides[i].window(); } };
-  /** Did something new run, or was the changed code given a kind of value it had not been given? */
-  const note = (seen, a) => {
-    let news = false;
-    for (const [i, s] of seen.entries()) {
-      for (const [k, x] of Object.entries(s.hold.held)) { const n = x.sizes[''], at = `${i} ${k}`; if (n !== undefined) fixed.set(at, !fixed.has(at) || fixed.get(at) === n ? n : NaN); }
-      for (const g of s.did.ground) if (!ground.has(`${i} ${g}`)) { ground.add(`${i} ${g}`); news = true; }
-      for (const g of s.hold.given) if (!given.has(`${i} ${g}`)) { given.add(`${i} ${g}`); news = true; }
-      if (a && s.did.used && firstRan === null) firstRan = actions;
-    }
-    return news;
+  // A changed line -> the steps it ran in, in the new version, where the two versions were held against each other; and why
+  // they were not, where it ran and they were not.
+  const outs = sides.map(() => new Map());   // a condition that was asked for -> how it came out where the two were compared
+  const wholes = sides.map(() => new Map()); // what was asked for as a whole -> every value it had, the last one last
+  const after = new Map(), blind = new Map(), into = (m, k, x) => (m.get(k) ?? m.set(k, new Set()).get(k)).add(x);
+  const unread = [];   // what stood on the pages and is not read
+  const note = ({ seen, acts, differs }, a) => {
+    for (const s of seen) for (const x of s.snap.unread) unread.push({ ...x, at: s.path.replace(/\d+/g, '#'), ran: s.change.ran.length > 0 });
+    const [b, h] = seen, why = !h ? null : differs ? 'differs' : alone(acts) ? 'alone' : together(b, h) ? null : b.apart ?? 'waiting';
+    for (const l of seen.at(-1).did.ran) if (why) into(blind, l, PARTED[why]); else into(after, l, a ? actionsText([a]) : 'opening the page');
+    for (const [i, s] of seen.entries()) for (const [k, l] of s.hold.whole ?? []) for (const x of l) { wholes[i].get(k)?.delete(x); into(wholes[i], k, x); }
+    if (!why) for (const [i, s] of seen.entries()) for (const [k, , , came] of s.hold.told ?? []) for (const x of came) into(outs[i], k, x);
+    if (a && firstRan === null && seen.some((s) => s.did.used)) firstRan = actions;
   };
 
-  /** What is worth doing in a state: [action, turn, rank]. Lower ranks first; the two turns alternate. */
-  // The actions that came as far as the function around the change, or to a page its code is at work on. When the app keeps
-  // something they have not met (a list that was empty has something in it), the same may go all the way.
-  const close = new Set();
-  // What each action has met of the kinds of things the app keeps, one by one; and is there anything here it has not met?
-  const fatal = new Map(), broken = new Map(), kept = new Map(), newKept = (s, a) => s.kept.some((k) => !kept.get(a.id)?.has(k)), unmet = (s, a, was) => newKept(s, a) || s.all.some((p) => !was.has(p));
+  // What brought the page down is told, and not done again.
+  const fatal = new Set(), broken = new Map(), unmet = (s, was) => s.all.some((p) => !was?.has(p));
+  /** What is still to be done in a state. order: see above; the first thing in which two differ decides. */
   const jobs = (s) => {
     // beyond a difference everything is different, and it is told once: only what was never done anywhere is done there, last
-    const apart = secret(s), beyond = s.differs && s.differs !== roots.get(s.route)?.differs, out = [];
-    for (const a of s.list) {
-      const lead = leads(a), was = did.get(a.id), first = !was;
-      let rank = null;
-      if (fatal.get(a.id) >= 2) continue;   // it has brought the page down twice
-      if (s.again.has(a.id)) rank = s.again.get(a.id);
-      else if (close.has(a.id) && newKept(s, a)) rank = 0.5;
-      else if (s.used.has(a.id)) continue;   // done here, or nothing new for it here; what has been done only grows
-      // The first page is the one where the changed code is most at work. On the others, which use it too, what has no known
-      // way to it waits until the first has been gone through: one page known well shows more than five known a little.
-      else if (first) rank = a.middle ? 4 : apart ? 0 : a.over ? 0.7 : lead !== null ? 0.8 : s.route !== routes[0] ? 4.5 : 1;
-      else if (a.middle || beyond) continue;
-      else if ((lead !== null || apart) && unmet(s, a, was)) rank = apart ? 0 : 2;
-      else if (a.choice && s.held.ones.some((p) => !was.has(p))) rank = 3;
-      // nothing says that it leads to the change; when nothing better is left, it is done as well
-      else if (unmet(s, a, was)) rank = 6;
-      else { if (lead !== null) s.used.add(a.id); continue; }
-      if (beyond) rank += 10;
-      const kind = `${rank} ${a.kind}`;
-      if ((dull.get(kind) ?? 0) >= REVEAL.stale) continue;
-      out.push({ s, a, kind, turn: lead !== null || (a.choice && !first) ? 0 : 1, order: [rank, first ? 0 : 1, lead ?? Infinity, s.acts.length, s.id, a.nth] });
+    const apart = secret(s), beyond = !!s.differs && s.differs !== roots.get(s.route)?.differs, out = [];
+    for (const [nth, a] of s.list.entries()) {
+      if (fatal.has(a.id) || s.used.has(a.id)) continue;
+      const first = !kinds.has(a.group), way = leads(a) !== null, was = did.get(a.id);
+      if (!first && (beyond || !(apart || way || near.has(stepId(a))) || !unmet(s, was))) { if (!was && !first) alike.set(a.id, a); continue; }
+      alike.delete(a.id);
+      out.push({ s, a, first, way, apart, order: [beyond, !apart, !first, !way, s === here?.state ? 0 : 1 + s.acts.length, !!was, s.id, nth].map(Number) });
     }
     return out;
   };
   /** By what right a job was done, in words. */
-  const why = (j) => { const rank = j.order[0] % 10; return j.kind === 'onward' ? 'carrying a hidden difference on' : rank === 0 ? 'the versions hold something different here' : rank === 0.5 ? 'close to the change before' : rank === 0.7 ? 'it lay on something else' : rank === 6 ? 'leftover, no known way' : rank === 2 ? 'again, on a known way' : j.order[2] !== undefined && j.order[2] !== Infinity ? 'first time, on a known way' : rank === 5 || rank === 3 ? 'again' : 'first time, no known way'; };
-  const before = (x, y) => { for (let i = 0; i < x.order.length; i++) if (x.order[i] !== y.order[i]) return x.order[i] < y.order[i]; return false; };
-  const best = (list) => list.reduce((b, j) => (!b || before(j, b) ? j : b), null);
+  const why = (j) => (j.onward ? 'carrying a hidden difference on' : j.apart ? 'the versions hold something different here' : `${j.first ? 'first time' : 'again'}, ${j.way ? 'on a known way' : 'no known way'}`);
+  const before = (x, y) => { const i = x.order.findIndex((n, k) => n !== y.order[k]); return i >= 0 && x.order[i] < y.order[i]; };
   const pick = () => {
     const on = here && secret(here.state) && !here.state.differs ? onward(here.state) : null;
-    if (on) return { s: here.state, a: on, kind: 'onward', order: [0] };
-    const all = [...states.values()].filter((s) => s.lost < 2).flatMap(jobs);
-    if (!all.length) return null;
-    // What leads to the change by a known way comes first, the shortest way before the others; then the two turns.
-    const near = all.filter((j) => j.order[0] < 1), mine = all.filter((j) => j.turn === turn % 2), from = near.length ? near : mine.length ? mine : all, top = best(from);
-    if ([2, 6].includes(top.order[0] % 10)) {
-      // All of these were done before, somewhere. Of those equally near to the change the one that meets the most it has not
-      // met yet, for the work it takes to get there.
-      // (With something kept that it has not met, everything here is new to it.)
-      const worth = (j) => { const was = did.get(j.a.id), all = newKept(j.s, j.a); let n = 0; for (const p of j.s.all) if (all || !was?.has(p)) n++; return n / (j.s === here?.state ? 1 : 1 + START + j.s.acts.length); };
-      let most = null, much = -1;
-      // (what can be done just here counts in either turn: the way back may lead elsewhere)
-      for (const j of all) if (j.s === here?.state ? j.order[0] <= top.order[0] : j.turn === top.turn && j.order[0] === top.order[0] && j.order[2] === top.order[2]) { const n = worth(j); if (n > much) { much = n; most = j; } }
-      return most;
-    }
-    // going back to another state is a page load and every step again: what is as good is done here first
-    return (here && best(all.filter((j) => j.s === here.state && j.order[0] <= Math.max(top.order[0], 2)))) || top;
+    if (on) return { s: here.state, a: on, onward: true };
+    return [...states.values()].filter((s) => !s.lost).flatMap(jobs).reduce((b, j) => (!b || before(j, b) ? j : b), null);
   };
 
+  /** The next thing worth doing, wherever that is: the action that was done, or null when there is none. */
+  const next = async () => {
+    for (let job; left() > 0 && (job = pick());) {
+      if (here?.state !== job.s && !(await reach(job.s))) { job.s.lost = 'way'; const now = here && jobs(here.state).find((j) => j.a.id === job.a.id); if (!now) continue; job.a = now.a; }
+      if (await perform(job.a, why(job), true)) return job.a;
+    }
+    return null;
+  };
+  /** Do something here, on all sides, and look at what came of it. false when it could not be done. */
+  const perform = async (a0, by, free = false, further = false) => {
+    if (!here && !(await open(routes[0]))) return false;
+    // (the same action as this page has it now: what it types depends on what was done before)
+    const from = stood = here, a = { ...(from.list.find((x) => x.id === a0.id) ?? a0) }, fresh = !did.has(a.id), first = !kinds.has(a.group);
+    const mine = did.get(a.id) ?? did.set(a.id, new Set()).get(a.id);
+    for (const p of from.state.all) mine.add(p);
+    from.state.used.add(a.id); kinds.add(a.group);
+    if (a.kind === 'reload') loads++; else actions++;
+    if (!free) aimed++;
+    bywhat = by; steps[bywhat] = (steps[bywhat] ?? 0) + 1;
+    const { group, id, route, what, same, over, ears, meta, now, name, ...act } = a, acts = [...from.acts, act];
+    if (!over) worked++;
+    const said = { route: from.route, acts: [...wayOf(from.state), act], long: acts, act };
+    here = null;
+    try {
+      const loops = sides[0].loops.size, stoodAt = vs[0].at ?? null, t = Date.now(), ok = await clocked('act', deed(vs, (v) => step(v, act), { alone: alone(from.acts) }));
+      // Only the new version has this: the old one stays where it was (walk.js `alone`).
+      if (further && !ok[0] && ok[1]) { act.alone = true; ok[0] = true; for (const v of vs) v.apart = null; }
+      (spent[act.kind] ??= []).push(Date.now() - t);
+      if (!ok[0]) { if (fresh) did.delete(id); if (first) kinds.delete(group); return false; }   // it could not be done: then it has not been
+      if (ok[1] === false) { if (!from.differs) report({ kind: 'gone', d: null, h: { thrown: [], failed: [], console: [] } }, { ...said, change: { ran: vs.flatMap((v) => v.change.ran) }, did: vs.flatMap((v) => v.did?.ran ?? []) }); return true; }
+      let seen = await clocked('act', look(vs));
+      if (act.kind === 'wait' && stoodAt !== null && vs[0].at !== null) act.took = vs[0].at - stoodAt;   // (it goes on until the page has come to rest)
+      // Apart after it: once more, from the start. When they part again, that is said, and what is there counts for nothing.
+      // And once more when something was seen to go on for good: the page's time went on until that was known, and it will not
+      // when the same way is gone again. A way has to lead to the same moment every time.
+      if ((seen[0].apart || loops !== sides[0].loops.size) && !alone(acts)) { if (process.env.WRKR_DEBUG) log(`    ${seen[0].apart ? `apart (${seen[0].apart})` : 'something goes on for good'} after ${actionsText([act])}: once more`); for (let known = NaN, last = loops; (seen[0].apart ? known !== learnt(sides) : last !== sides[0].loops.size) && (known = learnt(sides), last = sides[0].loops.size, await clocked('open', anew(from.route, acts)));) { seen = await look(vs); delete act.took; } }
+      const [b] = seen;
+      act.wrote = b.wrote; if (vs[0].posted) { server = true; sends = sends ? 'many' : 'one'; }
+      if (act.creates) { const lines = b.snap.lines.join(' '), was = from.seen[0].snap.lines.join(' '); act.made = act.wrote || wordsOf(act).some((x) => lines.includes(x) && !was.includes(x)); }
+      const moved = seen.some((s, i) => Object.entries(s.hold.held).some(([k, x]) => !k.startsWith('stored ') && from.seen[i].hold.held[k]?.exact !== x.exact));
+      if (seen.some((s) => s.did.used || s.did.near) || moved) learned.add(group);
+      count(seen, act);
+      const fleeting = vs[0].fleeting;
+      here = await arrive(from.route, acts, seen, from.differs);
+      note(here, act);
+      from.state.edges.push([act, here.state]);
+      const ends = leading.get(from.state.where) ?? leading.set(from.state.where, new Map()).get(from.state.where);
+      (ends.get(id) ?? ends.set(id, new Set()).get(id)).add(here.state.where);
+      traced(from.route, act);
+      report(here.found, { ...said, change: merged(seen), did: justRan(seen) });
+      if (pursuits.length && pursuits.every((p) => !p.open())) mark('all');
+      if (here.found) { mark('found'); await sure(); }
+      // what the versions held differently has come to light: it is no longer what one is looking for
+      if (here.found) for (const k of [...from.state.apart, ...here.state.apart]) shown.add(k);
+      // more could be done just after it than when the time had gone by: the same again, and then at once
+      if (fleeting && !act.brief && here.news) from.state.list.push({ ...a, brief: true, id: `${id}|brief`, group: `${group}|brief` });
+    } catch (e) {
+      if (process.env.WRKR_DEBUG) log(`    ${e.message.split('\n')[0]}`);
+      here = null;
+      // The page is gone, or answers no more. That state is given up and named. Where only the new version ends so, that
+      // is what the change does.
+      const gone = vs.map((v) => v.stuck || v.page.isClosed());
+      if (gone.some(Boolean)) {
+        broken.set(`${actionsText([act])}${vs.length < 2 || gone.every(Boolean) ? '' : gone[0] ? ' (the old version)' : ' (the new version)'}`, true);
+        fatal.add(id);
+        if (vs.length > 1 && !gone[0] && !from.differs) report({ kind: 'gone', d: null, h: { thrown: [], failed: [], console: [] } }, { ...said, change: { ran: vs.flatMap((v) => v.change.ran) }, did: vs.flatMap((v) => v.did?.ran ?? []) });
+      }
+      await renew();
+    }
+    return true;
+  };
+  // The lines the change is about come first: those of the old version, then those of the new one that did not run with them.
+  const aims = [], pursuits = [], samples = (f) => [sample(f, 1), DATES[f.type]?.(day(1))].filter((x) => typeof x === 'string');
+  const runs = await Promise.all(goals.map(async ({ of, ...g }) => {
+    // (what both offer is the same step, wherever its code stands in the new version)
+    const twin = (a) => (of && here?.list.find((x) => x.kind === a.kind && x.path === a.path && x.about === a.about && x.value === a.value)) || a, at = ({ path, line }) => `${path}:${line}`;
+    const run = await pursue(g.places, { ...g, log, samples, walker: {
+      list: () => (of ? here?.second ?? here?.list : here?.list), told: () => here?.seen[of].hold.told, stood: () => stood?.seen[of].hold.told, toldNow: () => (g.changed ? here?.seen[1].hold.told : null), left: () => !stopped() && clock() > 0, perform: (a, by) => perform(twin(a), by, false, of > 0),
+      other: async () => { const a = await next(); if (wide && here) here.second ??= await others(here.seen, here.route, here.acts); return a; },
+      ran: (p) => hits[of].get(at(p)) ?? 0, near: (p) => [...about[of].get(at(p)) ?? []], loaded: (path) => sides[of].ran.seen.has(path),
+      met: (k) => outs[of].get(k), whole: (k, now) => [...wholes[now ? 1 : of].get(k) ?? []], most: work,
+      just: (p) => !!here?.seen[of].did.done.includes(at(p)), shown: (p) => raw.some((r) => r.did?.includes(at(p))),
+    } });
+    pursuits.push(run);
+    return async () => {
+      wide = of > 0;
+      const root = roots.get(routes[0]);
+      if (root && here?.state !== root && g.places.some((p) => !hits[of].has(at(p)))) await reach(root);
+      if (wide && here) here.second ??= await others(here.seen, here.route, here.acts);
+      aims.push(...(await run()).map((x) => ({ of: of === sides.length - 1 ? 'the change' : 'the version before', ...x })));
+      wide = false;
+    };
+  }));
+  reached((why) => { cut = why; return ending(); }, () => ({ steps: actions, apart: raw.map((r) => `after ${actionsText(r.acts ?? []) || `opening ${r.route}`}`) }));
   try {
     // An app that has just been started may be built once more by what serves it, which loads its pages anew as well. That
     // is nothing the app does: each page is opened until its files are the ones they were, and only then looked at.
-    for (const route of routes) for (let n = 0, was = null; n < SETTLES && was !== (was = sides.map((s) => s.rebuilt).join()); n++) await each(vs, (v) => enter(v, route)).catch(() => {});
+    for (const route of routes) for (let n = 0, was = null; n < SETTLES && was !== (was = sides.map((s) => s.rebuilt).join()); n++) await each(vs, (v) => enter(v, route)).then(() => level(vs)).catch(() => {});
     const pages = new Map(), double = [];
     for (const route of routes) { if (!(await open(route)) && !(await open(route))) { notes.push(`${route} did not open`); continue; }
       const [b, h] = here.seen, only = h ? newProblems(h.problems, b.problems) : null;
       // Two addresses that show the same, hold the same and run the same changed lines are one place to start from: an app
       // may answer every address with its start page. Whatever leads on from there leads on from the first.
       const page = text(here.seen.map((s) => [s.snap.lines, s.snap.controls, partsOf([s]), s.set, [...s.change.ran].sort()]));
-      if (pages.has(page) && pages.get(page) !== here.state) { here.state.lost = 2; double.push(route); } else pages.set(page, here.state);
+      if (pages.has(page) && pages.get(page) !== here.state) { here.state.lost = true; double.push(route); } else pages.set(page, here.state);
       for (const x of only?.failed ?? []) lame.add(x);
     }
     // The version before the change, refused or without files where the new one has them: that is how it was set up here.
     if (lame.size) return { raw: [], always, kept: false, lame: [...lame], states: states.size, actions, notes, ms: Date.now() - t0 };
     if (double.length) { log(`  ${double.join(' ')} shows the same page`); here = null; }
-    while (left() > 0) {
-      const job = pick();
-      if (!job) break;
-      if (here?.state !== job.s) {
-        if (!(await reach(job.s))) { job.s.lost++; if (!here) continue; const now = jobs(here.state).find((j) => j.a.id === job.a.id); if (!now) continue; job.a = now.a; }
-      }
-      // (the same action as this page has it now: what it types depends on what was done before)
-      const from = here, a = { ...(from.list.find((x) => x.id === job.a.id) ?? job.a) };
-      job.a = { ...job.a, fresh: !did.has(a.id) };
-      const mine = did.get(a.id) ?? did.set(a.id, new Set()).get(a.id);
-      for (const p of from.state.all) mine.add(p);
-      for (const p of from.state.held.ones) mine.add(p);
-      from.state.used.add(a.id); from.state.again.delete(a.id); for (const k of from.state.kept) (kept.get(a.id) ?? kept.set(a.id, new Set()).get(a.id)).add(k);
-      if (a.kind === 'reload') loads++; else actions++;
-      bywhat = why(job); steps[bywhat] = (steps[bywhat] ?? 0) + 1;
-      turn++;
-      const { group, id, nth, middle, route, what, same, over, ...act } = a, acts = [...from.acts, act];
-      const said = { route: from.route, acts: [...wayOf(from.state), act], long: acts, act };
-      here = null;
-      try {
-        const t = Date.now(), ok = await clocked('act', inTurn(vs, (v) => step(v, act)));
-        (spent[act.kind] ??= []).push(Date.now() - t);
-        if (!ok[0]) { if (job.a.fresh) did.delete(id); continue; }   // it could not be done: then it has not been
-        if (ok[1] === false) { if (!from.differs) report({ kind: 'gone', d: null, h: { thrown: [], failed: [], console: [] } }, { ...said, change: { ran: vs.flatMap((v) => v.change.ran) } }); continue; }
-        const seen = await clocked('act', look(vs)), [b] = seen;
-        act.wrote = b.wrote; if (vs[0].posted) { server = true; sends = sends ? 'many' : 'one'; }
-        if (act.creates) { const lines = b.snap.lines.join(' '), was = from.seen[0].snap.lines.join(' '); act.made = act.wrote || wordsOf(act).some((x) => lines.includes(x) && !was.includes(x)); }
-        const moved = seen.some((s, i) => Object.entries(s.hold.held).some(([k, x]) => !k.startsWith('stored ') && from.seen[i].hold.held[k]?.exact !== x.exact));
-        if (seen.some((s) => s.did.used || s.did.near) || moved) learned.add(group);
-        let news = note(seen, act);
-        if (seen.some((s) => s.did.used)) close.delete(id); else if (close.has(id) || seen.some((s, i) => s.did.near || (s.did.work && !from.seen[i].did.work))) close.add(id);
-        const fleeting = vs[0].fleeting;
-        here = await arrive(from.route, acts, seen, from.differs);
-        from.state.edges.push([act, here.state]);
-        const ends = leading.get(from.state.where) ?? leading.set(from.state.where, new Map()).get(from.state.where);
-        (ends.get(id) ?? ends.set(id, new Set()).get(id)).add(here.state.where);
-        news ||= here.fresh || !!here.found;
-        report(here.found, { ...said, change: merged(seen) });
-        if (here.found) await sure();
-        // what the versions held differently has come to light: it is no longer what one is looking for
-        if (here.found) for (const k of [...from.state.apart, ...here.state.apart]) shown.add(k);
-        dull.set(job.kind, news ? 0 : (dull.get(job.kind) ?? 0) + 1);
-        // more could be done just after it than when the time had gone by: the same again, and then at once
-        if (fleeting && !act.brief && here.news) from.state.list.push({ ...a, brief: true, id: `${id}|brief`, middle: false });
-        // It came as far as the function around the change, which then went another way: what it has just done may be what
-        // the function asks about, so the same once more. (Tick a day, and the change is in unticking it.)
-        if (seen.some((s) => s.did.near) && !here.state.used.has(id)) here.state.again.set(id, 2);
-        else if (climbing(from, here)) here.state.again.set(id, 5);
-      } catch (e) {
-        if (process.env.WRKR_DEBUG) log(`    ${e.message.split('\n')[0]}`);
-        here = null;
-        // The page is gone, or answers no more. That state is given up and named. Where only the new version ends so, that
-        // is what the change does.
-        const gone = vs.map((v) => v.stuck || v.page.isClosed());
-        if (gone.some(Boolean)) {
-          broken.set(`${actionsText([act])}${vs.length < 2 || gone.every(Boolean) ? '' : gone[0] ? ' (the old version)' : ' (the new version)'}`, true);
-          fatal.set(id, (fatal.get(id) ?? 0) + 1);
-          if (vs.length > 1 && !gone[0] && !from.differs) report({ kind: 'gone', d: null, h: { thrown: [], failed: [], console: [] } }, { ...said, change: { ran: vs.flatMap((v) => v.change.ran) } });
-        }
-        await renew();
-      }
-    }
+    for (const run of runs) await run();
+    mark('gone');
+    while (left() > 0 && await next());
     // was what the server was sent kept? A page opened now says it, if none was since
     if (server && !keeps) await open(routes[0]);
   } finally { await giveBack(vs); for (const p of parked) await giveBack(p.vs); }
-  /**
-   * Did a value the changed code holds come nearer to a number the change names, itself or by a name that always holds
-   * the same (a limit)? Then the same again gets there; if it takes more steps than a row without news may have, not.
-   */
-  function climbing(from, to) {
-    return to.seen.some((s, i) => {
-      const cuts = [...(sides[0].aim?.said.numbers ?? []), ...[...fixed].filter(([k]) => k.startsWith(`${i} `)).map(([, n]) => n)].filter((n) => n > 1);
-      return Object.entries(s.hold.held).some(([k, x]) => Object.entries(x.sizes).some(([p, now]) => { const step = now - from.seen[i].hold.held[k]?.sizes[p]; return !!step && cuts.some((c) => (c - now) / step > 0 && (c - now) / step <= REVEAL.stale); }));
-    });
-  }
+  return ending();
+
+  /** What came of it, as far as it went. */
+  function ending() {
   if (process.env.WRKR_DEBUG) log(`    ${Object.entries(spent).map(([k, l]) => `${k} ${l.length} x ${Math.round(l.reduce((x, y) => x + y, 0) / l.length)} ms`).join(', ')}`);
-  if (restless.size) notes.push(`Not compared at ${[...restless].slice(0, 3).join(', ')}${restless.size > 3 ? ` and ${restless.size - 3} more` : ''}: the two versions were waiting there for different answers.`);
+  const [mute, muteNow = []] = sides.map((s) => [...s.never]), some = (l) => `${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}`;
+  for (const [l, who] of sides.length < 2 ? [[mute, '']] : [[mute.filter((k) => muteNow.includes(k)), ', in either version'], [mute.filter((k) => !muteNow.includes(k)), ', in the old version'], [muteNow.filter((k) => !mute.includes(k)), ', in the new version']]) if (l.length) notes.push(`No answer came in ${ANSWER_MS / 1000} seconds to ${some(l)}${who}: from then on it was not waited for there.`);
+  if (sides.some((s) => s.mute)) notes.push('A worker of the page did not answer in 3 seconds. It was not waited for, so what it says later may not have been seen.');
+  if (restless.size) for (const k of Object.keys(PARTED)) { const l = [...restless].filter(([, w]) => w.includes(k)).map(([p]) => p); if (l.length) notes.push(`Not compared at ${l.slice(0, 3).join(', ')}${l.length > 3 ? ` and ${l.length - 3} more` : ''}: ${PARTED[k]}. Only errors count there.`); }
+  // What was there to be done, and only where the two were apart, or under something that nothing took away.
+  const named = (l) => { const n = [...new Set(l.map((a) => actionsText([{ ...a, about: undefined, brief: false }])))]; return `${n.slice(0, 5).join(', ')}${n.length > 5 ? ` and ${n.length - 5} more` : ''}`; };
+  const all = [...states.values()].flatMap((s) => s.list), done = new Set(all.filter((a) => did.has(a.id)).map((a) => `${a.kind} ${like(a.path)}`)), had = new Set(all.map((a) => `${a.kind} ${like(a.path)}`));
+  const past = [...states.values()].filter((s) => s.lost === true).flatMap((s) => s.list).filter((a) => !did.has(a.id) && !done.has(`${a.kind} ${like(a.path)}`));
+  if (past.length) notes.push(`Not tried, because it was only there where the two versions could not be compared: ${named(past)}.`);
+  const below = worked ? [...states.values()].flatMap((s) => s.list.under?.below ?? []).filter(([k]) => !had.has(k)).map(([, a]) => a) : [];
+  if (below.length) notes.push(`Not tried, because something lay on it each time it was seen: ${named(below)}.`);
   if (broken.size) notes.push(`The page went down or stopped answering after: ${[...broken.keys()].slice(0, 5).join(', ')}${broken.size > 5 ? ` and ${broken.size - 5} more` : ''}. What comes after that was not looked at.`);
-  if (left() <= 0) {
-    // At its limit: what nobody has done at all, by name; and how much was only not done again elsewhere.
-    const open = [...states.values()].filter((s) => s.lost < 2).flatMap(jobs), names = new Map();
-    for (const j of open) if (!did.has(j.a.id)) { const n = actionsText([{ ...j.a, about: undefined, brief: false }]); names.set(n, (names.get(n) ?? new Set()).add(j.a.id)); }
-    const never = [...names].map(([n, ids]) => (ids.size > 1 ? `${n} (${ids.size} ways)` : n)), again = new Set(open.filter((j) => did.has(j.a.id)).map((j) => j.a.id)).size;
-    if (open.length) notes.push(`The walk stopped ${actions + (opens + loads) * START < work ? `after ${Math.round(budgetMs / 1000)} s, before its limit, because this machine was slow` : 'at its limit'}, after ${actions} actions. ${never.length ? `Never tried: ${never.slice(0, 8).join(', ')}${never.length > 8 ? ` and ${never.length - 8} more` : ''}. ` : 'Everything it saw was tried once. '}${again ? `${again} of the things it did were not done again in every state where that could show more.` : ''}`.trim());
+  // Nothing done, but for trying to take away what lies on it, is not nothing found: why could nobody do anything here?
+  let idle = null;
+  if (!worked && !lame.size) {
+    const { many, by } = [...roots.values()].map((s) => s.list.under).find(Boolean) ?? {};
+    const why = !roots.size ? 'no page opened' : many ? `${many} thing${many === 1 ? ' lies' : 's lie'} under ${by.join(', ')}, and nothing took that away` : 'there is nothing on it to press or to fill in';
+    idle = { why, blocked: !roots.size || !!many };
+    notes.push(`Nothing could be done on ${routes.join(', ')}: ${why}. Only what is there when it opens was compared.`);
   }
-  log(`  walked ${routes.join(' ')}: ${states.size} states, ${actions} actions, ${opens} times from the start, ${((Date.now() - t0) / 1000).toFixed(1)} s (opening ${(time.open / 1000).toFixed(1)}, acting ${(time.act / 1000).toFixed(1)}, looking for what can be done ${(time.offers / 1000).toFixed(1)})${firstRan !== null ? `, the change ran after ${firstRan}` : always.size ? ', the change runs when the page opens' : ', the change did not run'}`);
-  return { raw, always, wavers, record: { actions, opens, loads, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), opening: time.open, acting: time.act, looking: time.offers, change_ran_after: firstRan, windows_swapped: swaps, steps, stopped: left() > 0 ? null : actions + (opens + loads) * START < work ? 'clock' : 'limit', not_compared: [...restless], went_down: [...broken.keys()] }, kept: keeps, lame: null, states: states.size, actions, notes, ms: Date.now() - t0 };
+  // What was not tried though it was there, and why.
+  const seen = [...states.values()], most = Math.max(0, ...seen.map((s) => s.list.more ?? 0)), away = seen.filter((s) => s.lost === 'way' && jobs(s).length);
+  if (alike.size) notes.push(`${alike.size} thing${alike.size === 1 ? '' : 's'} on the page like others that were tried, answered by the same code, ${alike.size === 1 ? 'was' : 'were'} left out: the first did not come near the change.`);
+  if (most) notes.push(`Of things alike on one page ${ALIKE} were looked at; there were up to ${most} more.`);
+  if (away.length) notes.push(`${away.length} place${away.length === 1 ? '' : 's'} of the app could not be reached a second time by the same steps; what was left to do there was not done (${away.slice(0, 3).map((s) => actionsText(s.acts) || s.route).join('; ')}).`);
+  if (cut) notes.push(`The walk was ended after ${actions} steps: ${cut}. That is a fault of this check, not of your change. What it had not come to was not checked.`);
+  else if (left() <= 0) {
+    // At its limit: what nobody has done at all, by name; and how much was only not done again elsewhere.
+    const open = [...states.values()].filter((s) => !s.lost).flatMap(jobs), names = new Map();
+    for (const j of open) if (!did.has(j.a.id)) { const n = actionsText([{ ...j.a, about: undefined, brief: false }]); names.set(n, (names.get(n) ?? new Set()).add(j.a.id)); }
+    const never = [...names].map(([n, ids]) => (ids.size > 1 ? `${n} (${ids.size} ways)` : n));
+    if (open.length) notes.push(`There was more to try: the check stopped ${units() < work ? `after ${Math.round(budgetMs / 1000)} s` : `at its limit of ${work} steps`}, with ${actions} done. ${never.length ? `Not tried: ${never.slice(0, 8).join(', ')}${never.length > 8 ? ` and ${never.length - 8} more` : ''}.` : 'Everything on the pages it saw was tried once.'}`);
+  }
+  log(`  walked ${routes.join(' ')}: ${states.size} states, ${actions} actions, ${opens} times from the start, ${((Date.now() - t0) / 1000).toFixed(1)} s (${marks.all ? `every line and condition seen after ${marks.all.actions} actions, ${marks.all.seconds} s; ` : ''}${marks.gone ? `gone for them until ${marks.gone.actions} actions, ${marks.gone.seconds} s; ` : ''}${marks.found ? `a first difference after ${marks.found.actions} actions, ${marks.found.seconds} s; ` : ''}asking again ${(elsewhere / 1000).toFixed(1)}, opening ${(time.open / 1000).toFixed(1)}, acting ${(time.act / 1000).toFixed(1)}${sides[0].spent ? ` (of all steps ${['rest', 'ran', 'see'].map((k) => `${{ rest: 'waiting for rest', ran: 'reading what ran', see: 'reading the page' }[k]} ${(sides[0].spent[k] / 1000).toFixed(1)}`).join(', ')})` : ''}, looking for what can be done ${(time.offers / 1000).toFixed(1)})${firstRan !== null ? `, the change ran after ${firstRan}` : always.size ? ', the change runs when the page opens' : ', the change did not run'}`);
+  return { raw, always, wavers, record: { actions, opens, loads, seconds: Number(((Date.now() - t0) / 1000).toFixed(1)), opening: time.open, acting: time.act, looking: time.offers, change_ran_after: firstRan, marks, asking_again: elsewhere, windows_swapped: swaps, steps, stopped: cut ? 'cut' : left() > 0 ? null : units() < work ? 'clock' : 'limit', lines: aims, nothing_done: idle, parted: [...new Set([...restless.values()].flat())].map((k) => PARTED[k]), not_compared: [...restless].map(([p, w]) => `${p} (${w.join(', ')})`), trace, ran_after: Object.fromEntries([...after].map(([k, l]) => [k, [...l]])), ran_unseen: Object.fromEntries([...blind].map(([k, l]) => [k, [...l]])), states_compared: met.compared, states_not_compared: met.not, went_down: [...broken.keys()], unread: unreadOf(unread) }, kept: keeps, lame: null, states: states.size, actions, notes, ms: Date.now() - t0 };
+  }
 }

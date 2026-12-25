@@ -48,13 +48,14 @@ export class Who {
     this.declared = kept?.declared || [];
     this.defs = kept?.defs || new Map();       // the same files -> [{ name, start, end, kind, title }]
     this.titles = kept?.titles || new Set();  // names of constants and type aliases: whether a name can be one is asked before its file is here
+    this.functions = kept?.functions || new Set();   // names of functions: a call of one on something not seen through is noted, of another name not
     this.givenOut = kept?.givenOut || [];      // folders that are the root of an address: see roots.mjs
     this.fromRoot = kept?.fromRoot || new Set(); // files that import something by such an address
     this.folders = kept?.folders || new Map(); // a folder of Go files -> the name of the package in it
     this.places = kept?.places || new Map();  // a name, or `.name` of a member -> files that define it, in languages whose files are found by name
   }
   number(n) { if (!this.at.has(n)) { this.at.set(n, this.names.length); this.names.push(n); } return this.at.get(n); }
-  data() { return { names: this.names, files: this.files, below: this.below, declared: this.declared, places: this.places, titles: this.titles, folders: this.folders, defs: this.defs, givenOut: this.givenOut, fromRoot: this.fromRoot }; }
+  data() { return { names: this.names, files: this.files, below: this.below, declared: this.declared, places: this.places, titles: this.titles, functions: this.functions, folders: this.folders, defs: this.defs, givenOut: this.givenOut, fromRoot: this.fromRoot }; }
 
   /** Lets go of what was kept of these files. */
   without(paths) {
@@ -64,36 +65,55 @@ export class Who {
     return this;
   }
 
-  /** Asks an open graph what these files refer to. */
-  ask(r, paths) {
-    const names = namesIn(r);
-    this.back = null;
+  /**
+   * Asks an open graph what these files refer to. Nothing is written down before all is asked, and nothing at all when `good()`
+   * says no then: memory ran short on the way, and a file that an answer leads to was left out. Then null.
+   */
+  ask(r, paths, good = () => true) {
+    const names = namesIn(r), asked = [], fromRoot = [];
     let n = 0;
     for (const path of paths) {
       if (!r.file(path)) continue;
-      if (r.mods.get(path).lang === 'ecma' && r.sitesOf(path).some(({ x }) => (x.imports || []).some((i) => i.from?.[0] === '/'))) this.fromRoot.add(path);
+      if (r.mods.get(path).lang === 'ecma' && r.sitesOf(path).some(({ x }) => (x.imports || []).some((i) => i.from?.[0] === '/'))) fromRoot.push(path);
       const from = [], at = new Map(), refs = [], unseen = [], { refs: l, uses, unseen: lost } = r.inFile(path);
       const place = (f) => { if (!f) return -1; if (!at.has(f)) { at.set(f, from.length / 3); from.push(f.q, f.start, f.end); } return at.get(f); };
-      const put = (x, how) => { const to = names(x.to); if (to) refs.push(place(x.from), this.number(to), x.line, how); };
+      const put = (x, how) => { const to = names(x.to); if (to) refs.push(place(x.from), to, x.line, how); };
       for (const x of l) put(x, (x.call ? CALL : 0) | (x.via === 'override' ? OVERRIDE : x.via ? LIKELY : 0));
       for (const x of uses) put(x, USE);
-      for (const x of lost) unseen.push(place(x.from), this.number(x.name), x.line);
-      this.files.set(path, { from, refs: Int32Array.from(refs), unseen: Int32Array.from(unseen), takes: takesFrom(r, path) });
+      for (const x of lost) unseen.push(place(x.from), x.name, x.line);
+      asked.push([path, { from, refs, unseen, takes: takesFrom(r, path) }]);
       if (++n % LOT === 0) r.forget();
     }
+    if (!good()) return null;
+    this.back = null;
+    const numbered = (l) => Int32Array.from(l, (x) => (typeof x === 'string' ? this.number(x) : x));
+    for (const p of fromRoot) this.fromRoot.add(p);
+    for (const [path, x] of asked) this.files.set(path, { ...x, refs: numbered(x.refs), unseen: numbered(x.unseen) });
     return this;
   }
 
-  /** Notes what stands below each class or type, for these files. */
-  hierarchy(r, paths = null) {
-    const names = namesIn(r), only = paths && new Set(paths);
-    const put = (x, path) => { if (only && !only.has(path)) return; const n = names(x); if (!n) return; const k = this.number(n); if (!this.below.has(k)) this.below.set(k, new Set()); this.below.get(k).add(path); };
+  /** Notes what these files have and what stands below what: see `defined` and `beneath`. */
+  hierarchy(r, paths = null) { return this.beneath(r, paths).defined(r, paths); }
+
+  /** Notes what stands below each class or type, for these files. null when `good()` says no, as in `ask`. */
+  beneath(r, paths = null, good = () => true) {
+    const names = namesIn(r), only = paths && new Set(paths), found = [];
+    const put = (x, path) => { if (only && !only.has(path)) return; const n = names(x); if (n) found.push([n, path]); };
     if (!r.linked) r.link();
     for (const [c, l] of r.subs) for (const s of l) put(c, r.owners.get(s).mod.path);
     for (const [k, l] of r.objects) { const x = r.owners.has(k) ? k : r.titleOf(k); if (x) for (const s of l) put(x, s.env.mod.path); }
-    this.givenOut = [...this.givenOut.filter((x) => only && !only.has(x.file)), ...givenOut(r, only ? [...only].map((p) => r.mods.get(p)).filter(Boolean) : undefined)];
+    const given = givenOut(r, only ? [...only].map((p) => r.mods.get(p)).filter(Boolean) : undefined);
+    if (!good()) return null;
+    for (const [n, path] of found) { const k = this.number(n); if (!this.below.has(k)) this.below.set(k, new Set()); this.below.get(k).add(path); }
+    this.givenOut = [...this.givenOut.filter((x) => only && !only.has(x.file)), ...given];
+    return this;
+  }
+  /** Notes what these files define: each says it by itself, no other is taken in for it. */
+  defined(r, paths = null) {
+    const names = namesIn(r), only = paths && new Set(paths);
     for (const [at, p] of r.folders || []) this.folders.set(at, p.pkg);
     for (const m of r.mods.values()) for (const x of m.names || []) this.titles.add(x.name);
+    for (const m of r.mods.values()) if (!only || only.has(m.path)) for (const x of r.owners.of.get(m) || []) if (x.name && r.owners.get(x).kind === 'fn') this.functions.add(x.name);
     for (const m of r.mods.values()) if (!BY_PATH.has(m.lang) && (!only || only.has(m.path))) {
       this.defs.set(m.path, kindsIn(r, m).map(([x, kind]) => ({ name: x.q, start: x.start, end: x.end, kind, title: names(x) })));
       for (const x of inFile(r, m)) this.place(x.q, m.path, r.owners.get(x).kind === 'class');
@@ -103,6 +123,12 @@ export class Who {
   }
 
   // ---- questions
+  /** The same without some files: `left(path)` says which nobody is to be led to. */
+  leaving(left) {
+    const out = Object.create(this), rest = (l) => new Set([...l].filter((p) => !left(p)));
+    out.heirs = (path, q) => rest(this.heirs(path, q)); out.callers = (path, q) => rest(this.callers(path, q)); out.named = (name) => rest(this.named(name));
+    return out;
+  }
   heirs(path, q) { const out = new Set(); for (const k of this.numbers(path, q)) for (const p of this.below.get(k) || []) out.add(p); return out; }
   /** Every number of a name in a file. */
   numbers(path, q) { const out = []; for (let n = 0; this.at.has(nameOf(path, q, n)); n++) out.push(this.at.get(nameOf(path, q, n))); return out; }
