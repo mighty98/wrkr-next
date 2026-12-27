@@ -11,9 +11,10 @@ import { verifyCalls } from './run-calls.js';
 import { changes } from '../git.js';
 
 const ts = loadTypescript();
+const noTs = ts ? false : 'TypeScript is not here';
 const sideFrom = (files) => ({ has: (p) => p in files, text: (p) => files[p] ?? null });
 
-test('exports: ES names and types, export * followed, CommonJS objects; unknown when computed', { skip: !ts }, () => {
+test('exports: ES names and types, export * followed, CommonJS objects; unknown when computed', { skip: noTs }, () => {
   const side = sideFrom({
     'a.ts': 'export function f() {}\nexport const { x, y: [z] } = o;\nexport interface T {}\nexport default 1;\nexport { g as h } from "./b";\nexport * from "./b";\n',
     'b.ts': 'export const g = 1;\nexport const k = 2;\nexport default 3;\n',
@@ -31,7 +32,7 @@ test('exports: ES names and types, export * followed, CommonJS objects; unknown 
   assert.equal(exportsOf(ts, side, 'g.ts'), null, 'export * from a package: not known');
 });
 
-test('links: named imports, re-exports and destructured requires; type-only and namespace imports left out', { skip: !ts }, () => {
+test('links: named imports, re-exports and destructured requires; type-only and namespace imports left out', { skip: noTs }, () => {
   const src = [
     "import def, { a, b as c, type T } from './x';", "import type { U } from './x';", "import * as ns from './x';",
     "export { d, e as f } from './y';", "export type { V } from './y';", "const { g, h: i } = require('./z');",
@@ -40,7 +41,7 @@ test('links: named imports, re-exports and destructured requires; type-only and 
     'import:./x:default', 'import:./x:a', 'import:./x:b', 're-export:./y:d', 're-export:./y:e', 'require:./z:g', 'require:./z:h', 'require:./z:k']);
 });
 
-test('end to end: a re-export renamed on one side only, and an export removed that a caller still takes, are broken', { skip: !ts, timeout: 120_000 }, async () => {
+test('end to end: a re-export renamed on one side only, and an export removed that a caller still takes, are broken', { skip: noTs, timeout: 120_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-links-e2e-'));
   const sh = (...a) => execFileSync('git', a, { cwd: root, stdio: 'pipe' });
   const write = (p, s) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), s); };

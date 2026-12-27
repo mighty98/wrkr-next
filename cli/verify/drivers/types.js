@@ -60,7 +60,7 @@ export function typedCalls(ts, root, file) {
       if (!symbol) return true;
       type = typeOf(symbol);
       for (const k of rest) { const p = checker.getPropertyOfType(type, k); if (!p) return true; type = typeOf(p); }
-      if (!entry.method) return some(type, ts.SignatureKind.Call, args);
+      if (!entry.method) return some(type, entry.construct ? ts.SignatureKind.Construct : ts.SignatureKind.Call, args);
       const made = checker.getSignaturesOfType(type, ts.SignatureKind.Construct)[0]?.getReturnType(), method = made && checker.getPropertyOfType(made, entry.method);
       return !method || (some(type, ts.SignatureKind.Construct, args.ctor ?? []) && some(typeOf(method), ts.SignatureKind.Call, args.args ?? []));
     } catch { return true; }
