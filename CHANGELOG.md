@@ -4,6 +4,25 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 
 ## Unreleased
 
+**After the update, some old dismissals are open once more.**
+
+- An older version kept only the reason, and not what the finding was. So nobody can tell whether the same thing is
+  meant today, and it is shown. Say it once more: from now on a dismissal keeps what you saw, and holds while its code
+  is unchanged. `@wrkr learnings` says how many there are.
+- In the Cloud, results sent with a key add to what our own runs found, and never replace, close or soften it. Where no
+  run of ours looked, they are shown as reported from outside, with the name of the key. `where: cloud` is refused.
+  What you dismissed stays dismissed when such a report says that it is the same code, and the page says by whose word.
+  That ends where a run of ours has looked, or has the finding open anywhere: then only what we compared ourselves
+  counts. If what you dismissed was itself only reported, our run reads whether your reason holds for what it finds.
+- A pull request goes by the results that are stored for it. A late one about an older commit changes nothing.
+  On a new commit our last look counts until we have looked again, and where only a report names the commit, that is said.
+- A reason that a key gave counts for the finding it was given for, and is not weighed for others. It stands
+  beside what a person said about other code; the code that a person answered, only a person answers again. Each reason
+  is taken back by itself. A finding on a page is held back only when a line of what was seen
+  there shows that the reason holds, as it has long been for code, and that line is shown.
+- Until the next run, a note of an old run is shown like any other finding, and whether an old finding stops a merge goes
+  by how grave it is. An older version kept both only for the last run that saw a finding.
+
 **`wrkr ui` is new.**
 
 - What changed here, what was found, worst first, and every setting in plain words. Start a check, watch it line by
@@ -15,12 +34,23 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 
 **One command, nothing to set up.**
 
-- `wrkr check` starts your app by itself, with the project's own `dev` or `start` script: the version before your change
-  and the one after it, side by side, for test & verify and for accessibility. It does not do that when a setting
-  (`.env`, or your shell) leads to a database on another computer: it names the setting and checks the rest.
+- Once you said yes to a project (`wrkr trust`), `wrkr check` starts your app by itself, with the project's own `dev` or
+  `start` script: the version before your change and the one after it, side by side, for test & verify and for
+  accessibility. `wrkr verify` does it without that yes, because you ask for it. Neither does it when a setting (`.env`,
+  or your shell) leads to a database on another computer: it names the setting and checks the rest.
 - `wrkr init` also reads your code once and keeps who uses what in `.wrkr/graph` (git ignores it).
 - For a change, accessibility lists what the change brings. What was there before is counted, not listed.
 - One problem is one finding: the same mistake seen by two checks, or on five buttons, is told once with its places.
+
+**Fixes know the place a finding comes from.**
+
+- Which line made an element, and which line gives a text its colour, is asked of the running page. It used to be worked
+  out from how alike two texts are.
+- When an element is written in several places, all of them are listed and nothing is changed. When the place is not
+  known, the report says why.
+- A fix counts as proven only when the finding is gone and nothing else on the page looks different, not by one pixel.
+  Otherwise it is a suggestion, with the pictures.
+- A colour that comes from a named colour of the design is a suggestion: changing it would change every place that uses it.
 
 **Review and verify work together.** (With an AI.)
 
@@ -30,6 +60,8 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - The review lists what gives somebody a wrong result, and only counts what is less important. `--show all`, or
   `review.show: all` in `.wrkr.yml`, lists both.
 - Findings of the security engine are settled the same way. What stays unclear is listed as not settled, with its reason.
+- When a search in the project breaks off, the review goes on and says so. Whatever is cut from what the AI is shown is
+  told to it, with how much is missing.
 
 **Without an AI too**
 
@@ -40,6 +72,16 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
 - The test it saves for a broken flow asks for what differed, so it fails while the bug is there. It used to ask only for
   a page without errors. There is a Playwright version of each.
 
+**Reads more of a project**
+
+- Scripts inside HTML pages and templates are read, so a button of a plain page leads to the code it runs.
+- Calls that are right are no longer reported as "called with the wrong arguments" in many cases in Kotlin, C#, Java, PHP,
+  Ruby and Python: default values of `null`, records, extensions, blocks behind a call.
+- Django: a view that a file only passes on is found behind its address.
+- Code of your own in a folder called `build`, `out` or `target` is reviewed. What is left out is named, with the reason.
+- A file that is nested too deeply is left out and named. It used to end the whole review.
+- The first look takes at most half of the memory that is free.
+
 **Safer**
 
 - Keys, tokens, passwords and private keys in your code are taken out before anything goes to an AI, and put back only on
@@ -49,6 +91,10 @@ All notable changes to the wrkr are listed here. Versions follow [Semantic Versi
   Names for buttons, picture texts and roles are suggestions now. Earlier versions guessed them, from an icon or a file
   name, and could call a wrong one proven. **If you used `wrkr fix` before, look at the names and picture texts it wrote.**
 - The wrkr stops only programs it started itself. On Windows it could, in rare cases, have ended another one.
+- With an AI, `wrkr security` tries what it suspects on a running copy of your project. It starts one only once you said
+  yes to the project (`wrkr trust`), or with `--start`.
+- What a project brings in its own `.wrkr` folder is not taken for ours: no run in it is stopped or gone on with, no fix
+  is applied, and nothing that was read before is believed.
 - Both versions of your app run in copies, never in your folder, and begin with the same data. A local server they share
   is only read, unless you allow it (`verify.may_write` in `.wrkr.yml`).
 
@@ -72,8 +118,7 @@ uploads and dragging are not compared; a very large app is walked up to a limit,
 - New in the README: what stays on your computer, and what leaves it and when.
 - `wrkr setup` is gone. `wrkr ai use codex` picks the coding agent you want.
 - `--post` works by hand: `wrkr review --pr 12 --post`, with `GITHUB_TOKEN` or the token `gh` is signed in with.
-- `review_bin`, `security_bin`, `WRKR_REVIEW_BIN` and programs found on your PATH are no longer used: both engines are in the package.
-- The key for your own model address is `WRKR_AI_KEY`. Your Anthropic or OpenAI key is no longer sent there.
+- `WRKR_REVIEW_BIN` is no longer used: the review is in the package.
 - An option the wrkr does not know is now an error. It used to be ignored without a word.
 
 **Wrong before, right now.**
@@ -111,6 +156,65 @@ uploads and dragging are not compared; a very large app is walked up to a limit,
   listed as not checked.
 - npm aliases are looked up by the package's real name, and one package version found in several
   dependency files is one finding that names them all.
+
+## 1.0.3
+
+A security fix. Please update, above all if you look at projects or pull requests that somebody else wrote.
+
+Who is affected: everybody who ran 1.0.0, 1.0.1 or 1.0.2 on a project or a pull request that somebody else wrote, also
+in CI. Such a project could have programs started with your rights, although you only looked at it. It could have your
+code and your AI key sent to an address of its choice, and have files of yours, such as a `.env`, read or overwritten.
+We found this ourselves and know of nobody it happened to.
+
+What is different now:
+
+- **Programs.** wrkr starts only programs of yours, from your PATH, never one that belongs to the project. `review_bin`,
+  `security_bin`, `review.bin` and `security.bin` in `.wrkr.yml` are ignored: set `WRKR_REVIEW_BIN` or `WRKR_SECURITY_BIN`
+  in your shell. The project's own ESLint and Ruff, and repro tests that `.wrkr.yml` switches on, wait for your yes.
+- **Settings.** A `.env` that is in git no longer sets anything of wrkr's, and wrkr says so. Your own works as before.
+  Outside a git repository an installed copy does not read it at all: set it in the shell. `wrkr-review` alone reads no
+  `.env` any more.
+- **The address of the AI.** One that only `.wrkr.yml` or a coding agent names gets nothing until you name it too:
+  `WRKR_AI_URL`, or `--ai endpoint:<address>`.
+- **Your coding agent** starts in a folder of ours, may only read files of the project, and Claude Code is told to leave
+  the project's settings aside. Codex, Gemini CLI, opencode and Copilot CLI offer us no sure way for that, so they wait
+  for your yes.
+- **Your files.** wrkr reads only what belongs to the project, writes nothing through a link, and says what it left out.
+  An AI that asks wrkr for a file by its name gets only what git has. The local page server gives only what git has, or a
+  built folder that git ignores. A `CLAUDE.md` or `AGENTS.md` of your own that is a link to a file in your home is not
+  read any more: copy it into the project.
+- **Over `wrkr mcp`** a coding agent can only name folders and reports in the project wrkr was started in.
+- **New files are looked at only after `git add`**, by every check and by `wrkr fix`. wrkr tells you when there are some:
+  add those that belong to the change, never a file with secrets.
+- **In CI** the settings, ignore lists and learnings all come from the base branch, so a pull request cannot loosen its
+  own checks. The workflow that `wrkr init` writes takes an address from `.wrkr.yml` as plain text only.
+- **Your key for Anthropic or OpenAI went to your own AI address too**, when you had named one (`WRKR_AI_URL`,
+  `--ai endpoint:<address>`) and such a key was set. It now gets only `WRKR_AI_KEY`. **If you used such an address and the
+  server is not yours alone, or keeps logs, replace that key** at Anthropic or OpenAI.
+
+The scanner's own programs (`@thewrkr/security-<system>`) are 1.0.1 for this, and wrkr 1.0.3 asks for exactly those.
+`npm ci` in a clone of this repository works again: the lock file lacked them.
+
+**New: `wrkr trust`.** Your yes to one project, said once and kept in your own settings folder. It also holds for changes
+you check out there later. `wrkr trust off` takes it back.
+
+What you may have to do:
+
+- ESLint of your project in the review, or a coding agent other than Claude Code: run `wrkr trust` there once.
+- In CI, the same: a step `wrkr trust` before `wrkr check`. Only do this where you trust who can open a pull request.
+- An AI address only in `.wrkr.yml`: set `WRKR_AI_URL` as well, in CI too.
+- Your own AI address needs a key: set `WRKR_AI_KEY`. The one for Anthropic or OpenAI is not used for it any more.
+- A command in `WRKR_AGENT_CMD` now starts in our folder, so name its files with full paths.
+- A site that `accessibility.app` names and whose pages load files git does not have, from `node_modules` say: start it
+  yourself and pass its address with `--url`. A built folder that git ignores works as before. `wrkr fix` on a site
+  without a build leaves such files out as well.
+- An agent that works on several projects over MCP: start wrkr in each of them.
+
+What is not closed, so do not take wrkr as a shield against a hostile project: `wrkr verify` and `wrkr fix` run the project,
+and `wrkr check` includes verify when you gave it a start command or an address. `wrkr check` opens the web addresses
+`.wrkr.yml` names. A project that reaches you as an archive with its own `.git` folder can have programs started by git
+itself. And `npx thewrkr` inside a project lets npm follow that project's settings before we start: install it
+(`npm i -g thewrkr`) instead. SECURITY.md has the list.
 
 ## 1.0.2 (2026-12-23)
 

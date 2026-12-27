@@ -6,9 +6,13 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { deserialize } from 'node:v8';
 import { Change } from './change.mjs';
 import { load } from './load.mjs';
 import { openProject } from './project.mjs';
+import { side } from './version.mjs';
+import { looksOf } from './whole.mjs';
+import { Who } from './who.mjs';
 
 const tops = [];
 after(() => { for (const t of tops) rmSync(t, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
@@ -99,6 +103,28 @@ test('kept for an older commit, and brought up to a later one', async () => {
   await new Change(root, first, second).links('base');
   const change = new Change(root, second, third), users = (await change.links('head')).users, graph = await change.graph('head'), whole = await openProject(root, third);
   for (const p of ['shop/pay.py', 'disk.ts']) assert.deepEqual(graph.defsIn(p).map((d) => told(d, users(d))), whole.defsIn(p).map((d) => told(d, whole.users(d))), p);
+});
+
+test('brought up to a later commit with little memory: the same, or nothing', async () => {
+  const { root, first, commit } = repository(SHOP), store = looksOf(root), then = side(root, first), flat = (who) => [...who.files].map(([p, x]) => [p, x.from.map(String).join(), [...x.refs].map((n, i) => (i % 4 === 1 ? who.names[n] : n)).join(), [...x.unseen].map((n, i) => (i % 3 === 1 ? who.names[n] : n)).join(), [...x.takes].sort().join()].join(' | ')).sort();
+  await new Change(root, first, commit({ 'other.txt': 'x' })).links('base');
+  store.again();
+  const old = store.get(store.keys()).get(store.keys().find((k) => k.endsWith(' who'))), wrong = [];
+  let left = 0;
+  for (const what of ['lines moved and a new caller', 'another signature', 'a Go method', 'another method in Java']) {
+    const now = side(root, commit(CHANGES[what])), next = (near) => Change.onwards(then, now, new Who(deserialize(old)), () => ({ left: Infinity, full: false, near }));
+    const all = flat(await next(() => false));
+    // whichever file does not fit, and from whichever on none does
+    for (const is of [(n, k) => n === k, (n, k) => n >= k]) for (let k = 1, more = true; more; k++) {
+      let n = 0; more = false;
+      const got = await next(() => { const no = is(++n, k); more ||= no; return no; });
+      // (one that is left out at one opening can be there at the next: what is kept is asked with it)
+      if (got === null) left++; else if (String(flat(got)) !== String(all)) wrong.push(`${what}, ${k}`);
+    }
+    commit(Object.fromEntries(Object.keys(CHANGES[what]).map((p) => [p, SHOP[p] ?? null])));
+  }
+  assert.deepEqual(wrong, []);
+  assert.ok(left > 8, String(left));
 });
 
 test('without a look at the project, the changed files still answer for themselves', async () => {

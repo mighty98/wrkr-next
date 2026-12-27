@@ -48,7 +48,7 @@ test('ACP client: edits and commands are refused, reads stay inside the repo', a
   const logf = path.join(os.tmpdir(), `fake-acp-${process.pid}-perm.jsonl`);
   fs.rmSync(logf, { force: true });
   process.env.FAKE_MODE = 'perm'; process.env.FAKE_LOG = logf;
-  const a = new AcpAgent({ id: 'fake', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
+  const a = new AcpAgent({ id: 'custom', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
   try {
     const r = await a.prompt('Answer with exactly one JSON object. It must match this JSON Schema:\n{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}');
     assert.deepEqual(JSON.parse(r.text), { ok: false });
@@ -58,7 +58,59 @@ test('ACP client: edits and commands are refused, reads stay inside the repo', a
   assert.equal(p.edit.optionId, 'no', 'edit permission is rejected');
   assert.equal(p.read.optionId, 'yes', 'read permission is allowed');
   assert.equal(p.inside, true, 'a file inside the repo can be read');
-  assert.match(p.outside, /inside the repository/, 'a file outside the repo cannot be read');
+  assert.match(p.outside, /cannot be read: it is not there, or is not among the files git had/, 'a file outside the repo cannot be read');
+});
+
+test('yes only to a request that says it reads and names where, in the project: a folder beside it is outside, also behind a link', async () => {
+  const repo = makeRepo(BASE, HEAD), beside = `${repo}-private`, logf = path.join(os.tmpdir(), `fake-acp-${process.pid}-beside.jsonl`);
+  fs.mkdirSync(beside); fs.writeFileSync(path.join(beside, 'x.txt'), 'private');
+  fs.symlinkSync(beside, path.join(repo, 'link'), 'junction');
+  fs.rmSync(logf, { force: true });
+  const asked = [path.join(beside, 'x.txt'), 'link/x.txt', 'a.py'];
+  const at = (...p) => ({ locations: p.map((x) => ({ path: x })) });
+  const asks = [[{ kind: 'read', ...at('a.py') }, 'yes'], [{ kind: 'search', ...at(repo) }, 'yes'], [{ title: 'mcp__wrkr-graph__callers' }, 'no'],
+    [{ kind: 'read', ...at(asked[0]) }, 'no'], [{ kind: 'read', ...at('a.py', 'link/x.txt') }, 'no'], [{ kind: 'search', title: 'grep x' }, 'no'],
+    [{ title: 'list, view and read', ...at('a.py') }, 'no'], [{ kind: 'execute', title: 'cat a.py', ...at('a.py') }, 'no'], [{ kind: 'execute', title: 'mcp__wrkr-graph__callers; whoami' }, 'no']];
+  Object.assign(process.env, { FAKE_MODE: 'perm', FAKE_LOG: logf, FAKE_READ: asked.join('|'), FAKE_ASK: JSON.stringify(asks.map(([t]) => t)) });
+  const a = new AcpAgent({ id: 'custom', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
+  try { await a.prompt('hello'); } finally { a.close(); for (const k of ['FAKE_MODE', 'FAKE_LOG', 'FAKE_READ', 'FAKE_ASK']) delete process.env[k]; fs.unlinkSync(path.join(repo, 'link')); fs.rmSync(beside, { recursive: true }); }
+  const said = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(said.filter((l) => l.answer).map((l) => l.answer), asks.map(([, a]) => a));
+  const got = said.filter((l) => 'got' in l).map((l) => l.got);
+  assert.deepEqual(got.slice(0, 2), [null, null]);
+  assert.match(got[2], /def total/);
+});
+
+test('a picture goes to an agent that takes pictures, and is never left out without a word', async () => {
+  const { callJSON, closeAgent, takesPictures, Ledger } = await import('../src/model/llm.js');
+  const logf = path.join(os.tmpdir(), `fake-acp-${process.pid}-pic.jsonl`), data = Buffer.from('not really a picture').toString('base64');
+  const user = [{ type: 'text', text: 'What is on it?' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } }];
+  const call = () => callJSON({ ledger: new Ledger(), stage: 't', model: 'claude-haiku-5-5', system: ['s'], user, schema: { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } } });
+  Object.assign(process.env, { WRKR_AGENT_CMD: fakeCmd, FAKE_LOG: logf });
+  try {
+    fs.rmSync(logf, { force: true }); process.env.FAKE_MODE = 'ok';
+    assert.equal(await takesPictures(), false);
+    await assert.rejects(call(), (e) => e.noPictures === true && /cannot be shown a picture/.test(e.message));
+    assert.ok(!fs.readFileSync(logf, 'utf8').includes('"prompt"'), 'nothing was asked without it');
+    closeAgent(); process.env.FAKE_MODE = 'pictures';
+    assert.equal(await takesPictures(), true);
+    assert.deepEqual((await call()).json, { ok: false });
+    const told = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.prompt);
+    assert.deepEqual(told.pictures, [{ type: 'image', mimeType: 'image/jpeg', data }]);
+    assert.match(told.prompt, /What is on it\?\n\n\[picture 1\]/);
+  } finally { closeAgent(); for (const k of ['WRKR_AGENT_CMD', 'FAKE_LOG', 'FAKE_MODE']) delete process.env[k]; }
+});
+
+test('an address of one\'s own that refuses a question with a picture is quoted, not explained', async () => {
+  const { callJSON, Ledger } = await import('../src/model/llm.js'), http = await import('node:http');
+  const server = http.createServer((q, a) => { q.resume(); q.on('end', () => { a.writeHead(400, { 'content-type': 'application/json' }); a.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'the text is too long' } })); }); });
+  await new Promise((go) => server.listen(0, '127.0.0.1', go));
+  const kept = Object.fromEntries(['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY'].map((k) => [k, process.env[k]]));
+  Object.assign(process.env, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: 'none' });
+  try {
+    const user = [{ type: 'text', text: 'What is on it?' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'eA==' } }];
+    await assert.rejects(callJSON({ ledger: new Ledger(), stage: 't', model: 'claude-haiku-5-5', system: ['s'], user, schema: { type: 'object' } }), /at your own address refused a question with a picture: .*the text is too long/);
+  } finally { server.close(); server.closeAllConnections(); for (const [k, v] of Object.entries(kept)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
 test('review --agent runs the AI on the agent: findings, $0 cost, "paid by your plan"', () => {

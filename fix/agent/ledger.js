@@ -2,7 +2,7 @@
 // they cost. A spend cap stops the run before a call that could pass it.
 // `file`: the summary is written there after every call, so a run stopped
 // part-way still says what it spent.
-import { writeFileSync } from 'node:fs';
+import { writeProject } from '../../engine/project.js';
 import { costOf, usd } from './pricing.js';
 
 export class CapReached extends Error {}
@@ -21,7 +21,7 @@ export class Ledger {
     const usage = result.usage;
     const cost = costOf(result.model, usage, { batch: result.batch });
     this.calls.push({ task, step, provider: result.provider, model: result.model, batch: !!result.batch, ...(result.fellBack ? { fellBack: result.fellBack } : {}), ...(result.simulated ? { simulated: true } : {}), usage, cost });
-    if (this.file) writeFileSync(this.file, JSON.stringify({ ...this.summary(), at: new Date().toISOString() }, null, 1));
+    if (this.file) writeProject(process.cwd(), this.file, JSON.stringify({ ...this.summary(), at: new Date().toISOString() }, null, 1));
     return cost;
   }
 

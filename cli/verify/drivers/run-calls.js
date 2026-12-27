@@ -13,6 +13,7 @@ import { existsSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
+import { plainFiles, readProject } from '../../../engine/project.js';
 import { checkoutBase } from '../git.js';
 import { brokenLinks } from './links.js';
 import { EARLY, SPOKEN, TESTED, TEST_IS, TYPED, forget, keep, runSide, spent, unable, workspacesOf } from './guests.js';
@@ -32,7 +33,7 @@ const git = (root, args) => {
   return r.status === 0 ? r.stdout : null;
 };
 export { workspacesOf };
-const readSafe = (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } };
+const readSafe = (root, p) => { try { return readProject(root, p); } catch { return null; } };
 
 /** The nearest folder at or above `file` (inside root) with a package.json. */
 export function packageDirOf(root, file) {
@@ -64,7 +65,7 @@ const rangesOf = (root, change, path) => changedRanges(git(root, ['diff', '--uni
 /** What the change reaches in one JavaScript or TypeScript file, on both sides: [{ path, id, line, via }] by export path. */
 function entriesOf(ts, root, change, path) {
   const ranges = rangesOf(root, change, path);
-  const headText = readSafe(join(root, path));
+  const headText = readSafe(root, path);
   const baseText = git(root, ['show', `${change.mergeBase}:${path}`]);
   if (headText == null || baseText == null) return { entries: [], literals: ranges.literals, text: '' };
   const byPath = new Map();
@@ -103,13 +104,12 @@ const MAX_RUN = 60, MAX_TESTS = 12, CALLS_OF_ONE = 3;
 /** The repo's literal calls to an export, from the package's own files (tests included) on head. */
 function minedInputs(ts, root, pkgDir, names, { maxFiles = 4000, maxBytes = 400_000, construct = false } = {}) {
   const rel = posix(relative(root, pkgDir)) || '.';
-  const listed = (git(root, ['ls-files', '-co', '--exclude-standard', '--', rel]) ?? '').split('\n').filter((p) => p && isSearchable(p)).slice(0, maxFiles);
+  const listed = plainFiles(root, rel).filter(isSearchable).slice(0, maxFiles);
   const out = [];
   for (const p of listed) {
     const full = join(root, p);
-    try { if (statSync(full).size > maxBytes) continue; } catch { continue; }
-    const text = readSafe(full);
-    if (text == null) continue;
+    let text;
+    try { if (statSync(full).size > maxBytes) continue; text = readFileSync(full, 'utf8'); } catch { continue; }
     for (const args of mineCalls(ts, text, p, names, { construct })) out.push(args);
   }
   return out;
@@ -156,7 +156,7 @@ function usageOf(ts, root, pkgDir, name, { max = 2, around = 4 } = {}) {
   const shown = new Set();
   for (const h of hits) {
     if (out.length >= max) break;
-    const text = readSafe(join(root, h.path)) ?? '';
+    const text = readSafe(root, h.path) ?? '';
     const lines = text.split('\n');
     const tc = /test|spec/.test(h.path) && ts ? testCaseAround(ts, text, h.path, h.line) : null;
     const [from, to] = tc ?? [Math.max(1, h.line - around), h.line + around];
@@ -173,7 +173,7 @@ function usageOf(ts, root, pkgDir, name, { max = 2, around = 4 } = {}) {
  * same file): what a call must give them. [text], capped.
  */
 function sourcesOf(ts, root, path, entries, { changed = [], maxLines = 80, maxChars = 8000 } = {}) {
-  const text = readSafe(join(root, path));
+  const text = readSafe(root, path);
   if (text == null) return [];
   const lines = text.split('\n');
   const out = [];
@@ -374,7 +374,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
     if (!isWritten(path)) { const pkgDir = packageDirOf(root, path); return [{ path, pkgDir, inputsOf: (e, lits) => literalInputs(ts, root, pkgDir, e, lits), ...entriesOf(ts, root, change, path) }]; }
     const { head, literals, words } = rangesOf(root, change, path);
     // (Through callers: another file's functions, reached by this one's change.)
-    return (await written.reached(path, head)).map((r) => ({ ...r, pkgDir: root, literals, changed: r.path === path ? head : [], text: readSafe(join(root, r.path)) ?? '', inputsOf: (e, lits) => minedFor(written, r.path, e, lits), words }));
+    return (await written.reached(path, head)).map((r) => ({ ...r, pkgDir: root, literals, changed: r.path === path ? head : [], text: readSafe(root, r.path) ?? '', inputsOf: (e, lits) => minedFor(written, r.path, e, lits), words }));
   }))).flat();
   for (const { path, pkgDir, entries, literals, text, changed, scan, inputsOf, words } of reached) {
     const lines = text.split('\n');

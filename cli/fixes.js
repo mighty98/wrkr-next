@@ -1,20 +1,20 @@
 // Fixes that were written and are waiting for a yes: .wrkr/fixes/<finding>.json. `wrkr fix` writes one
 // here with what proved it; the local page (wrkr ui) shows it, and only a yes puts it into the files.
+import { cameWithProject, readOwn, writeProject } from '../engine/project.js';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const fileOf = (root, id) => join(root, '.wrkr', 'fixes', `${createHash('sha1').update(id).digest('hex').slice(0, 16)}.json`);
 
 /** Keep a fix as fix/code.js made it, or a patch of the accessibility fixer ({ patch: text }). */
 export function keepFix(root, fix) {
-  mkdirSync(join(root, '.wrkr', 'fixes'), { recursive: true });
-  writeFileSync(fileOf(root, fix.id), JSON.stringify({ ...fix, written: new Date().toISOString() }));
+  writeProject(root, fileOf(root, fix.id), JSON.stringify({ ...fix, written: new Date().toISOString() }));
 }
+/** The one we wrote for this finding, or null. (One that came with the project, because somebody committed it, is nobody's fix here.) */
 export function readFix(root, id) {
   const file = fileOf(root, id);
-  try { return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null; } catch { return null; }
+  try { const fix = JSON.parse(readOwn(root, file)); return cameWithProject(dirname(file), basename(file)) ? null : fix; } catch { return null; }
 }
 
 /** Put a kept fix into the files here. Refuses when they changed since. Returns the files it changed. */

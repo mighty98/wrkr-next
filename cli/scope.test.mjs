@@ -29,16 +29,16 @@ test('nothing changed on main: the whole project, and it says how to get the cha
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('a branch with changes (committed, uncommitted and new files): the change', () => {
+test('a branch with changes, committed or not: the change, without the files git does not have', () => {
   const d = repo();
   try {
     git(d, 'checkout', '-qb', 'feature');
     writeFileSync(join(d, 'a.js'), 'export const a = 2;\n'); git(d, 'commit', '-qam', 'two');
-    writeFileSync(join(d, 'b.js'), 'new\n');
+    writeFileSync(join(d, 'c.js'), 'export const c = 1;\n'); git(d, 'add', 'c.js'); writeFileSync(join(d, 'b.js'), 'new\n');
     const s = resolveScope({ root: d, env: noCi, baseRef });
     assert.equal(s.mode, 'change');
     assert.equal(s.base, 'main');
-    assert.deepEqual(s.files.map((f) => f.path).sort(), ['a.js', 'b.js']);
+    assert.deepEqual(s.files.map((f) => f.path).sort(), ['a.js', 'c.js']);
     assert.match(scopeLine(s, '2 files'), /^What changed \(compared with main\): 2 files\. .*--scope whole/);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

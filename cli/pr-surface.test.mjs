@@ -9,7 +9,7 @@ import path from 'node:path';
 import { startMock, prState, TOKEN } from './githost/mock-hosts.js';
 import { createHost } from './githost/index.js';
 import { postSurface, conclusion, inlineCandidates, inlineComment, replaced, surfaceSummary } from './pr-surface.js';
-import { adviceLines, makeRun, runLine, uncheckedLines } from './runs.js';
+import { adviceLines, makeRun, noneFound, runLine, uncheckedLines } from './runs.js';
 
 const HOSTS = {
   github: (url) => ({ kind: 'github', api: url, repo: 'o/r' }),
@@ -59,6 +59,15 @@ test('dependencies the security check could not look at are said, in the run lin
   const clean = makeRun({ root, check: 'security', raw: { findings: [], details: { unchecked: [] } }, failOn: 'high' });
   assert.equal(clean.details, undefined);
   assert.doesNotMatch(runLine(clean) + surfaceSummary([clean]), /not checked/);
+});
+
+test('what was held back is never "nothing found", and stands before the lists a long comment is cut in', () => {
+  assert.deepEqual([noneFound(), noneFound({ learned: 2 }), noneFound({ learned: 1, unproven: 'not everything ran' })], ['nothing found', 'nothing new found; 2 findings your team already answered', 'nothing new found; 1 finding your team already answered, but not everything ran']);
+  const findings = Array.from({ length: 100 }, (_, i) => ({ id: `review:${i}`, check: 'review', severity: 'high', title: `${i} ${'x'.repeat(900)}`, file: 'a.js', line: i + 1 })), held = { by: new Map([[findings[99], { id: 'l1', reason: 'the router checks it' }]]), again: new Map() };
+  const md = surfaceSummary([makeRun({ root: root, check: 'review', raw: null, findings, held })]);
+  assert.match(md, /the router checks it[^]*cut to fit/);
+  const seen = makeRun({ root: '.', check: 'verify', raw: { exercised: { state: 'unseen' } }, findings: [findings[0]], held: { by: new Map([[findings[0], { id: 'l1', reason: 'r' }]]), again: new Map() } });
+  assert.match(runLine(seen), /nothing new found; 1 finding your team already answered, but your change was not seen running/);
 });
 
 for (const kind of Object.keys(HOSTS)) {

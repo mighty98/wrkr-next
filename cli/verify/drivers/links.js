@@ -13,6 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { plainFiles } from '../../../engine/project.js';
 import { parse, isSearchable } from './calls.js';
 
 const EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
@@ -24,7 +25,7 @@ const git = (root, args) => {
 
 /** One side of the repo: which files it has and their text. `rev` null is the working tree (head). */
 export function sideOf(root, rev) {
-  const listed = new Set((git(root, rev ? ['ls-tree', '-r', '--name-only', rev] : ['ls-files', '-co', '--exclude-standard']) ?? '').split('\n').filter(Boolean));
+  const listed = new Set(rev ? (git(root, ['ls-tree', '-r', '--name-only', rev]) ?? '').split('\n').filter(Boolean) : plainFiles(root));
   const texts = new Map();
   return {
     has: (p) => listed.has(p) || (!rev && existsSync(join(root, p))),

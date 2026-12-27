@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ownPlace } from '../engine/project.js';
 import { learn, learnEnv, restore as putBack } from '../engine/secrets/index.js';
 import { copyRepo, removeCopy } from './copy.js';
 import { projectChecks, pythonBin, run, runSuite, show, suiteWorse } from './suite.js';
@@ -158,7 +159,7 @@ export function buildPrompt({ area, finding, dir, files, feedback }) {
   const shown = new Set();
   const parts = [];
   const add = (rel) => {
-    if (!rel || shown.has(rel)) return;
+    if (!files.includes(rel) || shown.has(rel)) return; // a finding names it: only what the copy was made of
     const s = readSome(dir, rel);
     if (s == null) return;
     shown.add(rel);
@@ -339,7 +340,7 @@ function runTest(dir, file) {
  * Prove one model answer on the copy. Returns { ok, steps: [{name, result, detail}], why, changed }.
  * The copy is restored to its first state when this returns.
  */
-async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = null, suiteBefore = null }) {
+async function prove({ dir, files, area, finding, answer, baseline, scan, scanBefore = null, suiteBefore = null }) {
   const steps = [];
   const changedAll = {};
   const restore = () => {
@@ -373,6 +374,9 @@ async function prove({ dir, area, finding, answer, baseline, scan, scanBefore = 
     const er = answer.diff ? applyDiff(dir, answer.diff) : applyEdits(dir, putBack(answer.edits));   // what was taken out before it was shown goes back in
     if (er.error) return fail(er.error);
     for (const [rel, v] of Object.entries(er.changed)) changedAll[rel] = changedAll[rel] ? [changedAll[rel][0], v[1]] : v;
+    // (The copy may have files nobody was shown, a .env: a patch would show what stands around it.)
+    const unseen = Object.entries(changedAll).find(([rel, [before]]) => before != null && !files.includes(rel));
+    if (unseen) return fail(`the edits change ${unseen[0]}, which git does not have here`);
     let reproOk = false;
     if (test) {
       const after = runTest(dir, test.file.replace(/\\/g, '/').replace(/^\.\//, ''));
@@ -454,7 +458,7 @@ export async function fixOne({ root, area, finding, model, scan, log = () => {},
     // The patch the finding came with costs nothing to try. (A review finding needs a test that shows
     // the problem, which only a model can write.)
     if (own && (area === 'security' || !model)) {
-      const p = await prove({ dir: copy.dir, area, finding, answer: { diff: own, test: null }, baseline, scan, scanBefore, suiteBefore });
+      const p = await prove({ dir: copy.dir, files: copy.files, area, finding, answer: { diff: own, test: null }, baseline, scan, scanBefore, suiteBefore });
       for (const s of p.steps) log(`  ${s.name}: ${s.result}`);
       if (p.proven) return done(base, { explanation: advice }, p, preSteps, 0);
       if (!model) return none(base, { explanation: advice }, p, preSteps, 0);
@@ -466,7 +470,7 @@ export async function fixOne({ root, area, finding, model, scan, log = () => {},
       if (answer.kind === 'suggestion' || !answer.edits?.length) {
         return { ...base, label: LABEL.suggestion, why: 'the model proposed no code change', explanation: answer.explanation || advice, diff: '', steps: preSteps, attempts: attempt };
       }
-      const p = await prove({ dir: copy.dir, area, finding, answer, baseline, scan, scanBefore, suiteBefore });
+      const p = await prove({ dir: copy.dir, files: copy.files, area, finding, answer, baseline, scan, scanBefore, suiteBefore });
       last = { answer, p };
       for (const s of p.steps) log(`  ${s.name}: ${s.result}`);
       if (p.proven) return done(base, answer, p, preSteps, attempt);
@@ -497,6 +501,7 @@ export function applyFix(root, fix, { eol = false } = {}) {
     const p = path.join(root, rel);
     const now = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
     if (now !== before && !(eol && lf(now) === lf(before))) return { ok: false, why: `${rel} changed since the fix was made; run wrkr fix again` };
+    if (now === null) ownPlace(root, rel); // a new file, through no link
     crlf[rel] = eol && now != null && now.includes('\r\n') && !(before ?? '').includes('\r\n');
   }
   for (const [rel, [, after]] of Object.entries(fix.changed)) {

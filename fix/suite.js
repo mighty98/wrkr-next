@@ -1,5 +1,6 @@
 // Running a project's own tests and reading what the runner says: the one place for it, used by the
 // proof of code fixes (code.js) and of page fixes (agent/gates.js).
+import { projectEnv, readProject } from '../engine/project.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,7 @@ export function run(cmd, args, { cwd, timeoutMs = 10 * 60_000, env } = {}) {
   const shell = !args || (process.platform === 'win32' && /^(npm|npx|pnpm|yarn)$/.test(cmd));
   const t0 = Date.now();
   // A test runner's own context (NODE_TEST_CONTEXT) would make a child `node --test` report to it and exit 0.
-  const e = { ...process.env, CI: '1', FORCE_COLOR: '0', ...env };
+  const e = projectEnv({ CI: '1', FORCE_COLOR: '0', ...env });
   delete e.NODE_TEST_CONTEXT;
   const r = spawnSync(cmd, args ?? [], { cwd, encoding: 'utf8', timeout: timeoutMs, shell, windowsHide: true, env: e, maxBuffer: 64 * 1024 * 1024 });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`;
@@ -27,7 +28,7 @@ export function pythonBin() {
   return (pyCache = 'python3');
 }
 
-const scriptsOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).scripts ?? {}; } catch { return null; } };
+const scriptsOf = (dir) => { try { return JSON.parse(readProject(dir, 'package.json')).scripts ?? {}; } catch { return null; } };
 
 /** The project's build, as a command line. */
 export const buildCommand = (dir) => (scriptsOf(dir)?.build ? 'npm run build' : null);
@@ -55,7 +56,7 @@ export function suiteCommand(dir) {
   if (test && !/no test specified/.test(test)) return { cmd: 'npm', args: ['test', '--silent'], kind: 'npm' };
   const has = (f) => fs.existsSync(path.join(dir, f));
   const pyTests = has('pytest.ini') || has('tests') || has('test') && fs.readdirSync(path.join(dir, 'test')).some((f) => f.endsWith('.py'))
-    || fs.readdirSync(dir).some((f) => /^test_.*\.py$|_test\.py$/.test(f)) || (has('pyproject.toml') && /\[tool\.pytest/.test(fs.readFileSync(path.join(dir, 'pyproject.toml'), 'utf8')));
+    || fs.readdirSync(dir).some((f) => /^test_.*\.py$|_test\.py$/.test(f)) || (has('pyproject.toml') && /\[tool\.pytest/.test(readProject(dir, 'pyproject.toml')));
   if (pyTests) return { cmd: pythonBin(), args: ['-m', 'pytest', '-q', '-rf', '-p', 'no:cacheprovider'], kind: 'pytest' };
   return null;
 }

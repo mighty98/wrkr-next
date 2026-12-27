@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHost, detectHost, describeHost, withGhToken } from './githost/index.js';
 import { walkthroughMarkdown, assessmentLine } from './walkthrough.js';
-import { QUESTIONS, notListedLine, questionLines, uncheckedLines } from './runs.js';
+import { QUESTIONS, notListedLine, questionLines, settledOf, settledParts, gapsOf } from './runs.js';
 
 const MARK = 'wrkr:state';
 const STATE_RE = /<!-- wrkr:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr:state (\{.*?\})\)/s;
@@ -84,6 +84,8 @@ export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['rev
     const how = [...new Set(r.findings.map((f) => f.how_checked).filter(Boolean))].join(', ') || '-';
     L.push(`| ${LABEL[r.check] ?? r.check}${blockOn.includes(norm(r.check)) ? '' : ' (informational)'} | ${result} | ${s.findings} | ${esc(how)} | ${esc(r.ai?.label ?? 'no AI')} | ${r.cost?.usd ? `$${r.cost.usd.toFixed(2)}` : '$0'} |`);
   }
+  // (before the long lists: a comment that is cut to fit still names what was held back)
+  for (const [title, lines] of settledParts(settledOf(runs))) L.push('', ...(html ? [`<details><summary><b>${title}</b></summary>`, ''] : [`### ${title}`, '']), ...lines.map((l) => `- ${esc(l)}`), ...(html ? ['', '</details>'] : []));
   const rest = runs.flatMap((r) => r.findings).filter((f) => !inlined.has(f.id) && !f.dismissed && !f.merged_into).sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
   if (rest.length) {
     L.push('', ...(html ? [`<details><summary><b>${rest.length} more problem${rest.length === 1 ? '' : 's'}</b> (not on a changed line, or over the inline limit)</summary>`, ''] : [`### ${rest.length} more problems`, '']));
@@ -99,10 +101,7 @@ export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['rev
   // (asked, not claimed: they stay in the summary and never become a comment on a line)
   const asked = runs.flatMap((r) => questionLines(r.details?.questions));
   if (asked.length) L.push('', ...(html ? [`<details><summary><b>${QUESTIONS}</b></summary>`, ''] : [`### ${QUESTIONS}`, '']), ...asked.map((q) => `- ${esc(q)}`), ...(html ? ['', '</details>'] : []));
-  const gaps = runs.flatMap((r) => uncheckedLines(r.details?.unchecked));
-  if (gaps.length) L.push('', '**Dependencies not checked for known vulnerabilities**', '', ...gaps.map((g) => `- ${esc(g)}`));
-  const learned = runs.flatMap((r) => r.findings).filter((f) => f.learned).length;
-  if (learned) L.push('', `${learned} finding${learned === 1 ? ' is' : 's are'} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (\`wrkr learnings\`, .wrkr/learnings.json).`);
+  for (const [title, lines] of gapsOf(runs)) L.push('', `**${title}**`, '', ...lines.map((g) => `- ${esc(g)}`));
   L.push('', `${html ? '<sub>' : '*'}One comment, updated on every push.${runUrl ? ` [Build](${runUrl}).` : ''} Settings: .wrkr.yml (pr.block_on, pr.max_inline).${html ? '</sub>' : '*'}`);
   L.push(html ? `<!-- ${MARK} ${JSON.stringify(state)} -->` : `[//]: # (${MARK} ${JSON.stringify(state)})`);
   let md = L.join('\n');

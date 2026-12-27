@@ -17,7 +17,7 @@ fn run() -> Report {
         std::env::set_var("WRKR_OSV_DIR", fixture().join("osv"));
         std::env::set_var("WRKR_DEPSDEV_DIR", fixture().join("depsdev"));
     }
-    let cfg = config::load(&root);
+    let cfg = config::load(&root).unwrap();
     let mut o = Options::new(root);
     o.code = false;
     o.secrets = false;
@@ -53,7 +53,7 @@ fn supply_chain_end_to_end() {
     assert_eq!(lo.confidence, Confidence::Reachable);
     let d = lo.dependency.as_ref().unwrap();
     assert_eq!(d.vulnerable_functions, vec!["template"]);
-    assert_eq!(d.call_sites, vec!["server.js:10 (in top-level code)", "server.js:11 (in top-level code)"]);
+    assert_eq!(d.call_sites, [10, 11, 17, 18, 19, 20].map(|line| format!("server.js:{line} (in top-level code)")), "every one, not the first few");
     assert_eq!(d.license.as_deref(), Some("MIT"));
     // minimist is imported, but the vulnerable setKey (named in structured OSV data) is never called -> unreachable list
     assert!(find("vulnerable-dependency", "minimist").is_none(), "{all:#?}");
@@ -70,7 +70,7 @@ fn offline_still_checks_licences_and_names() {
     unsafe {
         std::env::set_var("WRKR_DEPSDEV_DIR", fixture().join("depsdev"));
     }
-    let cfg = config::load(&root);
+    let cfg = config::load(&root).unwrap();
     let mut o = Options::new(root);
     o.code = false;
     o.secrets = false;

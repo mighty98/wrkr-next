@@ -1,10 +1,10 @@
 // The copy of a repository on which a fix is tried and proven: the one place for it, used by the proof
 // of code fixes (code.js) and of page fixes (prove.js, index.js). The working tree is never touched.
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { askGit, filesForAI } from '../engine/project.js';
 import { linkModules, unlinkModules } from '../cli/verify/git.js';
 import { isOutputDir } from './source.js';
 
@@ -14,23 +14,24 @@ const NEVER = new Set(['.git', 'node_modules', '.wrkr', '__pycache__', '.venv', 
 const BUILT = new Set(['wrkr-report', 'wrkr-fix', 'dist', 'build', 'out', '.svelte-kit', '.angular', '.next', '.nuxt', '.output', '.cache', 'coverage']);
 
 /**
- * The files of a repository: { files, settings }. files: what git tracks or would (without git, all but
- * the folders a build writes). settings: single files git ignores (.env, a local config); the project may
- * not run without them, so a copy has them, but nobody is shown them. A folder git ignores is output.
+ * The files of a repository: { files, unseen }. files: what git has and what belongs to the project (engine/project.js), or
+ * without git all but the folders a build writes: an AI and a page may be shown them. unseen: single files git does not have,
+ * new ones and those it ignores (.env, a local config); the project may not build without them, so a copy to build has
+ * them, but nobody is shown them. A folder git ignores is output.
  */
 export function filesOf(root) {
-  const marked = new Map();
+  const marked = new Map(), door = filesForAI(root);
   const output = (dir) => { // (this folder, or one it is in, is marked as something we wrote)
     if (!dir || dir === '.') return false;
     if (!marked.has(dir)) marked.set(dir, isOutputDir(path.join(root, dir)) || output(path.posix.dirname(dir)));
     return marked.get(dir);
   };
   const source = (f) => f && !f.split('/').some((p) => NEVER.has(p)) && !output(path.posix.dirname(f)) && fs.existsSync(path.join(root, f));
-  const git = (...args) => spawnSync('git', ['ls-files', '--exclude-standard', '-z', ...args], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
-  const g = git('-c', '-o');
-  if (g.status === 0 && g.stdout) return {
-    files: [...new Set(g.stdout.split('\0'))].filter(source),
-    settings: (git('-o', '-i', '--directory').stdout ?? '').split('\0').filter((f) => source(f) && !f.endsWith('/')),
+  const git = (...args) => askGit(root, 'ls-files', '-z', ...args), names = (r) => (r.stdout ?? '').split('\0').filter(source);
+  const has = git();
+  if (has.status === 0) return {
+    files: [...new Set(names(has))].filter((f) => door.file(f)),
+    unseen: [...names(git('-o', '--exclude-standard')), ...names(git('-o', '-i', '--exclude-standard', '--directory')).filter((f) => !f.endsWith('/'))],
   };
   const files = [];
   const walk = (rel) => {
@@ -40,22 +41,27 @@ export function filesOf(root) {
     }
   };
   walk('');
-  return { files, settings: [] };
+  return { files, unseen: [] };
 }
 
-/** Copy the repository to dest (an empty or new folder); installed packages are linked, not copied. */
-export function copyRepo(root, dest = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-fix-'))) {
-  const { files, settings } = filesOf(root);
+/**
+ * Copy the repository to dest (an empty or new folder); installed packages are linked, not copied. Without a build the
+ * pages are the repository's own files, and a page can ask for any of them: then the copy gets only what git has.
+ * -> { dir, files, left: what was left out for that }
+ */
+export function copyRepo(root, dest = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-fix-')), build = true) {
+  const { files, unseen } = filesOf(root);
   removeCopy(dest);
   fs.mkdirSync(dest, { recursive: true });
-  for (const f of [...files, ...settings]) {
+  for (const f of build ? [...files, ...unseen] : files) {
     const to = path.join(dest, f);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    // (a tracked link to a folder, or a submodule: its files are not this repository's)
+    // (A submodule, or a tracked link to a folder: its files are not this repository's to change, and the build may need them.)
     if (fs.statSync(path.join(root, f)).isFile()) fs.copyFileSync(path.join(root, f), to);
+    else fs.cpSync(fs.realpathSync(path.join(root, f)), to, { recursive: true, filter: (from) => !NEVER.has(path.basename(from)) });
   }
   linkModules(root, dest);
-  return { dir: dest, files };
+  return { dir: dest, files, left: build ? [] : unseen };
 }
 
 /** Remove a copy: the links to packages first, so nothing is deleted through them. */
@@ -65,9 +71,9 @@ export function removeCopy(dir) {
 }
 
 /** A hash of what copyRepo copies (paths and contents): the same files give the same measurement. */
-export function sourceHash(root) {
+export function sourceHash(root, build = true) {
   const h = createHash('sha256');
-  const { files, settings } = filesOf(root);
-  for (const f of [...files, ...settings].sort()) if (fs.statSync(path.join(root, f)).isFile()) h.update(`${f}\0`).update(fs.readFileSync(path.join(root, f))).update('\0');
+  const { files, unseen } = filesOf(root);
+  for (const f of (build ? [...files, ...unseen] : files).sort()) if (fs.statSync(path.join(root, f)).isFile()) h.update(`${f}\0`).update(fs.readFileSync(path.join(root, f))).update('\0');
   return h.digest('hex');
 }

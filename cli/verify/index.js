@@ -30,6 +30,7 @@ import { Ran, changedLines, fate } from './ran.js';
 import { Aim } from './aim.js';
 import { explore } from './reach.js';
 import { pool, settle, actionSteps, gather, severityOf, shapeOf } from './walk.js';
+import { readProject } from '../../engine/project.js';
 import { detectSurfaces, surfacesSummary } from './surfaces.js';
 import { verifyCliSurfaces } from './drivers/run-cli.js';
 import { verifyLibrarySurfaces } from './drivers/run-library.js';
@@ -241,7 +242,7 @@ export async function verifyLocal(opts) {
     let mayWrite = opts.mayWrite;
     if (!mayWrite) try { mayWrite = (await import('#config')).loadConfig(root, { ref: process.env.WRKR_CONFIG_REF || null }).effective.verify.may_write; } catch { mayWrite = []; }
     const outside = new Outside({ mayWrite }), turns = outside.may.size > 0;
-    const lineText = (p, set) => { try { return readFileSync(join(root, p), 'utf8').split('\n').filter((_, i) => set.has(i + 1)).join('\n'); } catch { return ''; } };
+    const lineText = (p, set) => { try { return readProject(root, p).split('\n').filter((_, i) => set.has(i + 1)).join('\n'); } catch { return ''; } };
     // the ways back from the change, in the old version, where there is one: that is what the page is walked by
     const aim = await Aim.at(root, baseUrl ? change.mergeBase : 'HEAD', new Map([...lines].map(([p, l]) => [p, baseUrl ? l.base : l.head])), { now: [...lines].map(([p, l]) => lineText(p, l.head)).join('\n'), log })
       .catch((e) => { notes.push(`The code around the change could not be read (${short(e.message, 160)}): everything on the page was tried in its order.`); return null; });

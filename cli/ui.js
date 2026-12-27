@@ -12,15 +12,14 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { resolve, relative, extname, basename, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const WRKR = fileURLToPath(new URL('./wrkr.js', import.meta.url));
 const CHECKS = ['review', 'security', 'accessibility', 'agent_readiness', 'verify'];
 const NAMES = { review: 'Review', verify: 'Verify', security: 'Security', accessibility: 'Accessibility', agent_readiness: 'AI agents' };
 const SCOPES = { change: 'what changed', whole: 'the whole project' };
-const TYPES = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.sarif': 'application/json', '.txt': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
 const own = (file) => readFileSync(new URL(file, import.meta.url));
 
 /** The wrkr command line a run from the page asks for. */
@@ -89,7 +88,7 @@ async function routes() {
     'POST findings/:id/dismiss': (root, id, { reason }) => {
       const why = String(reason ?? '').trim();
       if (why.length < 3) throw new Error('say why it is not a problem here');
-      return runs.dismiss(root, id, why);
+      return { learning: there(runs.dismiss(root, id, why).learning, 'no such finding') };
     },
     'POST findings/:id/reopen': (root, id) => { runs.reopen(root, id); return {}; },
     'POST learnings/:id/forget': (root, id) => there(learnings.deleteLearning(root, id), 'no such learning'),
@@ -110,14 +109,7 @@ export async function serve(root, { port = 4517, token = randomBytes(18).toStrin
       // (The page's letters, like the page: no token, nothing of the project in them.)
       const font = /^\/fonts\/([\w-]+\.woff2?)$/.exec(u.pathname)?.[1];
       if (font) return existsSync(new URL(`./fonts/${font}`, import.meta.url)) ? send(res, 200, own(`./fonts/${font}`), `font/${font.split('.').pop()}`, { 'Cache-Control': 'max-age=86400' }) : send(res, 404, { error: 'no such font' });
-      if ((req.headers['x-wrkr-token'] ?? u.searchParams.get('t')) !== token) return send(res, 401, { error: 'open the page from the address `wrkr ui` printed' });
-      // Files the runs wrote (reports, screenshots, logs): inside .wrkr/ or wrkr-report/ only.
-      if (u.pathname === '/file') {
-        const p = resolve(root, u.searchParams.get('p') ?? '');
-        const rel = relative(root, p).replace(/\\/g, '/');
-        if (rel.startsWith('..') || !/^(\.wrkr|wrkr-report)\//.test(rel) || !existsSync(p) || !statSync(p).isFile()) return send(res, 404, { error: 'no such file here' });
-        return send(res, 200, readFileSync(p), TYPES[extname(p).toLowerCase()] ?? 'application/octet-stream');
-      }
+      if (req.headers['x-wrkr-token'] !== token) return send(res, 401, { error: 'open the page from the address `wrkr ui` printed' });
       const [, what, given, act] = /^\/api\/([a-z]+)(?:\/([^/]+))?(?:\/([a-z]+))?$/.exec(u.pathname) ?? [], id = given && decodeURIComponent(given);
       const answer = api[`${req.method} ${[what, id && ':id', act].filter(Boolean).join('/')}`];
       if (!answer) return send(res, 404, { error: 'not here' });

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { filesForAI } from "../../project.js";
 import { alike, runnable, settle, sorted } from "../../reading/index.js";
 import { proving } from "../../secrets/index.js";
 import { REQUEST_IS, REQUEST_RUN } from "../../reading/prompts.js";
@@ -73,8 +74,8 @@ function cacheDir() {
 const PAGE = 420;
 
 /** The spans the engine picked for these findings (context: whole functions, route annotations, class headers), each line once. */
-function spans(root, findings, budget = PAGE) {
-  const byFile = new Map();
+export function spans(root, findings, budget = PAGE) {
+  const byFile = new Map(), forAI = filesForAI(root);
   for (const s of findings.flatMap((f) => f.context || [])) {
     if (!byFile.has(s.file)) byFile.set(s.file, []);
     byFile.get(s.file).push([s.start, s.end, s.why]);
@@ -83,7 +84,7 @@ function spans(root, findings, budget = PAGE) {
   for (const [file, list] of byFile) {
     let text;
     try {
-      text = fs.readFileSync(path.join(root, file), "utf8").split(/\r?\n/);
+      text = forAI.read(file).split(/\r?\n/);
     } catch {
       continue;
     }
@@ -125,7 +126,7 @@ export function pagePrompt(root, page) {
   return `Handlers:\n${list}\n\nCode:\n${spans(root, page)}`;
 }
 
-function excerpt(root, finding) {
+export function excerpt(root, finding) {
   if (finding.context?.length) return spans(root, [finding]);
   // Lines around every step of the data path, merged per file, capped.
   const want = new Map();
@@ -136,12 +137,13 @@ function excerpt(root, finding) {
   };
   for (const s of finding.trace || []) add(s.file, s.line);
   add(finding.file, finding.line);
+  const forAI = filesForAI(root);
   let out = "";
   let budget = 260; // lines
   for (const [file, lines] of want) {
     let text;
     try {
-      text = fs.readFileSync(path.join(root, file), "utf8").split(/\r?\n/);
+      text = forAI.read(file).split(/\r?\n/);
     } catch {
       continue;
     }

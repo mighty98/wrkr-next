@@ -20,6 +20,7 @@ wrkr check
 ```sh
 wrkr init      # writes .wrkr.yml and .wrkr/.gitignore, nothing else
 wrkr ai        # shows your coding agents and keys; wrkr ai signin claude signs in to one
+wrkr trust     # this project is mine: wrkr check may start its app and its linters
 wrkr check     # every enabled check, one report
 wrkr ui        # the same in your browser, on this computer only
 ```
@@ -39,22 +40,25 @@ or download a browser once. `wrkr doctor` shows what is set up.
 | **Fix** | `wrkr fix <id>` | Your AI writes the patch. It counts as proven only when a test fails before and passes after, the build stays green, and the finding is gone. Nothing is changed until you say yes. |
 
 `wrkr explain <id>` says why something is a problem and how it was checked. `wrkr dismiss <id>
-"<reason>"` records a false alarm, so findings like it are skipped from then on.
+"<reason>"` records a false alarm: it stays dismissed while the code it was found in is unchanged. For any
+other finding, and for this one in other code, your AI reads whether that reason holds for it too. What is held back that way is named, with the reason.
 
 ## What each check needs
 
 - **Code review**: a git repository and an AI (see below). Without an AI it only looks for secrets
   and `eval` in the change, and says that the review did not run.
 - **Security**: nothing else. The scan engine comes with the install. With an AI, what looks like a missing access
-  check is tried on a copy of your project, started with its own `dev` or `start` script (or `--start`) and never when
-  its settings lead to data on another computer. Without a way to start it, nothing is run.
+  check is tried on a copy of your project, started with its own `dev` or `start` script once you said yes to the
+  project (`wrkr trust`), or with `--start`, and never when its settings lead to data on another computer. Without a way
+  to start it, nothing is run.
 - **Accessibility**: a page to look at. The wrkr starts your app with the project's own `dev` or
-  `start` script, or takes `--url`, or a folder with a built site. No AI.
+  `start` script once you said yes to the project (`wrkr trust`), or takes `--url`, or a folder with a built site. No AI.
 - **Test & verify**: a git branch to compare with. It starts your app before and after the change,
   the same way, and uses both side by side; each changed JavaScript or TypeScript function is also
   called on the old and the new version, with the inputs your repository already uses and
   variations of them. `--start "npm run dev"` or `--url http://localhost:3000` say how to run it
-  when the project does not. No AI needed. With one, it also reads the
+  when the project does not. As part of `wrkr check` it runs once you said yes to the project (`wrkr trust`) or gave one
+  of these two. No AI needed. With one, it also reads the
   change the way a review does and runs a test for what it suspects on both versions: what the test
   shows is reported as broken, what it clears is not mentioned. Together with a review
   (`wrkr check`), the change is read once for both.
@@ -70,7 +74,8 @@ or download a browser once. `wrkr doctor` shows what is set up.
 1. your signed-in coding agent: Claude Code, Codex, Gemini CLI, opencode or Copilot CLI. No key
    needed. `wrkr ai use codex` picks one for you;
 2. your own key: `ANTHROPIC_API_KEY`. (`OPENAI_API_KEY` is used by test & verify only.);
-3. your own model address: `WRKR_AI_URL`, with `WRKR_AI_KEY` if it needs a key. Review and fix call
+3. your own model address: `WRKR_AI_URL`, with `WRKR_AI_KEY` if it needs a key: your key for Anthropic or OpenAI is
+   never sent there. An address that only `.wrkr.yml` names gets nothing until you name it too. Review and fix call
    it the way Anthropic's API works, test & verify the way OpenAI's works;
 4. none: the checks that need no AI.
 
@@ -87,7 +92,7 @@ any server of ours.
 |---|---|
 | `.wrkr.yml` | Yes. The settings. |
 | `.wrkr/.gitignore` | Yes. It keeps the rest of `.wrkr/` out of git. |
-| `.wrkr/learnings.json` | Yes. What `wrkr dismiss` taught, so your team and your CI skip the same false alarms. |
+| `.wrkr/learnings.json` | Yes. What `wrkr dismiss` taught, with the reason and the lines it was about, so your team and your CI do not see the same false alarms. |
 | everything else in `.wrkr/` | No, git ignores it: results, reports, screenshots, saved flows, what the tool remembers between runs. |
 
 Some commands write more, because you ask for it: `wrkr init --agents` (AGENTS.md), `wrkr mcp install`
@@ -123,6 +128,14 @@ could not run (code review needs `ANTHROPIC_API_KEY` there, or `enabled: false` 
 By hand, `wrkr review --pr 12 --post` reviews pull request 12 on GitHub and puts the result on it, with
 your own git token. `wrkr hook install` adds git hooks: secrets on commit; secrets, review and
 security on push.
+
+## A project somebody else wrote
+
+`wrkr review`, `wrkr security`, `wrkr accessibility` and `wrkr check` start nothing that the project brings, and leave
+out a link in it that leads to a file elsewhere. Its own linters, its app, and a coding agent that loads the project's
+settings (Codex, Gemini CLI, opencode, Copilot CLI) wait for your yes: `wrkr trust`, once per project. `wrkr verify` and
+`wrkr fix` do run the project's code, and so does `wrkr check` with `--start` or `--url`. Use an installed copy there
+(`npm i -g thewrkr`), not `npx`. The limits are in [SECURITY.md](SECURITY.md).
 
 ## Learn more
 

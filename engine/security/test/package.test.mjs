@@ -9,16 +9,19 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { PLATFORMS, forHost } from "../scripts/platforms.mjs";
 import { findBinary, validateReport, scan } from "../lib/index.mjs";
+import { PLATFORM_PACKAGE } from "../lib/binary.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PKG = path.join(here, "..");
 const WRAPPER = path.join(PKG, "bin", "thewrkr-security.mjs");
 const readJSON = (f) => JSON.parse(fs.readFileSync(f, "utf8"));
 const engine = findBinary();
-const needsEngine = engine ? false : "no wrkr-security engine here (stage one with packages/security/scripts/stage.mjs or set WRKR_SECURITY_BIN)";
+const needsEngine = engine ? false : "no wrkr-security engine here (stage one with engine/security/scripts/stage.mjs or set WRKR_SECURITY_BIN)";
+// The published engine is as old as its release: what this source learned since is not in it.
+const needsOwnEngine = needsEngine || (engine.from === PLATFORM_PACKAGE ? `the engine here is the published ${PLATFORM_PACKAGE}, which may be older than this source (install Rust, and npm run test:security builds it)` : false);
 
 const BASE = {
   "views.py": 'import sqlite3\nfrom flask import Flask, request\n\napp = Flask(__name__)\n\n@app.route("/user2")\ndef user2():\n    conn = sqlite3.connect("app.db")\n    return str(conn.cursor().execute("SELECT * FROM users WHERE name = ?", (request.args.get("name"),)).fetchall())\n',
@@ -167,7 +170,7 @@ test("sbom: CycloneDX and SPDX through the wrapper, licence policy in the scan",
   for (const r of ["malicious-package", "typosquat-suspect", "license-denied", "license-warn", "vulnerable-dependency"]) assert.ok(rules.includes(r), r + " in " + rules.join(","));
 });
 
-test("lock files of npm, yarn, pnpm and bun, and a pom.xml: read, checked, and what was not is in details.unchecked", { skip: needsEngine }, async () => {
+test("lock files of npm, yarn, pnpm and bun, and a pom.xml: read, checked, and what was not is in details.unchecked", { skip: needsOwnEngine }, async () => {
   const dir = path.join(PKG, "crate", "tests", "fixtures", "locks");
   const env = { ...process.env, WRKR_OSV_DIR: path.join(dir, "osv"), WRKR_DEPSDEV_DIR: path.join(dir, "none") };
   const run = (p) => JSON.parse(wrap(["--json", "--path", path.join(dir, p)], { env }).out);
@@ -193,4 +196,37 @@ test("bad input: a folder that does not exist, or stdin that is not a diff, exit
   const s = spawnSync(engine.bin, ["--json", "--path", dir, "--diff", "-"], { encoding: "utf8", input: "hello" });
   assert.equal(s.status, 2);
   assert.match(s.stderr, /not a unified diff/);
+});
+
+// The real install: pack thewrkr as it ships and this platform's package, install both into an empty project, and run
+// `wrkr check --checks security` and the scanner alone there, on the binary that came with it. (@thewrkr/security alone is not published: its JavaScript ships inside thewrkr.)
+// Needs the staged binary and the npm registry; WRKR_SKIP_INSTALL_TEST=1 skips it.
+const staged = forHost() && fs.existsSync(path.join(PKG, "platforms", forHost().dir, "bin", forHost().exe));
+test("clean install from the packed tarballs: wrkr check --checks security works with no Rust", { skip: (!staged && "this platform's binary is not staged") || (process.env.WRKR_SKIP_INSTALL_TEST && "WRKR_SKIP_INSTALL_TEST") , timeout: 600_000 }, () => {
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm", sh = process.platform === "win32";
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "wrkr-install-"));
+  const pack = (dir) => execFileSync(npm, ["pack", "--silent", "--ignore-scripts", "--pack-destination", work], { cwd: dir, encoding: "utf8", shell: sh }).trim().split(/\r?\n/).pop();
+  const mainTgz = pack(path.join(PKG, "..", ".."));
+  const platTgz = pack(path.join(PKG, "platforms", forHost().dir));
+  const proj = path.join(work, "proj");
+  fs.mkdirSync(proj);
+  fs.writeFileSync(path.join(proj, "package.json"), '{"name":"probe","version":"1.0.0","private":true}');
+  const env = { ...process.env, WRKR_CONFIG_DIR: path.join(work, "settings"), PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH };
+  delete env.WRKR_SECURITY_BIN;
+  execFileSync(npm, ["install", "--no-audit", "--no-fund", "--loglevel=error", path.join(work, platTgz), path.join(work, mainTgz)], { cwd: proj, stdio: "pipe", env, shell: sh });
+  const at = path.join(proj, "node_modules", "thewrkr"), own = path.join(fs.realpathSync(proj), "node_modules", "@thewrkr", forHost().dir);
+  const found = execFileSync(process.execPath, ["--input-type=module", "-e", `import { findBinary } from ${JSON.stringify(pathToFileURL(path.join(at, "engine", "security", "lib", "binary.mjs")).href)}; process.stdout.write(findBinary().bin)`], { cwd: proj, encoding: "utf8", env });
+  assert.ok(fs.realpathSync(found).startsWith(own + path.sep), `the binary is ${found}`);
+  const { dir, diff } = fixtureRepo();
+  const alone = spawnSync(process.execPath, [path.join(at, "engine", "security", "bin", "thewrkr-security.mjs"), "--json", "--offline", "--path", dir, "--diff", "-"], { cwd: proj, input: diff, encoding: "utf8", env });
+  assert.ok(alone.status === 0 || alone.status === 1, alone.stderr);
+  assert.deepEqual(validateReport(JSON.parse(alone.stdout)), []);
+  assert.ok(JSON.parse(alone.stdout).findings.some((f) => f.file === "config.py"));
+  const r = spawnSync(process.execPath, [path.join(at, "cli", "wrkr.js"), "check", "--checks", "security", "--ai", "none", "--json"], { cwd: dir, encoding: "utf8", env });
+  assert.ok(r.status === 0 || r.status === 1, r.stderr);
+  const { runs } = JSON.parse(r.stdout), j = runs[0];
+  assert.deepEqual(runs.map((x) => x.check), ["security"]);
+  assert.deepEqual(validateReport(j), []);
+  assert.equal(j.summary.status, "fail", j.summary.note);
+  assert.ok(j.findings.some((f) => f.file === "config.py"));
 });

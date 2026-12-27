@@ -6,18 +6,19 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { plainFiles, projectEnv } from '../../../engine/project.js';
 import { scratch } from './scratch.js';
 
 const GUEST = fileURLToPath(new URL('./Guest.java', import.meta.url));
 const windows = process.platform === 'win32';
-const run = (command, args, cwd, ms = 300_000) => { const r = spawnSync(command, args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28, timeout: ms, shell: windows && /\.(cmd|bat)$/.test(command) }); return { ok: r.status === 0, out: r.stdout ?? '', err: `${r.stderr ?? ''}${r.error?.message ?? ''}` }; };
+const run = (command, args, cwd, ms = 300_000) => { const r = spawnSync(command, args, { cwd, env: projectEnv(), encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28, timeout: ms, shell: windows && /\.(cmd|bat)$/.test(command) }); return { ok: r.status === 0, out: r.stdout ?? '', err: `${r.stderr ?? ''}${r.error?.message ?? ''}` }; };
 const kept = new Map();
 const once = (key, make) => { if (!kept.has(key)) kept.set(key, make()); return kept.get(key); };
 
 /** The folders of a project that packages are found in, tests and generated sources left out: [path]. */
 const rootsOf = (root, file) => {
   const out = new Set(), modules = new Set();
-  for (const f of run('git', ['ls-files', '-co', '--exclude-standard', '*.java'], root).out.split('\n').filter(Boolean)) {
+  for (const f of plainFiles(root, '*.java')) {
     if (/(^|\/)(test|tests|testFixtures|integrationTest)\//.test(f)) continue;
     if (/(^|\/)module-info\.java$/.test(f)) { modules.add(dirname(f)); continue; }
     let text; try { text = readFileSync(join(root, f), 'utf8'); } catch { continue; }

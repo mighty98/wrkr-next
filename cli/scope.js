@@ -11,6 +11,7 @@
 // moment: a pull request, a git hook or a coding agent mean the change; the default branch in CI,
 // a schedule, no git, or nothing changed here mean the whole project. Every run says which it is
 // and why, in one line, with the flag that gives the other one.
+import { ownOutput } from '../engine/project.js';
 import { spawnSync } from 'node:child_process';
 
 const git = (cwd, args) => {
@@ -62,15 +63,13 @@ export function resolveScope({ root, opts = {}, config = {}, env = process.env, 
   return result('whole', `nothing changed compared with ${base}`);
 }
 
-/** Files changed since where this work left `base`: committed, staged, unstaged and new. */
+/** Files changed since where this work left `base`: committed, staged and unstaged. (A new file is only looked at once git has it.) */
 export function changedFiles(root, base) {
   const mb = one(root, ['merge-base', base, 'HEAD']);
   if (!mb) return null;
-  const own = (p) => p.startsWith('.wrkr/') || p.startsWith('wrkr-report/');
-  const files = (git(root, ['diff', '--name-status', '--no-renames', mb]) ?? '').split('\n').filter(Boolean)
-    .map((l) => { const [status, ...p] = l.split('\t'); return { path: p.join('\t'), status }; });
-  for (const p of (git(root, ['ls-files', '--others', '--exclude-standard']) ?? '').split('\n').filter(Boolean)) files.push({ path: p, status: 'A' });
-  return files.filter((f) => !own(f.path));
+  return (git(root, ['diff', '--name-status', '--no-renames', mb]) ?? '').split('\n').filter(Boolean)
+    .map((l) => { const [status, ...p] = l.split('\t'); return { path: p.join('\t'), status }; })
+    .filter((f) => !ownOutput(f.path));
 }
 
 /** The one line every run starts with. */

@@ -25,7 +25,7 @@ test('a run from the page becomes the wrkr command line it means', () => {
   assert.deepEqual(argsFor({ checks: ['rm -rf', 'security'] })[0].args, ['check', '--checks', 'security'], 'unknown checks are dropped');
 });
 
-test('the page answers only with this session\'s token, on 127.0.0.1, and serves only the wrkr\'s own files', async () => {
+test('the page answers only with this session\'s token, on 127.0.0.1', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wrkr-ui-'));
   mkdirSync(join(root, '.wrkr'), { recursive: true });
   writeFileSync(join(root, '.wrkr', 'r.json'), '{"ok":1}');
@@ -36,14 +36,12 @@ test('the page answers only with this session\'s token, on 127.0.0.1, and serves
     assert.equal((await fetch(`${base}/`)).status, 200, 'the page itself has nothing in it');
     assert.equal((await fetch(`${base}/api/state`)).status, 401);
     assert.equal((await fetch(`${base}/api/state`, { headers: { 'X-Wrkr-Token': 'nope' } })).status, 401);
+    assert.equal((await fetch(`${base}/api/state?t=${token}`)).status, 401, 'an address is kept and handed on: the token does not go into one');
     const ok = await fetch(`${base}/api/state`, { headers: { 'X-Wrkr-Token': token } });
     assert.equal(ok.status, 200);
     assert.deepEqual((await ok.json()).findings, []);
     const now = await (await fetch(`${base}/api/change`, { headers: { 'X-Wrkr-Token': token } })).json();
     assert.equal(now.auto, 'whole', 'no git: the whole project');
-    assert.equal((await fetch(`${base}/file?t=${token}&p=.wrkr/r.json`)).status, 200);
-    assert.equal((await fetch(`${base}/file?t=${token}&p=secret.txt`)).status, 404);
-    assert.equal((await fetch(`${base}/file?t=${token}&p=.wrkr/../secret.txt`)).status, 404);
     const r = await fetch(`${base}/api/run`, { method: 'POST', headers: { 'X-Wrkr-Token': token }, body: JSON.stringify({ checks: [] }) });
     assert.equal(r.status, 400);
     assert.match((await r.json()).error, /at least one/);

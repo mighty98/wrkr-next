@@ -3,14 +3,15 @@
 // login, no upload. Accessibility and agent readiness keep their full options in cli/accessibility.js.
 import '../engine/env.js';
 import { complete } from '../engine/first.js';
-import { existsSync, statSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { newFiles, ownPlace, projectFile, readProject, trust, trusted, writeProject } from '../engine/project.js';
+import { existsSync, statSync, readFileSync, appendFileSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadConfig } from '#config';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-export const COMMANDS = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'mcp', 'config', 'doctor', 'hook', 'ui', 'status', 'stop', 'resume'];
+export const COMMANDS = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'mcp', 'config', 'trust', 'doctor', 'hook', 'ui', 'status', 'stop', 'resume'];
 const ALIASES = { a11y: 'accessibility', agents: 'agent-readiness' };
 // Older commands: still here, not in the help (accessibility's own: wrkr accessibility --help).
 const LEGACY = ['scan', 'map', 'agent', 'ledger', 'render', 'install-browser', 'pr'];
@@ -49,6 +50,8 @@ Usage
   wrkr mcp [install claude|cursor|vscode|codex]
                                  the MCP server for your coding agent; install writes its settings
   wrkr config check|migrate      check .wrkr.yml, or rewrite an old one as version 1
+  wrkr trust [off]               yes to this project: what it brings (its linters, its agent settings, its app)
+                                 may run while you look at it
   wrkr doctor                    what is installed and set up here
   wrkr hook install|uninstall|status
                                  git hooks: secrets on commit, secrets + review + security on push
@@ -115,22 +118,21 @@ function ask(q) {
 
 async function legacy(argv) {
   const m = await import('./accessibility.js');
-  let shown = null;
+  const kept = [];
   m.hooks.onReport = async (check, report, outDir, o = {}) => {
     runsMod = await import('./runs.js');
-    const { makeRun, saveRun } = runsMod;
-    const { saveLatest } = await import('./mcp-tools.js');
-    const { failOn } = await import('#config');
+    const { defaultDeps, saveLatest } = await import('./mcp-tools.js');
     const root = process.cwd();
-    const eff = loadConfig(root).effective;
     // (Kept like every other check's result, so explain, fix and dismiss find it.)
     if (check === 'accessibility') saveLatest(root, 'accessibility', { target: report.target ?? null, reportDir: outDir, report });
     else saveLatest(root, 'agent-readiness', { target: report.app ?? null, result: report });
-    const run = saveRun(root, makeRun({ root, check, raw: check === 'accessibility' ? { report } : { result: report }, failOn: failOn(eff, check), standard: eff.accessibility?.standard }));
-    if (!o.json && !o.quiet) shown = run.findings;
+    const run = await defaultDeps({ root, where: 'laptop' }).record(check, check === 'accessibility' ? { report } : { result: report });
+    if (!o.json && !o.quiet) kept.push(run);
   };
   await m.main(argv);
-  if (shown?.length) listFindings(shown, { more: 'the report has them all' });
+  if (!kept.length) return;
+  listFindings(kept.flatMap((r) => r.findings), { more: 'the report has them all' });
+  settled(kept);
 }
 
 /** Does somebody sit in front of this and read along? Not a program, a server, a hook, a run in the background. */
@@ -176,6 +178,8 @@ async function status(opts) {
   if (opts.json) { out(JSON.stringify({ repo, base, changed, ai: { source: ai.source, agent: ai.agent, label: ai.label }, config: f.config, ready: rows }, null, 1)); return; }
   out(`the wrkr ${VERSION}`);
   out(repo ? `Repo: ${repo}${changed != null ? `, ${changed} file${changed === 1 ? '' : 's'} changed${base ? ` vs ${base.replace(/^origin\//, '')}` : ''}` : ''}.` : 'Here: not a git repository (code review and test & verify compare changes, so they need one).');
+  const unseen = f.git ? newFiles(f.git.root) : '';
+  if (unseen) out(unseen);
   out(`AI: ${ai.label ?? 'none'}.`);
   const next = !f.git ? 'git init, then wrkr init' : changed ? 'wrkr check' : !existsSync(join(f.git.root, '.wrkr.yml')) ? 'wrkr init' : 'wrkr check';
   out(`Run: ${next}   or, in your browser: wrkr ui (choose what to check, watch it run, fix; on this computer only)`);
@@ -217,9 +221,13 @@ async function skippedRun(check, note, status = 'skipped') {
 
 const isLocal = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(u);
 
+// Looking at a project starts nothing it brings: that waits for whoever asks for verify, says how the app runs or where, or said yes to the project (wrkr trust).
+let starts = false;
+const YOURS = 'it runs the project\'s code: say yes to this project once (wrkr trust), or ask for it (wrkr verify, --start "npm run dev")';
 // The project's own app, started once for the checks of this run that look at pages and were given no address.
 let own = null;
-function ownUrl(files, log, base = null) {
+async function ownUrl(files, log, base = null) {
+  if (!starts) return { why: `no page to look at: your app was not started, for ${YOURS}` };
   return own ??= (async () => {
     const { ownApp, startApp, startVersions, showsPage } = await import('./verify/apps.js'), { gitRoot } = await import('./start.js');
     const app = ownApp(process.cwd(), files ?? []);
@@ -236,6 +244,7 @@ function ownUrl(files, log, base = null) {
   })();
 }
 
+let servedHere = false; // the accessibility check served a folder of the project
 async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
   const eff = loadConfig(process.cwd()).effective;
   const before = runs.length;
@@ -272,12 +281,16 @@ async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
       before = app.baseUrl;
     }
     r = await tool(deps, 'check_accessibility', { url, base_url: before, app: url ? undefined : eff.accessibility.app, pages: eff.accessibility.pages, routes });
+    servedHere ||= !url;
+    const kept = dataOf(r)?.not_given;
+    if (kept) err(`wrkr: ${kept}`);
   } else if (check === 'agent_readiness') {
     const cfgUrl = eff.agent_readiness.url && /^https?:/i.test(eff.agent_readiness.url) && !(process.env.CI && process.env.WRKR_PREVIEW_URL && isLocal(eff.agent_readiness.url)) ? eff.agent_readiness.url : undefined;
     const url = opts.url ?? cfgUrl ?? (process.env.WRKR_PREVIEW_URL || undefined);
     if (!url) return skippedRun(check, 'no URL: set agent_readiness.url in .wrkr.yml, or pass --url');
     r = await tool(deps, 'check_agent_readiness', { url });
   } else if (check === 'verify') {
+    if (!starts) return skippedRun(check, YOURS);
     // The whole project: every flow test verify saved (.wrkr/verify/*.json, one per flow a change
     // once broke), run again against the app: a regression suite the project grew by itself.
     if (whole) {
@@ -306,9 +319,7 @@ async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
         if (r.ok) { passed++; continue; }
         findings.push({ id: `flow-${f.replace(/\.json$/, '')}`, file: relative(process.cwd(), file).replace(/\\/g, '/'), severity: 'high', title: `Still broken: ${r.name}`, message: `It ${r.outcome}.${r.expected ? ` Before the change that broke it, it ${r.expected}.` : ''}${r.note ? ` ${r.note}` : ''}`, how_checked: 'run in a browser', repro: relative(process.cwd(), file).replace(/\\/g, '/') });
       }
-      const { makeRun, saveRun } = await import('./runs.js');
-      const { failOn } = await import('#config');
-      return saveRun(process.cwd(), makeRun({ root: process.cwd(), check, raw: { findings, target: { url } }, failOn: failOn(eff, check), note: `${files.length} saved flow test${files.length === 1 ? '' : 's'} rerun: ${passed} pass${findings.length ? `, ${findings.length} still broken` : ''}`, status: findings.length ? undefined : 'pass' }));
+      return deps.record(check, { findings, target: { url } }, null, { note: `${files.length} saved flow test${files.length === 1 ? '' : 's'} rerun: ${passed} pass${findings.length ? `, ${findings.length} still broken` : ''}`, status: findings.length ? undefined : 'pass' });
     }
     // cli/verify: the app run for base and head. It runs the code in this folder, so a pull request is checked out first.
     if (opts.pr && !process.env.CI) return skippedRun(check, `verify runs the code in this folder: check out pull request ${opts.pr} first (gh pr checkout ${opts.pr})`);
@@ -397,10 +408,12 @@ export function exitFor(rs, { ci = !!process.env.CI, named = [], failOn = {} } =
 export const shortRef = (id) => { const i = id.indexOf(':'); if (i < 0) return id.slice(0, 12); const rest = id.slice(i + 1); return `${id.slice(0, i)}:${/^[0-9a-f]+$/i.test(rest) ? rest.slice(0, 8) : rest}`; };
 
 function printRuns(rs, opts, ai) {
+  // (said here once for every check that looks at the project's files)
+  const unseen = !opts.pr && !opts.diff && (servedHere || rs.some((r) => ['review', 'security', 'verify'].includes(r.check))) ? newFiles(resolve(opts.path ?? '.')) : '';
+  if (unseen && (opts.json || opts.sarif)) err(`wrkr: ${unseen}`);
   if (opts.json) { out(JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1)); return; }
   if (opts.sarif) { out(JSON.stringify(toSarif(rs), null, 1)); return; }
   const all = rs.flatMap((r) => r.findings.filter((f) => !f.dismissed && !f.merged_into).map((f) => ({ ...f, blocking: r.summary.blocking > 0 })));
-  const learned = rs.reduce((n, r) => n + (r.summary.learned ?? 0), 0);
   const order = ['critical', 'high', 'medium', 'low', 'info'];
   all.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
   const total = all.length;
@@ -408,17 +421,17 @@ function printRuns(rs, opts, ai) {
   const notRun = rs.filter((r) => r.summary.status === 'skipped' || r.summary.status === 'error');
   const ran = rs.filter((r) => !notRun.includes(r));
   const why = (r) => { const t = (r.summary.note ?? r.summary.headline ?? '').replace(/\s+/g, ' '); const m = /without a JSON report: (.*)$/.exec(t); return (m ? m[1] : t).slice(0, 170); };
-  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : 'Nothing found.';
+  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : !ran.length ? 'Nothing was checked.' : `N${runsMod.noneFound({ learned: ran.reduce((n, r) => n + (r.summary.learned ?? 0), 0), unproven: notRun.length ? 'not everything ran' : ran.find((r) => r.summary.unproven)?.summary.unproven }).slice(1)}.`;
   out(head);
   const noAiReview = rs.some((r) => r.check === 'review' && r.ai?.source === 'none' && !notRun.includes(r));
   if (noAiReview) out('Not run: AI review (no AI): only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.');
   if (notRun.length) out(`${ran.length ? `Checked: ${ran.map((r) => NAMES[r.check] ?? r.check).join(', ')}. ` : ''}Not run: ${notRun.map((r) => `${NAMES[r.check] ?? r.check} (${why(r)})`).join('; ')}.`);
+  if (unseen) out(unseen);
   for (const r of rs) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);
@@ -437,7 +450,7 @@ function printRuns(rs, opts, ai) {
   if (less.length) { out('Less important (nothing breaks, but somebody will pay for it):'); for (const f of less) out(`  - ${f.title} (${f.file}:${f.line})`); }
   const small = rs.reduce((s, r) => s + (r.summary.less_important ?? 0), 0);
   if (small) out(runsMod.notListedLine(small));
-  if (learned) out(`${learned} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (wrkr learnings).`);
+  settled(rs);
   const usd = rs.reduce((s, r) => s + (r.cost?.usd ?? 0), 0);
   if (ai) out(`AI: ${ai.label}.${usd ? ` This run cost about $${usd.toFixed(2)}, paid by ${ai.source === 'agent' ? 'your plan' : 'your key'}.` : ''}`);
   if (ai?.source === 'none' && rs.some((r) => r.check === 'review')) out('To run the AI review: `wrkr ai signin claude` (or codex, gemini, opencode, copilot), or set ANTHROPIC_API_KEY.');
@@ -450,6 +463,8 @@ function whole(rs) {
   if (rs.some((r) => r.details?.others_not_checked)) return;   // it says why above
   out(`${complete(look ? 'the whole project has been looked at' : 'the check is through', first.reduce((n, r) => n + r.details.first_look.shown, 0))}${look ? ' From now on this takes seconds.' : ''}`);
 }
+/** What the team said about earlier findings, and what that did to these (cli/runs.js). */
+function settled(rs) { for (const [title, lines] of runsMod.settledParts(runsMod.settledOf(rs))) { out(`${title}:`); for (const l of lines) out(`  - ${l}`); } }
 const NEXT = 'Next: wrkr fix 1  (or wrkr explain 1, wrkr dismiss 1 "reason")';
 
 /** The findings, numbered, worst first; the numbers are what fix, explain and dismiss take. */
@@ -470,7 +485,7 @@ function toSarif(rs) {
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json', version: '2.1.0',
     runs: [{ tool: { driver: { name: 'the wrkr', version: VERSION, informationUri: 'https://thewrkr.com' } },
-      results: rs.flatMap((r) => r.findings.filter((f) => !f.merged_into).map((f) => ({ ruleId: `${f.check}/${f.title}`.slice(0, 120), level: lvl[f.severity] ?? 'note', message: { text: `${f.title}${f.message ? `: ${f.message}` : ''}` }, partialFingerprints: { wrkr: f.id }, ...(f.file ? { locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, ...(f.line ? { region: { startLine: f.line } } : {}) } }] } : {}) }))) }],
+      results: rs.flatMap((r) => r.findings.filter((f) => !f.merged_into).map((f) => ({ ruleId: `${f.check}/${f.title}`.slice(0, 120), level: lvl[f.severity] ?? 'note', message: { text: `${f.title}${f.message ? `: ${f.message}` : ''}` }, partialFingerprints: { wrkr: f.id }, ...(f.file ? { locations: [{ physicalLocation: { artifactLocation: { uri: f.file }, ...(f.line ? { region: { startLine: f.line } } : {}) } }] } : {}), ...(f.dismissed ? { suppressions: [{ kind: 'external', justification: [f.learned?.reason, f.learned?.because].filter(Boolean).join(' ') }] } : {}) }))) }],
   };
 }
 
@@ -494,7 +509,7 @@ async function jobCommand(cmd, rest, opts) {
   if (!rest[0] && others.length) out(`\nEarlier: ${others.map((x) => `${x.id} (${x.state})`).join(', ')}`);
 }
 
-async function checkCommand(checks, opts) {
+async function checkCommand(checks, opts, { named = true } = {}) {
   runsMod = await import('./runs.js');
   jobs = await import('./jobs.js');
   configProblems();
@@ -514,6 +529,7 @@ async function checkCommand(checks, opts) {
     if (p.head) process.env.WRKR_PREVIEW_URL = p.head;
     if (p.base && !process.env.WRKR_BASE_URL) process.env.WRKR_BASE_URL = p.base;
   }
+  starts = (named && checks.includes('verify')) || [opts.start, opts.url, process.env.WRKR_VERIFY_START, process.env.WRKR_PREVIEW_URL].some(Boolean) || trusted(process.cwd());
   // One scope for every check (cli/scope.js), said in one line.
   if (!opts.diff && !opts.repro) {
     const { resolveScope, scopeLine } = await import('./scope.js');
@@ -538,7 +554,7 @@ async function checkCommand(checks, opts) {
     const run = (once && c === 'review' && runs.findLast((r) => r.check === 'review')) || await runCheck(c, opts, deps, runs, { alone: checks.length === 1 });
     rs.push(run);
     const open = (run?.findings ?? []).filter((f) => !f.dismissed && !f.merged_into && f.state !== 'fixed');
-    jobs.emit({ event: 'checked', check: c, status: ['skipped', 'error'].includes(run?.summary?.status) ? run.summary.status : 'done', findings: open.length, blocking: run?.summary?.blocking ?? 0, note: run?.summary?.note ?? (run?.summary?.unproven ? run.summary.headline : null), unproven: !!run?.summary?.unproven, gap: run?.details?.screens_not_checked ? `Screens not checked: ${run.details.screens_not_checked}` : null, runId: run?.id ?? null });
+    jobs.emit({ event: 'checked', check: c, status: ['skipped', 'error'].includes(run?.summary?.status) ? run.summary.status : 'done', findings: open.length, blocking: run?.summary?.blocking ?? 0, note: run?.summary?.note ?? (run && !open.length ? run.summary.headline : null), learned: run?.summary?.learned ?? 0, unproven: !!run?.summary?.unproven, gap: run?.details?.screens_not_checked ? `Screens not checked: ${run.details.screens_not_checked}` : null, runId: run?.id ?? null });
   }
   // One problem, one finding: flows broken by one line, and one line found by several checks (cli/root-cause.js).
   rs.sort((a, b) => checks.indexOf(a.check.replace('-', '_')) - checks.indexOf(b.check.replace('-', '_')));
@@ -552,10 +568,8 @@ async function checkCommand(checks, opts) {
   const exitOpts = { named: opts.checks ? checks.map((c) => c.replace(/_/g, '-')) : [], failOn: Object.fromEntries(['review', 'security', 'accessibility', 'agent-readiness', 'verify'].map((k) => [k, effC[k.replace('-', '_')]?.fail_on ?? 'high'])) };
   process.exitCode = exitFor(rs, exitOpts);
   if (opts.out) {
-    const { mkdirSync } = await import('node:fs');
-    mkdirSync(resolve(opts.out), { recursive: true });
-    writeFileSync(join(resolve(opts.out), 'wrkr-check.json'), JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1));
-    writeFileSync(join(resolve(opts.out), 'wrkr.sarif'), JSON.stringify(toSarif(rs), null, 1));
+    writeProject(process.cwd(), join(opts.out, 'wrkr-check.json'), JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1));
+    writeProject(process.cwd(), join(opts.out, 'wrkr.sarif'), JSON.stringify(toSarif(rs), null, 1));
   }
   if (opts.post) {
     const { postSurface } = await import('./pr-surface.js');
@@ -704,7 +718,7 @@ async function reportCommand(rest, opts) {
   if (!['md', 'html', 'json'].includes(format)) fail('--format must be md, html or json');
   const acr = buildAcr({ product: String(opts.product ?? root.split(/[\\/]/).pop()), findings, runs });
   const text = format === 'json' ? JSON.stringify(acr, null, 1) : format === 'html' ? acrHtml(acr) : acrMarkdown(acr);
-  if (typeof opts.out === 'string') { writeFileSync(opts.out, text); out(`Wrote ${opts.out}: ${acr.summary['Does Not Support']} criteria not supported, ${acr.summary['Not Evaluated']} need a person, ${acr.summary.Supports} supported.`); return; }
+  if (typeof opts.out === 'string') { writeProject(process.cwd(), opts.out, text); out(`Wrote ${opts.out}: ${acr.summary['Does Not Support']} criteria not supported, ${acr.summary['Not Evaluated']} need a person, ${acr.summary.Supports} supported.`); return; }
   out(text);
   if (!runs.length) process.exitCode = 2;
 }
@@ -747,14 +761,16 @@ async function configCommand(rest, opts) {
   const { findConfigFile, parseConfig, migrate } = await import('#config');
   const file = findConfigFile(process.cwd());
   if (!file) { out('No .wrkr.yml here: every setting is the default (`wrkr init` writes one).'); return; }
-  const text = readFileSync(file, 'utf8');
+  let text;
+  try { text = readProject(process.cwd(), file); } catch (e) { fail(e.message); }
   const rel = relative(process.cwd(), file);
   if (rest[0] === 'migrate') {
     const m = migrate(text, { file });
     if (!m.changed) { out(`${rel} is already version 1.`); return; }
     if (opts['dry-run']) { out(m.text); return; }
-    writeFileSync(`${file}.bak`, text);
-    writeFileSync(file, m.text);
+    ownPlace(process.cwd(), file);
+    writeProject(process.cwd(), `${file}.bak`, text);
+    writeProject(process.cwd(), file, m.text);
     out(`Rewrote ${rel} as version 1 (it was the ${m.dialect} format); the old file is ${rel}.bak.${m.unmapped.length ? ` Not carried over: ${m.unmapped.join(', ')}.` : ''}`);
     return;
   }
@@ -765,6 +781,19 @@ async function configCommand(rest, opts) {
   for (const w of r.warnings) out(`${rel}${w.line ? `:${w.line}` : ''}: warning: ${w.message}`);
   out(r.errors.length ? `${rel}: ${r.errors.length} error(s); those settings are left at their defaults.` : `${rel}: ok (${r.dialect === 'v1' ? 'version 1' : `old ${r.dialect} format: wrkr config migrate`}).`);
   if (r.errors.length) process.exitCode = 2;
+}
+
+// ---- the yes to one project (engine/project.js) ----
+async function trustCommand(rest) {
+  if (rest[0] && rest[0] !== 'off') fail('wrkr trust, or wrkr trust off');
+  const { settingsPath } = await import('./ai/settings.js');
+  trust(process.cwd(), !rest[0]);
+  out(rest[0] ? 'Taken back: nothing this project brings is started while wrkr only looks at it.' : `Yes to this project, and to every change you check out in it later. While wrkr looks at it, these may now run:
+  its own linters (ESLint with its config, Ruff from its .venv)
+  what it sets for a coding agent that wrkr cannot keep from reading it (Codex, Gemini CLI, opencode, Copilot CLI)
+  a copy of it, on which \`wrkr security\` tries what the AI suspects
+  its app, for the pages and the before and after that a plain \`wrkr check\` looks at
+Kept for you alone in ${settingsPath()}. Take it back: wrkr trust off`);
 }
 
 // ---- doctor ----
@@ -797,23 +826,27 @@ async function doctor(opts) {
 const AGENTS_BLOCK = `<!-- wrkr:start -->
 ## Checks (the wrkr)
 Before you say a change is done, run \`wrkr check\` (or call the \`check_change\` MCP tool) and fix
-what it finds; run it again until it is clean. \`wrkr explain <id>\` says why something is a problem;
+what it finds; run it again until it finds nothing. It does not look at new files: \`git add\` those that belong
+to the change, never one with secrets. The others may stay. \`wrkr explain <id>\` says why something is a problem;
 \`wrkr dismiss <id> "<reason>"\` records a false alarm. Settings: .wrkr.yml.
 <!-- wrkr:end -->
 `;
 
 async function initCommand(opts) {
   const { init } = await import('./start.js');
+  const agents = join(process.cwd(), 'AGENTS.md'), there = !!opts.agents && existsSync(agents);
+  const at = there ? projectFile(process.cwd(), agents) : agents; // it may be a link to the project's CLAUDE.md
+  if (!at) fail('AGENTS.md leads to a file that does not belong to this project');
+  if (opts.agents) ownPlace(process.cwd(), at); // asked before init writes the first file: all or nothing
   const r = init(process.cwd(), { force: !!opts.force });
   const rel = (f) => relative(process.cwd(), f).replace(/\\/g, '/') || f;
   for (const f of r.written) out(`wrote ${rel(f)}`);
   for (const f of r.skipped) out(`kept ${rel(f)} (already there${f.endsWith('.yml') ? '; --force rewrites it' : ''})`);
   if (deadWorkflow(process.cwd())) out(DEAD_WORKFLOW);
   if (opts.agents) {
-    const f = join(process.cwd(), 'AGENTS.md');
-    const has = existsSync(f) ? readFileSync(f, 'utf8') : '';
+    const has = there ? readFileSync(at, 'utf8') : '';
     if (has.includes('<!-- wrkr:start -->')) out('kept AGENTS.md (already has the wrkr block)');
-    else { appendFileSync(f, `${has && !has.endsWith('\n') ? '\n' : ''}${has ? '\n' : ''}${AGENTS_BLOCK}`); out(`${has ? 'added the wrkr block to' : 'wrote'} AGENTS.md`); }
+    else { writeProject(process.cwd(), at, `${has && !has.endsWith('\n') ? '\n' : ''}${has ? '\n' : ''}${AGENTS_BLOCK}`, appendFileSync); out(`${has ? 'added the wrkr block to' : 'wrote'} AGENTS.md`); }
   }
   if (existsSync(join(process.cwd(), '.git')) || (await import('./start.js')).gitRoot(process.cwd())) {
     const { beginLook, minutes } = await import('../engine/graph/whole.mjs'), look = beginLook((await import('./start.js')).gitRoot(process.cwd()));
@@ -841,14 +874,12 @@ export async function run(argv = process.argv.slice(2)) {
   if (ALIASES[cmd]) cmd = ALIASES[cmd];
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') { out(HELP); return; }
   if (cmd === '--version' || cmd === '-v') { out(VERSION); return; }
-  // On a pull request in CI the rules come from the base branch (cli/ci-base.js).
-  if (['check', 'review', 'security', 'accessibility', 'agent-readiness', 'verify', 'fix', 'doctor', 'ai'].includes(cmd)) {
-    const { pinConfigToBase } = await import('./ci-base.js');
-    try {
-      const pinned = pinConfigToBase();
-      if (pinned?.changed) err(`This pull request changes .wrkr.yml; the copy on ${pinned.branch} applies until it is merged.`);
-    } catch (e) { fail(e.message, 2); }
-  }
+  // On a pull request in CI the rules come from the base branch, whatever is run (cli/ci-base.js).
+  const { pinConfigToBase } = await import('./ci-base.js');
+  try {
+    const pinned = pinConfigToBase();
+    if (pinned?.changed) err(`This pull request changes .wrkr.yml or .wrkr/learnings.json; the copy on ${pinned.branch} applies until it is merged.`);
+  } catch (e) { fail(e.message, 2); }
   // Accessibility and agent readiness keep all their options: hosted by cli/accessibility.js.
   if ((cmd === 'accessibility' || cmd === 'agent-readiness') && argv.includes('--background')) {
     const { startJob } = await import('./jobs.js');
@@ -870,8 +901,9 @@ export async function run(argv = process.argv.slice(2)) {
   const rest = opts._.slice(1);
   if (opts.help && cmd) { out(HELP); return; }
   if (!opts.json && !opts.sarif && !opts.quiet && !opts.hookRun && cmd !== 'init' && existsSync(join(process.cwd(), '.wrkr', 'graph', 'looking.json'))) {
-    const { looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd());
+    const { fell, looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd()), no = !now && fell(process.cwd());
     if (now) err(`The first look at this project goes on in the background: ${told(now)}.`);
+    if (no) err(`The first look at this project ended: ${no.why}. ${no.again === null ? 'The next check tries it again' : 'It is tried again when more memory is free'}.`);
   }
   // --background: the same command, run without the terminal (cli/jobs.js).
   if (opts.background && ['check', 'review', 'security', 'verify'].includes(cmd)) {
@@ -890,7 +922,7 @@ export async function run(argv = process.argv.slice(2)) {
       // (--agents beside --a11y is the page check for AI agents; alone it belongs to init.)
       const picked = [...new Set([...Object.keys(PICK).filter((k) => opts[k]).map((k) => PICK[k]), ...(opts.agents ? ['agent_readiness'] : [])])];
       if (picked.length && !opts.checks) opts.checks = picked.join(',');
-      if (!opts.checks) return checkCommand(await enabledChecks(), opts);
+      if (!opts.checks) return checkCommand(await enabledChecks(), opts, { named: false });
       const ALIAS = { a11y: 'accessibility', agents: 'agent_readiness', 'agent-readiness': 'agent_readiness' };
       const list = String(opts.checks).split(/[,\s]+/).filter(Boolean).map((c) => ALIAS[c] ?? c);
       const bad = list.filter((c) => !['review', 'security', 'accessibility', 'agent_readiness', 'verify'].includes(c));
@@ -903,11 +935,11 @@ export async function run(argv = process.argv.slice(2)) {
       return opts.repro ? reproCommand(opts) : checkCommand(['verify'], opts);
     case 'fix': case 'explain': case 'dismiss': return findingCommand(cmd, rest, opts);
     case 'learnings': {
-      const { readLearnings, deleteLearning, learningsText } = await import('./learnings.js');
+      const { aboutText, readLearnings, deleteLearning, learningsText } = await import('./learnings.js');
       if (['delete', 'remove', 'forget'].includes(rest[0])) {
         const gone = deleteLearning(process.cwd(), rest[1]);
         if (!gone) fail(`there is no learning ${rest[1] ?? ''} (wrkr learnings lists them)`);
-        out(`Deleted: findings like "${gone.pattern.title || gone.pattern.rule}" are raised again. Commit .wrkr/learnings.json to share it.`);
+        out(`Deleted: ${aboutText(gone)} is raised again. Commit .wrkr/learnings.json to share it.`);
         return;
       }
       const all = readLearnings(process.cwd());
@@ -921,7 +953,7 @@ export async function run(argv = process.argv.slice(2)) {
       const weeks = Math.min(52, Math.max(1, Number(opts.weeks) || 8));
       const { records } = await addressRecords({ token, repo, api: process.env.GITHUB_API_URL || undefined, weeks, log: (m) => process.stderr.write(m + '\n') });
       const result = weekly(records, weeks);
-      if (opts.out) { const fs = await import('node:fs'); fs.mkdirSync(opts.out, { recursive: true }); fs.writeFileSync(`${opts.out}/wrkr-address-rate.json`, JSON.stringify({ ...result, records }, null, 1)); }
+      if (opts.out) writeProject(process.cwd(), `${opts.out}/wrkr-address-rate.json`, JSON.stringify({ ...result, records }, null, 1));
       out(opts.json ? JSON.stringify(result, null, 1) : addressMarkdown(result));
       return;
     }
@@ -942,6 +974,7 @@ export async function run(argv = process.argv.slice(2)) {
       return (await import('./mcp.js')).mcpCommand();
     }
     case 'config': return configCommand(rest, opts);
+    case 'trust': return trustCommand(rest);
     case 'doctor': return doctor(opts);
     case 'hook': return hookCommand(rest, opts);
     default: fail(`unknown command "${cmd}" (wrkr --help lists them)`);
@@ -950,4 +983,6 @@ export async function run(argv = process.argv.slice(2)) {
 
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) run();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
+  run().catch((e) => { if (e.sentence) fail(e.message); throw e; }); // sentence: written for the person, needs no stack trace
+}

@@ -42,6 +42,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { basename, join, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { plainFiles, projectEnv } from '../../../engine/project.js';
 import { typescriptPath } from './calls.js';
 import { buildGo } from './guest-go.js';
 import { buildJava, jdk } from './guest-java.js';
@@ -74,11 +75,11 @@ export function workspacesOf(root) {
   return out;
 }
 
-const answers = (command, args) => spawnSync(command, args, { windowsHide: true }).status === 0;
+const answers = (command, args) => spawnSync(command, args, { windowsHide: true, env: projectEnv() }).status === 0;
 
 /** Every folder of a project that Python files are imported from: the ones above its packages. */
 function pythonRoots(root) {
-  const files = new Set((spawnSync('git', ['ls-files', '*.py'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout ?? '').split('\n').filter(Boolean)), out = new Set();
+  const files = new Set(plainFiles(root, '*.py')), out = new Set();
   for (const f of files) { let d = posix.dirname(f); while (d !== '.' && files.has(`${d}/__init__.py`)) d = posix.dirname(d); out.add(d); }
   return [...out].filter((d) => d !== '.').sort((x, y) => x.split('/').length - y.split('/').length);
 }
@@ -86,7 +87,7 @@ function pythonRoots(root) {
 /** Which file of a project has which PHP class. */
 function phpClasses(root) {
   const out = {};
-  for (const f of (spawnSync('git', ['ls-files', '*.php'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout ?? '').split('\n').filter(Boolean)) {
+  for (const f of plainFiles(root, '*.php')) {
     let text;
     try { text = readFileSync(join(root, f), 'utf8'); } catch { continue; }
     const ns = /^\s*(?:<\?php\s+)?namespace\s+([\w\\]+)\s*[;{]/m.exec(text)?.[1];
@@ -97,11 +98,11 @@ function phpClasses(root) {
 
 /** The folders Ruby files are loaded from, by its two conventions: `lib`, and each folder in an `app`. */
 function rubyRoots(root) {
-  const files = (spawnSync('git', ['ls-files', '*.rb'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }).stdout ?? '').split('\n').filter(Boolean);
+  const files = plainFiles(root, '*.rb');
   return [...new Set(files.map((f) => /^(?:.*?\/)?(?:lib|app\/[^/]+)(?=\/)/.exec(f)?.[0]).filter(Boolean))];
 }
 /** Ruby, with the project's own libraries when they are installed. */
-const ruby = (home) => (!answers('ruby', ['-e', 'exit RUBY_VERSION >= "2.7"']) ? null : existsSync(join(home, 'Gemfile')) && spawnSync('bundle', ['check'], { cwd: home, windowsHide: true }).status === 0 ? ['bundle', 'exec', 'ruby'] : ['ruby']);
+const ruby = (home) => (!answers('ruby', ['-e', 'exit RUBY_VERSION >= "2.7"']) ? null : existsSync(join(home, 'Gemfile')) && spawnSync('bundle', ['check'], { cwd: home, windowsHide: true, env: projectEnv() }).status === 0 ? ['bundle', 'exec', 'ruby'] : ['ruby']);
 
 /** The Python of the project: its own virtual environment, the one that is active, or the system's. */
 function python(root) {
@@ -110,7 +111,7 @@ function python(root) {
   try { own = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(root, d.name, 'pyvenv.cfg'))).map((d) => join(root, d.name)); } catch { /* none */ }
   const found = [...own, process.env.VIRTUAL_ENV].filter(Boolean).map(inside).find(Boolean);
   if (found) return found;
-  return ['python3', 'python'].find((c) => { const r = spawnSync(c, ['-c', 'import sys; print(sys.version_info >= (3, 8))'], { encoding: 'utf8', windowsHide: true }); return r.status === 0 && /True/.test(r.stdout); }) ?? null;
+  return ['python3', 'python'].find((c) => { const r = spawnSync(c, ['-c', 'import sys; print(sys.version_info >= (3, 8))'], { encoding: 'utf8', windowsHide: true, env: projectEnv() }); return r.status === 0 && /True/.test(r.stdout); }) ?? null;
 }
 
 /**
@@ -187,7 +188,7 @@ export async function open({ lang = 'ecma', root, home = root, file, timeoutMs =
   let command, args, more;
   // (Code that does not build is code that does not load.)
   try { [command, args, more] = await commandOf(lang, home, root, file); } catch (e) { return { ask: async () => null, count: () => 0, lines: () => [], over: () => true, about: { load: { name: 'Error', message: e.message }, stoodIn: [], killed: false, spoke: true }, end: async () => {} }; }
-  const child = spawn(command, args, { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', process.env.WRKR_DEBUG ? 'inherit' : 'ignore'], env: { ...process.env, TZ: 'UTC', LANG: 'C', LC_ALL: 'C', FORCE_COLOR: '0', NO_COLOR: '1', ...GUESTS[lang].env, ...(args[0] === 'exec' ? more : {}) } });
+  const child = spawn(command, args, { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', process.env.WRKR_DEBUG ? 'inherit' : 'ignore'], env: projectEnv({ TZ: 'UTC', LANG: 'C', LC_ALL: 'C', FORCE_COLOR: '0', NO_COLOR: '1', ...GUESTS[lang].env, ...(args[0] === 'exec' ? more : {}) }) });
   let since = Date.now();
   const took = (what) => { if (!process.env.WRKR_DEBUG) return; const now = Date.now(), s = spent[what] ??= { n: 0, ms: 0, worst: 0 }; s.n++; s.ms += now - since; s.worst = Math.max(s.worst, now - since); since = now; };
   const about = { load: null, stoodIn: [], killed: false, spoke: false };

@@ -1,11 +1,12 @@
 // What is in this folder (git repo, app framework, a built site, settings), and `wrkr init`: the
 // optional .wrkr.yml and .wrkr/.gitignore, nothing else. Nothing here runs a check or sends anything
 // anywhere.
-import { existsSync, readFileSync, writeFileSync, statSync } from 'node:fs';
-import { join, dirname, delimiter, basename } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadConfig } from '#config';
 import { ensureWrkrIgnore } from './trust.js';
+import { ownPlace, readProject, writeProject } from '../engine/project.js';
 
 // The few .wrkr.yml values the page checks start from, as plain strings.
 export function readConfig(root) {
@@ -17,20 +18,6 @@ export function readConfig(root) {
     pages: c.accessibility?.pages != null ? String(c.accessibility.pages) : undefined,
   };
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined && v !== ''));
-}
-
-// A program on PATH (with PATHEXT on Windows), or null.
-export function which(name, env = process.env) {
-  const exts = process.platform === 'win32' ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean).concat('') : [''];
-  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter)) {
-    if (!dir) continue;
-    for (const ext of exts) {
-      const p = join(dir, name + ext.toLowerCase());
-      const q = join(dir, name + ext);
-      for (const c of [q, p]) { try { if (statSync(c).isFile()) return c; } catch { /* not here */ } }
-    }
-  }
-  return null;
 }
 
 export function gitRoot(dir) {
@@ -54,7 +41,7 @@ export function detect(root) {
     if (r.status === 0) remote = r.stdout.trim() || null;
   }
   let pkg = null;
-  try { pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')); } catch { /* not a node project */ }
+  try { pkg = JSON.parse(readProject(root, 'package.json')); } catch { /* not a node project */ }
   const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
   const fw = FRAMEWORKS.find(([d]) => deps[d]);
   const built = ['dist', 'build', 'out', '_site', 'public', 'www', '.'].find((d) => existsSync(join(root, d, 'index.html'))) ?? null;
@@ -100,11 +87,10 @@ ${url ? `  url: ${JSON.stringify(url)}\n` : ''}`;
 
 /** Writes .wrkr.yml and .wrkr/.gitignore when they are not there (force: .wrkr.yml again). { written, skipped } */
 export function init(root, { force = false, facts = detect(root) } = {}) {
-  const written = [], skipped = [];
-  const yml = join(root, '.wrkr.yml');
-  if (existsSync(yml) && !force) skipped.push(yml);
-  else { writeFileSync(yml, wrkrYml(facts)); written.push(yml); }
-  const ignore = ensureWrkrIgnore(root);
-  (ignore ? written : skipped).push(ignore ?? join(root, '.wrkr', '.gitignore'));
+  const written = [], skipped = [], yml = join(root, '.wrkr.yml'), ours = join(root, '.wrkr', '.gitignore'), keep = existsSync(yml) && !force;
+  for (const file of [...keep ? [] : [yml], ours]) ownPlace(root, file); // all or nothing
+  if (keep) skipped.push(yml);
+  else { writeProject(root, yml, wrkrYml(facts)); written.push(yml); }
+  (ensureWrkrIgnore(root) ? written : skipped).push(ours);
   return { written, skipped };
 }

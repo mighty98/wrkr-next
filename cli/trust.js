@@ -1,9 +1,11 @@
 // What the wrkr says about itself has to be true: which base branch, what is ready to run,
 // and (with no AI) the few checks that need none. Small, pure where it can be.
+import { WORKTREE, oursOf } from '../engine/graph/project.mjs';
 import { find } from '../engine/secrets/index.js';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { readProject, writeProject } from '../engine/project.js';
 
 const git = (cwd, args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
 const ok = (cwd, ref) => git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).status === 0;
@@ -21,9 +23,8 @@ export function baseRef(cwd) {
 export function changedFiles(cwd, base) {
   const a = base ? git(cwd, ['diff', '--name-only', `${base}...`]) : { status: 1, stdout: '' };
   const b = git(cwd, ['diff', '--name-only', 'HEAD']);
-  const c = git(cwd, ['ls-files', '--others', '--exclude-standard']);
   if (a.status !== 0 && b.status !== 0) return null;
-  return [...new Set([a.stdout, b.stdout, c.stdout].flatMap((s) => (s ?? '').split('\n')).filter(Boolean))].filter((f) => !f.startsWith('.wrkr/'));
+  return [...new Set([a.stdout, b.stdout].flatMap((s) => (s ?? '').split('\n')).filter(Boolean))].filter((f) => !f.startsWith('.wrkr/'));
 }
 
 // ---- the checks that need no AI, for a review that has none ----
@@ -34,7 +35,7 @@ const RULES = [
   { id: 'hardcoded-secret', secret: (s) => !s.id, title: 'A password or token is written into the code', sev: 'medium', msg: 'Read it from the environment instead of writing it in the file.' },
   { id: 'eval', re: /(^|[^\w.$])(eval|new Function)\s*\(/, title: 'eval runs text as code', sev: 'high', msg: 'Anything that reaches this call can run on your server or in your user\'s browser. Parse the data instead.' },
 ];
-const SKIP = /(^|\/)(node_modules|dist|build|\.wrkr)\/|package-lock\.json$|yarn\.lock$|pnpm-lock\.yaml$|\.(png|jpe?g|gif|ico|woff2?|pdf|zip|min\.js|map)$/i;
+const WIDE = 2000;   // letters of a line: what is longer is not looked at here, and that is said
 
 /** Added lines (of a unified diff with no context) as [{ file, line, text }]. */
 export function addedLines(diff) {
@@ -49,24 +50,16 @@ export function addedLines(diff) {
   return out;
 }
 
-/** Secrets and eval in what changed: no AI, no network. Findings in the review tool's shape. */
+/** Secrets and eval in what changed: no AI, no network. { findings, unchecked }: findings in the review tool's shape, and what was not looked at with the reason. */
 export function quickFindings(cwd, base) {
-  const lines = [];
+  const lines = [], ours = oursOf(cwd, WORKTREE), unchecked = new Map(), left = (file, reason) => { if (!unchecked.has(file)) unchecked.set(file, { file, reason }); return true; };
+  const apart = (f) => f.startsWith('.wrkr/') || (ours.not(f) ? left(f, ours.not(f).why) : false);
   const d = git(cwd, ['diff', '--unified=0', '--no-color', base ?? 'HEAD']);
   if (d.status === 0) lines.push(...addedLines(d.stdout));
-  const u = git(cwd, ['ls-files', '--others', '--exclude-standard']);
-  for (const f of (u.stdout ?? '').split('\n').filter(Boolean)) {
-    if (SKIP.test(f)) continue;
-    try {
-      const p = join(cwd, f);
-      if (!existsSync(p) || statSync(p).size > 400_000) continue;
-      readFileSync(p, 'utf8').split('\n').forEach((text, i) => lines.push({ file: f, line: i + 1, text }));
-    } catch { /* unreadable */ }
-  }
   const found = [];
   const seen = new Set();
   for (const [i, { file, line, text }] of lines.entries()) {
-    if (SKIP.test(file) || text.length > 2000) continue;
+    if (apart(file) || (text.length > WIDE && left(file, `has lines longer than ${WIDE} letters: those were not looked at`))) continue;
     // (a private key is told from its first line by the one after it)
     const next = lines[i + 1]?.file === file ? lines[i + 1].text : '', secret = find(`${text}\n${next}`).find((s) => s.line === 1);
     for (const r of RULES) {
@@ -77,7 +70,7 @@ export function quickFindings(cwd, base) {
       found.push({ id: `quick-${r.id}-${file}-${line}`.replace(/[^A-Za-z0-9._-]+/g, '-'), rule: `quick/${r.id}`, severity: r.sev, title: r.title, message: r.msg, file, line, how_checked: 'AI-free rule (no AI was set up)' });
     }
   }
-  return found;
+  return { findings: found, unchecked: [...unchecked.values()] };
 }
 
 // ---- what is ready ----
@@ -100,11 +93,9 @@ export const readinessLines = (rows) => rows.map((r) => `  ${r.check.padEnd(16)}
  */
 export function ensureWrkrIgnore(root) {
   try {
-    const dir = join(root, '.wrkr');
-    const f = join(dir, '.gitignore');
+    const f = join(root, '.wrkr', '.gitignore');
     if (existsSync(f)) return null;
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(f, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
+    writeProject(root, f, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
     return f;
   } catch { return null; /* read-only checkout: nothing to keep out of git */ }
 }
@@ -115,7 +106,7 @@ export function ensureWrkrIgnore(root) {
  */
 export function deadWorkflow(root) {
   const top = git(root, ['rev-parse', '--show-toplevel']);
-  const f = join(top.status === 0 ? top.stdout.trim() : root, '.github', 'workflows', 'wrkr.yml');
-  try { return /^\s*-?\s*uses:\s*['"]?thewrkr\/wrkr@/m.test(readFileSync(f, 'utf8')) ? f : null; } catch { return null; }
+  const at = top.status === 0 ? top.stdout.trim() : root, f = join(at, '.github', 'workflows', 'wrkr.yml');
+  try { return /^\s*-?\s*uses:\s*['"]?thewrkr\/wrkr@/m.test(readProject(at, f)) ? f : null; } catch { return null; }
 }
 export const DEAD_WORKFLOW = '.github/workflows/wrkr.yml never worked, because the GitHub Action it uses was never published: delete it.';

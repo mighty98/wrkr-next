@@ -7,10 +7,11 @@
 //   .wrkr/jobs/<id>/job.json      what was run, where, by which process, how it ended
 //   .wrkr/jobs/<id>/events.jsonl  one JSON event per line, as the run goes
 //   .wrkr/jobs/<id>/log.txt       everything the run printed
+import { cameWithProject, ownPlace, projectEnv, readOwn } from '../engine/project.js';
 import { stopNow } from '../engine/processes.js';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, closeSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, openSync, readdirSync, writeFileSync, closeSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { setPriority, constants } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +21,8 @@ export const jobsDir = (root) => join(root, '.wrkr', 'jobs');
 const now = () => new Date().toISOString();
 
 function write(file, o) { writeFileSync(file, JSON.stringify(o, null, 1)); }
-function read(file) { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } }
+function read(root, file) { try { return JSON.parse(readOwn(root, file)); } catch { return null; } }
+const fileOf = (root, id) => join(jobsDir(root), id, 'job.json');
 
 /** Is the process still there? */
 export function alive(pid) {
@@ -34,9 +36,9 @@ export function alive(pid) {
  * @param {string[]} args   the wrkr command line, e.g. ['check', '--scope', 'whole']
  * @param {{ label?: string, env?: object, resumes?: string }} o
  */
-export function startJob(root, args, { label = null, env = process.env, resumes = null } = {}) {
-  const id = `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${randomBytes(2).toString('hex')}`;
-  const dir = join(jobsDir(root), id);
+export function startJob(root, args, { label = null, env = projectEnv(), resumes = null } = {}) {
+  const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '')}-${randomBytes(2).toString('hex')}`;
+  const dir = ownPlace(root, join(jobsDir(root), id));
   mkdirSync(dir, { recursive: true });
   const out = openSync(join(dir, 'log.txt'), 'a');
   const clean = args.filter((a) => a !== '--background');
@@ -70,7 +72,7 @@ export function finish(status, extra = {}) {
   if (!dir) return;
   ended = true;
   const f = join(dir, 'job.json');
-  const j = read(f);
+  const j = read(dir, f);
   if (j) write(f, { ...j, status, ended: now(), ...extra });
   emit({ event: 'end', status, ...extra });
 }
@@ -87,11 +89,12 @@ export function listJobs(root) {
  * A job whose process is gone without an ending was interrupted (a restart, a crash): resume it.
  */
 export function readJob(root, id, { tail = 400 } = {}) {
+  if (basename(id) !== id) return null; // a name, no way to somewhere else
   const dir = join(jobsDir(root), id);
-  const job = read(join(dir, 'job.json'));
+  const job = read(root, fileOf(root, id));
   if (!job) return null;
   let events = [];
-  try { events = readFileSync(join(dir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).slice(-tail).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { /* none yet */ }
+  try { events = readOwn(root, join(dir, 'events.jsonl')).split('\n').filter(Boolean).slice(-tail).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { /* none yet */ }
   const state = job.status === 'running' && !alive(job.pid) ? 'interrupted' : job.status;
   const cur = { check: null, phase: null, done: 0, total: 0, label: null };
   const counts = {};
@@ -101,7 +104,7 @@ export function readJob(root, id, { tail = 400 } = {}) {
     if (e.event === 'found') found.push({ title: e.title, where: e.where, rule: e.rule });
     if (e.event === 'scope') cur.scope = e.line;
     if (e.event === 'check') { cur.check = e.check; cur.phase = null; cur.done = 0; cur.total = 0; cur.label = null; checks.push({ check: e.check, name: e.name, state: 'running' }); }
-    if (e.event === 'checked') { const c = checks.findLast((x) => x.check === e.check); if (c) Object.assign(c, { state: e.status, findings: e.findings, blocking: e.blocking, note: e.note, unproven: !!e.unproven, gap: e.gap ?? null }); }
+    if (e.event === 'checked') { const c = checks.findLast((x) => x.check === e.check); if (c) Object.assign(c, { state: e.status, findings: e.findings, blocking: e.blocking, note: e.note, unproven: !!e.unproven, learned: e.learned ?? 0, gap: e.gap ?? null }); }
     if (e.event === 'phase') { cur.phase = e.name; cur.total = e.total ?? 0; cur.done = 0; cur.unit = e.unit; }
     if (e.event === 'step' || e.event === 'at') { cur.done = e.done ?? cur.done + 1; if (e.total) cur.total = e.total; if (e.label) cur.label = e.label; }
     if (e.event === 'working') { cur.label = e.label; if (e.total) cur.total = e.total; }
@@ -111,26 +114,32 @@ export function readJob(root, id, { tail = 400 } = {}) {
   return { ...job, state, events, now: cur, checks, counts, found: found.slice(-50), elapsed: Math.round((end - Date.parse(job.started)) / 1000), logFile: join(dir, 'log.txt') };
 }
 
+/** A run of ours, to act on. One that came with the project, because somebody committed it, is not: it names a process to stop and a command to run. */
+function ourJob(root, id) {
+  const j = readJob(root, id), file = fileOf(root, id);
+  if (!j) throw new Error(`no job ${id}`);
+  if (cameWithProject(dirname(file), 'job.json')) throw Object.assign(new Error(`job ${id} was not started here: it came with the project`), { sentence: true });
+  return j;
+}
+
 /** Stop a running job. What it learned so far is kept (the long parts save as they go). */
 export function stopJob(root, id) {
-  const j = readJob(root, id);
-  if (!j) throw new Error(`no job ${id}`);
+  const j = ourJob(root, id);
   if (j.state !== 'running') return { ...j, already: true };
   try {
     // (Written down some time ago: by now the number can be another program's. Ours was there within seconds.)
     if (process.platform === 'win32') stopNow(j.pid, { by: Date.parse(j.started) + 10_000 });
     else process.kill(-j.pid, 'SIGTERM');
   } catch { try { process.kill(j.pid, 'SIGTERM'); } catch { /* gone */ } }
-  const f = join(jobsDir(root), id, 'job.json');
-  write(f, { ...read(f), status: 'stopped', ended: now() });
+  const f = ownPlace(root, fileOf(root, id));
+  write(f, { ...read(root, f), status: 'stopped', ended: now() });
   appendFileSync(join(jobsDir(root), id, 'events.jsonl'), `${JSON.stringify({ at: now(), event: 'end', status: 'stopped' })}\n`);
   return readJob(root, id);
 }
 
 /** Run a stopped or interrupted job's command again: the long parts go on from what they saved. */
 export function resumeJob(root, id) {
-  const j = readJob(root, id);
-  if (!j) throw new Error(`no job ${id}`);
+  const j = ourJob(root, id);
   if (j.state === 'running') throw new Error(`job ${id} is still running`);
   return startJob(root, j.args, { label: j.label, resumes: id });
 }

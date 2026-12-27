@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readProject } from '../engine/project.js';
 import { applyFix, fixOne, findingsOf, groupDependencies, LABEL } from './code.js';
 
 const enc = encodeURIComponent;
@@ -148,7 +149,7 @@ export function bumpEdits(dir, pkgs) {
     if (!to) { skipped.push(`${name}: no fixed version is published`); continue; }
     if (LOCKS.test(manifest)) { skipped.push(`${name}: its version is in ${manifest}, which your package manager writes: ${ecosystem === 'npm' ? `npm install ${name}@${to} (or your own package manager's command)` : `ask it for ${name} ${to}`}`); continue; }
     let text;
-    try { text = fs.readFileSync(path.join(dir, manifest), 'utf8'); } catch { skipped.push(`${name}: ${manifest} not found`); continue; }
+    try { text = readProject(dir, manifest); } catch { skipped.push(`${name}: ${manifest} not found`); continue; }
     const file = manifest.split('/').pop();
     let m = null, replace = null;
     if (ecosystem === 'npm' && file === 'package.json') {

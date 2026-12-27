@@ -1,8 +1,9 @@
 // Repro tests: every broken flow is written as a test you can rerun.
 //   .wrkr/verify/<name>.json      the steps; `wrkr verify --repro <file> --url <app>` reruns them
 //   .wrkr/verify/<name>.spec.ts   the same flow as a Playwright test for your own suite
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { writeProject } from '../../engine/project.js';
 
 export const reproDir = (root) => join(root, '.wrkr', 'verify');
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'flow';
@@ -27,8 +28,8 @@ function spec(name, steps) {
       case 'expect_no': return `  await expect(page.getByText(${q(st.text)}).first()).toBeHidden();`;
       case 'expect_url': return `  await expect(page).toHaveURL((u) => (u.pathname + u.search).startsWith(${q(st.path)}));`;
       case 'expect_no_errors': return '  expect(problems, problems.join(\'\\n\')).toEqual([]);';
-      case 'expect_as_before': return [...st.lines.map(([text, n]) => `  await expect.poll(() => shown(${q(text)})).toBe(${n});`), ...(st.path ? [`  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }).toBe(${q(st.path)});`] : []), ...st.controls.map(([c, n]) => `  // (${n} of these: ${String(c).replace(/\s+/g, ' ')})`)].join('\n');
-      default: return `  // (unknown step ${st.do})`;
+      case 'expect_as_before': return [...st.lines.map(([text, n]) => `  await expect.poll(() => shown(${q(text)})).toBe(${Number(n)});`), ...(st.path ? [`  await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }).toBe(${q(st.path)});`] : []), ...st.controls.map(([c, n]) => `  // (${Number(n)} of these: ${q(c)})`)].join('\n');
+      default: return `  // (unknown step ${q(st.do)})`;
     }
   });
   return [
@@ -51,12 +52,11 @@ function spec(name, steps) {
 /** Write a flow's repro test; returns { file, spec, command } (paths relative to root). */
 export function writeRepro(root, { id = null, name, route, steps, expected, why, signedIn = false }) {
   const dir = reproDir(root);
-  mkdirSync(dir, { recursive: true });
   const base = `${slug(name)}${id ? `-${String(id).slice(0, 6)}` : ''}`;
   const json = join(dir, `${base}.json`);
   const ts = join(dir, `${base}.spec.ts`);
-  writeFileSync(json, JSON.stringify({ schema: 'wrkr.repro/v1', name, route, steps, expected, why, ...(signedIn ? { signedIn: true } : {}) }, null, 1));
-  writeFileSync(ts, spec(name, steps));
+  writeProject(root, json, JSON.stringify({ schema: 'wrkr.repro/v1', name, route, steps, expected, why, ...(signedIn ? { signedIn: true } : {}) }, null, 1));
+  writeProject(root, ts, spec(name, steps));
   const rel = (p) => relative(root, p).replace(/\\/g, '/');
   return { file: rel(json), spec: rel(ts), command: `wrkr verify --repro ${rel(json)} --url <your app>` };
 }

@@ -2,8 +2,6 @@
 // line a person changed. So verify knows which states a change can have altered, keeps looking until the change has
 // run, and says so when it never did: a check that never ran the change found nothing because it did not look.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { TraceMap, eachMapping } from '@jridgewell/trace-mapping';
 import { ask } from './held.js';
 
@@ -22,8 +20,6 @@ export function changedLines(root, mergeBase, files) {
     if (!t) continue;
     for (const [set, at, n] of [[t.base, +m[1], +(m[2] ?? 1)], [t.head, +m[3], +(m[4] ?? 1)]]) for (let i = 0; i < (n || 2); i++) set.add(at + i);
   }
-  // a file git does not know yet is new as a whole
-  for (const f of files) { const t = out.get(f.path); if (f.status === 'A' && !t.head.size) try { readFileSync(join(root, f.path), 'utf8').split('\n').forEach((_, i) => t.head.add(i + 1)); } catch { /* gone, or not text */ } }
   return out;
 }
 

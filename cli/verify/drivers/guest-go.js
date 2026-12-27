@@ -10,13 +10,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { read } from '../../../engine/graph/go.mjs';
+import { projectEnv } from '../../../engine/project.js';
 import { scratch } from './scratch.js';
 
 const GUEST = fileURLToPath(new URL('./guest.go', import.meta.url));
 
 /** Run a program; { status, out, err }. */
 const run = (command, args, { cwd, input = '', env = {}, ms = 300_000 } = {}) => new Promise((done) => {
-  const child = spawn(command, args, { cwd, windowsHide: true, env: { ...process.env, ...env } });
+  const child = spawn(command, args, { cwd, windowsHide: true, env: projectEnv(env) });
   let out = '', err = '';
   const timer = setTimeout(() => child.kill('SIGKILL'), ms);
   child.stdout.on('data', (c) => { out += c; });

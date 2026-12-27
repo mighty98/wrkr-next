@@ -11,6 +11,7 @@ import { appToStart, detectSurfaces } from './surfaces.js';
 import { carry, moved, settingsIn, settled } from './data.js';
 import { checkoutBase, checkoutNow } from './git.js';
 import { stopNow, stopTree } from '../../engine/processes.js';
+import { projectEnv } from '../../engine/project.js';
 
 /** A port nothing on this machine listens on, on any of its addresses. */
 export function freePort() {
@@ -100,7 +101,7 @@ export async function startApp(o) {
   // more, on another port
   try { return await startOnce(o); } catch (e) { if (!e.ended) throw e; o.log?.(`  ${o.name ?? 'app'}: stopped before it served a page; once more`); return startOnce(o); }
 }
-async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null }) {
+async function startOnce({ cmd, cwd, name = 'app', env = projectEnv(), timeoutMs = 180_000, log = () => {}, port = null }) {
   port ??= await freePort();
   const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', NO_UPDATE_NOTIFIER: '1', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
@@ -136,14 +137,14 @@ export async function startVersions({ root, mergeBase, start, dir: home = root, 
   let old = null, now = null, copy = null;
   if (!baseUrl) {
     old = place(`base-${mergeBase.slice(0, 8)}`);
-    install ??= (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status;
+    install ??= (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, env: projectEnv(), stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status;
     copy = checkout(root, mergeBase, old, { install, log }); old = copy.dir;
     keep(copy.remove);
   }
   if (!headUrl) { const x = checkoutNow(root, place('head'), { log }); now = x.dir; keep(x.remove); }
   const data = carry(root, [old, now].filter(Boolean), [...new Set(['.', relative(root, home) || '.'])]), { carried, made } = data;
   if (carried.length) log(`  both copies begin with the same ${carried.length} file${carried.length === 1 ? '' : 's'} git ignores (${carried.slice(0, 3).join(', ')}${carried.length > 3 ? ', ...' : ''})`);
-  const apps = {}, env = (dir) => Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, moved(v, root, dir)]));
+  const apps = {}, env = (dir) => Object.fromEntries(Object.entries(projectEnv()).map(([k, v]) => [k, moved(v, root, dir)]));
   const up = async (name, dir) => { const x = await startApp({ cmd: start, cwd: join(dir, relative(root, home)), name, log, env: env(dir) }); keep(() => x.stop()); apps[name] = x; x.reset = await settled(dir, data); return x.url; };
   // both at once: a dev server can take a minute to be ready
   const both = () => Promise.allSettled([headUrl ?? up('head', now), old ? up('base', old) : baseUrl]);

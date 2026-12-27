@@ -2,7 +2,8 @@
 // ships), Codex, Gemini CLI, Copilot CLI and OpenCode, plus any ACP agent named in WRKR_AGENT_CMD.
 // How each is found, started and signed in to. We never read or store tokens: the agent keeps its
 // own sign-in. `wrkr ai` (cli/ai) lists them and signs in.
-import { onPath, findClaude, splitCmd } from './acp.js';
+import { findClaude, needsYes, safe, splitCmd } from './acp.js';
+import { which } from '../../../project.js';
 
 /**
  * Is Claude Code signed in, from the output of `claude auth status`? true / false / null (unreadable).
@@ -18,10 +19,10 @@ export function claudeSignedIn(out) {
   return s.authMethod !== 'api_key' && s.authMethod !== 'none';
 }
 
-/** The agents we know well. cmd starts its ACP server; login is its own sign-in command. */
+/** The agents we know well. cmd starts its ACP server; login is its own sign-in command; projectSettings 'off': see needsYes (acp.js). */
 export const KNOWN = {
   claude: {
-    label: 'Claude Code',
+    label: 'Claude Code', projectSettings: 'off',
     find: () => findClaude(),
     cmd: () => ['npx', '-y', '@agentclientprotocol/claude-agent-acp@0.116.0'],
     env: () => { const exe = findClaude(); return exe ? { CLAUDE_CODE_EXECUTABLE: exe } : {}; },
@@ -29,25 +30,25 @@ export const KNOWN = {
   },
   codex: {
     label: 'Codex',
-    find: () => onPath('codex'),
+    find: () => which('codex'),
     cmd: () => ['npx', '-y', '@agentclientprotocol/codex-acp@2.13.0'],
     login: () => ['codex', 'login'],
   },
   gemini: {
     label: 'Gemini CLI',
-    find: () => onPath('gemini'),
+    find: () => which('gemini'),
     cmd: () => ['gemini', '--acp'],
     login: () => ['gemini'],
   },
   copilot: {
     label: 'GitHub Copilot CLI',
-    find: () => onPath('copilot'),
+    find: () => which('copilot'),
     cmd: () => ['copilot', '--acp'],
     login: () => ['copilot', 'login'],
   },
   opencode: {
     label: 'OpenCode',
-    find: () => onPath('opencode'),
+    find: () => which('opencode'),
     cmd: () => ['opencode', 'acp'],
     login: () => ['opencode', 'auth', 'login'],
   },
@@ -59,7 +60,13 @@ export function agentChoice(name = process.env.WRKR_AGENT) {
   if (!name) return null;
   const k = KNOWN[name];
   if (!k) throw new Error(`unknown agent "${name}" (known: ${Object.keys(KNOWN).join(', ')}; any other ACP agent: set WRKR_AGENT_CMD to the command that starts it)`);
-  return { id: name, label: k.label, cmd: k.cmd(), env: k.env ? k.env() : {} };
+  return { id: name, label: k.label, cmd: k.cmd(), env: k.env ? k.env() : {}, projectSettings: k.projectSettings };
+}
+
+/** needsYes for an agent by name. */
+export function agentNeedsYes(name, dir) {
+  const choice = safe(() => agentChoice(name === 'custom' ? undefined : name)); // (an agent nobody knows: the review says so)
+  return choice && needsYes(choice, dir);
 }
 
 /** The sign-in command shown to people. */

@@ -63,10 +63,10 @@ test('the CLI named a source (WRKR_AI): it must be allowed, and only it stays', 
   applyAiPolicy(env);
   assert.equal(env.ANTHROPIC_BASE_URL, 'https://llm.acme.internal/v1');
   assert.equal(env.WRKR_AGENT, undefined);
-  assert.equal(env.ANTHROPIC_API_KEY, 'none', 'an endpoint never gets the key for Anthropic');
-  const own = { WRKR_AI: 'endpoint', WRKR_AI_URL: 'https://llm.acme.internal/v1', WRKR_AI_KEY: 'k-acme', ANTHROPIC_API_KEY: 'sk-secret' };
+  assert.equal(env.ANTHROPIC_API_KEY, 'none');
+  const own = { WRKR_AI: 'endpoint', WRKR_AI_URL: 'https://llm.acme.internal/v1', WRKR_AI_KEY: 'k-acme', ANTHROPIC_API_KEY: 'sk-secret', ANTHROPIC_AUTH_TOKEN: 't-secret', OPENAI_API_KEY: 'sk-other' };
   applyAiPolicy(own);
-  assert.equal(own.ANTHROPIC_API_KEY, 'k-acme', 'it gets its own key');
+  assert.deepEqual([own.ANTHROPIC_API_KEY, own.ANTHROPIC_AUTH_TOKEN, own.OPENAI_API_KEY], ['k-acme', undefined, undefined], 'keys allowed or not: an endpoint gets its own key');
   assert.throws(() => applyAiPolicy({ WRKR_AI: 'key', WRKR_AI_ALLOW: 'endpoint', ANTHROPIC_API_KEY: 'sk' }), /does not allow your own API key/);
   const none = { WRKR_AI: 'none', ANTHROPIC_API_KEY: 'sk', WRKR_AGENT: 'claude', WRKR_AI_ALLOW: 'agent' };
   applyAiPolicy(none);

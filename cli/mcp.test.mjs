@@ -4,7 +4,7 @@
 //   node --test cli/mcp.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,6 +153,30 @@ test('review_change and scan_security shell out to the binaries', async () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('review_change: what an earlier reason holds for is no finding for the caller; it is named with that reason', async () => {
+  const root = tmp(), asked = [];
+  try {
+    mkdirSync(join(root, '.wrkr'));
+    writeFileSync(join(root, '.wrkr', 'learnings.json'), JSON.stringify({ version: 2, learnings: [{ id: 'abcd1234', check: 'review', title: 'Total is off', file: 'a.js', reason: 'an empty cart is refused before', fingerprint: 'review:other' }] }));
+    const answer = { ...codeReport('wrkr-review/1'), findings: [{ id: 'review:a1', file: 'shop.js', line: 2, severity: 'high', title: 'Total is off', message: 'It breaks.' }, { id: 'review:b2', file: 'shop.js', line: 9, severity: 'high', title: 'The cart is lost', message: 'It breaks.' }] };
+    const deps = Object.assign(defaultDeps({ root, env: {} }), { log: () => {}, lint: async () => ({ ran: [], skipped: [], findings: [] }), resolveAi: async () => ({ source: 'agent', agent: 'claude', label: 'Claude Code', env: { WRKR_AGENT: 'claude' } }),
+      exec: async (bin, args, o) => { if (!args.includes('dismissed')) return { code: 0, stdout: JSON.stringify(/security/.test(`${bin} ${args}`) ? { ...codeReport('wrkr.security/v1'), findings: [] } : answer), stderr: '' }; asked.push([JSON.parse(o.input).findings.map((f) => f.id), o.env]); return { code: 0, stdout: JSON.stringify({ held: [{ n: 0, case: 'abcd1234', holds: true, because: 'Line 1 refuses it.', line: 'shop.js:1', added: true }], failed: null, cost: { total_usd: 0 } }), stderr: '' }; } });
+    const { client, close } = await connect(deps), r = await call(client, 'review_change', { base: 'main' }), data = JSON.parse(r.content[1].text);
+    assert.deepEqual(asked, [[['review:a1', 'review:b2'], { WRKR_AGENT: 'claude' }]]);
+    assert.deepEqual([data.findings.map((f) => f.id), data.held_back.map((f) => [f.id, f.learning, f.because])], [['review:b2'], [['review:a1', 'abcd1234', 'Line 1 refuses it.']]]);
+    assert.match(r.content[0].text, /1 findings[^]*Held back[^]*Total is off \(shop\.js:2\): "an empty cart is refused before" holds here too\. Line 1 refuses it\. Shown by shop\.js:1, a line that this change itself brings\./);
+    const c = await call(client, 'check_change', { base: 'main' }), all = JSON.parse(c.content[1].text);
+    assert.deepEqual([all.clean, all.held_back.map((f) => f.id)], [false, ['review:a1']]);
+    answer.findings.pop();
+    assert.match((await call(client, 'review_change', { base: 'main' })).content[0].text, /^Code review: nothing new found; 1 finding your team already answered/);
+    const settled = await call(client, 'check_change', { base: 'main' });
+    assert.equal(JSON.parse(settled.content[1].text).clean, true);
+    assert.match(settled.content[0].text, /^Nothing left to fix in this change: 1 finding\(s\), and your team already answered all of them[^]*Total is off \(shop\.js:2\): "an empty cart is refused before"/);
+    assert.doesNotMatch(settled.content[0].text, /found nothing/);
+    await close();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('review_change: agent runs the AI on a coding agent; with no AI at all the caller gets the context pack', async () => {
   const root = tmp();
   try {
@@ -248,11 +272,12 @@ test('an AI that answered nothing is not a review; a part of its calls failing i
 // empty title), served from its folder by the wrkr, checked by the real scan through MCP.
 test('end to end: check_accessibility on a local fixture page', { timeout: 300_000 }, async (t) => {
   const deps = defaultDeps({ root: tmp(), env: {} });
+  cpSync(FIXTURE, join(deps.root, 'site'), { recursive: true });
   const b = await deps.browser();
   if (!b.ok) { t.skip(`no browser: ${b.reason}`); return; }
   try {
     const { client, close } = await connect({ ...deps, log: () => {} });
-    const r = await call(client, 'check_accessibility', { app: FIXTURE });
+    const r = await call(client, 'check_accessibility', { app: 'site' });
     const out = textOf(r);
     assert.ok(!r.isError, out);
     assert.match(out, /on 1\/1 pages checked/);

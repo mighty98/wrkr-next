@@ -4,6 +4,7 @@ import { detectAgents, defaultDetectDeps, detectKeys } from './detect.js';
 import { resolveAi, childEnv, parseAiFlag, AiError, ORDER_TEXT } from './resolve.js';
 import { effectivePolicy, describeSources } from './policy.js';
 import { loadConfig, aiPolicy } from '#config';
+import { agentNeedsYes } from '#review/src/model/agents.js';
 
 export { AiError, parseAiFlag, ORDER_TEXT, describeSources };
 
@@ -18,11 +19,13 @@ export function rulesFor({ root = process.cwd(), env = process.env } = {}) {
   return { config: c, policy: effectivePolicy({ file: aiPolicy(c.effective), ref: c.ref ?? null }) };
 }
 
-/** { source, agent?, endpoint?, label, why, skipped, env, rules }; throws AiError (exit 2). */
-export async function aiFor({ root = process.cwd(), env = process.env, flag = null, agents } = {}) {
+/** { source, agent?, endpoint?, label, why, skipped, env, rules }; throws AiError (exit 2). typed: the user wrote the flag (false: a calling agent). */
+export async function aiFor({ root = process.cwd(), env = process.env, flag = null, typed = true, agents } = {}) {
   const { config, policy: rules } = rulesFor({ root, env });
   const list = agents ?? detectAgents(defaultDetectDeps(env));
-  const r = resolveAi({ flag: typeof flag === 'string' ? parseAiFlag(flag) : flag, config: config.effective.ai ?? {}, agents: list, env, policy: rules });
+  const r = resolveAi({ flag: typeof flag === 'string' ? parseAiFlag(flag) : flag, typed, config: config.effective.ai ?? {}, agents: list, env, policy: rules });
+  const why = r.source === 'agent' && agentNeedsYes(r.agent, root);
+  if (why) throw new AiError(why);
   return { ...r, env: childEnv(r, rules), rules };
 }
 

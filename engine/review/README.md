@@ -35,8 +35,6 @@ review:
     - All SQL goes through db/query.ts
   effort: medium            # how hard it thinks about each part
   concurrency: 12           # readers at the same time
-  learnings_mode: retrieve  # dismissed-finding learnings per file (retrieve) or all of them for every part (all)
-  learnings_filter: true    # drop findings similar to ones the team dismissed
 ```
 
 ## As a library
@@ -81,7 +79,7 @@ It prints one `wrkr.report/v1` report (the envelope every check of the wrkr prin
   "blast_radius": {
     "changed_symbols": [{ "name": "", "file": "", "line": 1, "kind": "function|method|type", "change": "added|body|signature|removed" }],
     "callers": [{ "symbol": "", "file": "", "line": 1, "caller": "", "in_pr": false, "test": false }],
-    "second_hop": [], "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
+    "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
     "cochange_missing": [{ "file": "", "with": "", "count": 3 }]
   },
   "cost": { "total_usd": 0.21, "tokens": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 0 }, "calls": [{ "stage": "read|join|settle|same|summary", "model": "", "usd": 0 }] }

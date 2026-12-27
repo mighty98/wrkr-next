@@ -7,11 +7,14 @@ Code: [cli/mcp.js](../cli/mcp.js) (transport), [cli/mcp-tools.js](../cli/mcp-too
 
 ## Tools
 
+`path`, `app` and `report` have to lie in the project the server was started in. Files git does not have yet are not
+looked at; the answer says how many there are.
+
 | Tool | Input | What it does |
 |---|---|---|
 | `check_change` | `path`, `base`, `pr`, `agent` | review and security on the current change: the one call for an agent loop |
 | `review_change` | `path`, `base`, `pr`, `whole` (files as they are, not a change), `files`, `agent` | code review (engine/review). With no AI set up it returns the packed context, so the calling agent writes the review itself |
-| `scan_security` | `path`, `diff`, `base`, `pr`, `files` | security (engine/security) |
+| `scan_security` | `path`, `diff`, `base`, `pr`, `files` | security (engine/security). With an AI, what looks like a missing access check is tried on a running copy, once the user said yes to the project (`wrkr trust`) or gave the command that starts it (`WRKR_VERIFY_START`) |
 | `verify_change` | `start` (command that runs the app) or `url`, `base`, `base_url`, `goal`, `path`, `agent`, `ai` | runs the change and its base side by side and reports the flows that broke |
 | `check_accessibility` | `url` or `app` (folder with a built site), `pages`, `routes` | WCAG 2.2 failures, each with an id |
 | `check_agent_readiness` | `url`, `pages[]` | can AI agents find, read and use the site |

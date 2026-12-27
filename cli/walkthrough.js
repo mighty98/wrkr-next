@@ -8,7 +8,7 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : null);
 const code = (t) => `\`${String(t).replace(/`/g, "'")}\``;
 const listed = (xs, max) => xs.slice(0, max).map(code).join(', ') + (xs.length > max ? ` and ${xs.length - max} more` : '');
-const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\r\n?|\n/g, ' ');
 export const OPEN_FILES = 10;
 
 const sentences = (t) => t.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=[A-Z`"'(])/).map((s) => s.trim()).filter(Boolean);
