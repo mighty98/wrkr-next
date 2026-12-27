@@ -65,7 +65,7 @@ test('two pages and one change are one finding, said where the address is put to
   const run = async (files) => { const root = makeRepo(files, { 'app.js': shop['app.js'].replace("'/api'", "'/v2'") }); return (await review({ root, base: 'main', head: 'HEAD', noLlm: true, config: { show: 'all' } })).findings.map((f) => `${f.file}:${f.line} | ${f.title} | ${f.why}`); };
   assert.deepEqual(await run(shop), ['app.js:4 | Nothing answers GET /api/orders/{id} | a.js:1, b.js:1 still ask for it. It is GET /v2/orders/{id} now.']);
   const { 'a.js': a, 'b.js': _, ...server } = shop;
-  assert.deepEqual(await run({ ...server, 'test/a.test.js': a }), []);
+  assert.deepEqual(await run({ ...server, 'package.json': '{ "scripts": { "test": "node --test" } }\n', 'test/a.test.js': a }), []);
 });
 
 test('the page takes the start of its address from another file, and that changed', async () => {
