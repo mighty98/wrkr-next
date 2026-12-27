@@ -1,4 +1,5 @@
 // The changed code of a file, as people read it: whole functions, numbered as they are now.
+import { short } from '../source/diff.js';
 import { Links } from './links.js';
 
 const NEAR = 20;   // lines on either side of a change where nothing says what it belongs to
@@ -51,7 +52,7 @@ function plainRange(lines, s, e, most) {
 /** Changed regions: each hunk widened to its enclosing function, numbered on the new side. */
 export async function changedRegions(repo, f, { maxExpand = 140 } = {}) {
   if (f.status === 'deleted') {
-    return f.hunks.map((h) => ({ start: h.oldStart, text: h.lines.map((l) => `     -${l.text}`).join('\n') }));
+    return f.hunks.map((h) => ({ start: h.oldStart, text: h.lines.map((l) => `     -${short(l.text)}`).join('\n') }));
   }
   const src = repo.read(f.path, 'head');
   const headLines = src ? src.split('\n') : [];
@@ -97,8 +98,8 @@ export async function changedRegions(repo, f, { maxExpand = 140 } = {}) {
     }
     const out = [];
     for (let n = r.s; n <= r.e + 1; n++) {
-      for (const t of removedBefore.get(n) || []) out.push(`     -${t}`);
-      if (n <= r.e && n - 1 < headLines.length) out.push(`${String(n).padStart(5)}${added.has(n) ? '+' : ' '}${headLines[n - 1]}`);
+      for (const t of removedBefore.get(n) || []) out.push(`     -${short(t)}`);
+      if (n <= r.e && n - 1 < headLines.length) out.push(`${String(n).padStart(5)}${added.has(n) ? '+' : ' '}${short(headLines[n - 1])}`);
     }
     return { start: r.s, end: r.e, text: out.join('\n') };
   });

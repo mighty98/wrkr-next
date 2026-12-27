@@ -1,0 +1,108 @@
+// What a page asks for and where it goes: all of it is known and waited for, whatever way it was asked, and nothing is
+// waited for that will never come.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { chromium } from 'playwright';
+import { launchOptions } from '../../engine/browser.js';
+import { side } from './drive.js';
+import { Outside } from './outside.js';
+import { enter, go, look } from './walk.js';
+
+const FILES = {
+  '/': `<!doctype html><link rel="modulepreload" href="/b.js"><script src="/a.js"></script><script type="module" src="/m.js"></script><img src="/p.svg" alt=""><p id="t"></p>
+<button id="lazy">Lazy</button><button id="again">Again</button><a id="two" href="/two">Two</a><button id="save">Save</button><button id="kept">Kept</button><button id="stop">Stop</button><button id="read">Read</button><button id="newer">Newer</button><button id="mail">Mail</button><button id="stay">Stay</button><form action="/two"><button id="form">Form</button></form>`,
+  '/a.js': 'window.a = 1;', '/b.js': 'export const b = 2;', '/k.js': 'export const k = 4;', '/l.js': "import { k } from './k.js'; export const l = k - 1;", '/two': '<!doctype html><p>two</p><script src="/a.js"></script>',
+  '/m.js': `import { b } from './b.js'; const $ = (i) => document.getElementById(i), save = (more) => fetch('/save', { method: 'POST', body: '{}', ...more }).catch(() => {});
+$('t').textContent = 'm' + b;
+$('lazy').onclick = async () => { const x = await import('./l.js'); $('t').textContent = 'lazy ' + x.l; };
+$('again').onclick = () => { const s = document.createElement('script'); s.src = '/a.js'; s.onload = () => { $('t').textContent = 'read again'; }; document.head.append(s); };
+$('save').onclick = () => { save(); location.href = '/two'; };
+$('kept').onclick = () => { save({ keepalive: true }); location.href = '/two'; };
+$('stop').onclick = () => { const c = new AbortController(); save({ signal: c.signal }); c.abort(); };
+$('read').onclick = () => { const c = new AbortController(); save({ signal: c.signal, method: 'GET', body: undefined }); c.abort(); };
+$('newer').onclick = () => { const c = new AbortController(); save({ signal: c.signal }); c.abort(); save(); };
+$('mail').onclick = () => { location.href = 'mailto:a@example.com'; };
+$('stay').onclick = () => { save(); location.href = '/none'; };`,
+};
+const ENDS = { lazy: ['lazy 3'], again: ['read again'], two: ['two'], form: ['two'], save: ['two', 'POST /save the page was left'], kept: ['two'], stop: ['m2', 'POST /save it was called off'], read: ['m2'], newer: ['m2'], mail: ['m2'], stay: ['m2'] };
+
+test('drive: whatever a step asks for has come when it is over, nothing is waited for in vain, and a change that was given up is told', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 240_000 }, async () => {
+  const s = createServer((q, r) => { const p = q.url.split('?')[0]; setTimeout(() => { if (p === '/none') r.writeHead(204).end(); else r.setHeader('content-type', p.endsWith('.js') ? 'text/javascript' : p.endsWith('.svg') ? 'image/svg+xml' : 'text/html').end(FILES[p] ?? '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'); }, 60); }).listen(0, '127.0.0.1');
+  await new Promise((ok) => s.once('listening', ok));
+  const browser = await chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'] })), url = `http://127.0.0.1:${s.address().port}/`;
+  try {
+    const v = await side(browser, { name: 'one', url, ours: true, outside: new Outside() }).window(), seen = [], told = [], t0 = Date.now();
+    // (What the browser said, for when it says something else on another computer.)
+    for (const k of ['Network.requestWillBeSent', 'Network.responseReceived', 'Network.loadingFinished', 'Network.loadingFailed', 'Runtime.bindingCalled', 'Page.frameNavigated']) v.cdp.on(k, (e) => told.push([Date.now() - t0, k, e.requestId ?? e.frame?.loaderId ?? '', e.request ? `${e.request.method} ${e.request.url} ${e.type}` : e.payload ?? e.errorText ?? '']));
+    for (const k of ['request', 'response', 'requestfinished', 'requestfailed']) v.page.on(k, (x) => told.push([Date.now() - t0, `page ${k}`, x.url()]));
+    const step = async (name, f) => { const t = Date.now(); await f(); v.tell(); if (process.env.WRKR_DEBUG) console.log(`${name}: ${Date.now() - t} ms`); return [(await look([v]))[0].snap.lines[0], ...v.w.failed, ...v.w.gaveUp.map((x) => `${x.is.replace(url, '/')} ${x.how}`), ...(v.waits ? [`waits for ${v.waits}`] : []), ...[...v.open.values(), ...[...v.asked.values()].filter((x) => !x.answered).map((x) => x.is), ...v.unread.keys(), ...(v.leaving ? ['the next page'] : [])].map((x) => `still open: ${x}`)]; };
+    for (const p of Object.keys(ENDS)) for (let n = 0; n < 2; n++) { assert.deepEqual(await step('open', () => enter(v, '/')), ['m2'], `opened for ${p}`); told.length = 0; seen.push([p, await step(p, () => go(v, { kind: 'click', path: `#${p}` }))]); if (JSON.stringify(seen.at(-1)[1]) !== JSON.stringify(ENDS[p])) console.log(`${p}: ${seen.at(-1)[1].join(' | ')}\n${told.map((x) => x.join(' ')).join('\n')}`); }
+    assert.deepEqual(seen, Object.entries(ENDS).flatMap((x) => [x, x]), `in ${browser.version()}`);
+  } finally { await browser.close(); s.closeAllConnections(); s.close(); }
+});
+
+// Chats and live pages read a stream that never ends. It is waited for once; then the page goes on, its timers too, and
+// what is known of the stream is how much of it had come.
+const LIVE = `<!doctype html><button id="read">Read</button><button id="tick">Tick</button><button id="limit">Limit</button><p id="t">still</p><p id="n">none</p><script>
+const $ = (i) => document.getElementById(i);
+$('read').onclick = async () => { const r = (await fetch('/news')).body.getReader(), d = new TextDecoder(); for (let all = ''; ;) { const x = await r.read(); if (x.done) break; $('n').textContent = all += d.decode(x.value); } };
+$('limit').onclick = () => fetch('/late', { signal: AbortSignal.timeout(50) }).then(() => { $('t').textContent = 'in time'; }, (e) => { $('t').textContent = e.name; });
+$('tick').onclick = () => setTimeout(() => { $('t').textContent = 'ticked'; }, 700);
+</script>`;
+test('drive: a stream that never ends holds nobody up for good', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 240_000 }, async () => {
+  const s = createServer((q, r) => { if (q.url === '/news') { r.setHeader('content-type', 'text/plain'); r.write('one '); setTimeout(() => r.write('two'), 80); } else if (q.url === '/late') setTimeout(() => r.end('late'), 400); else r.setHeader('content-type', 'text/html').end(LIVE); }).listen(0, '127.0.0.1');
+  await new Promise((ok) => s.once('listening', ok));
+  const browser = await chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'] })), url = `http://127.0.0.1:${s.address().port}/`;
+  try {
+    const v = await side(browser, { name: 'one', url, ours: true, outside: new Outside() }).window(), click = async (path) => { const t = Date.now(); await go(v, { kind: 'click', path }); v.tell(); return Date.now() - t; };
+    // (a time limit of the app's own does not run out while a server is at work)
+    await enter(v, '/'); await click('#limit'); assert.ok((await look([v]))[0].snap.lines.includes('in time'));
+    await enter(v, '/'); await click('#read');
+    assert.ok(await click('#tick') < 10_000);
+    const [seen] = await look([v]);
+    assert.deepEqual([seen.snap.lines.slice(-2), seen.waits, seen.hangs], [['ticked', 'one two'], 'GET http://app/news, 7 bytes in', []]);
+  } finally { await browser.close(); s.closeAllConnections(); s.close(); }
+});
+
+// With GraphQL everything goes to one address: a question asked afterwards does not stand for a change that was called off.
+const GRAPH = `<!doctype html><button id="lost">Lost</button><button id="newer">Newer</button><button id="ask">Ask</button><p id="t">here</p><script>
+const send = (query, variables, signal) => fetch('/graphql', { method: 'POST', body: JSON.stringify({ query, variables }), signal }).catch(() => {}), save = 'mutation Save($n: Int) { save(n: $n) }';
+const off = () => { const c = new AbortController(); send(save, { n: 1 }, c.signal); c.abort(); };
+document.getElementById('lost').onclick = () => { off(); send('query { all }'); };
+document.getElementById('newer').onclick = () => { off(); send(save, { n: 2 }); };
+document.getElementById('ask').onclick = () => { send('query { all }'); };
+</script>`;
+test('drive: a change that was called off is lost, whatever is asked after it at the same address', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 240_000 }, async () => {
+  const s = createServer((q, r) => { if (q.method === 'POST') r.setHeader('content-type', 'application/json').end('{}'); else r.setHeader('content-type', 'text/html').end(GRAPH); }).listen(0, '127.0.0.1');
+  await new Promise((ok) => s.once('listening', ok));
+  const browser = await chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'] })), url = `http://127.0.0.1:${s.address().port}/`;
+  try {
+    const v = await side(browser, { name: 'one', url, ours: true, outside: new Outside() }).window(), given = async (path) => { await enter(v, '/'); await go(v, { kind: 'click', path }); return [v.w.gaveUp.map((x) => x.how), v.posted]; };
+    assert.deepEqual(await given('#lost'), [['it was called off'], true]);
+    assert.deepEqual(await given('#newer'), [[], true], 'the same change with a newer value stands for it');
+    assert.deepEqual(await given('#ask'), [[], false], 'a question changes nothing');
+  } finally { await browser.close(); s.closeAllConnections(); s.close(); }
+});
+
+// What the browser does while a page is being left. Several things in drive.js stand on it, so it is measured here: a page
+// answers nothing from the moment the next one is asked for, until that one is there; before that it can be asked while it
+// stands still. When a browser does this differently one day, this says so.
+const LEAVING = `<!doctype html><button id="go">Go</button><script src="/last.js"></script>`;
+test('drive: a page that is being left answers nothing, and what ran on it last is known all the same', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 240_000 }, async () => {
+  const s = createServer((q, r) => { if (q.url === '/last.js') r.setHeader('content-type', 'text/javascript').end("function last() { location.href = '/next'; }\ndocument.getElementById('go').onclick = last;"); else r.setHeader('content-type', 'text/html').end(q.url === '/next' ? '<!doctype html><p>next</p>' : LEAVING); }).listen(0, '127.0.0.1');
+  await new Promise((ok) => s.once('listening', ok));
+  const browser = await chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'] })), url = `http://127.0.0.1:${s.address().port}/`;
+  try {
+    // the browser alone: the next page is held back, and the one that is left is asked something
+    const page = await browser.newPage(), cdp = await page.context().newCDPSession(page); let held; const asked = new Promise((ok) => { held = ok; });
+    await page.route('**/next', (route) => held(route)); await page.goto(url); await page.click('#go', { noWaitAfter: true });
+    const route = await asked, answer = cdp.send('Runtime.evaluate', { expression: '1 + 1' }).then(() => 'answered', () => 'failed'), first = await Promise.race([answer, new Promise((ok) => setTimeout(ok, 1500, 'silent'))]);
+    await route.continue(); const then = await Promise.race([answer, new Promise((ok) => setTimeout(ok, 5000, 'silent'))]);
+    console.log(`A page that is being left, in ${browser.version()}: ${first} while the next one is held back, ${then} after it`);
+    assert.equal(first, 'silent'); await page.close();
+    // and the check: what ran just before is known, however often
+    const v = await side(browser, { name: 'one', url, ours: true, outside: new Outside() }).window();
+    for (let n = 0; n < 5; n++) { await enter(v, '/'); await v.coverage(); await go(v, { kind: 'click', path: '#go' }); assert.ok((await v.coverage()).some((x) => x.functions.some((f) => f.functionName === 'last' && f.ranges[0].count === 1)), `time ${n + 1}`); }
+  } finally { await browser.close(); s.closeAllConnections(); s.close(); }
+});

@@ -374,7 +374,7 @@ class Session extends Stage {
 
   // Precise coverage since the last take, as render.js measures it.
   async take() {
-    const result = await this.coverage().catch((e) => { if (process.env.WRKR_DEBUG) console.log(`    live: coverage not taken (${e.message.slice(0, 120)})`); return []; });
+    const result = await this.coverage().catch((e) => { if (process.env.WRKR_DEBUG) console.error(`    live: coverage not taken (${e.message.slice(0, 120)})`); return []; });
     const out = [];
     for (const s of result) {
       const script = this.scripts.get(s.scriptId);

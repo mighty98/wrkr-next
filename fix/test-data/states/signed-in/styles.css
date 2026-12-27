@@ -1,0 +1,30 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 2rem;
+  color: #222;
+  background: #fff;
+}
+
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+}
+
+a {
+  color: #0b57d0;
+}
+
+.sync-hint {
+  color: #aaa;
+}
+
+/* 4.2:1 against the hint's #aaa: a link apart from its text, until the text is darkened. */
+.hint-link {
+  color: #444;
+  text-decoration: none;
+}
+
+.plan-note {
+  color: #999;
+}
