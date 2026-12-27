@@ -18,6 +18,7 @@
 //   6. the judge  your AI says which differences are broken and which the change meant
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { entries } from './open.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,12 +78,12 @@ export function serviceEntry(root, env = process.env) {
   return null;
 }
 
-/** Whether this change can be verified in a world here, and if not, why (said in the report). */
 /** Is the worlds runtime installed next to this CLI? It is not part of the npm package yet. */
-export function worldsRuntimeInstalled(resolve = (s) => import.meta.resolve(s)) {
+function worldsRuntimeInstalled(resolve = (s) => import.meta.resolve(s)) {
   try { resolve('@thewrkr/worlds/runner-world'); return true; } catch { return false; }
 }
 
+/** Whether this change can be verified in a world here, and if not, why (said in the report). */
 export function worldAvailability(root, { env = process.env, docker, runtime = worldsRuntimeInstalled } = {}) {
   if (env.WRKR_VERIFY_WORLD === 'off') return { ok: false, why: 'worlds are turned off (WRKR_VERIFY_WORLD=off)' };
   if (!runtime()) return { ok: false, why: 'the worlds runtime is not part of this install yet (it ships with the wrkr source; the npm package runs the screen diff)' };
@@ -178,7 +179,7 @@ function dockerRun(docker, args, { input, timeoutMs = 60 * 60_000, onErr = () =>
 }
 
 /** Builds the runner image once per version of the worlds packages; returns its tag. */
-export async function ensureRunner(docker, { log = () => {} } = {}) {
+async function ensureRunner(docker, { log = () => {} } = {}) {
   const files = runnerContext();
   const digest = createHash('sha256');
   for (const f of files) digest.update(f.name).update('\0').update(f.data).update('\0');
@@ -192,7 +193,7 @@ export async function ensureRunner(docker, { log = () => {} } = {}) {
 
 // ---- the AI author and judge ----
 
-export const AUTHOR_SCHEMA = {
+const AUTHOR_SCHEMA = {
   type: 'object', required: ['env', 'outside', 'data', 'requests'],
   properties: {
     env: { type: 'object', additionalProperties: { type: 'string' } },
@@ -201,7 +202,7 @@ export const AUTHOR_SCHEMA = {
     requests: { type: 'array', items: { type: 'object', required: ['method', 'path', 'why'], properties: { method: { type: 'string' }, path: { type: 'string' }, why: { type: 'string' } } } },
   },
 };
-export const WORLD_JUDGE_SCHEMA = {
+const WORLD_JUDGE_SCHEMA = {
   type: 'object', required: ['verdicts'],
   properties: { verdicts: { type: 'array', items: { type: 'object', required: ['request', 'verdict', 'why'], properties: { request: { type: 'integer' }, verdict: { enum: ['broken', 'intended', 'unsure'] }, why: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } } } } },
 };
@@ -310,19 +311,20 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
       file: v?.file ?? null, line: v?.line ?? null, repro: file, verdict: v?.verdict ?? 'unsure',
     });
   }
-  const world = {
+  const open = [], world = {
     ran: true, docker: docker.version, entry,
     cuts: sides.head.cuts, gaps: [...new Map([...sides.base.gaps, ...sides.head.gaps].map((g) => [g.code + (g.detail ?? ''), g])).values()],
     agreement: { base: sides.base.agreed, head: sides.head.agreed, instances: sides.head.instances ?? 2, differences: { base: sides.base.differences ?? [], head: sides.head.differences ?? [] } },
     seconds: { base: sides.base.seconds, head: sides.head.seconds },
     note: 'A local world is not a security sandbox: it ran in ordinary containers on your Docker.',
   };
-  for (const [name, s] of Object.entries(sides)) if (s.agreed === false) notes.push(`The ${name}'s two runs in the same world disagreed (${(s.differences ?? []).slice(0, 4).join(', ')}): something it reads is not controlled yet, so its answers were not compared.`);
+  for (const [name, s] of Object.entries(sides)) if (s.agreed === false) open.push(...entries((s.differences ?? []).length ? s.differences : ['its answers'], `the ${name}'s two runs in the same world disagreed: something it reads is not controlled yet, so its answers were not compared`));
+  open.push(...world.gaps.map((g) => ({ what: `${g.code}${g.detail ? ` (${short(g.detail, 120)})` : ''}`, why: 'missing in the world it ran in' })));
   const secs = Math.round((Date.now() - t0) / 1000);
   log(`verify (world): ${flows.length} request${flows.length === 1 ? '' : 's'}, ${findings.length} problem${findings.length === 1 ? '' : 's'} (${secs} s)`);
   for (const line of worldLines(world)) log(`  ${line}`);
   return {
-    mode: 'world', target: { base: change.base, merge_base: change.mergeBase }, compared: true, screens: [], flows, findings, notes, seconds: secs,
+    mode: 'world', target: { base: change.base, merge_base: change.mergeBase }, compared: true, screens: [], flows, findings, notes, open, seconds: secs,
     changed: change.files.map((f) => f.path), cost: { usd: Number(spentBy(provider).toFixed(5)) }, world,
   };
 }

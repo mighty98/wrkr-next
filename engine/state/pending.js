@@ -14,11 +14,11 @@ export function installPending() {
   // begun: how often anything was asked for so far.)
   let open = 0;
   S.begun = 0;
-  S.pending = { get requests() { return open; }, set requests(n) { if (n > open) S.begun += n - open; open = n; }, work: 0, timers: 0, frames: 0, later: 0 };
+  S.pending = { get requests() { return open; }, set requests(n) { if (n > open) S.begun += n - open; open = n; }, work: 0, timers: 0, frames: 0, later: 0, locks: [] };
   // (requested: the data requests the page made, by URL, to tell which of
   // them something in the browser answered before they reached the engine.)
   S.requested = [];
-  const requested = (u) => { if (S.requested.length < 500) try { S.requested.push(new URL(String(u), location.href).href.split('#')[0]); } catch {} };
+  const known = new Set(), requested = (u) => { try { const url = new URL(String(u), location.href).href.split('#')[0]; if (!known.has(url)) { known.add(url); S.requested.push(url); } } catch { /* no address */ } };
   const _open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url, ...rest) { requested(url); return _open.call(this, method, url, ...rest); };
   const _fetch = window.fetch;
@@ -41,6 +41,8 @@ export function installPending() {
     this.addEventListener('loadend', () => { S.pending.requests--; }, { once: true });
     return _send.apply(this, a);
   };
+  // (A timer may be given its work as text, as a browser takes it.)
+  const work = (fn) => (typeof fn === 'function' ? fn : () => (0, eval)(String(fn)));   // eslint-disable-line no-eval
   const finishers = new Map();
   const _setTimeout = window.setTimeout;
   const _clearTimeout = window.clearTimeout;
@@ -51,9 +53,9 @@ export function installPending() {
   // navigation; counted, each render waited for the whole of it.)
   const LOOP_LINKS = 3;
   let link = 0; // the chain link of the timer callback running now (0: none)
-  window.setTimeout = function (fn, ms, ...rest) {
-    const mine = link + 1;
-    const run = () => { const outer = link, by = S.by; link = mine; S.by = 'timer'; try { if (typeof fn === 'function') fn(...rest); } finally { link = outer; S.by = by; } };
+  window.setTimeout = function (what, ms, ...rest) {
+    const fn = work(what), mine = link + 1;
+    const run = () => { const outer = link, by = S.by; link = mine; S.by = 'timer'; try { fn(...rest); } finally { link = outer; S.by = by; } };
     const kind = ms > SHORT_TIMER_MS || mine > LOOP_LINKS ? 'later' : 'timers';
     S.pending[kind]++;
     let done = false;
@@ -64,7 +66,7 @@ export function installPending() {
   };
   window.clearTimeout = function (id) { finishers.get(id)?.(); return _clearTimeout(id); };
   const intervals = new Set(), _setInterval = window.setInterval, _clearInterval = window.clearInterval;
-  window.setInterval = function (fn, ...a) { const id = _setInterval.call(this, typeof fn === 'function' ? (...x) => { const by = S.by; S.by = 'timer'; try { fn(...x); } finally { S.by = by; } } : fn, ...a); intervals.add(id); S.pending.later++; return id; };
+  window.setInterval = function (what, ...a) { const fn = work(what), id = _setInterval.call(this, (...x) => { const by = S.by; S.by = 'timer'; try { fn(...x); } finally { S.by = by; } }, ...a); intervals.add(id); S.pending.later++; return id; };
   window.clearInterval = function (id) { if (intervals.delete(id)) S.pending.later--; return _clearInterval(id); };
   // In a live session (window.__wrkrCountIdle, live.js), an idle callback is
   // pending work too, until it has run or is cancelled: the session's fake
@@ -124,7 +126,7 @@ export function installPending() {
       let done = false;
       const finish = () => { if (!done) { done = true; S.pending.messages = Math.max(0, S.pending.messages - 1); } };
       to.addEventListener('message', finish, { once: true });
-      _setTimeout(finish, SHORT_TIMER_MS);
+      S.own = true; try { _setTimeout(finish, SHORT_TIMER_MS); } finally { S.own = false; }   // (nothing the page set: moment.js)
     }
     return _post.apply(this, a);
   };
@@ -148,7 +150,8 @@ export function installPending() {
   // runs as the app wrote it, a few frames a second, so renders at once
   // don't starve the machine (refine's banner, every frame, took 22% of a
   // core a page: on a 2-core runner its loads took 20-27 s and 257 of 402
-  // renders were incomplete).
+  // renders were incomplete). Where the page's time is ours (moment.js) the
+  // frames come as the browser draws them, and that one says which are slowed.
   const FRAME_LINKS = 3;
   const LOOP_FRAME_MS = 250;
   const _raf = window.requestAnimationFrame;
@@ -161,7 +164,7 @@ export function installPending() {
   window.requestAnimationFrame = function (fn) {
     const mine = frameLink + 1;
     const run = (t) => { const outer = frameLink, by = S.by; frameLink = mine; S.by = 'frame'; try { fn(t); } finally { frameLink = outer; S.by = by; } };
-    if (mine > FRAME_LINKS) {
+    if (mine > FRAME_LINKS && !window.__wrkrMoment) {
       // (Its id is a timer's until the frame is asked for: cancelling either stops it.)
       const late = { raf: null };
       const id = -(++loopIds);
@@ -193,7 +196,20 @@ export function installPending() {
   promised(window.FontFace?.prototype, ['load']);
   promised(window.CacheStorage?.prototype, ['open', 'match', 'has', 'delete', 'keys']);
   promised(window.Cache?.prototype, ['match', 'matchAll', 'add', 'addAll', 'put', 'delete', 'keys']);
-  promised(window.ReadableStreamDefaultReader?.prototype, ['read']);
+  // A lock is given by the browser too, when whoever has it lets it go. That may be never, so each is waited for by its name.
+  const lock = window.LockManager?.prototype.request;
+  if (lock) window.LockManager.prototype.request = function (name, ...rest) {
+    const { locks } = S.pending, mine = String(name), told = rest.pop(); let asked = true; const over = () => { if (asked) locks.splice(locks.indexOf(mine), 1); asked = false; };
+    if (typeof told !== 'function') return lock.call(this, name, ...rest, told);
+    locks.push(mine); S.begun++;
+    const p = lock.call(this, name, ...rest, function (...a) { over(); return told.apply(this, a); }); p.then(over, over); return p;
+  };
+  // A piece of a stream comes from whoever fills it, a server or the page itself: it is asked for, and the browser is not
+  // at work for it.
+  for (const [on, k] of [[window.ReadableStreamDefaultReader, 'read'], [window.ReadableStreamBYOBReader, 'read'], [window.ReadableStream, 'pipeTo']]) {
+    const f = on?.prototype[k];
+    if (f) on.prototype[k] = function (...a) { S.pending.requests++; const p = f.apply(this, a), over = () => { S.pending.requests--; }; p.then(over, over); return p; };
+  }
   promised(window, ['createImageBitmap']);
   const toBlob = window.HTMLCanvasElement?.prototype.toBlob;
   if (toBlob) window.HTMLCanvasElement.prototype.toBlob = function (told, ...rest) { S.pending.requests++; return toBlob.call(this, (b) => { S.pending.requests--; told(b); }, ...rest); };
