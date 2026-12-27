@@ -55,7 +55,7 @@ export function buildAcr({ product, findings, runs, now = new Date() }) {
   return { schema: 'wrkr.acr/1', standard: 'WCAG 2.2', product, generatedAt: now.toISOString(), basis: ran ? `Built from the latest accessibility run, ${runs[0].created_at?.slice(0, 10) ?? 'undated'}.` : 'No accessibility run yet.', summary, rows, notes };
 }
 
-const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\r\n?|\n/g, ' ');
 export function acrMarkdown(a) {
   const L = [`# Accessibility Conformance Report: ${a.product}`, '', `Standard: ${a.standard}, levels A and AA (VPAT 2.5 WCAG edition layout)`, `Generated: ${a.generatedAt.slice(0, 10)}`, '', a.basis, '',
     `**Supports** ${a.summary.Supports} · **Does Not Support** ${a.summary['Does Not Support']} · **Not Evaluated** ${a.summary['Not Evaluated']} (of ${a.summary.total})`, ''];

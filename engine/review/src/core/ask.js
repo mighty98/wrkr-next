@@ -6,12 +6,12 @@
 //   describe  the PR's title, description, labels, review effort (1-5) and merge risk
 // request: { kind, question?, finding?: { file, line, title, why|message, ... } }
 // Prints { schema: 'wrkr.ask/v1', kind, answer, fix?, title?, description?, labels?, effort?, risk?, risk_reason?, cost }.
-import fs from 'node:fs';
-import path from 'node:path';
 import { runReview } from '../surface/cli.js';
+import { briefBlast } from './review.js';
 import { restore } from '../../../secrets/index.js';
 import { callJSON, Ledger, DEFAULT_MODELS, hasAI, setAgentCwd } from '../model/llm.js';
 import { git } from '../source/git.js';
+import { filesForAI } from '../../../project.js';
 
 const MAX_CONTEXT = 90000; // characters of context sent with one question
 
@@ -45,7 +45,7 @@ const DESCRIBE = {
 
 function slice(root, file, from, to) {
   try {
-    const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+    const lines = filesForAI(root).read(file).split('\n');
     return { text: lines.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)} ${l}`).join('\n'), lines };
   } catch { return { text: '(file not readable at the head of the pull request)', lines: null }; }
 }
@@ -57,7 +57,7 @@ function findingText(f) {
 /** The review context for a question: overview, the parts' context packs (the finding's file first), blast radius. */
 function contextOf(r, finding) {
   const packs = (r._packs || []).slice().sort((a, b) => Number(b.files.includes(finding?.file)) - Number(a.files.includes(finding?.file)));
-  const blast = r.blast_radius ? JSON.stringify({ changed_symbols: r.blast_radius.changed_symbols?.slice(0, 20), callers: r.blast_radius.callers?.slice(0, 30), routes: r.blast_radius.routes, tests: r.blast_radius.tests?.slice(0, 20) }) : '';
+  const blast = r.blast_radius ? JSON.stringify(briefBlast(r.blast_radius)) : '';
   let text = `${r._overview || ''}\n\nBLAST RADIUS (callers outside the change, routes, tests):\n${blast}\n`;
   for (const p of packs) {
     const add = `\n=== CONTEXT (${p.tier}): ${p.files.join(', ')}\n${p.context}\n`;

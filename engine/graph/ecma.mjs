@@ -1,15 +1,20 @@
 // TypeScript and JavaScript files to facts, and what the language needs from the resolver.
 import { posix } from 'node:path';
-import { codeOf } from './markup.mjs';
+import { EVERYONE } from './declared.mjs';
+import { letGo, sealed } from './commonjs.mjs';
+import { HTML } from './html.mjs';
+import { codeOf, isMarkup } from './markup.mjs';
 import { returnsNothing } from './narrow.mjs';
-import { endOf, field, grammar, hasError, joined, kids, lineOf, named, text } from './parse.mjs';
+import { compared, endOf, field, grammar, hasError, joined, kids, lineOf, named, noted, text } from './parse.mjs';
+import { Npm } from './which/npm.mjs';
+import { Compiler, fits, laidOver } from './which/tsconfig.mjs';
 
-export const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.es6'];
-const PAGES = /\.(vue|svelte)$/;   // files that hold a component: script and page in one
+export const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.es6',
+  '.html', '.htm', '.xhtml', '.ejs', '.erb', '.hbs', '.handlebars', '.mustache', '.njk', '.twig', '.liquid', '.jinja', '.jinja2', '.j2', '.jsp', '.ftl'];
 
 export async function read(path, source) {
-  const ext = posix.extname(path), part = PAGES.test(path) ? codeOf(path, source) : null, code = part ? part.text : source;
-  const parse = await grammar(/^\.[mc]?ts$/.test(ext) || part ? 'typescript' : 'tsx');
+  const ext = posix.extname(path), part = isMarkup(path) ? codeOf(path, source) : null, code = part ? part.text : source;
+  const parse = await grammar(/^\.[mc]?ts$/.test(ext) || (part && !part.jsx) ? 'typescript' : 'tsx');
   let broken = false;
   const first = parse(code, (root) => { broken = hasError(root); return broken ? null : moduleOf(root, path); });
   if (!broken) return first;
@@ -58,8 +63,9 @@ function type(n) {
     case 'lookup_type': { const [o, i] = kids(n), key = /^['"](.*)['"]$/.exec(i?.text || ''); return key ? { k: 'at', t: type(o), n: key[1] } : { k: 'at', t: type(o), n: null }; }
     case 'generic_type': {
       const h = field(n, 'name').text, a = kids(field(n, 'type_arguments')).map(type);
-      if (SEQ.has(h)) return { k: 'seq', t: a[0] };
-      if (MAP.has(h)) return { k: 'map', t: a.at(-1) };
+      // (`n`: a Set is gone through like a list and is none)
+      if (SEQ.has(h)) return { k: 'seq', t: a[0], n: h };
+      if (MAP.has(h)) return { k: 'map', t: a.at(-1), n: h };
       if (h === 'Promise' || h === 'PromiseLike') return { k: 'wait', t: a[0] };
       if (SAME.has(h)) {
         // the same type for what it can do; which fields it has is another matter
@@ -98,12 +104,14 @@ const blank = (name, q, n) => ({ name, q, start: lineOf(n), line: lineOf(n), end
 
 function moduleOf(root, path_) {
   const mod = { path: path_, lang: 'ecma', fns: [], classes: [], imports: [], binds: [], refs: [], lambdas: [], stars: [], exports: new Map(), typed: [], names: [] };
-  if (hasError(root) || PAGES.test(path_)) mod.open = true;   // part of it could not be read: what seems to be missing may be there
   // `declare module 'x' { ... }` gives names to a module written elsewhere
   for (const m of root.descendantsOfType('module')) { const name = field(m, 'name'); if (name?.type === 'string') (mod.declares ||= []).push(name.text.slice(1, -1)); }
   // `function Game() { this.size = 4 }` with `Game.prototype.move = ...` is a class in two pieces: one `this` for both
   for (const a of root.descendantsOfType('assignment_expression')) { const m = /^([\w$]+)\.prototype\.[\w$]+$/.exec(field(a, 'left').text); if (m && isFn(bare(field(a, 'right')))) methodsOf(mod, m[1], a); }
   walk(root, { mod, fn: mod, scope: mod, cls: null, q: '' });
+  const whole = mod.binds.some((b) => b.to === '=') && sealed(root), lets = letGo(root);
+  if (whole) mod.whole = whole;
+  if (lets.length) mod.lets = lets;
   return mod;
 }
 
@@ -195,7 +203,7 @@ function param(p, f, own, at) {
   uses(field(p, 'type'), own);
   for (const c of kids(p)) if (c.type === 'decorator') expr(kids(c)[0], own);
   const is = plainly(field(p, 'type'));
-  f.params.push({ n: pattern(id, own), t, d: d ? expr(d, own) : null, rest, opt: opt || !!d, ...(is ? { is } : {}) });
+  f.params.push({ n: pattern(id, own), t, d: d ? expr(d, own) : null, rest, opt: opt || !!d, ...(is ? { is } : {}), ...noted(kids(p).filter((c) => c.type === 'decorator')) });
   // constructor(private readonly orders: Orders)
   if (f.is.ctor && at.cls && kids(p).some((c) => c.type === 'accessibility_modifier') || (f.is.ctor && at.cls && /^\s*readonly\b/.test(p.text))) at.cls.fields.push({ n: id.text, t, e: null });
 }
@@ -207,7 +215,7 @@ function pattern(n, at) {
     case 'object_pattern': return kids(n).map((c) => {
       if (c.type === 'shorthand_property_identifier_pattern') return { key: c.text, to: c.text };
       if (c.type === 'pair_pattern') return { key: field(c, 'key').text.replace(/^['"]|['"]$/g, ''), to: pattern(field(c, 'value'), at) };
-      if (c.type === 'object_assignment_pattern') { expr(field(c, 'right'), at); return { key: field(c, 'left').text, to: field(c, 'left').text }; }
+      if (c.type === 'object_assignment_pattern') { expr(field(c, 'right'), at); return { key: field(c, 'left').text, to: field(c, 'left').text, or: true }; }   // `{ pay = none }`: it may be missing
       if (c.type === 'rest_pattern') return { rest: kids(c)[0]?.text };
       return null;
     });
@@ -220,6 +228,7 @@ function pattern(n, at) {
 function classOf(n, at, name) {
   const c = { ...blank(name, at.q + name, n), bases: [], tps: [], bounds: [], fields: [] };
   typeParams(n, c);
+  if ([...kids(n), ...(n.parent?.type === 'export_statement' ? kids(n.parent) : [])].some((h) => h.type === 'decorator')) c.marked = true;
   for (const h of kids(n)) {
     if (h.type === 'decorator') expr(kids(h)[0], at);
     if (h.type !== 'class_heritage') continue;
@@ -242,7 +251,8 @@ function classOf(n, at, name) {
       if (!key) continue;
       if (isFn(v)) { func(v, own, key, c.fns, m); continue; }
       c.fields.push({ n: key, t, e: value ? { k: 'expr', e: expr(value, own) } : null, line: lineOf(m), ...manner(m) });
-    } else if (m.type === 'decorator') expr(kids(m)[0], own);
+    } else if (m.type === 'index_signature') c.open = true;   // `[name: string]: any`
+    else if (m.type === 'decorator') expr(kids(m)[0], own);
     else if (m.type === 'class_static_block') walk(m, own);
   }
   return c;
@@ -285,6 +295,7 @@ function interfaceOf(n, at, body = field(n, 'body')) {
   typeParams(n, c);
   for (const h of kids(n)) if (h.type === 'extends_type_clause' || h.type === 'extends_clause') c.bases.push(...kids(h).map(type));
   at.scope.classes.push(c);
+  if (name === 'Object' || name === 'Function') (at.mod.declares ||= []).push(EVERYONE);   // `declare global { interface Object { far(): void } }`
   const own = { ...at, fn: c, scope: c, cls: c, q: c.q + '.' };
   for (const m of kids(body)) {
     const key = field(m, 'name')?.text.replace(/^['"]|['"]$/g, '');
@@ -353,11 +364,21 @@ function assign(n, at) {
 /** An expression that is only looked at where it stands, a condition or something shown: its value goes nowhere from there. */
 function asked(n, at) { const e = expr(n, at); if (e?.k === 'name' || e?.k === 'attr') e.idle = true; else if (e?.k === 'fn') e.fn.idle = true; return e; }
 
+/**
+ * One expression by itself, for whoever reads a piece of a file again (reaches/syntax.mjs): `fnOf(node)` says which function
+ * of the facts one written in it is, `nameOf(text)` what a name goes by there.
+ */
+export function exprOf(n, { fnOf, nameOf } = {}) {
+  const fn = { ...blank('', '', n), returns: [], params: [] };
+  return expr(n, { mod: { ...fn, typed: [], names: [], exports: new Map() }, fn, scope: fn, cls: null, q: '', fnOf, nameOf });
+}
+
 function expr(n, at) {
   if (!n) return null;
+  if (at.fnOf && isFn(n)) { const f = at.fnOf(n); return f && { k: 'fn', fn: f }; }
   const many = (l) => l.map((x) => expr(x, at)).filter(Boolean);
   switch (n.type) {
-    case 'identifier': case 'shorthand_property_identifier': { if (n.text === 'undefined') return null; const e = { k: 'name', n: n.text, line: lineOf(n) }; at.fn.refs.push(e); return e; }
+    case 'identifier': case 'shorthand_property_identifier': { if (n.text === 'undefined') return null; const e = { k: 'name', n: at.nameOf ? at.nameOf(n.text) : n.text, line: lineOf(n) }; at.fn.refs.push(e); return e; }
     case 'this': return { k: 'this' };
     case 'super': return { k: 'super' };
     case 'member_expression': { const p = field(n, 'property'), e = { k: 'attr', o: expr(field(n, 'object'), at), n: p.text, line: lineOf(p) }; at.fn.refs.push(e); return e; }
@@ -385,11 +406,12 @@ function expr(n, at) {
     case 'ternary_expression': { const test = asked(field(n, 'condition'), at), e = many([field(n, 'consequence'), field(n, 'alternative')]); return { k: 'any', e, ...(e.length === 2 && (test?.k === 'name' || test?.k === 'attr') ? { test } : {}) }; }
     case 'binary_expression': {
       const op = field(n, 'operator')?.text, only = op !== '||' && op !== '??' && op !== '+', l = (only ? asked : expr)(field(n, 'left'), at), r = (only && op !== '&&' ? asked : expr)(field(n, 'right'), at);
+      compared(at, op, l, r, n);
       if (op === 'in' && l?.k === 'lit' && l.t === 'string' && r) at.fn.refs.push({ k: 'attr', o: r, n: l.v, line: lineOf(n) });   // `'total' in order` asks for the field
       return op === '||' || op === '??' ? { k: 'any', e: [l, r].filter(Boolean), else: true } : op === '&&' ? { k: 'any', e: [l, r].filter(Boolean), and: true } : op !== '+' ? { k: 'lit', t: 'number' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] };
     }
     case 'assignment_expression': return assign(n, at);
-    case 'augmented_assignment_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); const added = field(n, 'operator')?.text === '+=' && (joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }); if (field(n, 'left').type === 'identifier') at.fn.binds.push({ to: field(n, 'left').text, v: { k: 'expr', e: added || r, set: true } }); return { k: 'any', e: [l, r].filter(Boolean) }; }
+    case 'augmented_assignment_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); const added = field(n, 'operator')?.text === '+=' && (joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }); if (field(n, 'left').type === 'identifier') at.fn.binds.push({ to: field(n, 'left').text, v: { k: 'expr', e: added || r, set: true } }); else if (r && /^(\?\?|\|\||&&)=$/.test(field(n, 'operator')?.text)) { if (l?.k === 'attr' && l.o?.k !== 'this') (at.fn.stores ||= []).push({ to: l, e: r }); else if (l?.k === 'sub') (at.fn.puts ||= []).push({ o: l.o, e: r, line: lineOf(n) }); } return { k: 'any', e: [l, r].filter(Boolean) }; }
     case 'sequence_expression': return many(kids(n)).at(-1) || null;
     case 'string': return { k: 'lit', t: 'string', v: n.text.slice(1, -1) };
     case 'template_string': return template(n, at);
@@ -401,7 +423,10 @@ function expr(n, at) {
       const e = name && /^[A-Z]|\./.test(name.text) ? expr(name, at) : null, props = { k: 'obj', p: [], spread: [], line: lineOf(n), end: endOf(n) };
       for (const c of kids(n)) {
         const [as, v] = c.type === 'jsx_attribute' ? kids(c) : [null, c.type === 'jsx_expression' ? kids(c)[0] : null];
-        if (as) { const x = e ? expr(v?.type === 'jsx_expression' ? kids(v).find((y) => y.type !== 'comment') : v, at) : asked(v, at); if (x) props.p.push([as.text, x, { line: lineOf(c) }]); }
+        const was = at.fn.lambdas?.length;
+        if (as) { const x = e ? expr(v?.type === 'jsx_expression' ? kids(v).find((y) => y.type !== 'comment') : v, at) : asked(v, at); if (x) props.p.push([as.text, x, { line: lineOf(c) }]);
+          // `<input onChange={(event) => ...}>`: an element of the browser tells it, by that name
+          if (!e && v?.type === 'jsx_expression' && /^(arrow_function|function_expression|function)$/.test(kids(v)[0]?.type) && at.fn.lambdas.length > was) at.fn.lambdas[was].hears = as.text; }
         else if (v?.type === 'spread_element') { const x = expr(kids(v)[0], at); if (x) { props.spread.push(x); (props.over ||= []).push(props.p.length); } } else many(kids(c));
       }
       if (e) { e.call = true; e.args = null; if (props.p.length || props.spread.length) e.props = props; }
@@ -444,7 +469,7 @@ function callOf(n, at, fn = field(n, 'function') || field(n, 'constructor')) {
   // the grammar reads `await get<T>(x)` as `(await get)<T>(x)`; the language awaits the call
   if (fn.type === 'await_expression') return { k: 'wait', e: callOf(n, at, kids(fn)[0]) };
   const args = field(n, 'arguments'), made = n.type === 'new_expression';
-  if (fn.text === 'require' || fn.type === 'import') { const s = args && kids(args)[0]; if (s?.type === 'string') return { k: 'call', f: null, a: [], from: s.text.slice(1, -1), dynamic: fn.type === 'import' }; }
+  if (fn.text === 'require' || fn.type === 'import') { const s = args && kids(args)[0]; if (s?.type === 'string') { const from = s.text.slice(1, -1); (at.mod.loads ||= []).push(from); return { k: 'call', f: null, a: [], from, line: lineOf(n), dynamic: fn.type === 'import' }; } }
   const f = fn.type === 'super' ? { k: 'super' } : expr(fn, at), e = { k: 'call', f, a: [], kw: {}, line: lineOf(n), made };
   const targs = field(n, 'type_arguments');
   if (targs) { e.targs = kids(targs).map(type); uses(targs, at); }
@@ -476,8 +501,6 @@ function imports(n, at) {
 }
 
 function exports(n, at) {
-  at.mod.gives = true;
-  if (/^export\s*(=|import\b|(declare\s+)?(namespace|module)\b|as\b)/.test(n.text.slice(0, 60))) at.mod.open = true;
   const src = field(n, 'source'), from = src?.text.slice(1, -1), mod = at.mod, isDefault = n.children.some((c) => c.type === 'default');
   for (const c of kids(n)) if (c.type === 'decorator') expr(kids(c)[0], at);
   const d = field(n, 'declaration');
@@ -509,22 +532,17 @@ function exports(n, at) {
 // ---- what TypeScript and JavaScript mean by these facts
 
 const none = () => new Set();
-/** JSON with comments and trailing commas, as plain JSON; text inside strings ("@/*") is left alone. */
-const plain = (t) => t.replace(/^\uFEFF/, '').replace(/("(?:\\.|[^"\\])*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, s) => s || '').replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (m, s, end) => s || end);
+/** Is this file one a page loads as it is, no module, or a page with scripts in it? */
+export const isScript = (m) => !!m.path && (HTML.test(m.path) || !m.imports.length && !m.exports.size && !m.stars.length);
 const TRY = ['.ts', '.tsx', '.d.ts', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '/index.ts', '/index.tsx', '/index.mts', '/index.js', '/index.jsx', '/index.mjs', '/index.cjs', '/index.d.ts', '.es6', '.js.es6'];
 const ONE = new Set(['find', 'findLast', 'pop', 'shift', 'at', 'get', 'deref']);
 const KEEP = new Set(['filter', 'slice', 'sort', 'toSorted', 'reverse', 'toReversed', 'concat', 'splice', 'fill', 'add', 'set', 'catch', 'finally']);
 const EACH = new Set(['map', 'filter', 'forEach', 'find', 'findLast', 'findIndex', 'findLastIndex', 'some', 'every', 'flatMap', 'then']);
 
-/** `"shop": "workspace:@acme/shop@*"`, `"shop": "link:../shop"`: the names a manifest gives to packages of the project. */
-function otherNames(needs, dir) {
-  return Object.entries(needs).flatMap(([as, v]) => {
-    const m = typeof v === 'string' ? /^(?:workspace|npm|link|file|portal):(.+)$/.exec(v) : null;
-    if (!m) return [];
-    if (m[1][0] === '.') return [{ as, at: posix.join(dir, m[1]), dir }];
-    const name = /^(@?[^@]+)@/.exec(m[1])?.[1];
-    return name && name !== as ? [{ as, name, dir }] : [];
-  });
+/** The file of the project that an address in a manifest means, as JavaScript finds it; true for a folder with code in it, else null. */
+function codeAt(paths) {
+  const all = new Set(paths.filter((p) => extensions.some((e) => p.endsWith(e)))), folders = new Set([...all].flatMap((p) => p.split('/').slice(0, -1).map((_, i, l) => l.slice(0, i + 1).join('/'))));
+  return (at) => { const x = at.replace(/^\.\/|\/$/g, ''); return [x, ...TRY.map((e) => x + e)].find((p) => all.has(p)) || (folders.has(x) || null); };
 }
 
 export const policy = {
@@ -532,33 +550,24 @@ export const policy = {
   iterate: [],
 
   open(r, mods, config) {
-    r.paths = []; r.packages = [];
-    r.homes = [];   // every folder with a manifest, also one without a name
-    const renamed = [];
-    const known = new Map();   // the settings a file has, and those it takes over from another (`extends`)
-    for (const { path: p, text } of config) {
-      const dir = posix.dirname(p), base = posix.basename(p);
-      let json;
-      try { json = JSON.parse(plain(text)); } catch { continue; }
-      if (base === 'package.json') { r.homes.push({ dir, needs: new Set(Object.keys({ ...json.dependencies, ...json.devDependencies })) }); renamed.push(...otherNames({ ...json.dependencies, ...json.devDependencies }, dir)); if (json.name) r.packages.push({ name: json.name, dir, needs: new Set(Object.keys({ ...json.dependencies, ...json.devDependencies })), main: [json.source, json.types, json.main, typeof json.exports === 'string' ? json.exports : json.exports?.['.']?.import ?? json.exports?.['.']?.default ?? json.exports?.['.']].filter((x) => typeof x === 'string'), exports: json.exports }); continue; }
-      known.set(p, { from: [json.extends || []].flat().filter((x) => typeof x === 'string' && x[0] === '.').map((x) => posix.join(dir, x)), o: json.compilerOptions || {}, dir });
-    }
-    // each setting as the nearest file says it, read from where that file is
-    const said = (p, key, seen = new Set()) => { const c = known.get(p) || known.get(`${p}.json`); if (!c || seen.has(c)) return null; seen.add(c); if (c.o[key]) return { v: c.o[key], dir: c.dir }; for (const x of c.from.toReversed()) { const s = said(x, key, seen); if (s) return s; } return null; };
-    for (const [p, { dir }] of known) {
-      const base = said(p, 'baseUrl'), root = base && posix.join(base.dir, base.v), paths = said(p, 'paths');
-      if (paths) for (const [k, v] of Object.entries(paths.v)) r.paths.push({ dir, k, to: v.map((x) => posix.join(root ?? paths.dir, x)) });
-      if (root) r.paths.push({ dir, k: '*', to: [`${root}/*`], loose: true });
-    }
-    r.paths.sort((a, b) => b.dir.length - a.dir.length || Number(!!a.loose) - Number(!!b.loose) || b.k.length - a.k.length);
-    for (const { as, name, at, dir } of renamed) { const p = r.packages.find((x) => (name ? x.name === name : x.dir === at)); if (p) r.packages.push({ ...p, name: as, within: dir }); }
-    r.packages.sort((a, b) => b.name.length - a.name.length);
+    const text = new Map(config.map((c) => [c.path, c.text])), of = { paths: [...text.keys()], text: (p) => text.get(p) ?? null }, npm = new Npm(of), compiler = new Compiler({ ...of, home: (name) => npm.home(name) });
+    r.homes = npm.homes(); r.packages = npm.packages();
+    const each = compiler.all.map(({ p, dir }) => ({ dir, all: compiler.options(p) }));   // (the nearest first)
+    r.paths = each.flatMap(({ dir, all }) => compiler.names(all).map((x) => ({ dir, ...x }))).sort((a, b) => b.dir.length - a.dir.length || Number(!!a.loose) - Number(!!b.loose) || b.k.length - a.k.length);
+    r.laid = each.flatMap(({ dir, all }) => { const roots = compiler.roots(all); return roots ? [{ dir, roots }] : []; });
     this.admit(r, mods);
   },
 
   /** `Shop.open = function () {}` is a field of the class it is put on. */
   admit(r, mods) {
     for (const m of mods) for (const x of m.kept || []) { const c = m.classes.find((y) => y.name === x.o); if (c) c.fields.push({ n: x.n, t: null, e: { k: 'expr', e: x.e }, fn: null }); else m.binds.push({ to: `${x.o}.${x.n}`, v: { k: 'expr', e: x.e } }); }
+  },
+
+  /** A script without an import or an export shares what stands at its top with the other scripts of its page. */
+  global(r, n, env) {
+    if (!isScript(env.mod)) return none();
+    for (const p of r.rooted.beside(env.mod.path)) { const m = r.file(p), got = m && isScript(m) && r.exported(m, n, true); if (got?.size) return got; }
+    return none();
   },
 
   file(r, p) {
@@ -572,6 +581,38 @@ export const policy = {
     return null;
   },
 
+  tries: TRY,
+  /** The addresses that `./pay` can mean in a file, each without an ending: with `rootDirs` there is more than its own folder. */
+  addresses(r, path, s) { const at = posix.join(posix.dirname(path), s), laid = r.laid.find((x) => x.dir === '.' || path.startsWith(`${x.dir}/`)); return laid ? laidOver(at, laid.roots) : [at]; },
+  /**
+   * Why an address may lead elsewhere than `module` says, or null: a setting that decides it and is not understood, or another copy
+   * of a package. `to`: what module gave; `files`: { paths, text, keep }, every file of the project (understood/files.mjs).
+   */
+  doubt(r, to, i, path, files) {
+    const near = /^\.\.?(\/|$)/.test(i.from), at = to.lack || to[0]?.path, { npm, compiler, code } = files.keep('settings', () => {
+      const says = files.having('compilerOptions'), code = codeAt(files.paths), of = { paths: files.paths, text: files.text };
+      files.fetch([...files.paths.filter((p) => /(^|\/)(package\.json|pnpm-workspace\.yaml|\.yarnrc\.yml|(ts|js)config[\w.-]*\.json)$/.test(p)), ...says.filter((p) => /\.jsonc?$/.test(p))]);
+      const npm = new Npm({ ...of, code });
+      return { npm, code, compiler: new Compiler({ ...of, says, home: (name) => npm.home(name) }) };
+    });
+    const why = compiler.doubt(path, { name: i.from, near, at, ours: !!to.by, file: (p) => { const got = code(p); return typeof got === 'string' ? got : null; }, alone: () => !this.versions(r, to, i, near && posix.join(posix.dirname(path), i.from), files) });
+    if (why || !to.by) return why;
+    const { name, dir, e, sub, guess } = to.by;
+    return npm.link(name, dir, path) || guess || npm.several(dir, e, sub) || npm.strange(dir, at);
+  },
+  /** Is there a file whose name begins like that of the one that was found, or like the address, and that may give the name too? It can be the version for a platform (`pay.ios.ts`). */
+  versions(r, to, i, address, files) {
+    const own = to.lack || to[0].path, bare = (p) => p.replace(/(\.d)?\.[cm]?[jt]sx?$/, ''), begins = [bare(own), ...(address ? [bare(address)] : [])], named = !/^(\*|default)$/.test(i.name ?? '*');
+    const all = files.keep('code', () => files.paths.filter((p) => extensions.some((e) => p.endsWith(e))).sort()), from = (b) => { let lo = 0, hi = all.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid] < b) lo = mid + 1; else hi = mid; } return lo; };
+    const alike = (p) => {
+      if (bare(p) === bare(own)) return false;
+      const m = r.file(p);
+      return !m || !named || m.stars.length > 0 || m.exports.has(i.name) || r.table(m).has(i.name) || (m.names || []).some((x) => x.name === i.name);
+    };
+    for (const b of begins) for (let k = from(b); k < all.length && all[k].startsWith(b); k++) if (!all[k].includes('/', b.length) && alike(all[k])) return true;   // (a suffix is a part of the name of a file)
+    return false;
+  },
+
   module(r, i, from) {
     const s = i.from, key = `${posix.dirname(from.path)} ${s}`, near = /^\.\.?(\/|$)/.test(s);
     r.found ||= new Map();
@@ -579,13 +620,13 @@ export const policy = {
     if (r.rooted.busy && s[0] === '/') { r.cuts++; return []; }
     if (r.found.has(key)) { const had = r.found.get(key); if (had.lack) { const m = r.file(had.lack); if (m) { had.push(m); delete had.lack; } } return had; }
     r.lack = null;
-    let hit = near ? this.file(r, posix.join(posix.dirname(from.path), s)) : null;
+    let hit = null, by = null;
+    if (near) for (const at of this.addresses(r, from.path, s)) { hit = this.file(r, at); if (hit || r.lack) break; }
     if (/^\/(?!\/)/.test(s)) hit = r.rooted.of(from.path, s, (p) => this.file(r, p));
     else if (!near) for (const { dir, k, to } of r.paths) {
       if (dir !== '.' && !from.path.startsWith(`${dir}/`)) continue;
-      const star = k.indexOf('*'), head = star < 0 ? k : k.slice(0, star), tail = star < 0 ? '' : k.slice(star + 1);
-      if (star < 0 ? s !== k : !(s.startsWith(head) && s.endsWith(tail))) continue;
-      const mid = star < 0 ? '' : s.slice(head.length, s.length - tail.length);
+      const mid = fits(k, s);
+      if (mid === null) continue;
       for (const t of to) { hit = this.file(r, t.replace('*', mid)); if (hit || r.lack) break; }
       if (hit || r.lack) break;
     }
@@ -593,12 +634,18 @@ export const policy = {
       if (s !== p.name && !s.startsWith(`${p.name}/`)) continue;
       if (p.within && p.within !== '.' && !from.path.startsWith(`${p.within}/`)) continue;
       const sub = s.slice(p.name.length + 1);
-      if (sub) { const e = p.exports?.[`./${sub}`], x = typeof e === 'string' ? e : e?.import ?? e?.default ?? e?.types; hit = (typeof x === 'string' && this.file(r, posix.join(p.dir, x))) || this.file(r, posix.join(p.dir, sub)) || this.file(r, posix.join(p.dir, 'src', sub)); }
-      else { for (const x of p.main) { hit = this.file(r, posix.join(p.dir, x)); if (hit || r.lack) break; } if (!r.lack) hit ||= this.file(r, posix.join(p.dir, 'src/index')) || this.file(r, posix.join(p.dir, 'index')); }
-      if (hit || r.lack) break;
+      const e = p.exports?.[sub ? `./${sub}` : '.'], x = typeof e === 'string' ? e : e?.import ?? e?.default ?? e?.types, guess = [];
+      if (sub) { hit = typeof x === 'string' && this.file(r, posix.join(p.dir, x)); if (!hit && !r.lack) { if (p.exports) guess.push(`"exports" of ${p.dir}/package.json does not lead to a file of the project`); hit = this.file(r, posix.join(p.dir, sub)); } }
+      else for (const y of p.main) { hit = this.file(r, posix.join(p.dir, y)); if (hit || r.lack) break; }
+      if (!sub && !hit && !r.lack && !p.main.length) hit = this.file(r, posix.join(p.dir, 'index'));
+      if (!hit && !r.lack) { guess.push(`what ${p.dir}/package.json leads to is made by the build, and what from is not said`); hit = (sub ? null : this.file(r, posix.join(p.dir, 'src/index')) || this.file(r, posix.join(p.dir, 'index'))) || (sub ? this.file(r, posix.join(p.dir, 'src', sub)) : null); }
+      if (hit || r.lack) { by = { name: p.name, dir: p.dir, e, sub, guess: guess[0] }; break; }
     }
+    if (!hit && !near && !r.lack && s[0] !== '/') hit = r.named.of(from.path, s, (p) => this.file(r, p));
     const out = hit ? [hit] : [];
     if (r.lack) out.lack = r.lack;
+    if (by) out.by = by;   // (the package that has it: `doubt`)
+    if (r.named.busy && !hit && !near) return out;   // asked while the names are read
     r.found.set(key, out);
     return out;
   },
