@@ -175,11 +175,13 @@ export function resolveBrowser({ projectDir = OWN, env = process.env, cache = nu
 const none = (reason, wanted) => ({ ok: false, reason, wanted, label: `not run (no browser: ${reason})` });
 
 // Launch options for our own runs (engine, fix agent): merged into `opts`.
+// Letters are smoothed in grey: with colour (LCD) they get a fringe that differs from machine to machine and lies outside what
+// the browser paints anew when an element changes, so pictures could not be compared.
 // Throws when no browser can be had (the caller's run reports it).
 export function launchOptions(opts = {}) {
   const r = resolveBrowser();
   if (!r.ok) throw new Error(r.label);
-  return { ...opts, ...r.launch };
+  return { ...opts, ...r.launch, args: [...(opts.args ?? []), ...(r.launch.args ?? []), '--disable-lcd-text'] };
 }
 
 // What our own runs launched, for a run's record.

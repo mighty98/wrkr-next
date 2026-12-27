@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { killTree } from './apps.js';
-import { carry, settled, shared } from './data.js';
+import { asked, carry, settled, shared } from './data.js';
 import { checkoutNow } from './git.js';
 import { verifyLocal } from './index.js';
 import { stopNow, stopTree, treeOf } from '../../engine/processes.js';
@@ -66,6 +66,16 @@ test('processes: a child is no older than its parent; one that is carries an old
   stopNow(c); assert.deepEqual([c, d].map(lives), [false, false]);
 });
 
+test('data: a program of the system that never answers is ended, and that is an error and no empty answer', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-asked-')), at = join(dir, 'pid');
+  try {
+    await assert.rejects(asked(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(at)}, String(process.pid)); setInterval(() => {}, 1000)`], { seconds: 2 }), /did not answer in 2 s/);
+    await new Promise((ok) => setTimeout(ok, 300));
+    assert.throws(() => process.kill(Number(readFileSync(at, 'utf8')), 0), 'it is ended');
+    await assert.rejects(asked('no-such-program-here', []), /ENOENT/);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+});
+
 test('data: a server two apps have a connection to, and neither runs', async () => {
   const port = 20_000 + (process.pid % 20_000), start = (code) => spawn(process.execPath, ['-e', code], { stdio: 'ignore' });
   const db = start(`require('net').createServer((s) => s.on('error', () => {})).listen(${port})`);
@@ -103,7 +113,7 @@ $('form').onsubmit = (e) => { e.preventDefault(); send('POST', $('input').value)
 send('GET');
 </script>`;
 const APP = { '.gitignore': 'notes.json\n', 'server.js': SERVER, 'index.html': PAGE, 'say.js': "export const say = (notes) => notes.length + ' notes';\n" };
-const verify = (dir) => verifyLocal({ root: dir, base: 'base0', start: 'node server.js', calls: false, world: false, log: () => {} }), skip = !!process.env.WRKR_SKIP_BROWSER;
+const verify = (dir) => verifyLocal({ root: dir, base: 'base0', start: 'node server.js', calls: false, world: false, log: () => {} }), skip = process.env.WRKR_SKIP_BROWSER ? 'WRKR_SKIP_BROWSER is set' : false;
 
 test('verify: a file git ignores is there for both, nothing in the project is written, and a break behind it is seen', { skip, timeout: 300_000 }, project(APP, async ({ dir, git, put }) => {
   put({ 'notes.json': '["milk","bread"]', 'say.js': "export const say = (notes) => `${notes.length} notes`;\n" }); git('commit', '-qam', 'same');
@@ -129,7 +139,7 @@ test('verify: a server both versions use is only read, and that is said', { skip
     assert.deepEqual([...new Set(asked)], ['GET']);
     assert.match(r.notes.join(' '), /Both versions of the app use localhost:\d+, which is one place for both/);
     assert.equal(r.findings.length, 1, r.findings.map((f) => f.title).join(' | '));
-    assert.match(r.findings[0].message, /tries to send POST app\/notes SAMPLE ITEM 1 \(base: POST app\/notes Sample item 1\)/);
+    assert.match(r.findings[0].message, /tries to send POST app\/notes SAMPLE ITEM 1 \(before: POST app\/notes Sample item 1\)/);
   } finally { delete process.env.NOTES_AT; far.closeAllConnections(); far.close(); }
 }));
 
