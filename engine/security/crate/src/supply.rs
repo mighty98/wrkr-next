@@ -367,28 +367,6 @@ pub fn advisory_symbols(v: &Value, pkg: &str) -> (Vec<String>, bool) {
     (out, false)
 }
 
-/// Lines in the importing files that call (or import by name) one of the vulnerable functions.
-pub fn call_sites(symbols: &[String], sources: &[(String, String)], importers: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let lasts: HashSet<&str> = symbols.iter().map(|s| s.rsplit(['.', ':']).next().unwrap_or(s)).filter(|s| !s.is_empty()).collect();
-    if lasts.is_empty() {
-        return out;
-    }
-    let alt = lasts.iter().map(|s| regex::escape(s)).collect::<Vec<_>>().join("|");
-    let Ok(re) = Regex::new(&format!(r"(?:^|[^\w$])(?:{alt})\s*\(|import\s*\{{[^}}]*\b(?:{alt})\b|from\s+[\w.]+\s+import\s+[^#\n]*\b(?:{alt})\b|\{{[^}}]*\b(?:{alt})\b[^}}]*\}}\s*=\s*require\(")) else { return out };
-    for (path, text) in sources.iter().filter(|(p, _)| importers.contains(p)) {
-        for (i, l) in text.lines().enumerate() {
-            if re.is_match(l) {
-                out.push(format!("{path}:{}", i + 1));
-                if out.len() >= 5 {
-                    return out;
-                }
-            }
-        }
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------
 // SBOM
 
@@ -526,20 +504,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_and_call_sites() {
+    fn symbols() {
         let go = json!({"affected": [{"ecosystem_specific": {"imports": [{"path": "golang.org/x/net/html", "symbols": ["Parse", "ParseFragment"]}]}}]});
         assert_eq!(advisory_symbols(&go, "golang.org/x/net"), (vec!["Parse".to_string(), "ParseFragment".to_string()], true));
         let text = json!({"summary": "Command Injection in lodash", "details": "`lodash` versions prior to 4.17.21 are vulnerable to Command Injection via the `template` function."});
         assert_eq!(advisory_symbols(&text, "lodash"), (vec!["template".to_string()], false));
-        let srcs = vec![
-            ("a.js".to_string(), "const _ = require('lodash');\nconst t = _.template(input);\n".to_string()),
-            ("b.js".to_string(), "const { merge } = require('lodash');\nmerge(a, b);\n".to_string()),
-            ("c.py".to_string(), "from yaml import load, FullLoader\n".to_string()),
-        ];
-        assert_eq!(call_sites(&["template".into()], &srcs, &["a.js".into(), "b.js".into()]), vec!["a.js:2"]);
-        assert_eq!(call_sites(&["_.merge".into()], &srcs, &["a.js".into(), "b.js".into()]), vec!["b.js:1", "b.js:2"]);
-        assert!(call_sites(&["template".into()], &srcs, &["b.js".into()]).is_empty());
-        assert_eq!(call_sites(&["yaml.load".into()], &srcs, &["c.py".into()]), vec!["c.py:1"]);
     }
 
     #[test]

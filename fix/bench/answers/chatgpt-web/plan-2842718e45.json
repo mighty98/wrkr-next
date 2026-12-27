@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "aria-controls=\"dropdown-menu3\" points at an id that is not unique: the same id is also used by the sort menu in Sidebar.svelte, and both menus render on the same page. Giving each instance its own id needs a per-instance value built in the script block, which is outside the shown windows, and choosing the id scheme is an authors' decision.",
+ "sites": [],
+ "risk": "medium"
+}
