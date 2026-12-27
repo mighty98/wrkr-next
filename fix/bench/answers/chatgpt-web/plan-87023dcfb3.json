@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The page needs one h1, but its text is the author's to choose. The brand name ChatGPT-web appears in the sidebar and the intro, so the author must decide which heading text names the page. The rule does not allow writing heading text.",
+ "sites": [],
+ "risk": "low"
+}

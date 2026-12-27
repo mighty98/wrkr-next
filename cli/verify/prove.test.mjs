@@ -35,7 +35,25 @@ test('a suspicion is broken by the change, older than it, wrong, new, or open', 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-const python = !unable('python', process.cwd());
+// Every way a refusal could be taken for a proof: only the new version is refused (and holds, or does not), both are, only the old one is.
+const KEPT = /what comes after a program, which is not started here/;
+const allOpen = (out) => { assert.deepEqual(verdicts(out), out.map(() => 'open'), JSON.stringify(out.map((s) => s.proof), null, 1)); for (const { proof } of out) assert.match(proof.head.why ?? proof.base.why, KEPT); };
+
+test('a test that was kept from something here proves nothing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wrkr-prove-test-')), git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: root, encoding: 'utf8' });
+  const asks = "{ try { require('node:child_process').execFileSync('git'); } catch { return 'none'; } return u; }", text = (now, before, both) => `exports.now = (u) => ${now};\nexports.before = (u) => ${before};\nexports.both = (u) => ${both};\nexports.fails = (u) => ${now === 'u' ? 'u' : "require('node:child_process').execFileSync('git')"};\n`;
+  try {
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(root, 'a.js'), text('u', asks, asks));
+    git('add', '-A'); git('commit', '-qm', 'before');
+    const mergeBase = git('rev-parse', 'HEAD').trim();
+    writeFileSync(join(root, 'a.js'), text(asks, "u + '!'", asks));
+    const code = (name, holds) => ({ file: 'a.js', title: name, test: { kind: 'code', code: `return load('a.js').${name}('a');`, holds, must: '' } });
+    allOpen(await prove({ root, mergeBase, suspicions: [code('now', "result === 'a'"), code('now', "result === 'none'"), code('fails', "result === 'a'"), code('both', "result === 'a'"), code('before', "result === 'a'")] }));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+const noPython = unable('python', process.cwd()) ?? false;
 
 /** Suspicions about Python files, asked of a project that was `before` and is `after`. */
 async function provePython(before, after, suspicions) {
@@ -52,7 +70,7 @@ async function provePython(before, after, suspicions) {
 }
 const verdicts = (out) => out.map((s) => s.proof?.verdict);
 
-test('Python: a suspicion is broken by the change, older than it, wrong, new, or open', { skip: !python }, async () => {
+test('Python: a suspicion is broken by the change, older than it, wrong, new, or open', { skip: noPython }, async () => {
   const text = (scheme, more = '') => `import re\n\ndef full(u):\n    return u if re.match(r'\\w+:${scheme}', u) else 'http://' + u\n\ndef port(u):\n    return u.split(':')[1]\n\nasync def later(u):\n    return (full(u), {1: {'n': 2 ** 70}}, {3}, b'ab')\n${more}`;
   const url = (body, holds) => ['web/url.py', `m = load('web/url.py')\n${body}`, holds];
   const out = await provePython({ 'web/__init__.py': '', 'web/url.py': text('//') }, { 'web/url.py': text('', "\ndef host(u):\n    return u.split(':')[1]\n") }, [
@@ -74,7 +92,13 @@ test('Python: a suspicion is broken by the change, older than it, wrong, new, or
 });
 
 // Bugs that no made-up input shows, small copies of real ones: whoever reads the change writes the input down.
-test('Python: what only an input written on purpose shows', { skip: !python }, async () => {
+test('Python: a test that was kept from something here proves nothing', { skip: noPython }, async () => {
+  const asks = "    try:\n        subprocess.run(['git'])\n    except OSError:\n        return 'none'\n    return u\n", text = (now, before) => `import subprocess\n\n\ndef now(u):\n${now}\n\ndef before(u):\n${before}\n\ndef both(u):\n${asks}`;
+  const code = (name, holds) => ['a.py', `return load('a.py').${name}('a')`, holds];
+  allOpen(await provePython({ 'a.py': text('    return u\n', asks) }, { 'a.py': text(asks, "    return u + '!'\n") }, [code('now', "result === 'a'"), code('now', "result === 'none'"), code('both', "result === 'a'"), code('before', "result === 'a'")]));
+});
+
+test('Python: what only an input written on purpose shows', { skip: noPython }, async () => {
   const cases = {
     'enum.py': ['return Size[name].value', 'return getattr(Size, name).value', 'import enum\n\nclass Size(enum.Enum):\n    small = 1\n\ndef of(name):\n    ', "try:\n    return m.of('__class__')\nexcept Exception as e:\n    return type(e).__name__", "result === 'KeyError'"],
     'dotted.py': ["return name.rpartition('.')[2]", "return name.partition('.')[2]", 'def last(name):\n    ', "return m.last('a.b.c')", "result === 'c'"],
@@ -147,7 +171,7 @@ test('a request can hand on what an earlier one was answered, and two people kee
   } finally { a.close(); b.close(); }
 });
 
-test('a page shows it: the same steps on both versions, and the question asked of what is read there', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 120_000 }, async () => {
+test('a page shows it: the same steps on both versions, and the question asked of what is read there', { skip: process.env.WRKR_SKIP_BROWSER ? 'WRKR_SKIP_BROWSER is set' : false, timeout: 120_000 }, async () => {
   const { chromium } = await import('playwright'), { launchOptions } = await import('../../engine/browser.js'), { side } = await import('./drive.js');
   // A choice made on the page: the new version forgets it when the page is loaded again.
   const page = (keeps) => `<!doctype html><title>Seats</title><label>Seat <select><option>1</option><option>2</option></select></label><button>Book</button><p></p><script>

@@ -165,3 +165,11 @@ test('wrkr report: a conformance report that fails what failed, and never claims
   assert.equal(empty.status, 2, 'no run yet: say so, exit 2');
   assert.match(empty.stdout, /No accessibility run yet/);
 });
+
+test('verify never says "nothing found" where a value is open at which the versions differ', async () => {
+  const { makeRun, runLine } = await import('./runs.js'), line = (more) => ({ file: 'a.js', from: 2, to: 2, answer: 'same', after: [], values: {}, why: null, ...more });
+  const of = (more) => { const r = makeRun({ root: process.cwd(), check: 'verify', raw: { findings: [], flows: [], lines: [line(more)], exercised: { state: 'ran' } } }); return [r.result, r.summary.headline, runLine(r).replace(/^[^:]*: /, '')]; };
+  const at = { alike: { was: 'n > 1', now: 'n > 2', at: '`n` is 2' } }, unmet = { code: 'n > 9', path: 'b.js', line: 8, is: true }, differs = 'the versions differ when `n` is 2 (a.js:2), which nobody was seen to reach', part = { alike: { was: 'f(1)', now: 'f(2)', unknown: 'both' } }, unjudged = 'the changed line could not be judged';
+  for (const [more, result, says] of [[{}, 'pass', 'nothing found'], [at, 'pass', `no difference seen in what was tried: ${differs}`], [part, 'pass', `no difference seen in what was tried: ${unjudged}`], [{ ...at, unmet: [unmet] }, 'pass', `no difference seen in what was tried: ${differs}; 1 case behind the change was not met`],
+    [{ ...at, unmet: [{ ...unmet, own: true }] }, 'neutral', `no difference seen; the change was checked only in part: \`n > 9\` (b.js:8) was never true; ${differs}`]]) assert.deepEqual(of(more), [result, says, says]);
+});
