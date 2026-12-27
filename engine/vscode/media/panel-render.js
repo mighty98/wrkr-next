@@ -44,7 +44,10 @@
     h += '<p class="lede">Everything open across the checks, worst first. Open one to accept its fix, get it explained, or mark it not a problem.</p>';
     if (state.error) h += '<p class="error" role="alert">' + esc(state.error) + '</p>';
     if (!rows.length) {
-      h += '<p class="empty">' + (state.ranAt ? (state.findings.length ? 'Nothing matches this filter.' : 'Nothing found.') : 'No check has run yet. Choose Check my change.') + '</p>';
+      var runs = state.runs || [];
+      h += !state.ranAt ? '<p class="empty">No check has run yet. Choose Check my change.</p>' : state.findings.length ? '<p class="empty">Nothing matches this filter.</p>'
+        // (What a check says that lists nothing is the command's word: also what the team had answered, and what was not proved.)
+        : runs.map(function (r) { return '<p class="empty">' + esc(NAMES[r.check] || r.check) + ': ' + esc(r.found ? 'nothing open any more' : String(r.headline).replace(/\.$/, '')) + '.</p>'; }).join('');
     }
     h += '<ul class="rows" role="list">';
     rows.forEach(function (f) {

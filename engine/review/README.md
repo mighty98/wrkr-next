@@ -8,7 +8,7 @@ What a review gives you:
 - **Languages.** Python, JavaScript/TypeScript, Go, Java, Kotlin, Ruby, Rust, PHP, C#, F#, Swift, Scala, C/C++, Objective-C, Dart, Lua, Elixir, Zig, Haskell, R, Perl, shell; Vue, Svelte and HTML (their scripts and templates), CSS; and config: Terraform/HCL, Dockerfile, YAML (Kubernetes, GitHub Actions) and SQL. The code graph reads JavaScript/TypeScript (also in Vue and Svelte), Python, Go, Java, Kotlin, Ruby, Rust, PHP, C#, Swift and C/C++: there a reader also sees who calls the changed code and what it calls. In every other text file (YAML, SQL, shell, JSON) a reader sees the whole file when it is short, else the block the change is in and what that stands under, the files of the project it names, and where the file is named itself.
 - **Three kinds, sorted by what happens to somebody.** *Breaks*: somebody gets a wrong result, loses something, or a hole opens. *Less important*: nothing breaks today, but somebody will pay for it and the author would change it. *Noise*: nobody would do anything about it; you never see it.
 - **A test for each finding.** Every finding says how to get there and what must be true, in words and, where possible, as a test that `wrkr verify` can run on the code before and after the change.
-- **Verified or checked.** `verified` means the code graph proves it, for example a removed function that is still called, or a test ran. `checked` means it was followed through the code to the line where it goes wrong.
+- **Verified or checked.** `verified` means: so it stands in the code, read as the language itself loads it, and nothing was seen that turns it (a removed function that is still called); or a test ran. `checked` means it was followed through the code to the line where it goes wrong.
 - **Blast radius.** Which changed functions are interfaces and which are only bodies, the call sites outside the PR, the routes and tests in reach, and files that usually change together but were left out.
 - **Exact cost.** Every review reports its tokens and its dollar cost.
 
@@ -35,8 +35,6 @@ review:
     - All SQL goes through db/query.ts
   effort: medium            # how hard it thinks about each part
   concurrency: 12           # readers at the same time
-  learnings_mode: retrieve  # dismissed-finding learnings per file (retrieve) or all of them for every part (all)
-  learnings_filter: true    # drop findings similar to ones the team dismissed
 ```
 
 ## As a library
@@ -81,8 +79,9 @@ It prints one `wrkr.report/v1` report (the envelope every check of the wrkr prin
   "blast_radius": {
     "changed_symbols": [{ "name": "", "file": "", "line": 1, "kind": "function|method|type", "change": "added|body|signature|removed" }],
     "callers": [{ "symbol": "", "file": "", "line": 1, "caller": "", "in_pr": false, "test": false }],
-    "second_hop": [], "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
-    "cochange_missing": [{ "file": "", "with": "", "count": 3 }]
+    "affected_files": [], "untouched_callers": 0, "tests": [], "routes": [{ "file": "", "line": 1, "route": "/x" }],
+    "cochange_missing": [{ "file": "", "with": "", "count": 3 }],
+    "incomplete": "why not everything could be looked at: what is above is then only what was found"   // only there when it is so
   },
   "cost": { "total_usd": 0.21, "tokens": { "input": 0, "output": 0, "cache_read": 0, "cache_write": 0 }, "calls": [{ "stage": "read|join|settle|same|summary", "model": "", "usd": 0 }] }
 }
