@@ -2,7 +2,7 @@
 //
 // Ruby writes no types. What a value is comes from where it was made (`User.new`, `User.find`), from the declarations
 // Rails reads (`has_many :posts`), and from what callers pass in.
-import { endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
 
 export const extensions = ['.rb', '.rake'];
 
@@ -62,7 +62,7 @@ function params(ps, f, at) {
   for (const p of ps ? kids(ps) : []) {
     if (p.type === 'destructured_parameter') { f.params.push({ n: kids(p).map((x) => (x.type === 'identifier' ? declare(x.text, at) : null)) }); continue; }
     const id = p.type === 'identifier' ? p : field(p, 'name');
-    if (!id) continue;
+    if (!id) { if (/^(hash_)?splat_parameter$/.test(p.type)) f.params.push({ n: p.text, rest: p.type === 'splat_parameter' ? 'seq' : 'map', bare: p.text }); continue; }   // `def seen(name, *)`
     const name = declare(id.text, at), d = field(p, 'value') && expr(field(p, 'value'), at);
     f.params.push({ n: name, d, opt: !!field(p, 'value'), key: p.type === 'keyword_parameter' ? id.text : null, rest: p.type === 'splat_parameter' ? 'seq' : p.type === 'hash_splat_parameter' ? 'map' : null, block: p.type === 'block_parameter', bare: id.text });
   }
@@ -214,7 +214,7 @@ function expr(n, at) {
     case 'chained_string': return kids(n).map((x) => expr(x, at)).reduce((l, r) => joined(l, r));
     case 'simple_symbol': return { k: 'lit', t: n.type, v: n.text.slice(1) };
     case 'heredoc_beginning': case 'integer': case 'float': case 'true': case 'false': case 'nil': case 'symbol_array': case 'string_array': case 'character': return n.type === 'nil' ? null : { k: 'lit', t: n.type };
-    case 'binary': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at), op = field(n, 'operator')?.text; return op === '||' || op === 'or' ? any([l, r]) : op === '&&' || op === 'and' ? r : op === '+' && joined(l, r) ? joined(l, r) : op === '+' && joined(l, r) ? joined(l, r) : op === '+' || op === '-' || op === '|' || op === '&' || op === '<<' ? l : { k: 'lit', t: 'boolean' }; }
+    case 'binary': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at), op = field(n, 'operator')?.text; compared(at, op, l, r, n); return op === '||' || op === 'or' ? any([l, r]) : op === '&&' || op === 'and' ? r : op === '+' && joined(l, r) ? joined(l, r) : op === '+' && joined(l, r) ? joined(l, r) : op === '+' || op === '-' || op === '|' || op === '&' || op === '<<' ? l : { k: 'lit', t: 'boolean' }; }
     case 'alias': { const [to, from] = [field(n, 'name'), field(n, 'alias')].map((x) => x.text.replace(/^:/, '')); if (at.cls) { const e = call(at, null, from, lineOf(n)); e.f.own = true; e.f.args.rest = true; at.cls.fns.push(implied(to, at.cls, n, e, at.fixed)); } return null; }
     case 'undef': return null;
     default: return last(kids(n));

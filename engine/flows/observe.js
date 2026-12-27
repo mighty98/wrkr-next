@@ -60,7 +60,7 @@ const PATHS_FN = `(() => {
     for (let e = el; e && e.nodeType === 1 && parts.length < 12; e = e.parentElement) {
       const id = e.getAttribute('id');
       if (id) { parts.unshift(e.localName + '#' + CSS.escape(id)); break; }
-      const m = e.parentElement && numbers(e.parentElement);
+      const m = e.parentNode?.children && e.parentNode !== document && numbers(e.parentNode);   // (the first ones in a shadow tree have no parent element, and are numbered as well)
       parts.unshift(m && m.n[e.localName] > 1 ? e.localName + ':nth-of-type(' + m.get(e) + ')' : e.localName);
     }
     return parts.join(' > ');
