@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Chores</title>
+<style>
+  /* The arrow is what one sees; the box itself lies over it and shows nothing, as many lists of tasks have it. */
+  .all { position: relative; width: 40px; height: 40px }
+  .all input { position: absolute; inset: 0; width: 40px; height: 40px; margin: 0; opacity: 0 }
+  .all label { display: block; width: 40px; line-height: 40px; text-align: center }
+</style></head>
+<body>
+<h1>Chores</h1>
+<div class="all"><input id="all" type="checkbox"><label for="all">all done</label></div>
+<ul id="list"></ul>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
