@@ -18,7 +18,7 @@ on:
       os:
         description: 'Machine'
         type: choice
-        options: [ubuntu-latest, macos-latest, windows-latest]
+        options: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
         default: ubuntu-latest
 
 run-name: Job on ${{ inputs.ref }}
