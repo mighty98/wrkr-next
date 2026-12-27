@@ -12,3 +12,9 @@ app.get('/greet', (req, res) => {
 });
 
 module.exports = app;
+
+// More places than one would list in a sentence: each of them counts.
+exports.bye = _.template('<p>Bye</p>');
+exports.paid = _.template('<p>Paid</p>');
+exports.sent = _.template('<p>Sent</p>');
+exports.late = _.template('<p>Late</p>');
