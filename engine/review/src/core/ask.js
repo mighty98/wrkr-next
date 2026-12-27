@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runReview } from '../surface/cli.js';
+import { briefBlast } from './review.js';
 import { restore } from '../../../secrets/index.js';
 import { callJSON, Ledger, DEFAULT_MODELS, hasAI, setAgentCwd } from '../model/llm.js';
 import { git } from '../source/git.js';
@@ -57,7 +58,7 @@ function findingText(f) {
 /** The review context for a question: overview, the parts' context packs (the finding's file first), blast radius. */
 function contextOf(r, finding) {
   const packs = (r._packs || []).slice().sort((a, b) => Number(b.files.includes(finding?.file)) - Number(a.files.includes(finding?.file)));
-  const blast = r.blast_radius ? JSON.stringify({ changed_symbols: r.blast_radius.changed_symbols?.slice(0, 20), callers: r.blast_radius.callers?.slice(0, 30), routes: r.blast_radius.routes, tests: r.blast_radius.tests?.slice(0, 20) }) : '';
+  const blast = r.blast_radius ? JSON.stringify(briefBlast(r.blast_radius)) : '';
   let text = `${r._overview || ''}\n\nBLAST RADIUS (callers outside the change, routes, tests):\n${blast}\n`;
   for (const p of packs) {
     const add = `\n=== CONTEXT (${p.tier}): ${p.files.join(', ')}\n${p.context}\n`;

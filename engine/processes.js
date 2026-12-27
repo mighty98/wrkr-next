@@ -4,6 +4,7 @@
 // out again. So a program of the user can carry the number of a process of ours as its parent's, and what follows these
 // numbers alone (taskkill /T) would stop it. A child is no older than its parent: that tells them apart.
 import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const LIST = 'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate';
 // (Until nobody is left: one may be started while the others are being stopped.)
@@ -22,6 +23,13 @@ export const stopNow = (pid, { by = null } = {}) => {
   spawnSync('powershell.exe', [...SHELL, `${STOP}; ${run}`], { windowsHide: true, stdio: 'ignore', timeout: 30_000 });
 };
 
+/** Stop all this process has started, now: for when it is told to go in the middle of something. */
+export function stopStarted() {
+  if (process.platform !== 'win32') { for (const p of treeOf(here(), process.pid)) if (p !== process.pid) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } } return; }
+  const kids = `$me = ${LIST} -Filter 'ProcessId=${process.pid}'; $kids = @(${LIST} -Filter 'ParentProcessId=${process.pid}' | Where-Object { $_.ProcessId -ne $PID -and $_.CreationDate -ge $me.CreationDate } | ForEach-Object { $_.ProcessId }); if ($kids) { Stop-Own $kids }`;
+  spawnSync('powershell.exe', [...SHELL, `${STOP}; ${kids}`], { windowsHide: true, stdio: 'ignore', timeout: 30_000 });
+}
+
 // Starting PowerShell takes longer than what it is asked, so one stays, for as long as we do.
 let helper = null, batch = null;
 const waiting = [];
@@ -35,8 +43,27 @@ function start() {
   p.unref(); p.stdout.unref(); p.stdin.unref();
   return p;
 }
+/** Elsewhere than on Windows: every process here that still does something, [{ pid, up, group }]. (One that has ended and whose end nobody has read yet, Z, holds nothing any more.) */
+function here() {
+  const of = (pid, up, group, state) => (state[0] === 'Z' ? [] : [{ pid: +pid, up: +up, group: +group }]);
+  if (process.platform !== 'linux') return spawnSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat='], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.trim().split(/\s+/)).filter((l) => l.length > 3).flatMap((l) => of(...l));
+  // (Its name stands in brackets, and may have any sign in it.)
+  return readdirSync('/proc').filter((n) => /^\d+$/.test(n)).flatMap((n) => { try { const s = readFileSync(`/proc/${n}/stat`, 'utf8'), [state, up, group] = s.slice(s.lastIndexOf(')') + 2).split(' '); return of(n, up, group, state); } catch { return []; } });
+}
+/** Elsewhere than on Windows: who lives of what was started as a group of its own: its group, what it started that has left it, and of those known before (`had`) whoever is left: [{ pid, up, group }]. */
+export function familyOf(pid, had = new Set()) { const list = here(), tree = treeOf(list, pid); return list.filter((p) => p.group === pid || tree.has(p.pid) || had.has(p.pid)); }
+
+/** The ports of this machine somebody listens on now: a Set. */
+export function listening() {
+  if (process.platform === 'linux') return new Set(['tcp', 'tcp6'].flatMap((f) => { try { return readFileSync(`/proc/net/${f}`, 'utf8').split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((l) => l[3] === '0A').map((l) => parseInt(l[1].split(':')[1], 16)); } catch { return []; } }));
+  // (Its words for the states are in the language of the computer: who listens has nobody at the other end.)
+  const said = spawnSync('netstat', ['-an'], { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 }).stdout ?? '';
+  return new Set([...said.matchAll(/^\s*tcp\S*\s+(?:\d+\s+\d+\s+)?\S*[.:](\d+)\s+\S*[.:](?:0|\*)\s/gim)].map((m) => +m[1]));
+}
+
 /** Stop a process and all it started; resolves when they are gone. */
 export async function stopTree(pid) {
+  if (process.platform !== 'win32') { for (const p of treeOf(here(), Number(pid))) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } } return; }
   // (the two versions are stopped together: one look at all processes does for both)
   if (!batch) {
     const pids = [];
