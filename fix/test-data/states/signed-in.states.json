@@ -1,0 +1,89 @@
+{
+  "app": "http://localhost:5173/",
+  "format": 3,
+  "note": "Written by hand in engine/state/explore.js's states.json format (format 3) for fix/states.test.mjs: the app explored at localhost:5173, signed out and signed in. Only the fields the replay reads are given. State 003 is 001 kept twice (the same route and world, so the same id): checked once, counted twice.",
+  "states": [
+    {
+      "id": "000",
+      "route": "/",
+      "auth": false,
+      "at": "/",
+      "signature": "hand-written-signed-out",
+      "text": "Team notes Sign in Notes shared by your team.",
+      "errors": [],
+      "world": {
+        "bodies": {},
+        "storage": null,
+        "override": null
+      }
+    },
+    {
+      "id": "001",
+      "route": "/",
+      "auth": true,
+      "at": "/",
+      "signature": "hand-written-signed-in",
+      "text": "Team notes Notes shared by your team. Your account Signed in as Ada Lovelace Notes sync every hour. Change it in settings. Team plan.",
+      "errors": [],
+      "world": {
+        "bodies": {
+          "GET localhost:5173/api/me": "me"
+        },
+        "storage": [
+          "localStorage:token"
+        ],
+        "override": null
+      }
+    },
+    {
+      "id": "002",
+      "route": "/",
+      "auth": true,
+      "at": "/",
+      "variant": "error 500",
+      "endpoint": "GET localhost:5173/api/me",
+      "data": {
+        "status": 500
+      },
+      "signature": "hand-written-signed-in-error",
+      "text": "Team notes Sign in Notes shared by your team.",
+      "errors": [],
+      "world": {
+        "bodies": {
+          "GET localhost:5173/api/me": "me"
+        },
+        "storage": [
+          "localStorage:token"
+        ],
+        "override": {
+          "endpoint": "GET localhost:5173/api/me",
+          "status": 500
+        }
+      }
+    },
+    {
+      "id": "003",
+      "route": "/",
+      "auth": true,
+      "at": "/",
+      "signature": "hand-written-signed-in-again",
+      "text": "Team notes Notes shared by your team. Your account Signed in as Ada Lovelace Notes sync every hour. Change it in settings. Team plan.",
+      "errors": [],
+      "world": {
+        "bodies": {
+          "GET localhost:5173/api/me": "me"
+        },
+        "storage": [
+          "localStorage:token"
+        ],
+        "override": null
+      }
+    }
+  ],
+  "bodies": {
+    "me": {
+      "name": "Ada Lovelace",
+      "plan": "team"
+    }
+  }
+}

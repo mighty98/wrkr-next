@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "public/main.css",
+   "startLine": 45,
+   "endLine": 45,
+   "replacement": "  --text-light: #bbb;\n  --text-light-strong: #757575;"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1103,
+   "endLine": 1103,
+   "replacement": "  color: var(--text-light-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added the token --text-light-strong (#757575, 4.61:1) and pointed the footer .attribution rule at it, which fixes both footer spans; the Thinkster link needs no underline at about 3.45:1."
+}
