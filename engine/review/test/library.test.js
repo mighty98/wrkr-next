@@ -131,7 +131,7 @@ test('one schema: the package copy equals the repository schema', () => {
 
 // Real Claude Code over ACP (`--agent claude`): runs only when asked, because it needs a signed-in
 // Claude Code on this machine and spends from that plan. WRKR_E2E_CLAUDE=1 npm test
-test('--agent claude reviews a real change end to end', { skip: !process.env.WRKR_E2E_CLAUDE && 'set WRKR_E2E_CLAUDE=1 (needs a signed-in Claude Code)' }, async () => {
+test('--agent claude reviews a real change end to end', { skip: !process.env.WRKR_E2E_CLAUDE && 'needs a signed-in Claude Code, paid: set WRKR_E2E_CLAUDE=1' }, async () => {
   const BASE2 = { 'a.py': 'def total(xs):\n    s = 0\n    for i in range(len(xs)):\n        s += xs[i]\n    return s\n' };
   const HEAD2 = { 'a.py': 'def total(xs):\n    s = 0\n    for i in range(len(xs) - 1):\n        s += xs[i]\n    return s\n' };
   const r = await lib.review({ diff: diffOf(makeRepo(BASE2, HEAD2)), ai: 'agent:claude' });

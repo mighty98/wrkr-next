@@ -1,8 +1,8 @@
 # Heuristics register
 
-This page covers the accessibility checks and `wrkr verify`. It is not complete: code review, security
-and fix have word lists and chosen numbers of their own that are not written down here yet. An earlier
-version of this page said that every heuristic in the code was listed. That was wrong.
+This page covers the accessibility checks, `wrkr verify`, what is hidden from an AI, and `wrkr fix`. It is not
+complete: code review and security have word lists and chosen numbers of their own that are not written down here yet. An
+earlier version of this page said that every heuristic in the code was listed. That was wrong.
 
 The wrkr's rule: a **fail** must rest on a specification (WCAG success criterion, ACT rule, HTML or
 ECMAScript spec, W3C accname) or on a direct measurement in a real browser. Anything that rests on
@@ -202,6 +202,129 @@ while a server or the browser is at work; what nobody has been at work on for a 
 200 runs of one changed place are looked at an action, 400 parts of one value, two wrappers of a library around a
 function; a worker silent for 3 s is not waited for again; 2,000 timers fire in one go.
 
+## What calls what (engine/graph)
+
+The graph follows the code. What it cannot follow it is meant to call "not known" (null, `may`, `unseen`), and nothing is
+meant to be reported on that. Below is where a number or a list stands in the way.
+
+Numbers that are NOT said today. When one of them cuts, an answer is missing and nobody hears of it. Each has to be said
+or go.
+
+| ID | Where | What | Effect when it cuts |
+|---|---|---|---|
+| G1 | resolver.mjs `DEEP` 80, `EFFORT` 4,000 | Values inside values, and steps for one question, before values that hang on each other are settled as they are | A caller or a type is missing |
+| G2 | resolver.mjs, 40 | Calls whose values are looked at to learn what a parameter without a type is | The type is not known |
+| G3 | resolver.mjs, 12 (two places) | Classes that take in a trait or a module, looked at for a method the trait itself lacks | A method that only another of them has is missing |
+| G4 | resolver.mjs, 400 and 200 | Names under which one thing is looked for, and files that rename a name before it is too common to follow | A use under yet another name is missing |
+| G5 | ports/types.mjs, 40 | Types inside types that are opened up | The kind of the value is not known |
+| G6 | ports/text.mjs `WAYS` 64, `LOOKS` 2,000 | Texts one expression can be, expressions looked at for that | An address is not known |
+| G7 | ports/routers.mjs `FAR` 12 | Hands a router goes through | Its routes are missing |
+| G8 | ports/callers.mjs `FAR` 6 | Wrappers around a request | The outermost callers are missing |
+| G9 | routes/route.mjs, 16 prefixes; `routeLimits` 4,000 routes, 12 deep, 400 characters | Addresses one router can be reached under | Further addresses are missing |
+| G10 | routes/*.mjs, windows of 16 to 400 tokens or lines | How far apart the parts of a declaration may stand in the older readers, which read words and not the grammar | A route or a declaration written wider than that is missing |
+
+Numbers for memory. How much a project takes nobody can know before (two were measured: 3 to 4.4 and 5.2 to 7.5 bytes for each
+byte of facts). The look at a whole project (whole.mjs) begins with a guess of 5, and with half of what is free; at 70 percent
+of that it goes on in smaller parts, and when it dies of it another process does. What was asked while memory ran short is
+thrown away and asked again, so these numbers decide how long it takes and not what is found. A look that could not be started, or
+could not be written down, is not taken for one without memory: the user reads the real error. When the smallest part does not fit
+into all that is free, the user reads what was looked at and what was not.
+
+One number for memory still decides what is found. What a change leads to is opened in the process itself, up to a guess of 8
+bytes for each byte of facts, with a quarter kept free (load.mjs `roomNow`). Both versions share that room, and the changed
+files of both come first. Files beyond it are left out. A changed file is left out in both versions or in none, so that this
+does not look like a change; another file can be open in one and not in the other. The user reads that not everything that
+uses a change was looked at, and that requests were not compared with their routes, and no finding between two sides is told
+then. A changed file that could not be opened, for this or because it is too long, is named. What seems to be gone or
+not to fit is found all the same. In JavaScript, TypeScript, Python, Go and Java it is told as certain where every file that can
+have the name was read, also one that there was no room for in the graph: its text is read again (understood/, below). In the
+other languages nothing of this is certain yet (below), and the file that is not open and has the name is given as the reason (closed.js in
+engine/review/src/graph). In every other case it is told as "found, but not decided", with the file, near the top, and the check is neutral. Two ways are not seen by that: a
+name that a macro or a running program puts together, and a library whose names such a file brings in for everybody (C# `global using
+static`, Ruby `include` outside of a class). A project that needs less than the guess loses files that would have fitted. An earlier look that is brought forward to a later commit has the same room: when that is not enough the
+project is looked at as a whole, in a process of its own.
+
+What a finding of the graph that needs no AI ("verified") rests on. The graph finds what may be wrong: from facts, and a fact that
+was never taken down is missed by nobody. So everything such a finding rests on is read a second time, from the whole syntax of
+the files (engine/graph/understood, the same parser and grammars): each member of the class, each part of its head, each place
+where the name could be declared or be put, each condition around the call. All of it has to be of a kind that the reader of the
+language has worked out. Anything else, and every file that cannot be opened or not wholly be read, makes it "found, but not
+decided", with the place. What a reader knows is a list of what is understood. A gap in it costs a certain finding and makes none;
+understood.test.mjs gives every kind of thing in right programs, one after the other, a name that nobody has heard of, and none may turn out wrong.
+
+There is a reader for JavaScript, TypeScript, Go, Java and Python. In Rust, C#, Kotlin, C++, Ruby, PHP and Swift nothing of the
+first five rows is certain; it is told as not decided, "this language is not read closely enough to be certain".
+
+What the readers cannot see. A program or a tool that is not in the project can make each of these findings wrong:
+
+- A file that the build writes and that git neither has nor leaves out. Where a `.gitignore` of the project can take the file that is missing, it is not decided: for a file by its path, for a part of a Go package and for a TypeScript declaration by every line that can take such a file in that folder. A TypeScript declaration in another folder that git leaves out (`dist/`) is not looked for, nor a Java class in one (`target/`). Files that git has and that the graph leaves out as generated or copied are read.
+- Code that a program writes into a folder. Go's `//go:generate` is seen for the folder it stands in and for a folder or a file that it names; not where it names a file that is there with the line by which Go says that a program wrote it, for that file is read. That line ("Code generated ... DO NOT EDIT.") says who wrote this file, and not that the program writes nothing else: a second file that git does not have is not seen. A line that names no folder and writes elsewhere is not seen either; to stop at every such line would leave no certain finding in a project that has one anywhere. A Makefile is not read.
+- Python: a name that is worked out while the program runs and put on something of which it is not known what it is (`setattr(x, name, y)`; where `x` is known, it is not decided), and what a library from elsewhere puts into the project's own files. (That it can give a name to every file is seen: then a name without a value is never certain.) Of the library that comes with Python it is known by its manual which parts do so, understood/python/library.mjs.
+- Python: where the program is started. A folder around the file that asks is taken for the one its addresses begin in. For `python examples/run.py` that is `examples` itself: the folder of the project is not looked at, and a library of the same name that is installed is taken. Where the same address is in two folders of the project, and any line of it writes `sys.path` or `PYTHONPATH`, it is not decided.
+- Python: who touches a file from elsewhere is asked of the whole project (understood/python/touches.mjs): `sys.modules`, `sys.meta_path` and `sys.path_hooks`, `x.__dict__` and `vars(x)`, a text that is run, and the address of the file as a text that is handed to something. Not seen: an address that is put together (`"shop." + name`), or that comes from a file that is no Python; one word without a dot (`"pay"`) that is handed to a function of the project; a library that gives back the file by itself. What tests do is left out.
+- TypeScript: a library that is not in the project declares something for every object, or a name for every file. (Libraries themselves are not read, so a class that is made from one is never certain.)
+- TypeScript: a class that is given a method through one of its objects (`s.__proto__.far = f`, `Object.getPrototypeOf(s).far = f`). `Shelf.prototype` is looked at in every file of the program, for what is done with it there; a file that cannot be read counts as one that writes. Left out are only yarn itself and its plugins, where the project's yarn settings name them and nothing else does: they run in a process of their own.
+- JavaScript: a function that is handed `window` by another name and puts a name on it.
+- Java: a mark (`@...`) of `java.`, `javax.` or `jakarta.` is taken for one that writes no code. The tools that are run for marks can only write new files (JSR 269), but one that goes around that is not seen; only where a tool of the project itself names the mark is it not decided.
+
+- Java: another library from elsewhere that has a class of the same package and name, and comes first where the program is put together.
+- Rust, C++, Swift, Kotlin, C#, Ruby and PHP have no second reader: of them nothing is told as certain. Of Rust, C++ and Swift wrong arguments are not told at all.
+
+Settings are read the other way round: what is understood is kept, and any other entry of the part that decides where a name
+leads makes the answer not decided, with that entry as the place to look at. What is that part, and which entries of it send no
+name anywhere, is taken from the manuals and stands in tables: the options of TypeScript 5.9 (which/tsconfig.mjs; a test compares
+them with the compiler), the entries of a package.json and of yarn's settings (which/npm.mjs), of go.mod and go.work
+(which/go.mjs), of a dependency in Maven and in Gradle (which/maven.mjs, which/gradle.mjs), and of pyproject.toml for five tools
+that build packages (which/python.mjs). An entry that is missing in one of them costs a certain finding and makes none.
+
+Of settings that nobody can read here (`"extends": "@tsconfig/node20"`, a package from outside) it is asked what they could do to
+this one answer at all, and a test asks TypeScript itself. To `./pay`, where that file is there, nothing: `paths` and `baseUrl` are
+for names, `rootDirs` looks at the place itself first, and `moduleSuffixes` needs a file whose name begins like it (where one is
+there that gives the same name, it is not decided; that such a suffix could hold a slash is left out, the manual calls it a suffix of file names). A way to a file that is not there, and a name, they can send elsewhere: that
+is not decided, unless the project's own `paths` take the place of theirs.
+
+Which copy of a package is meant is asked as the language asks it (engine/graph/which). Go: the same module, `go.work` or a
+`replace` leads to the folder, and there is no copy in `vendor`. npm, yarn and pnpm: the package takes itself in, a `link:` or
+`file:` leads to the folder, or it is a member of the workspace and the version that is asked for is its own (`^`, `~`, `>=`,
+`*` and a whole version are understood), and no `resolutions`, `overrides` or other entry speaks of it. Java: both files are built by
+the same build file or by none, or the build file of the one that asks leads to the other: in Maven with the version that stands
+there, in Gradle as a project. Python: the one folder around the file that asks, a package before a file. Anything else
+is not decided.
+
+| Finding | Wrong when, and this is looked at | Wrong when, and this is not seen |
+|---|---|---|
+| A name is not exported where it is taken from | The file, or one it passes on from, gives it: also by a star, CommonJS, `globals()`, `__getattr__`, `declare module`, a type file beside it; another file puts it there; a library is passed on | See above |
+| A name is gone and still used | The same; another import, a variable or a parent class has the name; everybody is given it; the file takes in a whole library | See above |
+| A file is gone and still imported | Another file answers to the address, also one that could not be opened or of another kind; a library can have the name; the project's `.gitignore` names the file, so a program can write it; the import may fail without harm | A tool of the build writes the file or sends the address elsewhere, and its settings are not read by us |
+| Wrong arguments | Another version of the function takes them, in the class, in what it is made of or in what is made from it; a parent is not seen; a decorator is on it; a line of the project puts something else under the name | See above; a library puts something else there |
+| No such method | A program writes a part of the package; the class or a field has a mark that is not the language's own; a parent, a part or an addition of the class is not worked out; a condition says more about the value. In Python and in plain JavaScript it is never certain: the program may add it. In the languages without a reader it is not asked, and the report says so | See above |
+| Written twice | One stands in a condition, has a decorator, is a version or a property | (nothing known) |
+| The two sides of a request do not fit | A changed file could not be opened; one side is not known for certain | A proxy or a server of another project answers |
+
+Not explained: on a project of four files the first run of engine/graph/bench/little.mjs printed nothing within 60 seconds. It was
+started as `timeout 60 node engine/graph/bench/little.mjs <project> 1000`, directly after `.wrkr` had been removed. 69 later runs
+were fine, 48 of them four at a time. When a user reports a look that stands still, begin here.
+
+Limits that ARE said to the user when they cut: 120 seconds for the changed definitions of one review, 3,000 steps for one
+end of a connection, lines of more than 2,000 characters. 40 hands on the way to a value are said inside the graph (`unseen`),
+and no feature passes that on to the user yet.
+
+Tables. They state what a library, a language or a tool does by its own manual, as a type file would. What is missing from
+one is "not known", not "no".
+
+| ID | Where | What | Effect when it is incomplete |
+|---|---|---|---|
+| G11 | ports/standard.mjs | What the methods of the language and of the browser give back. Made from TypeScript's own lib files (standard.make.mjs), and a test compares the two | None known |
+| G12 | tests.mjs | Which files each test tool runs when nothing else is said, where its settings stand, and which libraries tests are written with. A package that is no test library but only used in tests is not in it. Compared with the tools by a test: Node, Playwright. Read once in the tool's own files: jest, vitest, pytest, unittest. The rest is from the manuals as remembered and not compared; the file says which | A test is read as product code |
+| G13 | tests.mjs `writtenWith` | `describe`, `it`, `test`, `suite` at the start of a line, called with a text, in a project whose test tool gives these words without an import, and not declared in the file | A file of another meaning with exactly this form is taken for a test |
+| G14 | tests.mjs `STARTS`, `VALUED` | The commands that only start another one (`npx`, `cross-env`, `nyc`), and the options of test tools and of Node that take a value | A test tool behind a command that is not in it is not seen; the value of an option is taken for a test |
+| G16 | commonjs.mjs | A CommonJS file is not seen as taken in where its address is worked out (`require(path)`, `path.join(...)`), stands in backticks, or is given to `require` under another name (`createRequire`, `module.require`, `jest.requireActual`). So what is put into it there is not seen. Nor is a function from another file that stands in the object and writes into `this` (`init: require('./init')`) | A name that is added in such a way is told as missing |
+| G17 | everybody.mjs | The names a language gives to every file, for "this name is gone and still used". JavaScript, Python and Java are asked of the tools themselves (everybody.make.mjs), and a test compares the JavaScript part. Go and Rust are from their specifications and not compared. For Kotlin, C#, Swift, C++, Ruby and PHP there is no list, the answer is "not known" where the language could have the name | A name of the language that is not in it is told as missing |
+| G18 | ways/index.mjs, cli/verify/drivers/written.js | The Behavior Book and verify still have an answer of their own to what a test is, by the name of the file | They and the review can say different things of one file |
+| G19 | ports/native.mjs `param` | What is at a way of names in a parameter is asked of who calls, but not when the way goes through the same name twice (`node.next.next`, `answer.data.data`): in a function that calls itself with `node.next` there is no end to it | Whether a method is the language's own is "not known" |
+| G20 | ports/native.mjs `outside` | What comes out of `JSON.parse` or of an answer counts as the language's own. What the program puts into it by the same name, in the same function, is seen (`s.items = new Store()`, `s.list.push(x)`, `Object.assign(s, x)`). Not seen: by another name for it, a part taken out of it, a class field, in a function it is handed to or that goes over its elements, after `.then`; and by the same name `s['items'] = x`, `[s.items] = [x]`, `Object.defineProperty`, `Reflect.set`, `Object.setPrototypeOf`, `push.call` and `push.apply`, what was put into a list and is read by `at(-1)`, `pop()` or `slice()`, and an own method laid on a list. Of 4,224 programs that were really run it said yes to 2,172, and 156 of those were wrong. Nothing that is told to a user hangs on it today; before `reaches` is used that has to be zero | A method of the project's own thing is taken for one of the language |
+| G15 | sources/tables.mjs, ports and routes tables | Which call of a library brings a value in, sends one out or answers a request | The place is not known as an entrance or an end |
+
 ## What is hidden from an AI (engine/secrets)
 
 This is still decided by names, not by what a value is used for; that is to be replaced. Until then, when unsure, it is
@@ -242,3 +365,50 @@ Exceeding a budget is recorded (checkErrors) and never turned into a finding.
 
 4.5:1 / 3:1 contrast, 24 px targets, 320 CSS px reflow, 200% text, text-spacing values (1.5 / 0.12em /
 0.16em / 2em), 3 s audio, 5 s moving content: all from WCAG 2.2.
+
+## What a team dismissed
+
+An AI reads whether the reason somebody gave holds for a finding of today, and names the line that shows it. Code only
+looks whether that line is there and whether the change itself brings it.
+
+- **The weak spot:** nobody checks that the line shows the reason. In ten tries with Haiku, December 2026, all ten were
+  right to hold the finding back, and three of them named the line of the finding itself, which shows nothing. There is
+  no rule against it, because now and then that line is the right one. Whatever is held back is told with its line.
+- **Chosen numbers:** one reader gets up to 200,000 characters of cases and findings; what does not fit is asked in
+  several goes, nothing is left out. It can look things up in six rounds, as much as it likes in each. What it could not
+  make sure of by then is shown.
+
+## Fix (`fix/`)
+
+What the fixer decides by a number, a list or a name today. "Applied" means that it can decide whether an edit is
+delivered as proven; everything else only shapes a suggestion or is a limit. Facts are at the end.
+
+**Applied**
+
+| What | Where | What can go wrong | What replaces it |
+|---|---|---|---|
+| Which checks measure the thing itself (colour, size, focus outline, tab order, underline of links in text) | fixers.js `MEASURED` | A list made by hand, by reading the checks. A check on it that measures less than it seems calls a wrong edit proven | Each check says itself what it measures |
+| "The same colour, lighter or darker": hue and saturation kept as HSL has them, give or take the rounding to eight bits | color.js `sameTint` | A definition, not a taste, and a strict one: a designer may see two of the project's greens as one colour and this does not. Then the edit is handed over | The second reader sees before and after |
+| A new focus outline is 2 pixels wide, 2 pixels away, in the colour of the text | fixers.js `fixFocus` | Visible, and perhaps not the project's look | The project's own focus style, seen on its other controls |
+| Which rule removes the outline or sizes a target: the selector is compared with the element's tag, id and classes | css.js `selectorTargets` | The wrong rule; then the finding stays, and the edit is not delivered | The browser says it, as it does for colours |
+| An element in a second scan is the same one when its tag reads the same without the attributes a fix sets, and the first 80 characters in it | prove.js `identity` | Two elements that read alike are one | Its mark |
+| Whether the project has a translation function: names of seven libraries and how their calls look, three calls | agent/conventions.js | An edit of a model is turned down, or text goes past the translation | The graph: what the texts on the page go through |
+| Which end-to-end specs run for a change: names of its files and pages in them | agent/gates.js `specsFor` | A spec that would have failed does not run | The graph says which spec reaches the file |
+| Which snapshots of tests may be written anew: only lines where class names or single declarations changed, or an attribute a fix changed | agent/gates.js `snapshotEdits` | A line that looks like a declaration and is content is let through | The snapshot written by the fixed copy, read by somebody |
+| Which parts of `npm test` are tests: the names of eight runners in its scripts | agent/gates.js `testSuites` | A runner nobody listed is not run; it is named in the report | Run every part, and see which one reports tests |
+| A test that fails with all fixes and passes the second time is taken for one that fails by chance | index.js `gate` | A fix that breaks something now and then passes | The unchanged copy run as often |
+| Whether a target's class rule is its own: the classes around it in the 3,000 characters before | fixers.js `fixTarget` | A size given to other elements too; it is measured, and pixels outside make it a suggestion | The browser says which rules match |
+| Fix memory: the same attributes and markup, or the same lines within 40 lines, is the same case; two failures end a template | agent/memory.js | For measured kinds only, and measured again each time | The line that decides, by its mark |
+| Without git: folders called `dist`, `build`, `out` and the like at the top are made by a build | copy.js `BUILT` | Somebody's own folder is not copied | Nothing: git says it |
+| What a model may change: accessibility attributes, for colours and sizes also style and class | agent/validate.js | A right edit is turned down | Stays: it keeps a model from changing more than was asked |
+
+**Limits**, said in the log or in FIXES.md: 2 explored states a fix is proven in and asked for its place in; 6 pages to
+find which fix made something worse; 15 measurements for that; 4 rounds of measuring what is left; 4,000 pixels of a page
+are compared; files over 512 KB are not read. Not said: of the files of a project the first 300 names go to the model that
+repairs review and security findings, and 60,000 characters of a file (code.js).
+
+**Only suggestions:** the last label within 600 characters before a field; the field's name for `autocomplete`; the page's
+language from letter statistics over at least 200 characters; the names of icons, shown as what is drawn.
+
+**Facts:** 4.5:1 and 3:1, large text from 24 px or 18.66 px bold, 24 by 24 px (WCAG 2.2); which tags of Vue, Svelte and
+Angular are not drawn; how test runners print a failure.
