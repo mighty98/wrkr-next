@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The page needs one h1 naming the page, but its wording is the authors' to write (rule 5 and 7: heading text is never written by the fixer). The finding points at public/index.html, which holds no page heading; the page's heading belongs in the app's page component, which was not shown. Which heading becomes the h1 is also an authors' decision.",
+ "sites": [],
+ "risk": "medium"
+}

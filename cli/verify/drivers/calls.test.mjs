@@ -6,22 +6,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { loadTypescript, changedRanges, scanModule, changedEntries, mineCalls, inputsFor, compareRuns, isCallable } from './calls.js';
+import { loadTypescript, changedLiterals, scanModule, changedEntries, mineCalls, inputsFor, compareRuns, isCallable } from './calls.js';
 import { verifyCalls } from './run-calls.js';
 import { runSide } from './guests.js';
 import { changes } from '../git.js';
 
 const ts = loadTypescript();
 
-test('changed ranges: both sides, pure insertions and deletions, literals of changed lines', () => {
-  const r = changedRanges([
+test('the literals of changed lines', () => {
+  const literals = changedLiterals([
     'diff --git a/x.js b/x.js', '--- a/x.js', '+++ b/x.js',
     '@@ -3,2 +3,3 @@ function f(a) {', '-  if (a > 5) return "big";', '+  if (a >= 5) return "large";',
     '@@ -10,0 +12,1 @@', '+  x();', '@@ -20 +21,0 @@', '-  // only a comment 99',
   ].join('\n'));
-  assert.deepEqual(r.head, [[3, 5], [12, 12], [21, 22]]);
-  assert.deepEqual(r.base, [[3, 4], [10, 11], [20, 20]]);
-  assert.deepEqual(new Set(r.literals), new Set(['big', 5, 'large']));
+  assert.deepEqual(new Set(literals), new Set(['big', 5, 'large']));
 });
 
 test('which exports a change reaches: CJS object, ES exports, helpers, constants, static methods', { skip: !ts }, () => {
@@ -42,11 +40,30 @@ test('which exports a change reaches: CJS object, ES exports, helpers, constants
   assert.deepEqual(paths([[1, 1]]), ['clamp'], 'a constant change reaches the export reading it');
   assert.deepEqual(paths([[7, 7]]), [], 'an unexported function nobody exported calls reaches nothing');
   assert.deepEqual(paths([[9, 9]]), ['inline']);
-  assert.deepEqual(paths([[8, 8]]), ['Box.make']);
+  assert.deepEqual(paths([[8, 8]]), ['Box', 'Box.make'], 'and what making one does');
   const cls = scanModule(ts, 'class Res {\n  constructor(r) { this.r = r; }\n  get(n) {\n    return this.r[n];\n  }\n  #hidden() { return 1; }\n}\nmodule.exports = Res;', 'res.js');
   assert.deepEqual(changedEntries(cls, [[4, 4]]).map((e) => [e.path.join('.'), e.method]), [['', 'get']], 'an instance method of an exported class');
   const esm = scanModule(ts, 'export function a(x) { return x; }\nexport default function b(y) { return y; }\nconst c = (z) => z;\nexport { c as see };', 'm.ts');
   assert.deepEqual(changedEntries(esm, [[1, 4]]).map((e) => e.path.join('.')).sort(), ['a', 'default', 'see']);
+});
+
+test('a changed line belongs to an export however that is written', { skip: !ts }, () => {
+  const reaches = (text, ...lines) => { const scan = scanModule(ts, text.join('\n'), 'm.ts'); return lines.map((l) => changedEntries(scan, [[l, l]]).map((e) => [e.path.join('.'), e.method, e.construct && 'new'].filter(Boolean).join(' ')).sort()); };
+  assert.deepEqual(reaches(['export class Till {', '  limit = 5;', '  get open() {', '    return 1;', '  }', '  constructor(n) {', '    this.n = n;', '  }', '  pay(n) {', '    return n;', '  }', '  static most = 9;', '}'], 2, 4, 7, 10, 12),
+    [['Till new', 'Till pay'], ['Till new', 'Till pay'], ['Till new', 'Till pay'], ['Till pay'], ['Till.most']]);
+  assert.deepEqual(reaches(['const slow = (n) => n * 2;', 'export const quick = memo(slow);', 'export const { a, b: [c] } = parts();', 'export const table = {', '  one: 1,', '  get two() { return 2; },', '  three() { return 3; },', '};', 'export enum Kind { A = 1 }'], 1, 2, 3, 5, 6, 7, 9),
+    [['quick'], ['quick'], ['a', 'c'], ['table.one'], ['table.two'], ['table.three'], ['Kind']]);
+  assert.deepEqual(reaches(['export default {', '  price(n) { return n; },', '  rate: 2,', '};'], 2, 3), [['default.price'], ['default.rate']]);
+  assert.deepEqual(reaches(['export default class {', '  pay() { return 1; }', '}'], 2), [['default pay']]);
+  assert.deepEqual(reaches(['export default wrap(() => {', '  return 1;', '});'], 2), [['default']]);
+  assert.deepEqual(reaches(['function A(n) { this.n = n; }', 'A.prototype.pay = function () {', '  return 1;', '};', 'module.exports = A;'], 1, 3), [['', 'pay'], ['pay']]);
+  assert.deepEqual(reaches(['exports.go = wrap(1);', 'module.exports.at = 5;'], 1, 2), [['go'], ['at']]);
+  assert.deepEqual(reaches(['export interface A {', '  a: string;', '}', '', '// a word', 'export const f = (', '  a: string,', ') => a;'], 2, 4, 5, 7), [[], [], [], ['f']]);
+  const turned = scanModule(ts, 'const n = () => 1, m = () => 2;\nmodule.exports = { n, m };', 'm.js');
+  assert.deepEqual(changedEntries(turned, [[2, 2]], { turned: new Set(['["m"]']) }).map((e) => e.path[0]), ['m'], 'a name that stands for something else now');
+  const scan = scanModule(ts, "import { a, b } from './x';\nexport const f = () => a();\nexport const g = () => b();\nexport { c as d } from './y';\n", 'm.ts');
+  assert.deepEqual([...scan.imports], [['a', 'a of ./x'], ['b', 'b of ./x'], ['export d', 'c of ./y']]);
+  assert.deepEqual(changedEntries(scan, [], { other: new Set(['b', 'export d']) }).map((e) => e.path[0]), ['g', 'd'], 'a name of another module that is not the same any more');
 });
 
 test('inputs: literal calls the repo makes, names resolved in scope; variations around them', { skip: !ts }, () => {
@@ -95,6 +112,9 @@ test('shapes: merged from both sides, made concrete, one leaf varied at a time',
   assert.ok(own.some((v) => v[0].path === 'path' && v[0].request.url === 'url' && v[0].name === 'name'), JSON.stringify(own.slice(0, 3)));
   // The falsy round (one value, unread fields left out) never clones a left-out marker.
   assert.deepEqual(valuesFromShape({ k: { 0: { t: { array: 1 }, e: {} } } }, ['x'], { max: 1, falsy: true }).length, 1);
+  // More places than are varied: that is said.
+  const wide = (n) => { const said = []; valuesFromShape({ k: { 0: { k: Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}`, { t: { string: 1 } }])) } } }, ['x'], { cut: (all) => said.push(all) }); return said; };
+  assert.deepEqual([wide(32), wide(40)], [[], [40]]);
 });
 
 test('runner: what a call leaves behind (a file it wrote, an argument it filled in) is part of its answer', { skip: !ts }, async () => {
@@ -116,8 +136,8 @@ test('runner: what a call leaves behind (a file it wrote, an argument it filled 
     const at = (c, i) => results[c][i];
     assert.deepEqual(at(0, 0).effects.files, { 'reports/': 'folder', 'reports/r.xml': '<case class="a.bru"/> at <tmp>' + path.sep + 'r.xml' }, JSON.stringify(results));
     assert.deepEqual(Object.keys(at(0, 1).effects.files), ['reports/', 'reports/r.xml'], 'each input starts from an empty folder');
-    assert.deepEqual(at(1, 0).effects, { args: [{ url: 'u', headers: { 'x-id': '1' } }] });
-    assert.deepEqual(at(2, 0).effects, { args: [1] }, 'nothing changed: the argument as it was given');
+    assert.deepEqual(at(1, 0).effects, { args: [{ url: 'u', headers: { 'x-id': '1' } }], world: {}, beside: '' });
+    assert.deepEqual(at(2, 0).effects, { args: [1], world: {}, beside: '' }, 'nothing changed: the argument as it was given');
     assert.deepEqual((await runSide(job)).results[0][0], at(0, 0), 'the same on every run (the temp folder reads as <tmp>)');
     assert.match(effectsText(at(0, 0).effects, at(0, 1).effects), /reports\/r\.xml it had .*a\.bru.* before and has .*b\.bru.* now/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -129,13 +149,16 @@ test('compare: only inputs both runs of each side agree on; a crash is hard only
   const err = { ok: false, error: { name: 'TypeError', message: 'x' } };
   const base = [[v(1), v(2), v('t1'), v(4)], [v(1), v(2), v('t2'), v(4)]];
   const head = [[err, err, v('t3'), v(5)], [err, err, v('t3'), v(5)]];
-  const d = compareRuns({ inputs, base, head });
+  // Every input ends somewhere: the third one does not give the same twice on base, which says nothing about the change.
+  const rows = compareRuns({ inputs, base, head }), differ = (all) => all.filter((r) => r.end === 'differs');
+  assert.deepEqual(rows.map((r) => r.end), ['differs', 'differs', 'chance', 'differs']);
+  const d = differ(rows);
   assert.deepEqual(d.map((x) => [x.input.args[0], x.kind, x.hard]), [[1, 'throws', true], [2, 'throws', false], [4, 'value', false]]);
   // The same value, but a different file or argument left behind: a difference too, never hard.
   const fx = (f) => ({ ok: true, value: { $: 'undefined' }, ...(f ? { effects: { files: { 'r.xml': f } } } : {}) });
   const e = compareRuns({ inputs: [{ args: [1], mined: true }, { args: [2], mined: true }], base: [[fx('a'), fx('a')], [fx('a'), fx('a')]], head: [[fx('b'), fx('a')], [fx('b'), fx('a')]] });
-  assert.deepEqual(e.map((x) => [x.input.args[0], x.kind, x.hard]), [[1, 'effects', false]]);
-  assert.ok(isCallable('packages/x/src/a.ts') && !isCallable('packages/x/src/a.test.ts') && !isCallable('dist/a.js') && !isCallable('src/__tests__/a.js'));
+  assert.deepEqual(differ(e).map((x) => [x.input.args[0], x.kind, x.hard]), [[1, 'effects', false]]);
+  assert.ok(isCallable('packages/x/src/a.ts') && isCallable('build/a.js') && !isCallable('src/a.d.ts') && !isCallable('src/a.css'));
 });
 
 test('the test case around a call: the whole it()/test() block, or nothing outside one', { skip: !ts }, async () => {
@@ -154,7 +177,7 @@ test('runner: Electron main-process code gets real paths and no renderer modules
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('runner: called code writes, moves or deletes only in the temp folder', { skip: !ts }, async () => {
+test('runner: called code writes, moves or deletes only in its own folder, whatever way it takes', { skip: !ts }, async () => {
   const { encode } = await import('./calls.js');
   const root = fs.mkdtempSync(path.join(os.homedir(), '.wrkr-guard-'));
   try {
@@ -166,13 +189,72 @@ test('runner: called code writes, moves or deletes only in the temp folder', { s
       "  put: (dir) => { fs.writeFileSync(path.join(dir, 'new.txt'), 'x'); return 'written'; },",
       "  later: async (dir) => { await fs.promises.unlink(path.join(dir, 'keep.txt')); return 'gone'; },",
       "  scratch: () => { const f = path.join(os.tmpdir(), 'wrkr-guard-ok.txt'); fs.writeFileSync(f, 'ok'); fs.unlinkSync(f); fs.writeFileSync('here.txt', 'ok'); return 'ok'; },",
+      "  report: (dir) => { process.report.writeReport(path.join(dir, 'new.txt')); return 'written'; },",
+      "  heap: (dir) => { require('v8').writeHeapSnapshot(path.join(dir, 'new.txt')); return 'written'; },",
+      "  inner: (dir) => { process.binding('fs'); return 'there'; },",
+      "  database: (dir) => { new (require('node:sqlite').DatabaseSync)(path.join(dir, 'new.txt')).exec('create table a (b)'); return 'written'; },",
+      "  thread: (dir) => { new (require('worker_threads').Worker)('', { eval: true }); return 'started'; },",
+      "  leave: (dir) => { process.chdir(dir); fs.writeFileSync('new.txt', 'x'); return 'written'; },",
+      "  quiet: (dir, n) => { try { fs.writeFileSync(path.join(dir, `new${n}.txt`), 'x'); } catch {} return 'done'; },",
+      "  link: () => { try { fs.symlinkSync('a', 'b'); } catch {} return 'done'; },",
       "};", ''].join('\n'));
-    const dir = encode([root]);
-    const { results } = await runSide({ root, file: 'tool.js', calls: ['wipe', 'put', 'later', 'scratch'].map((n) => ({ path: [n], inputs: [n === 'scratch' ? '[]' : dir] })) });
-    for (const c of [0, 1, 2]) assert.match(results[c][0]?.error?.message ?? '', /EACCES/, JSON.stringify(results));
-    assert.equal(results[3][0]?.value, 'ok', JSON.stringify(results));
+    const dir = encode([root]), ways = ['wipe', 'put', 'later', 'report', 'heap', 'inner', 'database', 'thread', 'leave'];
+    const { results } = await runSide({ root, file: 'tool.js', calls: [...ways.map((n) => ({ path: [n], inputs: [dir] })), { path: ['scratch'], inputs: ['[]'] }, { path: ['quiet'], inputs: [encode([root, 1]), encode([root, 2])] }, { path: ['link'], inputs: ['[]'] }] }), [scratch, quiet, link] = results.slice(ways.length);
+    ways.forEach((n, i) => assert.equal(results[i][0]?.ok, false, `${n}: ${JSON.stringify(results[i])}`));
+    assert.equal(scratch[0]?.value, 'ok', JSON.stringify(scratch));
+    // Refused, and the code goes on without a word: what it was to write is compared, and what was no write is said.
+    assert.match(JSON.stringify(quiet[0].effects.calls), /<root>.*new1\.txt/);
+    assert.match(JSON.stringify(quiet[1].effects.calls), /<root>.*new2\.txt/);
+    assert.match(String(link[0].unread), /what Node refuses here/);
     assert.equal(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8'), 'mine');
-    assert.ok(!fs.existsSync(path.join(root, 'new.txt')) && !fs.existsSync(path.join(root, 'here.txt')));
+    assert.deepEqual(fs.readdirSync(root).sort(), ['keep.txt', 'tool.js']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('runner: a library in machine code is not loaded: a file that needs one is said not to load, and where one is done without, that is said', { skip: !ts }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-native-'));
+  try {
+    fs.writeFileSync(path.join(root, 'fast.node'), 'machine code');
+    fs.writeFileSync(path.join(root, 'needs.js'), "const fast = require('./fast.node');\nmodule.exports.f = () => fast.f();\n");
+    fs.writeFileSync(path.join(root, 'without.js'), "let fast = null;\ntry { fast = require('./fast.node'); } catch {}\nmodule.exports.f = () => (fast ? fast.f() : 1);\n");
+    const of = (file) => runSide({ root, file, calls: [{ path: ['f'], inputs: ['[]'] }] });
+    assert.match((await of('needs.js')).load?.message ?? '', /native addon/);
+    const { results: [[r]] } = await of('without.js');
+    assert.equal(r.value, 1);
+    assert.match(String(r.unread), /fast\.node, a library in machine code, which is not loaded here/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('runner: called code gets nothing started and sends nothing out, and what it asked for is part of its answer', { skip: !ts }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-start-'));
+  try {
+    fs.writeFileSync(path.join(root, 'child.js'), "require('fs').writeFileSync(process.argv[2] ?? require('worker_threads').workerData, 'x');\n");
+    fs.writeFileSync(path.join(root, 'tool.js'), [
+      "const cp = require('node:child_process'), { Worker } = require('worker_threads'), dgram = require('dgram'), net = require('net'), dns = require('dns');",
+      "const at = (n) => require('path').join(__dirname, n), node = process.execPath, over = (c) => new Promise((ok, no) => { c.on('error', no); c.on('exit', ok); });",
+      'const line = (n) => `"${node}" "${at(\'child.js\')}" "${at(n)}"`;',
+      'const ways = {',
+      "  execFileSync: (n) => cp.execFileSync(node, [at('child.js'), at(n)]),",
+      "  spawnSync: (n) => { const r = cp.spawnSync(node, [at('child.js'), at(n)]); if (r.error) throw r.error; },",
+      '  execSync: (n) => cp.execSync(line(n)),',
+      "  spawn: (n) => over(cp.spawn(node, [at('child.js'), at(n)])),",
+      '  exec: (n) => new Promise((ok, no) => cp.exec(line(n), (e) => (e ? no(e) : ok()))),',
+      "  fork: (n) => over(cp.fork(at('child.js'), [at(n)])),",
+      "  worker: (n) => over(new Worker(at('child.js'), { workerData: at(n), argv: [] })),",
+      "  send: (n) => new Promise((ok, no) => { const s = dgram.createSocket('udp4'); s.send(n, 9, '192.0.2.1', (e) => { s.close(); e ? no(e) : ok(); }); }),",
+      "  connect: (n) => over(net.connect({ host: '192.0.2.1', port: Number(n.at(-1)) })),",
+      '  lookup: (n) => new Promise((ok, no) => dns.lookup(`${n}.invalid`, (e) => (e ? no(e) : ok()))),',
+      '};',
+      'module.exports.go = (way, n) => ways[way](way + n);', ''].join('\n'));
+    const ways = ['execFileSync', 'spawnSync', 'execSync', 'spawn', 'exec', 'fork', 'worker', 'send', 'connect', 'lookup'];
+    const { results: [all] } = await runSide({ root, file: 'tool.js', calls: [{ path: ['go'], inputs: ways.flatMap((w) => [1, 2].map((n) => JSON.stringify([w, n]))) }] });
+    assert.deepEqual(fs.readdirSync(root).sort(), ['child.js', 'tool.js'], 'nothing it started did anything');
+    ways.forEach((w, i) => {
+      const [one, two] = all.slice(2 * i, 2 * i + 2), asked = (r) => JSON.stringify(r?.effects?.calls ?? null);
+      assert.ok(one?.error, `${w}: ${JSON.stringify(one)}`);
+      assert.notEqual(asked(one), 'null', `${w}: ${JSON.stringify(one)}`);
+      assert.notEqual(asked(one), asked(two), `${w} asked for something else: ${asked(one)}`);
+    });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

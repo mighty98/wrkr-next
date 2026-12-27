@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The field asks for the user's own username when registering (aria-label 'Username'), so it takes the HTML autocomplete token 'username'. Add autocomplete=\"username\" to the input. Nothing else on the page changes.",
+ "sites": [
+  {
+   "file": "src/pages/Register.vue",
+   "startLine": 28,
+   "endLine": 35,
+   "change": "add autocomplete=\"username\" to the username input"
+  }
+ ],
+ "risk": "low"
+}
