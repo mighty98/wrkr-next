@@ -71,5 +71,6 @@ fixed finding. Prices are per million tokens in `pricing.js`. Cache writes are 1
 ## Tests and benchmarks
 
 - `node fix/agent/test.mjs`: pricing, cap, validator guards, memory templates, provider fallback.
-- `node bench/fix/agent-run.mjs`: the fixture `bench/fix/agent-apps/react-i18n` twice, with a scripted model (no cost). The second run starts from the first run's memory.
-- `node bench/fix/real-agent.mjs <repos> <out> --max-cost USD`: the real repositories of [RESULTS-real.md](../RESULTS-real.md), run twice each, with the independent `git apply` check. Results are in [RESULTS-agent.md](../RESULTS-agent.md).
+- `node fix/bench/real.mjs <projects> <out> --get yes --answers fix/bench/answers`: real open-source projects, with the independent
+  `git apply` check. The questions for the model are written to files, and what stands beside them as an answer is used: no paid
+  call. `--ai key` asks with your key instead; `--with` runs the same with a released version, to compare.
