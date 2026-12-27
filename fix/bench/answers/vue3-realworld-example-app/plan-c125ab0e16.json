@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "index.html only holds the empty #app mount point. Vue renders the header, the router view and the footer inside it, so putting <main> on #app would also wrap the navigation and footer. The element that holds only the page's main content is the router-view wrapper in the app layout, which is not in this file and was not shown. Which part is the main content is an authors' decision (rule 7).",
+ "sites": [],
+ "risk": "high"
+}

@@ -11,7 +11,7 @@
 // The result is the minimal character edit, in fix/plan.js's edit format.
 import { readFileSync } from 'node:fs';
 import { readTag } from '../source.js';
-import { parseColor, ratio } from '../color.js';
+import { parseColor, ratio, sameTint } from '../color.js';
 
 const A11Y_ATTRS = /^(aria-[\w-]+|alt|role|for|htmlFor|id|tabindex|tabIndex|lang|title|autocomplete|autoComplete|scope|headers|type|i18n(-[\w-]+)?|focusable)$/;
 const STYLE_ATTRS = /^(style|class|className|sx)$/;
@@ -73,6 +73,14 @@ function visibleWords(text) {
   return s.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
 }
 const attrKey = (a) => a.name ?? a.raw;
+// Lines of a file with the tags they begin or end in: one attribute on a line of its own is no text, and what it belongs to
+// says whether it may change.
+function wholeTags(text, from, to) {
+  let a = from, b = to;
+  for (let i = text.lastIndexOf('<', from - 1); i >= 0 && i > from - 4000; i = i ? text.lastIndexOf('<', i - 1) : -1) { const t = readTag(text, i); if (t && t.end > from) a = i; }
+  for (let i = text.lastIndexOf('<', to - 1); i >= a; i = i ? text.lastIndexOf('<', i - 1) : -1) { const t = readTag(text, i); if (t && t.end > b) b = t.end; }
+  return text.slice(a, b);
+}
 
 function checkMarkup(oldText, newText, { family, conv }) {
   const ow = visibleWords(oldText), nw = visibleWords(newText);
@@ -197,6 +205,15 @@ export function plannedProblem(all, mine, { known = new Map(), links = null } = 
   return null;
 }
 
+// The text colour a contrast fix ends with: { was, now, same }. same: it is the old one lighter or darker; 'grey turned green'
+// passes every check and is another design. `now` is null when the edit does not say it plainly.
+export function newColour(edits, was, known = new Map()) {
+  const old = parseColor(was), text = edits.map((e) => e.newLines ?? e.text).join('\n'), defs = new Map([...known, ...[...text.matchAll(/(--[\w-]+)\s*:\s*([^;}\n]+)/g)].map((m) => [m[1], m[2].trim()])]);
+  const value = (v, n = 0) => { const m = /^var\(\s*(--[\w-]+)/.exec(v); return !m ? v : n < 9 && defs.has(m[1]) ? value(defs.get(m[1]), n + 1) : null; };
+  const set = [...text.matchAll(/(?:^|[\s;{"'])color\s*[:=]\s*["']?([^;}"'\n]+)/g)].map((m) => value(m[1].replace(/!important/, '').trim())), now = set.map((v) => v && parseColor(v));
+  return { was, now: set.find(Boolean) ?? null, same: !!(old && now.length && now.every((c) => c && sameTint(old, c))) };
+}
+
 // The lowest brace depth reached reading the text (below 0: it closes a block opened before it).
 function lowestDepth(text) {
   let d = 0, low = 0;
@@ -294,7 +311,7 @@ export async function validateChange(changes, sites, windows, { family, conv }) 
         if (why) return { ok: false, why: `${rel}:${c.startLine}: ${why}` };
       }
       if (!/\.(css|scss|less|sass|json|ya?ml)$/.test(rel)) {
-        const why = checkMarkup(oldLines, repl, { family, conv });
+        const why = checkMarkup(wholeTags(text, s, e), wholeTags(text.slice(0, s) + repl + text.slice(e), s, s + repl.length), { family, conv });
         if (why) return { ok: false, why: `${rel}:${c.startLine}: ${why}` };
       }
       next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);
