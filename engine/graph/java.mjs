@@ -1,5 +1,5 @@
 // Java files to facts, and what Java needs from the resolver.
-import { endOf, field, grammar, joined, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, kids, lineOf, noted, text } from './parse.mjs';
 
 export const extensions = ['.java'];
 
@@ -47,6 +47,7 @@ function moduleOf(root, path) {
 
 const TYPES = new Set(['class_declaration', 'interface_declaration', 'enum_declaration', 'record_declaration', 'annotation_type_declaration']);
 const marks = (n) => { const m = kids(n).find((x) => x.type === 'modifiers'); return { text: m ? m.text : '', notes: m ? kids(m).filter((x) => /annotation$/.test(x.type)).map((x) => field(x, 'name').text.split('.').pop()) : [] }; };
+const notesOf = (n) => { const m = kids(n).find((x) => x.type === 'modifiers'); return m ? kids(m).filter((x) => /annotation$/.test(x.type)) : []; };
 function typeParams(n, x) {
   x.tps = []; x.bounds = [];
   const tps = field(n, 'type_parameters') || kids(n).find((c) => c.type === 'type_parameters');
@@ -54,7 +55,7 @@ function typeParams(n, x) {
 }
 
 function classOf(n, at) {
-  const name = field(n, 'name').text, c = { ...blank(name, at.q + name, n), bases: [], fields: [], kind: n.type.split('_')[0], static: / ?static /.test(` ${marks(n).text} `) };
+  const name = field(n, 'name').text, c = { ...blank(name, at.q + name, n), bases: [], fields: [], kind: n.type.split('_')[0], static: / ?static /.test(` ${marks(n).text} `), ...noted(notesOf(n)) };
   typeParams(n, c);
   const sup = field(n, 'superclass');
   if (sup) c.bases.push(...kids(sup).map(type));
@@ -68,6 +69,8 @@ function classOf(n, at) {
     c.fields.push({ n: id, t, e: null });
     c.fns.push(implied(id, c, p, t));
   }
+  // the constructor a record has without a word: it takes each of its fields
+  if (c.kind === 'record') { const f = implied('<init>', c, n, null); f.is.ctor = true; c.fns.push(f); }
   body(field(n, 'body'), own);
   const notes = marks(n).notes, all = notes.some((x) => ['Data', 'Value', 'Getter'].includes(x));
   for (const f of c.fields) if (f.t && (all || f.notes?.includes('Getter')) && !f.static) for (const g of [`get${f.n[0].toUpperCase()}${f.n.slice(1)}`, `is${f.n[0].toUpperCase()}${f.n.slice(1)}`]) if (!c.fns.some((x) => x.name === g)) c.fns.push(implied(g, c, n, f.t));
@@ -86,7 +89,7 @@ function body(n, at) {
       annotations(m, at);
       for (const d of kids(m)) if (d.type === 'variable_declarator') {
         const v = field(d, 'value'), e = v && expr(v, at, t);
-        at.cls.fields.push({ n: field(d, 'name').text, t: field(d, 'dimensions') ? { k: 'seq', t } : t, e: e ? { k: 'expr', e } : null, static: /\bstatic\b/.test(text), notes });
+        at.cls.fields.push({ n: field(d, 'name').text, t: field(d, 'dimensions') ? { k: 'seq', t } : t, e: e ? { k: 'expr', e } : null, static: /\bstatic\b/.test(text), notes, ...noted(notesOf(m)) });
       }
     } else if (m.type === 'enum_constant') {
       const name = field(m, 'name').text, args = field(m, 'arguments'), inner = field(m, 'body');
@@ -129,7 +132,7 @@ function params(ps, f, at) {
     if (p.type !== 'formal_parameter' && p.type !== 'spread_parameter') continue;
     annotations(p, at);
     const rest = p.type === 'spread_parameter', d = rest ? kids(p).find((x) => x.type === 'variable_declarator') : p, t = type(rest ? kids(p).find((x) => x.type !== 'modifiers' && x.type !== 'variable_declarator') : field(p, 'type'));
-    f.params.push({ n: (field(d, 'name') || kids(d)[0]).text, t: field(p, 'dimensions') ? { k: 'seq', t } : t, rest: rest ? 'seq' : null });
+    f.params.push({ n: (field(d, 'name') || kids(d)[0]).text, t: field(p, 'dimensions') ? { k: 'seq', t } : t, rest: rest ? 'seq' : null, ...noted(notesOf(p)) });
   }
 }
 
@@ -238,10 +241,10 @@ function expr(n, at, want) {
     case 'array_access': { const e = { k: 'sub', o: expr(field(n, 'array'), at), i: null }; expr(field(n, 'index'), at); return e; }
     case 'assignment_expression': {
       const left = field(n, 'left'), e = expr(field(n, 'right'), at);
-      if (left.type === 'identifier') { const f = { k: 'name', n: left.text, line: lineOf(left), store: true }; at.fn.refs.push(f); at.fn.binds.push({ to: left.text, v: { k: 'expr', e, set: true } }); } else expr(left, at);
+      if (left.type === 'identifier') { const f = { k: 'name', n: left.text, line: lineOf(left), store: true }; at.fn.refs.push(f); at.fn.binds.push({ to: left.text, v: { k: 'expr', e, set: true } }); } else { const v = expr(left, at); if (v?.k === 'attr' && e) (at.fn.stores ||= []).push({ to: v, e }); }
       return e;
     }
-    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at), op = field(n, 'operator')?.text; const t = /^(&&|\|\||[<>]=?|[=!]=)$/.test(op) ? 'boolean' : /"/.test(n.text) ? 'String' : 'number'; return op === '+' ? { ...joined(l, r) || { k: 'lit', p: [l, r] }, t } : { k: 'lit', t }; }
+    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at), op = field(n, 'operator')?.text; compared(at, op, l, r, n); const t = /^(&&|\|\||[<>]=?|[=!]=)$/.test(op) ? 'boolean' : /"/.test(n.text) ? 'String' : 'number'; return op === '+' ? { ...joined(l, r) || { k: 'lit', p: [l, r] }, t } : { k: 'lit', t }; }
     case 'ternary_expression': expr(field(n, 'condition'), at); return { k: 'any', e: many([field(n, 'consequence'), field(n, 'alternative')]) };
     case 'cast_expression': { const v = expr(kids(n).at(-1), at), t = type(field(n, 'type')); return t ? { k: 'cast', t, e: v } : { k: 'lit', t: field(n, 'type').text }; }
     case 'instanceof_expression': {
