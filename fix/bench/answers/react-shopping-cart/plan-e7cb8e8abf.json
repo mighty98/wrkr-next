@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The h4 at Recruiter.tsx:13 is skipping a level, but the correct level depends on the heading outline above it, which is not shown, and the page itself has no h1 (see the other finding). The h4 has no class, and its look comes from styled-components rules in style.ts, which were not shown, so changing the tag may change the look. The authors must confirm the intended structure (rule 23 and rule 7).",
+ "sites": [],
+ "risk": "medium"
+}
