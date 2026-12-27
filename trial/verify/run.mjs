@@ -181,7 +181,7 @@ async function one({ name, id, from, code, out, apps, round }) {
     if (side) row.slowed = slowDown(code, side, SLOW, where);
     const { verifyLocal } = await import(pathToFileURL(join(code, 'cli/verify/index.js')).href);
     const r = await verifyLocal({ root: dir, base: 'base0', start, login: app.login ?? null, provider: null, world: false, ...(twice ? { calls: false } : {}), log: hear });
-    Object.assign(row, { compared: r.compared, exercised: r.exercised ?? null, skipped: r.skipped, screens: r.screens, flows: r.flows, walks: r.walks, read_only: r.read_only, not_compared: r.not_compared, notes: r.notes, findings: r.findings });
+    Object.assign(row, { compared: r.compared, exercised: r.exercised ?? null, skipped: r.skipped, screens: r.screens, flows: r.flows, walks: r.walks, read_only: r.read_only, not_compared: r.not_compared, open: r.open, notes: r.notes, findings: r.findings });
     if (side && (!row.slowed.pages || row.slowed.unknown)) row.error = `the slow side was not to be told: ${row.slowed.unknown ? `a page was opened at ${row.slowed.unknown}` : 'none of its pages was opened'}`;
     // nothing found because nothing was compared is not a quiet result
     if (!r.findings.length && (r.skipped || r.compared === false)) row.error = `nothing was compared: ${r.skipped || r.notes?.join(' ') || 'no reason given'}`;
