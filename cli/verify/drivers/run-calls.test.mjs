@@ -24,7 +24,7 @@ async function changed(before, after, file = 'src/a.js', others = {}) {
     put(after); git('commit', '-qam', 'after');
     const r = await verifyCalls({ root, change: changes(root, 'main'), log: process.env.WRKR_DEBUG ? console.error : undefined });
     if (process.env.WRKR_DEBUG) console.error(r.notes, r.findings.map((f) => f.message));
-    return Object.assign(r.findings.map((f) => f.message), { called: /called with \d+ inputs, same answers/.test(r.notes.join('\n')) });
+    return Object.assign(r.findings.map((f) => f.message), { said: r.notes.join('\n'), called: /called with \d+ inputs: (?:what they returned|alike)/.test(r.notes.join('\n')) });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -33,6 +33,132 @@ test('a function it is given is asked once more than before', async () => {
     'export async function save(row, store) {\n  await store.write(row.id, row);\n  return row.id;\n}\n',
     'export async function save(row, store) {\n  await store.write(row.id, row);\n  await store.write(row.id, row);\n  return row.id;\n}\n');
   assert.match(m, /it called write\(\) once before and calls it twice now/);
+});
+
+// What a call leaves for later: [what it is, the code, what is said of 10 turned into 99].
+const LATER = [
+  ['a timer calls back', (x) => `export function save(n, done) {\n  setTimeout(() => done(null, n + ${x}), 5000);\n}\nsave(1);\n`, /it called done\(\)|was given .*10.* before and is given .*99/],
+  ['the answer is filled in', (x) => `export function list(n) {\n  const out = [n];\n  Promise.resolve().then(() => out.push(${x}));\n  return out;\n}\nlist(1);\n`, /later, in its answer, .*it had 10 before and has 99 now/],
+  ['the clock moves on', (x) => `export async function slow(n) {\n  const from = Date.now();\n  await new Promise((done) => setTimeout(done, ${x}));\n  return n + Date.now() - from;\n}\nslow(1);\n`, /it had 11 before and has 100 now/],
+  ['nobody catches it', (x) => `export function go(n) {\n  Promise.reject(new Error('no ${x}'));\n  return n;\n}\ngo(1);\n`, /something it leaves for later failed with Error: no 10 before and with Error: no 99 now/],
+];
+for (const [name, text, says] of LATER) test(`later: ${name}`, async () => { const found = await changed(text(10), text(99)); assert.equal(found.length, 1); assert.match(found[0], says); });
+
+for (const [lang, file, text] of [
+  ['python', 'shop/pay.py', (x) => `import threading\n\ndef late(tell):\n    threading.Timer(0.05, lambda: tell(${x})).start()\n`],
+  ['ruby', 'pay.rb', (x) => `def late(tell)\n  Thread.new { sleep 0.01; tell.call(${x}) }\n  nil\nend\n`],
+]) test(`later, ${lang}: what is asked of an argument only later is learned too`, { skip: unable(lang, process.cwd()) ?? false }, async () => {
+  const found = await changed(text(10), text(99), file);
+  assert.equal(found.length, 1, found.said);
+  assert.match(found[0], /was given \[10\] before and is given \[99\] now/);
+});
+
+test('later: an interval that is not stopped any more, and one that never was', async () => {
+  const text = (stop) => `export function watch(n, tell) {\n  let i = 0;\n  const t = setInterval(() => { tell(i); if (++i === 3) { ${stop} } }, 10);\n  return n;\n}\nwatch(1);\n`;
+  const [found] = await changed(text('clearInterval(t);'), text(''));
+  assert.match(found, /it called .* 3 times before and calls it 20 times now/);
+  const same = await changed(text(''), text(';'));
+  assert.equal(same.length, 0);
+  assert.doesNotMatch(same.said, /was alike on base and head/);
+  assert.match(same.said, /\d+ of \d+ calls began something that still went on/);
+});
+
+test('chance is not compared and said, and what stands beside it is compared', async () => {
+  const quiet = [
+    ['export function id(n) {\n  return n + Math.random();\n}\nid(1);\n', 'export function id(n) {\n  Math.random();\n  return n + Math.random();\n}\nid(1);\n'],
+    ['export function pick(list) {\n  return list[Math.floor(Math.random() * list.length)];\n}\npick(["a", "b", "c", "d", "e", "f", "g", "h"]);\n', 'export function pick(list) {\n  return [...list].sort(() => Math.random() - 0.5)[0];\n}\npick(["a", "b", "c", "d", "e", "f", "g", "h"]);\n'],
+  ];
+  for (const [before, after] of quiet) {
+    const m = await changed(before, after);
+    assert.equal(m.length, 0, m.join('\n'));
+    assert.match(m.said, /answers? holds? what is not the same twice on one version/);
+  }
+  const order = (x, more = '') => `import { randomUUID } from 'node:crypto';\nexport function order(n) {\n${more}  return { id: randomUUID(), price: n * ${x} };\n}\norder(2);\n`;
+  const [m] = await changed(order(10), order(99, '  randomUUID();\n'));
+  assert.match(m, /at \.price it had 20 before and has 198 now/);
+});
+
+// What waits for a time by asking for it gets there, in a call and while the file is loaded.
+const BUSY = {
+  js: ['a.js', (wait) => `const from = Date.now();\n${wait ? 'while (Date.now() - from < 5);\n' : ''}export function rest(n) {\n${wait ? '  const t = performance.now();\n  while (performance.now() - t < 5);\n' : ''}  return n;\n}\nrest(1);\n`],
+  python: ['a.py', (wait) => `import time\nfrom datetime import datetime, timedelta\n\ndef rest(n):\n${wait ? '    t = time.monotonic()\n    while time.monotonic() - t < 0.005: pass\n    end = datetime.now() + timedelta(milliseconds=5)\n    while datetime.now() < end: pass\n' : ''}    return n\n\nrest(1)\n`],
+  java: ['A.java', (wait) => `import java.time.*;\npublic class A {\n  public static int rest(int n) {\n${wait ? '    long t = System.nanoTime();\n    while (System.nanoTime() - t < 5_000_000L) ;\n    Clock c = Clock.systemUTC();\n    long m = c.millis();\n    while (c.millis() - m < 5) ;\n    Instant end = Instant.now().plusMillis(5);\n    while (Instant.now().isBefore(end)) ;\n' : ''}    return n;\n  }\n}\n`],
+  ruby: ['a.rb', (wait) => `def rest(n)\n${wait ? '  t = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n  nil while Process.clock_gettime(Process::CLOCK_MONOTONIC) - t < 0.005\n  from = Time.now\n  nil while Time.now - from < 0.005\n' : ''}  n\nend\n`],
+  php: ['a.php', (wait) => `<?php\nfunction rest(int $n): int {\n${wait ? '  $t = microtime(true);\n  while (microtime(true) - $t < 0.005);\n  $t = hrtime(true);\n  while (hrtime(true) - $t < 5000000);\n' : ''}  return $n;\n}\n`],
+  go: ['a.go', (wait) => `package shop\n\n${wait ? 'import "time"\n\n' : ''}func Rest(n int) int {\n${wait ? '\tt := time.Now()\n\tfor time.Since(t) < 5*time.Millisecond {\n\t}\n' : ''}\treturn n\n}\n`],
+};
+for (const [lang, [file, text]] of Object.entries(BUSY)) test(`${lang}: what waits by asking for the time comes to its end`, { skip: (lang !== 'js' && unable(lang, process.cwd())) ?? false }, async () => {
+  const r = await changed(text(false), text(true), file, lang === 'go' ? { 'go.mod': 'module example.com/shop\n\ngo 1.21\n' } : {});
+  assert.deepEqual([...r], [], r.said);
+  assert.ok(r.called, r.said);
+});
+
+test('what hangs on the time, or on how often it is asked for, is no difference', async () => {
+  const took = (more) => `export function took(n) {\n  const t = Date.now();\n${more}  return { n, ms: performance.now(), at: t, day: new Date().getDay() };\n}\n`;
+  const r = await changed(took(''), took('  for (let i = 0; i < 40; i++) performance.now();\n'));
+  assert.deepEqual([...r], [], r.said);
+  const [m] = await changed(took(''), took('  n++;\n'));
+  assert.match(m, /at \.n it had/);
+});
+
+test('Java: an order that nothing fixes is no difference', { skip: !!unable('java', process.cwd()) }, async () => {
+  const text = (all, set) => `import java.util.*;\nimport java.util.stream.*;\npublic class A {\n  static class Item { final int n; Item(int n) { this.n = n; } }\n  public static List<Integer> many(int n) {\n    List<Integer> out = Collections.synchronizedList(new ArrayList<>());\n    IntStream.${all}.parallel().forEach(out::add);\n    return out;\n  }\n  public static List<Integer> kept(int n) {\n    Set<Item> all = new ${set}<>();\n    for (int i = 0; i < 9; i++) all.add(new Item(${set === 'HashSet' ? '8 - i' : 'i'} + n));\n    List<Integer> out = new ArrayList<>();\n    for (Item x : all) out.add(x.n);\n    return out;\n  }\n}\n`;
+  const r = await changed(text('range(0, 90)', 'LinkedHashSet'), text('rangeClosed(0, 89)', 'HashSet'), 'A.java');
+  assert.deepEqual([...r], [], r.said);
+});
+
+test('Python: the order of a set is chance', { skip: !!unable('python', process.cwd()) }, async () => {
+  const m = await changed('def words(n):\n    return list({"a", "b", "c", "d", str(n)})\n\n\nwords(1)\n', 'def words(n):\n    return list(set([str(n), "d", "c", "b", "a"]))\n\n\nwords(1)\n', 'a.py');
+  assert.equal(m.length, 0, m.join('\n'));
+});
+
+test('the name of a function that is given out is not compared', async () => {
+  const m = await changed('export function make(n) {\n  return (x) => x + n;\n}\nmake(2);\n', 'export function make(n) {\n  const adder = (x) => x + n;\n  return adder;\n}\nmake(2);\n');
+  assert.equal(m.length, 0, m.join('\n'));
+  const [other] = await changed('export function make(n) {\n  return function adder(x) { return x + n; };\n}\nmake(2);\n', 'export function make(n) {\n  return n;\n}\nmake(2);\n');
+  assert.match(other, /it had a function adder\(\) before/);
+});
+
+test('the temp folder and the project are two places', async () => {
+  const text = (x) => `import os from 'node:os';\nimport { fileURLToPath } from 'node:url';\nconst here = fileURLToPath(new URL('..', import.meta.url)).slice(0, -1);\nexport function dir(n) {\n  return [n, ${x}];\n}\ndir(1);\n`;
+  const [m] = await changed(text('os.tmpdir()'), text('here'));
+  assert.match(m, /it had "<the temp folder>" before and has "<root>" now/);
+});
+
+test('a file with nothing to call in it is loaded', async () => {
+  const [m] = await changed('globalThis.seen = 1;\n', "globalThis.seen = 1;\nimport './gone.js';\n");
+  assert.match(m, /failed to load: Cannot find module '\.\/gone\.js'/);
+});
+
+test('what called code is kept from is no difference: it is said', async () => {
+  // While the file is loaded: the error that ends it, or one that another comes of.
+  const f = 'export const f = (n) => n + 1;\n';
+  for (const [first, why] of [
+    ["import fs from 'node:fs';\nfs.writeFileSync('log.txt', 'x');\n", /could not be loaded outside the app \(.*writing .*log\.txt, which is outside its temp folder/],
+    ["import { execSync } from 'node:child_process';\nlet v;\ntry { v = execSync('git --version'); } catch {}\nv.toString();\n", /could not be loaded outside the app/],
+  ]) {
+    const r = await changed(f, first + f);
+    assert.deepEqual([...r], [], r.said);
+    assert.match(r.said, why);
+  }
+  // In a call.
+  const text = (more) => `import fs from 'node:fs';\nexport function f(n) {\n  ${more}\n  return n + 1;\n}\n`;
+  for (const more of ["fs.writeFileSync('new.txt', 'x'); fs.fsyncSync(fs.openSync('new.txt', 'r+'));", "fs.writeFileSync(new URL('./new.txt', import.meta.url), 'x');"]) {
+    const r = await changed(text(''), text(more));
+    assert.deepEqual([...r], [], r.said);
+    assert.match(r.said, /answers hold what cannot be read \((what Node refuses here|what was to be written outside the temp folder)/);
+  }
+  // What breaks without that is told as ever.
+  const quiet = "import { execSync } from 'node:child_process';\ntry { execSync('git --version'); } catch {}\n";
+  assert.match((await changed(quiet + f, `${quiet}null.x;\n${f}`)).join(), /failed to load/);
+});
+
+test('Python: a file that is kept from something while it is loaded is no broken one', { skip: !!unable('python', process.cwd()) }, async () => {
+  const f = 'def f(n):\n    return n + 1\n', g = f.replace('n + 1', '1 + n');
+  const r = await changed(f, `import subprocess\nsubprocess.run(['git', '--version'])\n${g}`, 'a.py');
+  assert.deepEqual([...r], [], r.said);
+  assert.match(r.said, /could not be loaded outside the app/);
+  assert.match((await changed(f, `None.x\n${g}`, 'a.py')).join(), /failed to load/);
 });
 
 test('it is given something else than before', async () => {
@@ -130,7 +256,7 @@ test('Python: the same behaviour written differently gives no difference; clock,
 test('Python: a private helper behind a public function, some tests that come to only one of two functions', { skip: !python }, async () => {
   const text = (is) => `import re\n\ndef parse(text):\n    tokens = [{'value': t, 'group': None} for t in re.findall(r'\\w+', text)]\n    group(tokens)\n    return tokens\n\ndef group(tokens):\n    create = False\n    for t in tokens:\n        create = create or t['value'].upper() == 'CREATE'\n        if create and t['value']${is} == 'AS':\n            t['group'] = 'select'\n\ndef _key(data_key, name):\n    return ${is ? 'data_key if data_key is not None else name' : 'data_key or name'}\n`;
   const tests = "from shop.pay import parse, _key\n\ndef test_create():\n    assert parse('CREATE TABLE foo AS SELECT 1')[3]['group'] == 'select'\n\ndef test_key():\n    assert _key('bar', 'name') == 'bar'\n";
-  const all = (await changed(text('.upper()'), text(''), 'shop/pay.py', { 'test_pay.py': tests })).join('\n');
+  const all = (await changed(text('.upper()'), text(''), 'shop/pay.py', { 'pytest.ini': '[pytest]\n', 'test_pay.py': tests })).join('\n');
   assert.match(all, /nearly as test_create calls it \(with "create table foo as select 1" for "CREATE TABLE foo AS SELECT 1"\)/);
   assert.match(all, /Called _key\("", "name"\), nearly as test_key calls it \(with "" for "bar"\): the answer changed, it had "" before and has "name" now/);
 });
@@ -307,4 +433,10 @@ test('a difference only for arguments the declared types forbid is none; one the
   const box = (is) => `export class Box {\n  constructor(private most: number) {}\n  fits(size: { wide: number }) {\n    return size.wide ${is} this.most;\n  }\n}\n`;
   const [k] = await ts(box('<='), box('<'));
   assert.match(k, /fits\(/);
+});
+
+test('a folder called build is code like any other, unless a tool of the project writes there', async () => {
+  const was = 'export function steps(n) {\n  return n + 1;\n}\n', now = 'export function steps(n) {\n  return n + 2;\n}\n';
+  assert.equal((await changed(was, now, 'build/steps.js')).length, 1);
+  assert.equal((await changed(was, now, 'dist/steps.js', { 'package.json': '{"name":"a","version":"1.0.0","devDependencies":{"vite":"8.0.0"}}' })).length, 0);
 });
