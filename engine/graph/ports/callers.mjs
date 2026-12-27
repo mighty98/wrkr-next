@@ -3,7 +3,6 @@
 // A request is found where the library is called. When its address is an argument of the function around it, the
 // address is written by whoever calls that function, so the port belongs there: `api.post('/orders', order)` is one,
 // however many wrappers lie between it and `fetch`.
-import { isTest } from '../kinds.mjs';
 import { REST } from '../units.mjs';
 import { fits, join as address, mirrors, urlOf } from './address.mjs';
 import { EVERYWHERE, LIBRARIES, SURROUNDINGS } from './libraries.mjs';
@@ -120,7 +119,7 @@ export class Callers {
   calledAt(fn) {
     const { r } = this, { users, changed } = this.known, out = [];
     for (const [path, { calls, others }] of users(fn)) {
-      if (changed.has(path) || isTest(path) || (this.part && !r.mods.has(path))) continue;
+      if (changed.has(path) || r.isTest(path) || (this.part && !r.mods.has(path))) continue;
       if (others) out.push({ call: false });   // it is handed on there: see `written`
       const at = new Map([...calls].map((line) => [line, []]));
       if (at.size) for (const site of r.sitesOf(path)) for (const e of site.x.refs || []) if (e.call && (e.args || e.props)) at.get(e.line)?.push({ e, site, call: true });
