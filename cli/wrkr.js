@@ -7,6 +7,7 @@ import { existsSync, statSync, readFileSync, writeFileSync, appendFileSync } fro
 import { join, resolve, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadConfig } from '#config';
+import { UNDECIDED, undecidedCount, undecidedLine, undecidedOf } from '../engine/review/src/report/undecided.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -403,13 +404,14 @@ function printRuns(rs, opts, ai) {
   const learned = rs.reduce((n, r) => n + (r.summary.learned ?? 0), 0);
   const order = ['critical', 'high', 'medium', 'low', 'info'];
   all.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
-  const total = all.length;
+  const total = all.length, undecided = undecidedOf(rs);
   const high = all.filter((f) => f.severity === 'high' || f.severity === 'critical').length;
   const notRun = rs.filter((r) => r.summary.status === 'skipped' || r.summary.status === 'error');
   const ran = rs.filter((r) => !notRun.includes(r));
   const why = (r) => { const t = (r.summary.note ?? r.summary.headline ?? '').replace(/\s+/g, ' '); const m = /without a JSON report: (.*)$/.exec(t); return (m ? m[1] : t).slice(0, 170); };
-  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : 'Nothing found.';
+  const head = total ? `${total} problem${total === 1 ? '' : 's'}${high ? `. ${high} high` : ''}.` : notRun.length ? (ran.length ? 'No problems in what ran.' : 'Nothing was checked.') : undecided.length ? `No problem that is certain, and ${undecidedCount(undecided.length)}.` : rs.some((r) => r.summary.unproven) ? `Nothing found, but ${rs.find((r) => r.summary.unproven).summary.unproven}.` : 'Nothing found.';
   out(head);
+  if (undecided.length) { out(`${UNDECIDED}:`); for (const x of undecided) out(`  - ${undecidedLine(x)}`); }
   const noAiReview = rs.some((r) => r.check === 'review' && r.ai?.source === 'none' && !notRun.includes(r));
   if (noAiReview) out('Not run: AI review (no AI): only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks.');
   if (notRun.length) out(`${ran.length ? `Checked: ${ran.map((r) => NAMES[r.check] ?? r.check).join(', ')}. ` : ''}Not run: ${notRun.map((r) => `${NAMES[r.check] ?? r.check} (${why(r)})`).join('; ')}.`);
@@ -417,8 +419,7 @@ function printRuns(rs, opts, ai) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
   }
-  const gaps = rs.flatMap((r) => runsMod.uncheckedLines(r.details?.unchecked));
-  if (gaps.length) { out('Dependencies not checked for known vulnerabilities:'); for (const g of gaps) out(`  - ${g}`); }
+  for (const [title, lines] of runsMod.gapsOf(rs)) { out(`${title}:`); for (const g of lines) out(`  - ${g}`); }
   for (const r of rs) if (r.details?.screens_not_checked) out(`  Screens not checked: ${r.details.screens_not_checked}.`);
   for (const r of rs) if (r.details?.others_not_checked) out(`  Only the changed files were checked, not everything that uses them: ${r.details.others_not_checked}.`);
   for (const r of rs) if (r.details?.sides_not_compared) out(`  Requests were not compared with the routes that answer them: ${r.details.sides_not_compared}.`);
@@ -870,8 +871,9 @@ export async function run(argv = process.argv.slice(2)) {
   const rest = opts._.slice(1);
   if (opts.help && cmd) { out(HELP); return; }
   if (!opts.json && !opts.sarif && !opts.quiet && !opts.hookRun && cmd !== 'init' && existsSync(join(process.cwd(), '.wrkr', 'graph', 'looking.json'))) {
-    const { looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd());
+    const { fell, looking, told } = await import('../engine/graph/whole.mjs'), now = looking(process.cwd()), no = !now && fell(process.cwd());
     if (now) err(`The first look at this project goes on in the background: ${told(now)}.`);
+    if (no) err(`The first look at this project ended: ${no.why}. ${no.again === null ? 'The next check tries it again' : 'It is tried again when more memory is free'}.`);
   }
   // --background: the same command, run without the terminal (cli/jobs.js).
   if (opts.background && ['check', 'review', 'security', 'verify'].includes(cmd)) {

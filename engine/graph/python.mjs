@@ -1,7 +1,7 @@
 // Python files to facts, and what Python needs from the resolver.
 import { posix } from 'node:path';
 import { onlySometimes, returnsNothing } from './narrow.mjs';
-import { endOf, field, grammar, joined, keyed, kids, lineOf, named, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, named, text } from './parse.mjs';
 
 export const extensions = ['.py'];
 
@@ -58,7 +58,7 @@ function quoted(n) {
 
 function moduleOf(root, path) {
   const mod = { path, lang: 'python', fns: [], classes: [], imports: [], binds: [], refs: [], lambdas: [], stars: [], names: [] };
-  walk(root, { fn: mod, scope: mod, cls: null, q: '' });
+  walk(root, { mod, fn: mod, scope: mod, cls: null, q: '' });
   return mod;
 }
 
@@ -168,6 +168,7 @@ function defineClass(n, at, decs, base) {
     c.bases.push(t || { k: 'of', e });
   }
   for (const d of decs) expr(d, at);
+  if (decs.length) c.marked = true;
   at.scope.classes.push(c);
   walk(field(n, 'body'), { fn: c, scope: c, cls: c, q: base.q + '.' });
   for (const b of c.binds) if (typeof b.to === 'string') c.fields.push({ n: b.to, e: b.v, t: null, line: b.line });
@@ -233,7 +234,8 @@ function expr(n, at) {
     }
     case 'string': case 'concatenated_string': return text('str', written(n, at));
     case 'integer': case 'float': case 'true': case 'false': case 'none': return { k: 'lit', t: n.type };
-    case 'comparison_operator': case 'not_operator': case 'unary_operator': many(kids(n)); return { k: 'lit', t: 'bool' };
+    case 'comparison_operator': { const l = kids(n).map((x) => expr(x, at)), ops = n.children.filter((x) => !kids(n).some((y) => y.id === x.id)).map((x) => x.text); for (let i = 0; i + 1 < l.length; i++) compared(at, l.length === 2 ? ops.join(' ') : ops[i], l[i], l[i + 1], n); return { k: 'lit', t: 'bool' }; }
+    case 'not_operator': case 'unary_operator': many(kids(n)); return { k: 'lit', t: 'bool' };
     case 'keyword_argument': return expr(field(n, 'value'), at);
     case 'type': return null;
     case 'assignment': visit(n, at); return null;
@@ -306,6 +308,12 @@ function imports(n, at) {
 
 const CONTAINER = { pop: 'one', get: 'one', popleft: 'one', setdefault: 'one', copy: 'self', values: 'seq', items: 'pairs' };
 const none = () => new Set();
+/** Those of these files that are open; `lack` is one that is there and is not. */
+function files(r, paths) {
+  const out = [];
+  for (const p of paths) { const m = r.file(p); if (m) out.push(m); else if (r.known?.has(p)) out.lack = p; }
+  return out;
+}
 
 export const policy = {
   lastWins: true,
@@ -323,25 +331,26 @@ export const policy = {
     }
   },
 
-  /** `from ..a import b`, `import a.b`: a module by its dotted name, from any source root. */
+  /** `from ..a import b`, `import a.b`: a module by its dotted name, from any source root. `lack`: a file that can be it, is there and is not open. */
   module(r, i, from) {
     const dots = /^\.*/.exec(i.from)[0].length, rest = i.from.slice(dots);
     if (dots) {
       let dir = posix.dirname(from.path);
       for (let k = 1; k < dots; k++) dir = posix.dirname(dir);
       const at = rest ? posix.join(dir, rest.replaceAll('.', '/')) : dir;
-      return [`${at}.py`, `${at}/__init__.py`].map((p) => r.file(posix.normalize(p))).filter(Boolean);
+      return files(r, [`${at}.py`, `${at}/__init__.py`].map((p) => posix.normalize(p)));
     }
     const all = r.dotted.get(rest) || [];
-    if (all.length < 2) return all.map((p) => r.file(p)).filter(Boolean);
+    if (all.length < 2) return files(r, all);
     // several source roots have it: the one nearest to the file that asks
     const near = (p) => { const a = p.split('/'), b = from.path.split('/'); let k = 0; while (k < a.length && a[k] === b[k]) k++; return k; };
     const best = Math.max(...all.map(near));
-    return all.filter((p) => near(p) === best).slice(0, 1).map((p) => r.file(p)).filter(Boolean);
+    return files(r, all.filter((p) => near(p) === best).slice(0, 1));
   },
 
   /** `from package import module`. */
-  importFallback(r, i, from) { return this.module(r, { from: /^\.+$/.test(i.from) ? i.from + i.name : `${i.from}.${i.name}` }, from).map((m) => r.mod(m)); },
+  importFallback(r, i, from) { return this.inside(r, i, from).map((m) => r.mod(m)); },
+  inside(r, i, from) { return this.module(r, { from: /^\.+$/.test(i.from) ? i.from + i.name : `${i.from}.${i.name}` }, from); },
   submodule(r, m, n) {
     if (!/(^|\/)__init__\.py$/.test(m.path)) return null;
     const dir = posix.dirname(m.path), at = r.file(posix.join(dir, `${n}.py`)) || r.file(posix.join(dir, n, '__init__.py'));
