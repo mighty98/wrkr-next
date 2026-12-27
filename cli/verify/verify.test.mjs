@@ -3,14 +3,19 @@
 // the acceptance run uses a real coding agent).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { routeOfFile, matches, touchedRoutes } from './routes.js';
-import { urlsIn } from './apps.js';
+import { createServer } from 'node:http';
+import { answersWith, urlsIn } from './apps.js';
 import { writeRepro, readRepro } from './repro.js';
 import { makeShop } from './fixtures/shop-repo.mjs';
 import { changes } from './git.js';
+import { verifyLocal } from './index.js';
+import { makeRun } from '../runs.js';
 
 test('routes: file-based routing, patterns and importers', () => {
   assert.equal(routeOfFile('app/page.tsx'), '/');
@@ -126,6 +131,53 @@ test('verify: the shop branch that loses cents is caught, signed in, with a repr
       assert.equal(ok.ok, true, ok.outcome);
     } finally { base.stop(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('verify: an app that does not come up is no pass; one without screens passes when no request of the change is left', async () => {
+  const vendor = fileURLToPath(new URL('./fixtures/mug-shop/vendor/express', import.meta.url)), server = `import express from 'express';\nimport { total } from './sums.js';\nconst app = express();\napp.get('/orders', (q, r) => r.json({ total: total([1, 2]) }));\napp.listen(process.env.PORT);\n`;
+  const sums = "export function total(l) {\n  return l.reduce((s, x) => s + x, 0);\n}\n", add = 'export const add = (a, b) => a + b;\n';
+  const ran = async (files, path, now) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wrkr-api-')), git = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, windowsHide: true }).status, 0, a.join(' '));
+    try {
+      writeFileSync(join(dir, 'package.json'), '{ "name": "sums", "type": "module", "scripts": { "dev": "node server.js" }, "dependencies": { "express": "*" } }'); writeFileSync(join(dir, '.gitignore'), 'node_modules\n');
+      for (const [p, text] of Object.entries(files)) writeFileSync(join(dir, p), text);
+      mkdirSync(join(dir, 'node_modules')); cpSync(vendor, join(dir, 'node_modules/express'), { recursive: true });
+      git('init', '-qb', 'main'); git('add', '-A'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'work'); writeFileSync(join(dir, path), now); git('commit', '-qam', 'two');
+      const { summary, result } = makeRun({ check: 'verify', raw: await verifyLocal({ root: dir, base: 'main', world: false, log: () => {} }), root: dir });
+      return `${result}: ${summary.headline}`;
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+  };
+  assert.match(await ran({ 'server.js': 'process.exit(1);\n', 'add.js': add }, 'add.js', add.replace('a + b;', '{ return a + b; };')), /^neutral: nothing found, but the screens were not checked: .*was tried/);
+  assert.equal(await ran({ 'server.js': server, 'sums.js': sums }, 'sums.js', sums.replace('=> s + x', '=> { return s + x; }')), 'neutral: no finding; open: a request that leads to the change, not asked of the two versions: GET /orders');
+  assert.match(await ran({ 'server.js': server, 'sums.js': sums, 'add.js': add }, 'add.js', add.replace('a + b;', '{ return a + b; };')), /^pass: /);
+});
+
+test('verify: where nothing is at /, the addresses the code names are asked, and what was not asked is open', async () => {
+  const { pagesServed } = await import('./requests.js'), dir = mkdtempSync(join(tmpdir(), 'wrkr-front-')), git = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, windowsHide: true }).status, 0, a.join(' '));
+  try {
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/things/:id', (q, r) => r.json({}));\napp.use((q, r, next) => (q.path === '/desk' ? r.sendFile('/srv/desk.tpl') : next()));\napp.listen(1);\n"); writeFileSync(join(dir, 'about.html'), '<p>About</p><a href="/more">More</a>');
+    git('init', '-qb', 'main'); git('add', '-A'); git('commit', '-qm', 'one');
+    const go = async (has, more = {}) => { const asked = [], r = await pagesServed({ root: dir, base: 'main', files: [], ask: async (p) => { asked.push(p); return has(p); }, ...more }); return { ...r, asked, open: r.open.map((x) => `${x.what}: ${x.why}`) }; };
+    const none = await go(() => ['none', 'none']);
+    assert.ok(['/desk', '/about.html', '/more'].every((p) => none.asked.includes(p)), none.asked.join(' ')); assert.deepEqual([none.pages, none.open], [[], ['/things/[id]: an address with a value in it, so whether there is a page was not asked']]);
+    // a server somebody else runs is asked only for what a file of a page stands for, and the rest is named
+    const spared = await go(() => ['none', 'none'], { theirs: true });
+    assert.deepEqual(spared.asked, ['/about.html']); assert.match(spared.open.join(), /\/more: not asked, because this server was running already.*\/desk: not asked/s);
+    assert.equal(none.asked.indexOf('/about.html') < none.asked.indexOf('/desk'), true, 'what the code only writes comes last');
+    // what both versions have comes first; one that says nothing, and one nobody had time for, are open
+    assert.deepEqual((await go((p) => (p === '/desk' ? ['none', 'page'] : p === '/more' ? ['page', 'page'] : ['none', 'none']), { at: 99 })).pages, ['/more', '/desk']);
+    assert.match((await go((p) => (p === '/desk' ? [null, 'none'] : ['none', 'none']))).open.join(), /\/desk: it did not say whether there is a page/);
+    assert.match((await go(() => ['none'], { over: () => true })).open.join(), /\/desk: whether there is a page was not asked before the time was over/);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+});
+
+test('verify: an address is followed within the app only; another server is not asked', async () => {
+  const had = [], serve = (say) => new Promise((ok) => { const s = createServer((q, r) => { had.push(`${q.method} ${q.url}`); say(q, r); }).listen(0, () => ok(s)); }), at = (s) => `http://localhost:${s.address().port}`;
+  const other = await serve((q, r) => r.end('no')), app = await serve((q, r) => { const to = { '/in': '/page', '/out': `${at(other)}/delete`, '/round': '/round' }[q.url]; if (to) return r.writeHead(302, { location: to }).end(); r.writeHead(q.url === '/page' ? 200 : 404, { 'content-type': 'text/html' }).end(); });
+  try {
+    assert.deepEqual(await Promise.all(['/in', '/out', '/round', '/none'].map((p) => answersWith(at(app) + p))), ['page', 'away', null, 'none']);
+    assert.ok(had.every((x) => x.startsWith('GET ')) && !had.includes('GET /delete'), had.join(', '));
+  } finally { for (const s of [app, other]) s.close(); }
 });
 
 test('verify counts what its AI calls cost on a key; a coding agent or an endpoint counts 0', async () => {
