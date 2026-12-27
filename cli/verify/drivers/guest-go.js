@@ -53,18 +53,105 @@ async function standard(cwd) {
     });
     if (asked !== text) put('os', name, asked);
   }
-  put('os', 'wrkr.go', 'package os\n\n// Asked before a file is changed or a program started.\nvar WrkrMay func(op, path string) bool\n');
+  put('os', 'wrkr.go', `package os
+
+import "sync"
+
+// Asked before a file is changed or a program started.
+var WrkrMay func(op, path string) bool
+
+// The marks (marks.js) that were passed since they were last asked for.
+var wrkrRan = map[int]bool{}
+var wrkrLock sync.Mutex
+
+func WrkrRan(n int) bool {
+	wrkrLock.Lock()
+	defer wrkrLock.Unlock()
+	wrkrRan[n] = true
+	return true
+}
+
+func WrkrPassed() (all []int) {
+	wrkrLock.Lock()
+	defer wrkrLock.Unlock()
+	for n := range wrkrRan {
+		all = append(all, n)
+	}
+	wrkrRan = map[int]bool{}
+	return
+}
+`);
   for (const [name, text] of files('net')) {
     const asked = text.replace(/^func \(d \*Dialer\) DialContext\(ctx context\.Context, network, address string\) \(Conn, error\) \{/m, (all) => { found.add('DialContext'); return `${all}\n\tif WrkrMay != nil && !WrkrMay(address) {\n\t\treturn nil, &OpError{Op: "dial", Net: network, Err: errors.New("connection refused (no network while the wrkr calls code)")}\n\t}\n`; });
     if (asked !== text) put('net', name, /^\s*"errors"$/m.test(asked) ? asked : asked.replace(/^import \(/m, 'import (\n\t"errors"'));
   }
   put('net', 'wrkr.go', 'package net\n\n// Asked before a connection is made.\nvar WrkrMay func(address string) bool\n');
   for (const [name, text] of files('time')) {
-    const asked = text.replace(/^func Now\(\) Time \{/m, (all) => { found.add('Now'); return `${all}\n\tif WrkrNow != 0 {\n\t\treturn Unix(0, WrkrNow)\n\t}\n`; });
+    const asked = text.replace(/^func Now\(\) Time \{/m, (all) => { found.add('Now'); return `${all}\n\treturn Unix(0, wrkrRead())\n`; })
+      .replace(/^func AfterFunc\(/m, 'func wrkrAfterFunc(').replace(/^func \(t \*Timer\) Stop\(/m, () => { found.add('Stop'); return 'func (t *Timer) wrkrStop('; });
     if (asked !== text) put('time', name, asked);
   }
-  put('time', 'wrkr.go', `package time\n\n// The time it is, while it stands still.\nvar WrkrNow int64 = ${BigInt(Date.UTC(2025, 0, 15, 12)) * 1_000_000n}\n`);
-  const lost = [...Object.keys(ASK), 'DialContext', 'Now'].filter((f) => !found.has(f));
+  put('time', 'wrkr.go', `package time
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+// The time it is, and by how much it moves on each time it is read.
+var wrkrNow, wrkrStep int64 = ${BigInt(Date.UTC(2025, 0, 15, 12)) * 1_000_000n}, 100_000
+
+func wrkrRead() int64 { return atomic.AddInt64(&wrkrNow, atomic.LoadInt64(&wrkrStep)) }
+
+// WrkrSet sets the clock.
+func WrkrSet(at, step int64) {
+	atomic.StoreInt64(&wrkrNow, at)
+	atomic.StoreInt64(&wrkrStep, step)
+}
+
+// The functions that wait for their time.
+var (
+	wrkrMu  sync.Mutex
+	wrkrDue = map[*Timer]bool{}
+)
+
+func WrkrDue() int {
+	wrkrMu.Lock()
+	defer wrkrMu.Unlock()
+	return len(wrkrDue)
+}
+
+// AfterFunc is time.AfterFunc.
+func AfterFunc(d Duration, f func()) *Timer {
+	wrkrMu.Lock()
+	defer wrkrMu.Unlock()
+	var t *Timer
+	t = wrkrAfterFunc(d, func() {
+		wrkrMu.Lock() // (t is there once this can be had)
+		delete(wrkrDue, t)
+		wrkrMu.Unlock()
+		f()
+	})
+	wrkrDue[t] = true
+	return t
+}
+
+// Stop is time.Timer.Stop.
+func (t *Timer) Stop() bool {
+	wrkrMu.Lock()
+	delete(wrkrDue, t)
+	wrkrMu.Unlock()
+	return t.wrkrStop()
+}
+`);
+  // Where in memory a thing is differs from run to run: what is printed of it is what the guest says. (A version of Go
+  // that writes it otherwise prints the place itself: then the same call answers otherwise each time, and that is said.)
+  for (const [name, text] of files('fmt')) {
+    const asked = text.replace(/^func \(p \*pp\) fmtPointer\(value reflect\.Value, verb rune\) \{\n[^]*?\n\t\}\n/m, (all) => `${all}\tif WrkrPlace != nil {\n\t\tu = WrkrPlace(u)\n\t}\n`);
+    if (asked !== text) put('fmt', name, asked);
+  }
+  put('fmt', 'wrkr.go', 'package fmt\n\n// Asked for what is printed in place of an address.\nvar WrkrPlace func(at uintptr) uintptr\n');
+  const lost = [...Object.keys(ASK), 'DialContext', 'Now', 'Stop'].filter((f) => !found.has(f));
   if (lost.length) throw new Error(`this version of Go (${version}) is not known: ${lost.join(', ')}`);
   return map;
 }
@@ -98,9 +185,10 @@ func init() {
 `;
 
 /**
- * The guest for the package of one file, as a program: its path. Throws when the package does not build.
+ * The guest for the package of one file, as a program: its path; `marked`: files that are read with marks (marks.js), as { path: text }.
+ * Throws when the package does not build.
  */
-export async function buildGo(root, file) {
+export async function buildGo(root, file, marked = {}) {
   const dir = resolve(root, dirname(file));
   const listed = await go(['list', '-e', '-json=Name,GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles', '.'], dir);
   let about;
@@ -112,6 +200,7 @@ export async function buildGo(root, file) {
   const main = about.Name === 'main', open = (n) => (main ? n !== 'main' && n !== 'init' && n !== '_' : /^\p{Lu}/u.test(n));
   const fns = mods.flatMap((m) => m.fns).filter((f) => open(f.name) && !f.tps?.length), types = mods.flatMap((m) => m.classes).filter((c) => c.kind !== 'interface' && open(c.name) && !c.tps?.length && !c.name.includes('<'));
   const at = scratch('guest-go');
+  for (const [i, [p, text]] of Object.entries(marked).entries()) { const to = join(at, `marked${i}.go`); writeFileSync(to, text); replace[resolve(root, p)] = to; }
   const add = (name, text) => { const to = join(at, `${name}.go`); writeFileSync(to, text.replace(/^package guest$/m, `package ${about.Name}`)); replace[join(dir, `wrkr_${name}_test.go`)] = to; };
   add('guest', readFileSync(GUEST, 'utf8'));
   add('table', `package guest\n\nimport wreflect "reflect"\n\nfunc init() {\n${fns.map((f) => `\twrkrFuncs[${JSON.stringify(f.name)}] = ${f.name}\n`).join('')}${types.map((t) => `\twrkrTypes[${JSON.stringify(t.name)}] = wreflect.TypeOf((*${t.name})(nil)).Elem()\n`).join('')}\t_ = wreflect.TypeOf\n}\n`);
@@ -126,7 +215,7 @@ export async function buildGo(root, file) {
   };
   const program = await build('guest');
   // The interfaces its functions ask for, implemented by the guest itself; without them it still does the rest.
-  const said = await run(program, [], { cwd: root, input: `${JSON.stringify({ root })}\n{"stubs":true}\n`, ms: 30_000 });
+  const said = await run(program, [], { cwd: root, input: `${JSON.stringify({ root, most: { parts: 0, letters: 0 } })}\n{"stubs":true}\n`, ms: 30_000 });
   const stubs = said.out.split('\n').map((l) => { try { return JSON.parse(l).stubs; } catch { return null; } }).find(Boolean);
   if (!stubs?.includes('\ntype wrkrStub')) return program;
   add('stubs', stubs);
