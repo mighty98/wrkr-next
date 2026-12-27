@@ -38,7 +38,7 @@ function parseCheck(stdout, { root = '' } = {}) {
   for (const run of doc.runs) {
     runs.push({
       check: run.check, status: run.summary?.status ?? 'pass', headline: run.summary?.headline ?? '',
-      note: run.summary?.note ?? null, blocking: run.summary?.blocking ?? 0,
+      note: run.summary?.note ?? null, found: run.summary?.findings ?? 0, blocking: run.summary?.blocking ?? 0,
       ai: run.ai?.label ?? null, usd: run.cost?.usd ?? 0, paidBy: run.cost?.paid_by ?? null,
     });
     for (const f of run.findings ?? []) {

@@ -905,7 +905,7 @@ pub fn scan_deps(root: &Path, files: &[PathBuf], prog: &Program, opts: &Options,
                 let importers = users.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
                 match reach::verdict(prog, g, &d.ecosystem, &d.name, &d.modules(), &a.symbols) {
                     reach::Verdict::Used(sites) => {
-                        calls = sites.iter().take(5).cloned().collect();
+                        calls = sites.clone();
                         (Confidence::Reachable, format!("your code uses the vulnerable {} at {}", a.symbols.join(", "), sites.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), false)
                     }
                     reach::Verdict::NotUsed(_) if a.symbols.iter().any(|s| reach::public_in_source(root, &d.ecosystem, &d.name, s.rsplit(['.', ':']).next().unwrap_or(s)) == Some(false)) => {

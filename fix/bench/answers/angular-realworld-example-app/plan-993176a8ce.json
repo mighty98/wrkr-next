@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The avatar link wraps an img with no alt, so the link has no accessible name. Its target is the author's profile, and the same username is already visible as the author link text (line 17). Put aria-label bound to article.author.username on the anchor itself, as the recipe says. The screenshot shows a face avatar, so no alt text is invented and no visible text is added.",
+ "sites": [
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "startLine": 11,
+   "endLine": 11,
+   "change": "add [attr.aria-label] bound to author username on the avatar link"
+  }
+ ],
+ "risk": "low"
+}
