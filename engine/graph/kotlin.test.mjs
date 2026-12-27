@@ -1,7 +1,7 @@
 // The graph on Kotlin, one rule of the language at a time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeGraph } from './index.mjs';
+import { codeGraph, openGraph } from './index.mjs';
 
 async function graph(files) {
   const g = await codeGraph(Object.entries(files).map(([path, text]) => ({ path, text })));
@@ -65,4 +65,35 @@ test('Java and Kotlin in one project', async () => {
   });
   assert.deepEqual(g.from('J.getName'), ['K.hello']);
   assert.deepEqual(g.from('K.use'), ['J.getK', 'J.getName', 'K.hello']);
+});
+
+test('a default of null is a default, and a block behind the call is its last argument', async () => {
+  const shop = `package shop
+class Order(val id: String, val note: String? = null, val gift: Boolean = false, val by: String? = null)
+fun card(a: Order, b: String = "x", c: Order? = null, d: Order? = null, content: () -> Unit) { content() }
+fun row(first: String? = null, last: String) = last
+`, use = `package shop
+fun go(o: Order) {
+  Order("1")
+  Order(id = "1", note = null)
+  card(a = o, b = "b", c = null, d = null) { }
+  card(o) { }
+  row(last = "x")
+  row("x")
+  card(b = "b") { }
+  Order(note = "n")
+}
+`;
+  const g = await openGraph([{ path: 'Shop.kt', text: shop }, { path: 'Use.kt', text: use }]);
+  assert.deepEqual(g.proofs('Use.kt').calls.map((c) => [c.line, c.min, c.max]), [[9, 2, 5], [10, 1, 4]]);
+});
+
+test('a call is only wrong when no version anybody could mean can take it', async () => {
+  const files = {
+    'jvm/Door.kt': 'package a\nclass Door() { fun open() {} }\n', 'android/Door.kt': 'package a\nclass Door(val key: String) { fun open() {} }\n', 'android/Use.kt': 'package a\nfun f() { Door("k"); Door("k", 1) }\n',
+    'Text.kt': 'package b\nfun strip(text: String, mode: Int) = text\n', 'Case.kt': 'package c\nimport b.strip\nclass Case {\n  private fun String.strip(): String = strip(text = this, mode = 1)\n  private fun tree(node: Int, depth: Int, most: Int) { tree(node = 1, depth = 2, most) }\n}\n',
+    'Own.kt': 'package e\nimport somewhere.clean\nclass Own {\n  private fun String.clean(): String = clean(text = this, mode = 1)\n  companion object : Own() { fun make() = Own.made() }\n}\n',
+    'Half.kt': 'package d\nfun one(z: String) = z\nfun two() { one("a", 1)\n  val x = = 3\n}\n',
+  }, g = await openGraph(Object.entries(files).map(([path, text]) => ({ path, text })));
+  assert.deepEqual(Object.keys(files).flatMap((p) => g.proofs(p).calls.map((c) => [p, c.line, c.given])), [['android/Use.kt', 2, 2]]);
 });

@@ -128,3 +128,10 @@ createServer(async (req, res) => {
   assert.deepEqual(server('req.method === "GET" && other.pathname === "/orders"'), []);
   assert.deepEqual(server('req.method === "GET" && url.pathname === "/orders" && ready'), []);
 });
+
+test("Go's net/http goes by the name its import gives it, and a pattern may begin with a host", () => {
+  const route = (content) => render(extractRoutes([{ path: "main.go", content }])).map(line => line.split(" ").slice(0, 2).join(" "));
+  assert.deepEqual(route('package main\nimport web "net/http"\nfunc ready(w web.ResponseWriter, r *web.Request) {}\nfunc main() {\n\tweb.HandleFunc("/ready", ready)\n\tmux := web.NewServeMux()\n\tmux.HandleFunc("GET example.com/host", ready)\n\tmux.HandleFunc("example.com/any", ready)\n}\n'),
+    ["ANY /any", "GET /host", "ANY /ready"]);
+  assert.deepEqual(route('package main\nimport http "example.com/own/http"\nfunc main() { http.HandleFunc("/mine", nil) }\n'), []);
+});
