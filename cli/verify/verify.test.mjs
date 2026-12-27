@@ -3,14 +3,19 @@
 // the acceptance run uses a real coding agent).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { routeOfFile, matches, touchedRoutes } from './routes.js';
-import { urlsIn } from './apps.js';
+import { createServer } from 'node:http';
+import { answersWith, killTree, urlsIn } from './apps.js';
 import { writeRepro, readRepro } from './repro.js';
 import { makeShop } from './fixtures/shop-repo.mjs';
 import { changes } from './git.js';
+import { verifyLocal } from './index.js';
+import { makeRun } from '../runs.js';
 
 test('routes: file-based routing, patterns and importers', () => {
   assert.equal(routeOfFile('app/page.tsx'), '/');
@@ -79,6 +84,45 @@ test('verify_change: runs here, with or without an app to start', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('apps: whoever starts an app stops it, also one that is only coming up, and starts none after that', async () => {
+  const { startApp } = await import('./apps.js'), dir = mkdtempSync(join(tmpdir(), 'wrkr-app-')), kids = [], begun = (child) => kids.push(child), pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const left = async () => { await Promise.race([Promise.all(kids.map((c) => (c.exitCode !== null || c.signalCode !== null ? null : new Promise((ok) => c.once('exit', ok))))), pause(10_000)]); return kids.filter((c) => c.exitCode === null && c.signalCode === null).length; };
+  writeFileSync(join(dir, 'slow.js'), "process.on('SIGTERM', () => {}); setTimeout(() => require('http').createServer((q, r) => r.end(String(process.pid))).listen(process.env.PORT), 300);");   // (it does not care to be told to go)
+  const o = { cmd: 'node slow.js', cwd: dir, begun, env: process.env }, who = (app) => fetch(app.url, { headers: { connection: 'close' } }).then((r) => r.text(), () => null);
+  try {
+    const a = await startApp(o), first = await who(a), both = [a.again(), a.again()];   // two at once: both servers of it would be there, and one of them nobody's
+    await Promise.all(both); assert.notEqual(await who(a), first);
+    await a.stop(); assert.deepEqual([await who(a), await left(), kids.length], [null, 0, 3]);
+    const b = await startApp(o), again = b.again().catch((e) => e.message);   // stopped in the middle of it
+    await pause(50); await b.stop(); assert.match(await again, /it was stopped/); assert.deepEqual([await who(b), await left()], [null, 0]);
+    let stop; const c = startApp({ ...o, keep: (f) => { stop = f; } }).catch((e) => e.message);   // and before it ever served
+    for (const n = kids.length; kids.length === n;) await pause(5);
+    await stop(); assert.match(await c, /it was stopped/); assert.equal(await left(), 0);
+  } finally { for (const c of kids) killTree(c); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
+test('apps: only the app that was started is taken for it, and it is only new when the one before is gone', async () => {
+  const { startApp } = await import('./apps.js'), dir = mkdtempSync(join(tmpdir(), 'wrkr-app-')), stops = [], keep = (f) => stops.push(f), said = [];
+  const other = createServer((q, r) => r.end('somebody else')), at = (port) => new Promise((ok, no) => { other.once('error', no); other.listen(port, ok); });
+  await at(0);
+  // It prints the address of somebody who was there before it, and serves its own a while later.
+  writeFileSync(join(dir, 'says.js'), "console.log('see http://localhost:' + process.argv[2] + '/'); setTimeout(() => require('http').createServer((q, r) => r.end('mine ' + process.pid)).listen(process.argv[3] || process.env.PORT), 700);");
+  const what = (app) => fetch(app.url, { headers: { connection: 'close' } }).then((r) => r.text());
+  try {
+    const a = await startApp({ cmd: `node says.js ${other.address().port}`, cwd: dir, keep, log: (l) => said.push(l) });
+    assert.match(await what(a), /^mine/); assert.match(said.join('\n'), /somebody else answers at/);
+    // Two that print the same address: the second one's is where it listens itself
+    const b = await startApp({ cmd: `node says.js ${a.port}`, cwd: dir, keep }); assert.notEqual(await what(b), await what(a));
+    // And two at once that both name one port, where only one of them listens
+    const free = createServer(), one = await new Promise((ok) => free.listen(0, () => { const { port } = free.address(); free.close(() => ok(port)); }));
+    const [c, d] = await Promise.all([`${one} ${one}`, one].map((x) => startApp({ cmd: `node says.js ${x}`, cwd: dir, keep })));
+    assert.deepEqual([new URL(c.url).port, new URL(d.url).port], [String(one), String(d.port)]); assert.notEqual(await what(c), await what(d));
+    // The port is somebody else's by the time it is to begin anew: that is said, and their answer is not taken
+    assert.equal(await a.halt(), true); await new Promise((ok) => { other.close(ok); other.closeAllConnections(); }); await at(a.port);
+    await assert.rejects(a.again(), /cannot be started anew, for somebody else answers on port/);
+  } finally { await Promise.all(stops.map((f) => f())); other.close(); other.closeAllConnections(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
 // End to end, in a browser: the planted regression is found, judged, and its repro test fails on
 // head and passes on base. Set WRKR_SKIP_BROWSER=1 to skip.
 test('verify: the shop branch that loses cents is caught, signed in, with a repro test', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 600_000 }, async () => {
@@ -126,6 +170,56 @@ test('verify: the shop branch that loses cents is caught, signed in, with a repr
       assert.equal(ok.ok, true, ok.outcome);
     } finally { base.stop(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('verify: an app that does not come up is no pass; one without screens passes when no request of the change is left', async () => {
+  const vendor = fileURLToPath(new URL('./fixtures/mug-shop/vendor/express', import.meta.url)), server = `import express from 'express';\nimport { total } from './sums.js';\nconst app = express();\napp.get('/orders', (q, r) => r.json({ total: total([1, 2]) }));\napp.listen(process.env.PORT);\n`;
+  const sums = "export function total(l) {\n  return l.reduce((s, x) => s + x, 0);\n}\n", add = 'export const add = (a, b) => a + b;\n';
+  const ran = async (files, path, now) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wrkr-api-')), git = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, windowsHide: true }).status, 0, a.join(' '));
+    try {
+      writeFileSync(join(dir, 'package.json'), '{ "name": "sums", "type": "module", "scripts": { "dev": "node server.js" }, "dependencies": { "express": "*" } }'); writeFileSync(join(dir, '.gitignore'), 'node_modules\n');
+      for (const [p, text] of Object.entries(files)) writeFileSync(join(dir, p), text);
+      mkdirSync(join(dir, 'node_modules')); cpSync(vendor, join(dir, 'node_modules/express'), { recursive: true });
+      git('init', '-qb', 'main'); git('add', '-A'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'work'); writeFileSync(join(dir, path), now); git('commit', '-qam', 'two');
+      const { summary, result } = makeRun({ check: 'verify', raw: await verifyLocal({ root: dir, base: 'main', world: false, log: () => {} }), root: dir });
+      return `${result}: ${summary.headline}`;
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+  };
+  assert.match(await ran({ 'server.js': 'process.exit(1);\n', 'add.js': add }, 'add.js', add.replace('a + b;', '{ return a + b; };')), /^neutral: nothing found, but the screens were not checked: .*was tried/);
+  assert.equal(await ran({ 'server.js': server, 'sums.js': sums }, 'sums.js', sums.replace('=> s + x', '=> { return s + x; }')), 'neutral: no finding; open: a request that leads to the change, not asked of the two versions: GET /orders');
+  assert.match(await ran({ 'server.js': server, 'sums.js': sums, 'add.js': add }, 'add.js', add.replace('a + b;', '{ return a + b; };')), /^pass: /);
+});
+
+test('verify: where nothing is at /, the addresses the code names are asked, and what was not asked is open', async () => {
+  const { pagesServed } = await import('./requests.js'), dir = mkdtempSync(join(tmpdir(), 'wrkr-front-')), git = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, windowsHide: true }).status, 0, a.join(' '));
+  try {
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/things/:id', (q, r) => r.json({}));\napp.use((q, r, next) => (q.path === '/desk' ? r.sendFile('/srv/desk.tpl') : next()));\napp.listen(1);\n"); writeFileSync(join(dir, 'about.html'), '<p>About</p><a href="/more">More</a>');
+    git('init', '-qb', 'main'); git('add', '-A'); git('commit', '-qm', 'one');
+    const go = async (has, more = {}) => { const asked = [], r = await pagesServed({ root: dir, base: 'main', files: [], ask: async (p) => { asked.push(p); return has(p); }, ...more }); return { ...r, asked, open: r.open.map((x) => `${x.what}: ${x.why}`) }; };
+    const none = await go(() => ['none', 'none']);
+    assert.ok(['/desk', '/about.html', '/more'].every((p) => none.asked.includes(p)), none.asked.join(' ')); assert.deepEqual([none.pages, none.open], [[], ['/things/[id]: an address with a value in it, so whether there is a page was not asked']]);
+    // a server somebody else runs is asked only for what a file of a page stands for, and the rest is named
+    const spared = await go(() => ['none', 'none'], { theirs: true });
+    assert.deepEqual(spared.asked, ['/about.html']); assert.match(spared.open.join(), /\/more: not asked, because this server was running already.*\/desk: not asked/s);
+    assert.equal(none.asked.indexOf('/about.html') < none.asked.indexOf('/desk'), true, 'what the code only writes comes last');
+    // what both versions have comes first; one that says nothing, and one nobody had time for, are open
+    assert.deepEqual((await go((p) => (p === '/desk' ? ['none', 'page'] : p === '/more' ? ['page', 'page'] : ['none', 'none']), { at: 99 })).pages, ['/more', '/desk']);
+    // one that never answers keeps nobody waiting who has found a page
+    let given = null; const never = await pagesServed({ root: dir, base: 'main', files: [], ask: (p, signal) => (p === '/about.html' ? new Promise((ok) => signal.addEventListener('abort', () => { given = p; ok([null]); })) : ['page', 'page']) });
+    assert.deepEqual([given, never.pages.includes('/desk') || never.pages.includes('/more'), never.open.map((x) => [x.what, x.why, x.led])], ['/about.html', true, [['/about.html', 'it did not say whether there is a page', false]]]);   // named; and the change does not lead there, for no line of it is in that page
+    assert.match((await go((p) => (p === '/desk' ? [null, 'none'] : ['none', 'none']))).open.join(), /\/desk: it did not say whether there is a page/);
+    assert.match((await go(() => ['none'], { over: () => true })).open.join(), /\/desk: whether there is a page was not asked before the time was over/);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+});
+
+test('verify: an address is followed within the app only; another server is not asked', async () => {
+  const had = [], serve = (say) => new Promise((ok) => { const s = createServer((q, r) => { had.push(`${q.method} ${q.url}`); say(q, r); }).listen(0, () => ok(s)); }), at = (s) => `http://localhost:${s.address().port}`;
+  const other = await serve((q, r) => r.end('no')), app = await serve((q, r) => { const to = { '/in': '/page', '/out': `${at(other)}/delete`, '/round': '/round' }[q.url]; if (to) return r.writeHead(302, { location: to }).end(); if (q.url === '/news') return r.writeHead(200, { 'content-type': 'text/event-stream' }).write(':\n\n'); r.writeHead(q.url === '/page' ? 200 : 404, { 'content-type': 'text/html' }).end(); });
+  try {
+    assert.deepEqual(await Promise.all(['/in', '/out', '/round', '/none', '/news'].map((p) => answersWith(at(app) + p))), ['page', 'away', null, 'none', 'none']);
+    assert.ok(had.every((x) => x.startsWith('GET ')) && !had.includes('GET /delete'), had.join(', '));
+  } finally { for (const s of [app, other]) s.close(); }
 });
 
 test('verify counts what its AI calls cost on a key; a coding agent or an endpoint counts 0', async () => {

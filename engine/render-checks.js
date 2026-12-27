@@ -94,7 +94,7 @@ export async function contrastOnPixels(page) {
     }
     return out;
   });
-  if (process.env.WRKR_DEBUG) console.log('contrast items', items.length, items.reduce((a, b) => a + b.chars.length, 0), 'chars');
+  if (process.env.WRKR_DEBUG) console.error('contrast items', items.length, items.reduce((a, b) => a + b.chars.length, 0), 'chars');
   if (!items.length) return;
   const lum = (d, i) => {
     const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
@@ -205,7 +205,7 @@ export async function contrastOnPixels(page) {
       if (A.width !== B.width || A.height !== B.height || A.width !== A2.width) continue;
       for (const it of g.items) {
         const worst = measure(it, A, B, A2, box.x, box.y);
-        if (process.env.WRKR_DEBUG) console.log('item', JSON.stringify(it.text), worst?.toFixed(2), it.color);
+        if (process.env.WRKR_DEBUG) console.error('item', JSON.stringify(it.text), worst?.toFixed(2), it.color);
         const need = it.large ? 3 : 4.5;
         // (Enhanced contrast, 1.4.6 AAA, from the same measurement: 7:1, 4.5:1 for large text.
         // Text below the minimum fails both; text between the two fails only the enhanced.)
@@ -220,7 +220,7 @@ export async function contrastOnPixels(page) {
     }
   } finally {
     await page.evaluate(() => document.querySelectorAll('[data-wrkr-nodeco]').forEach((e) => e.remove())).catch(() => {});
-    if (process.env.WRKR_DEBUG) console.log('contrast profile', JSON.stringify(prof));
+    if (process.env.WRKR_DEBUG) console.error('contrast profile', JSON.stringify(prof));
     await cdp.detach().catch(() => {});
   }
 }
@@ -343,7 +343,7 @@ export async function fieldBoundary(page) {
         for (let y = 1; y < png.height - 1; y++) { at(0, y); at(png.width - 1, y); }
         const adjacent = [...counts.entries()].sort((p, q) => q[1] - p[1])[0][0].split(',').map(Number);
         measured = true;
-        if (process.env.WRKR_DEBUG) console.log('fb', f.id, b.tag, JSON.stringify(adjacent), b.ind.map((i) => `${i.what}:${i.c}:${ratio(i.c, adjacent).toFixed(2)}`).join(' '));
+        if (process.env.WRKR_DEBUG) console.error('fb', f.id, b.tag, JSON.stringify(adjacent), b.ind.map((i) => `${i.what}:${i.c}:${ratio(i.c, adjacent).toFixed(2)}`).join(' '));
         if (b.ind.some((i) => ratio(i.c, adjacent) >= 3)) { pass = true; break; }
       }
       if (pass || !measured) continue;
@@ -776,7 +776,7 @@ export async function layerFocus(page) {
         if (!back) { probe = await P.load(); await markTriggers(probe); }
         mark('undo');
       }
-      if (process.env.WRKR_DEBUG) console.log('layer trigger', id, ph.join(' '), 'changed', changed, 'layer', !!res, 'moved', moved);
+      if (process.env.WRKR_DEBUG) console.error('layer trigger', id, ph.join(' '), 'changed', changed, 'layer', !!res, 'moved', moved);
     }
   } finally {
     await P.close();
@@ -941,7 +941,7 @@ export async function pointerOnlyControls(page) {
       return r.width > 0 && r.height > 0 && !el.getRootNode().host;
     }).map((el) => { const p = path(el); el.setAttribute('data-wrkr-pc', p); return p; });
   }, [NATIVE_CONTROL]);
-  if (process.env.WRKR_DEBUG) console.log('pointer candidates', candidates.length);
+  if (process.env.WRKR_DEBUG) console.error('pointer candidates', candidates.length);
   if (!candidates.length) return;
   const report = (p, finding) => page.evaluate(([p, f]) => {
     const el = [...document.querySelectorAll('[data-wrkr-pc]')].find((e) => e.getAttribute('data-wrkr-pc') === p);
@@ -1021,7 +1021,7 @@ export async function pointerOnlyControls(page) {
       const late = () => overBudget() || Date.now() > until;
       const tc = Date.now();
       const c = await click(p).catch((e) => ({ err: e.message }));
-      if (process.env.WRKR_DEBUG) console.log('pointer', Date.now() - tc, p.slice(-60), JSON.stringify(c)?.slice(0, 300));
+      if (process.env.WRKR_DEBUG) console.error('pointer', Date.now() - tc, p.slice(-60), JSON.stringify(c)?.slice(0, 300));
       if (!c || c.err) continue; // not hit-testable outside its controls: every click is a control's
       // The handler threw: what it was meant to do can't be observed. Review.
       if (!c.tokens.length && c.errors.length) {
