@@ -1,0 +1,42 @@
+# Runs a sealed test set on two systems and prints numbers only.
+name: Numbers
+on:
+  push:
+    branches: [numbers]
+permissions:
+  contents: read
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, macos-15-intel]
+        set: [2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run
+        env:
+          K: ${{ secrets.NUMBERS_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/w/p" out && cd "$RUNNER_TEMP/w"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$GITHUB_WORKSPACE/${{ matrix.set }}.bin" -pass env:K | tar -C p -xzf -
+          K2="$K"; unset K; cd p
+          set +e; npm ci --ignore-scripts --no-audit --no-fund > ../prep.txt 2>&1; c=$?; echo "prepare 1: $c"; [ $c = 0 ] || npm install --no-save --ignore-scripts --no-audit --no-fund >> ../prep.txt 2>&1
+          npx playwright install --with-deps chromium >> ../prep.txt 2>&1; echo "prepare 2: $?"
+          git --version; cargo --version; touch ../red.txt; r=0
+          bash unix.sh || r=1
+          cat ../prep.txt >> ../red.txt
+          K2="$K2" openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in ../red.txt -out "$GITHUB_WORKSPACE/out/r.bin" -pass env:K2
+          exit $r
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: r-${{ matrix.os }}-${{ matrix.set }}
+          path: out/
