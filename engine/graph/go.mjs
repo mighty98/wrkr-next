@@ -1,6 +1,6 @@
 // Go files to facts, and what Go needs from the resolver.
-import path from 'node:path';
-import { endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
+import { GoModules } from './which/go.mjs';
 
 export const extensions = ['.go'];
 
@@ -268,7 +268,7 @@ function expr(n, at) {
       return { k: 'cast', t, e: null, given: literal(field(n, 'body'), at) };
     }
     case 'unary_expression': { const op = n.text[0], e = expr(field(n, 'operand'), at); return /^<-/.test(n.text) ? { k: 'wait', e } : op === '&' || op === '*' ? e : { k: 'lit', t: op === '!' ? 'bool' : 'int' }; }
-    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); return field(n, 'operator')?.text !== '+' ? { k: 'lit', t: 'bool' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }; }
+    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); compared(at, field(n, 'operator')?.text, l, r, n); return field(n, 'operator')?.text !== '+' ? { k: 'lit', t: 'bool' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }; }
     case 'parenthesized_expression': { const x = kids(n)[0]; return expr(x?.type === 'pointer_type' ? kids(x)[0] : x, at); }
     case 'pointer_type': return expr(kids(n)[0], at);
     case 'index_expression': { const e = { k: 'sub', o: expr(field(n, 'operand'), at), i: null }; keyed(e, expr(field(n, 'index'), at), lineOf(n), at); return { k: 'any', e: [e, { k: 'generic', o: e.o }] }; }
@@ -316,13 +316,8 @@ export const policy = {
     r.folders = new Map();    // folder -> the package others import
     r.goNames = r.around?.folders || null;   // folder -> what its package is called, from an earlier look
     r.goShapes = { types: [], faces: [], having: new Map() };
-    r.roots = config.filter((c) => /(^|\/)go\.mod$/.test(c.path)).map((c) => ({ at: dir(c.path), name: /^\s*module\s+"?([^\s"]+)/m.exec(c.text)?.[1] })).filter((x) => x.name);
-    // `replace example.com/lib => ./lib`: a copy of a library kept in the project, under the library's name
-    for (const c of config) if (/(^|\/)go\.mod$/.test(c.path)) for (const x of c.text.matchAll(/^\s*(?:replace\s+)?([^\s=>(]+)(?:\s+v\S+)?\s*=>\s*(\S+)/gm)) {
-      const at = x[2][0] === '.' ? path.posix.join(dir(c.path), x[2]).replace(/^\.$|\/$/g, '') : r.roots.find((g) => g.name === x[2])?.at;
-      if (at !== undefined) r.roots.push({ at, name: x[1] });
-    }
-    r.roots.sort((a, b) => b.name.length - a.name.length);
+    r.goModules = new GoModules(config);
+    r.goFolders = new Set((r.known ? [...r.known.keys()].filter((p) => p.endsWith('.go')) : mods.map((m) => m.path)).map(dir));
     this.admit(r, mods);
   },
 
@@ -348,28 +343,31 @@ export const policy = {
         for (const b of m.binds) for (const n of [b.to].flat()) put(n);
       }
       r.tables.set(p, t);
-      const classes = new Map(p.mods.flatMap((m) => m.classes.map((c) => [c.name, c])));
+      const classes = new Map();
+      for (const m of p.mods) for (const c of m.classes) { if (!classes.has(c.name)) classes.set(c.name, []); classes.get(c.name).push([m, c]); }
       for (const m of fresh) for (const { of, f } of m.methods) {
-        const c = classes.get(of);
+        // a type can be written once for each platform. One file is for one build: a method belongs to the type beside it, and where
+        // there is none beside it, to each of them
+        const all = classes.get(of) || [], beside = all.filter(([x]) => x === m), [c, ...more] = (beside.length ? beside : all).map(([, x]) => x).toReversed();
         if (!c) { m.fns.push(f); r.owners.set(f, { kind: 'fn', mod: m, cls: null, up: null }); r.own(f, m, null, f); continue; }
         // a method names the type's parameters itself: `func (s *Set[E]) Has(e E)`
         if (f.tps?.length && c.tps?.length) { f.bounds = f.tps.map((_, i) => ({ k: 't', n: c.tps[i] })); if (f.tps.every((x, i) => x === c.tps[i])) { f.tps = []; f.bounds = []; } } else f.tps = [];
-        c.fns.push(f);
+        for (const x of [c, ...more]) x.fns.push(f);
         r.owners.set(f, { kind: 'fn', mod: m, cls: c, up: null });
         r.own(f, m, null, f);
       }
     }
     for (const m of mods) for (const i of m.imports) if (!i.given) {
       // (what a package is called is known without opening it: opening all that every file imports would be the whole project)
-      const pkg = r.goNames ? r.quiet(() => policy.package(r, i.from))?.pkg || r.goNames.get(policy.folder(r, i.from)) : policy.package(r, i.from)?.pkg;
+      const pkg = r.goNames ? r.quiet(() => policy.package(r, i.from, m))?.pkg || policy.folders(r, i.from, m).map((at) => r.goNames.get(at)).find(Boolean) : policy.package(r, i.from, m)?.pkg;
       if (pkg) i.as = pkg; else i.as = i.as.replace(/^go-|\.v\d+$|-go$/g, '').replace(/^v\d+$/, i.from.split('/').at(-2) || i.as);
     }
   },
-  /** The folder of the project an import names, or null. */
-  folder(r, from) { for (const g of r.roots) if (from === g.name || from.startsWith(`${g.name}/`)) return [g.at, from.slice(g.name.length + 1)].filter(Boolean).join('/'); return null; },
+  /** The folders of the project that an import of a file can name, the likeliest first (which/go.mjs). */
+  folders(r, from, m) { return r.goModules.of(from, m.path, (at) => r.goFolders.has(at)).map((x) => x.at); },
 
-  package(r, from) {
-    for (const g of r.roots) if (from === g.name || from.startsWith(`${g.name}/`)) { const at = [g.at, from.slice(g.name.length + 1)].filter(Boolean).join('/'), p = r.folders.get(at); if (p) return p; if (r.known && !r.still) { r.folder(`${at}/`); const q = r.folders.get(at); if (q) return q; } }
+  package(r, from, m) {
+    for (const at of policy.folders(r, from, m)) { const p = r.folders.get(at); if (p) return p; if (r.known && !r.still) { r.folder(`${at}/`); const q = r.folders.get(at); if (q) return q; } }
     return null;
   },
 
@@ -393,8 +391,8 @@ export const policy = {
     for (const p of paths) { const m = r.mods.get(p); for (const x of m?.lang === 'go' ? m.classes : []) { r.extend(x); if (face && x.kind !== 'interface' && fits(face, [x, methodsOf(r, x)])) under(r, c, x); } }
   },
 
-  module(r, i) { const p = policy.package(r, i.from); return p ? [p] : []; },
-  importValue(r, i) { const p = policy.package(r, i.from); return p ? new Set([r.mod(p)]) : none(); },
+  module(r, i, from) { const p = policy.package(r, i.from, from); return p ? [p] : []; },
+  importValue(r, i, env) { const p = policy.package(r, i.from, env.mod); return p ? new Set([r.mod(p)]) : none(); },
 
   /** The files whose top-level names this file has without importing them. */
   siblings: (r, m) => m.home?.mods || m.mods || [],
@@ -402,7 +400,7 @@ export const policy = {
   /** A name from another file of the package, or from `import . "x"`. */
   global(r, n, env) {
     const m = env.mod, out = none();
-    for (const p of [m.home, ...m.dots.map((d) => policy.package(r, d.from))]) if (p && r.tables.get(p)?.has(n)) for (const v of r.exported(p, n, true) || []) out.add(v);
+    for (const p of [m.home, ...m.dots.map((d) => policy.package(r, d.from, m))]) if (p && r.tables.get(p)?.has(n)) for (const v of r.exported(p, n, true) || []) out.add(v);
     return out;
   },
   type(r, t, env) { return !t.n.includes('.') && BASIC.has(t.n) && !r.lookup(t.n, env).size ? none() : null; },

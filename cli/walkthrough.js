@@ -8,7 +8,7 @@ const str = (v) => (typeof v === 'string' ? v.trim() : '');
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.trunc(v) : null);
 const code = (t) => `\`${String(t).replace(/`/g, "'")}\``;
 const listed = (xs, max) => xs.slice(0, max).map(code).join(', ') + (xs.length > max ? ` and ${xs.length - max} more` : '');
-const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+const cell = (t) => String(t).replace(/\|/g, '\\|').replace(/\r\n?|\n/g, ' ');
 export const OPEN_FILES = 10;
 
 const sentences = (t) => t.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=[A-Z`"'(])/).map((s) => s.trim()).filter(Boolean);
@@ -38,7 +38,8 @@ export function risksOf(blast) {
   const routes = [...new Set(arr(b.routes).map((r) => str(obj(r)?.route) || str(r)).filter(Boolean))];
   if (routes.length) risks.push(`Changed code serves ${routes.length === 1 ? 'a route' : 'routes'}: ${listed(routes, 4)}.`);
   for (const c of arr(b.cochange_missing).slice(0, 2).map(obj)) if (str(c?.with)) risks.push(`${str(c.file) ? `${code(c.file)} usually changes` : 'These files usually change'} together with ${code(c.with)}, which this change does not touch.`);
-  if (arr(b.changed_symbols).length && !arr(b.tests).length) risks.push('No tests cover the changed code.');
+  if (b.incomplete) risks.push('Not everything that uses the changed code could be looked at.');
+  else if (arr(b.changed_symbols).length && !arr(b.tests).length) risks.push('No tests cover the changed code.');
   return risks.slice(0, 5);
 }
 

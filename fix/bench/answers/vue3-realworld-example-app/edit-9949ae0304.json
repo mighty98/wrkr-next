@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "public/main.css",
+   "startLine": 45,
+   "endLine": 45,
+   "replacement": "  --text-light: #bbb;\n  --text-light-strong: #757575;"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1223,
+   "endLine": 1223,
+   "replacement": "  color: var(--text-light-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added --text-light-strong #757575 (4.61:1 on white) and pointed the .article-preview .preview-link span rule at it, so the 'Read more...' text passes 4.5:1."
+}
