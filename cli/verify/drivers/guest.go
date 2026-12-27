@@ -15,6 +15,7 @@ import (
 	wbytes "bytes"
 	wcontext "context"
 	wcrand "crypto/rand"
+	wsha1 "crypto/sha1"
 	wbase64 "encoding/base64"
 	wjson "encoding/json"
 	werrors "errors"
@@ -33,6 +34,7 @@ import (
 	wsync "sync"
 	wtesting "testing"
 	wtime "time"
+	wutf8 "unicode/utf8"
 )
 
 type wrkrMap = map[string]interface{}
@@ -48,146 +50,383 @@ var (
 
 type wrkrHere struct{}
 
+const wrkrMostAsked = 5000
+
 var (
 	wrkrOwn     = wreflect.TypeOf(wrkrHere{}).PkgPath()
 	wrkrError   = wreflect.TypeOf((*error)(nil)).Elem()
 	wrkrOut     = wos.Stdout
+	wrkrKey     string // what an answer begins with, on a line of its own: the code that is called does not get it
 	wrkrSaid    *wos.File
 	wrkrRoot    string
 	wrkrWork    string
 	wrkrTemp    string
 	wrkrMu      wsync.Mutex
 	wrkrAsked   []interface{}
+	wrkrLacking []string            // what the next answer cannot have here, in words
+	wrkrTold    = map[string]bool{} // where requests go that are noted whole
 	wrkrHanded  = map[string]wreflect.Value{}
 	wrkrNeed    = map[wreflect.Type]bool{}
 	wrkrClock   = wtime.Date(2025, 1, 15, 12, 0, 0, 0, wtime.UTC)
 )
 
 func wrkrWrite(row wrkrMap) {
+	ran := wos.WrkrPassed()
+	if len(ran) > 0 && (row["input"] != nil || row["loaded"] != nil) {
+		row["ran"] = ran
+	}
+	wrkrMu.Lock()
+	if row["input"] != nil && len(wrkrLacking) > 0 {
+		lacks := []interface{}{}
+		for _, x := range wrkrLacking {
+			lacks = append(lacks, wrkrCut(x))
+		}
+		row["lacks"], wrkrLacking = lacks, nil
+	}
+	wrkrMu.Unlock()
 	b, err := wjson.Marshal(row)
 	if err != nil {
 		b, _ = wjson.Marshal(wrkrMap{"call": row["call"], "input": row["input"], "ok": false, "error": wrkrMap{"name": "unreadable", "message": err.Error()}})
 	}
-	wrkrOut.Write(append(b, '\n'))
+	wrkrOut.Write([]byte("\n" + wrkrKey + " " + string(b) + "\n"))
 }
 
 func wrkrNote(name string, with ...interface{}) {
 	list := []interface{}{}
 	for _, x := range with {
-		list = append(list, wrkrSer(wreflect.ValueOf(x), 0))
+		list = append(list, wrkrSer(wreflect.ValueOf(x)))
 	}
 	wrkrMu.Lock()
 	defer wrkrMu.Unlock()
-	if len(wrkrAsked) < 5000 {
+	if n := len(wrkrAsked); n < wrkrMostAsked {
 		wrkrAsked = append(wrkrAsked, wrkrMap{"call": name, "with": list})
+	} else if n == wrkrMostAsked {
+		wrkrAsked = append(wrkrAsked, wrkrCut(wfmt.Sprintf("what it asked after the first %d questions", n)))
 	}
 }
+
+// Something is refused: what comes after that, no answer can have (in words). Said where it happens among what was asked.
+func wrkrKept(from string) {
+	wrkrMu.Lock()
+	wrkrAsked = append(wrkrAsked, wrkrMap{"refused": from})
+	wrkrMu.Unlock()
+	wrkrLacks(from)
+}
+
+var wrkrSeed int64
+var wrkrBegins, wrkrStep int64 // the clock of a call, in nanoseconds: when it begins, and by how much it moves on when it is read
 
 type wrkrDice struct{ r *wrand.Rand }
 
 func (d wrkrDice) Read(b []byte) (int, error) { return d.r.Read(b) }
 
 func wrkrSameAgain() {
-	wrand.Seed(0x2f6b3a1d)
-	wcrand.Reader = wrkrDice{wrand.New(wrand.NewSource(0x2f6b3a1d))}
+	wrand.Seed(wrkrSeed)
+	wcrand.Reader = wrkrDice{wrand.New(wrand.NewSource(wrkrSeed))}
+	wtime.WrkrSet(wrkrBegins, wrkrStep)
 	wrkrMu.Lock()
 	wrkrAsked = nil
+	wrkrTold = map[string]bool{}
 	wrkrMu.Unlock()
+	wrkrNumbers.Lock()
+	wrkrNumbered = map[uintptr]uintptr{}
+	wrkrNumbers.Unlock()
+}
+
+// Where in memory a thing is differs from run to run: what is printed of it is its number, in the order they are printed
+// (fmt asks here, guest-go.js puts the question there).
+var (
+	wrkrNumbers  wsync.Mutex
+	wrkrNumbered = map[uintptr]uintptr{}
+)
+
+func wrkrNumber(at uintptr) uintptr {
+	if at == 0 {
+		return 0
+	}
+	wrkrNumbers.Lock()
+	defer wrkrNumbers.Unlock()
+	if wrkrNumbered[at] == 0 {
+		wrkrNumbered[at] = 0xc000000000 + 16*uintptr(len(wrkrNumbered)+1)
+	}
+	return wrkrNumbered[at]
 }
 
 // ---- what came back
+//
+// A value is written whole, as a list of its parts, each once (value.js says how it reads).
 
-func wrkrSer(v wreflect.Value, d int) interface{} {
+// How much of one value is written down.
+var wrkrMostParts, wrkrMostLetters float64
+
+// What takes the place of something that is not told whole: never the same as anything.
+func wrkrCut(why string) wrkrMap { return wrkrMap{"$": "more", "why": why, "unread": true} }
+
+type wrkrTooLarge struct{}
+
+// Where a thing is that several others may point at.
+type wrkrPlace struct {
+	t  wreflect.Type
+	at uintptr
+	n  int
+}
+
+type wrkrParts struct {
+	things  []wreflect.Value
+	at      map[wrkrPlace]int
+	letters int
+	now     int        // the one that is written
+	whole   bool       // private fields are told among the others
+	kept    []wrkrHeld // else they stand aside: what is not the same there is no difference, and is not the same
+}
+
+type wrkrHeld struct {
+	of   int
+	name string
+	v    wreflect.Value
+}
+
+// A value that is too large is told as that. (Deferred.)
+func wrkrFits(told *interface{}) {
+	if e := recover(); e != nil {
+		if _, ok := e.(wrkrTooLarge); !ok {
+			panic(e)
+		}
+		*told = wrkrMap{"$all": []interface{}{wrkrCut("a value too large to be written down")}}
+	}
+}
+
+func wrkrSer(v wreflect.Value) (told interface{}) {
+	p := &wrkrParts{at: map[wrkrPlace]int{}}
+	first := p.part(v)
+	m, ok := first.(wrkrMap)
+	if !ok {
+		return first
+	}
+	if _, ok := m["$n"]; !ok {
+		return wrkrMap{"$all": []interface{}{m}}
+	}
+	defer wrkrFits(&told)
+	all := wrkrMap{"$all": p.rest(nil)}
+	if len(p.kept) > 0 {
+		all["aside"] = wrkrMap{"private": wrkrAside(p.kept)}
+	}
+	return all
+}
+
+func wrkrAside(kept []wrkrHeld) (told interface{}) {
+	defer wrkrFits(&told)
+	// (The first thing is the list itself.)
+	p, list := &wrkrParts{at: map[wrkrPlace]int{}, whole: true, things: []wreflect.Value{{}}}, []interface{}{}
+	for _, h := range kept {
+		list = append(list, []interface{}{h.of, h.name, p.part(h.v)})
+	}
+	return wrkrMap{"$all": p.rest([]interface{}{list})}
+}
+
+// All parts after those that are written already, each of which may bring others.
+func (p *wrkrParts) rest(out []interface{}) []interface{} {
+	for p.now = len(out); p.now < len(p.things); p.now++ {
+		if p.full(len(p.things)); float64(p.letters) > wrkrMostLetters {
+			panic(wrkrTooLarge{})
+		}
+		out = append(out, p.safely(p.things[p.now]))
+	}
+	return out
+}
+
+func (p *wrkrParts) full(n int) {
+	if float64(n) > wrkrMostParts {
+		panic(wrkrTooLarge{})
+	}
+}
+
+// One part; what fails when it is asked what it is cannot be read.
+func (p *wrkrParts) safely(v wreflect.Value) (x interface{}) {
+	defer func() {
+		if e := recover(); e != nil {
+			if _, ok := e.(wrkrTooLarge); ok {
+				panic(e)
+			}
+			x = wrkrMap{"$": v.Type().String(), "unread": true}
+		}
+	}()
+	return p.written(v)
+}
+
+func (p *wrkrParts) text(s string) interface{} {
+	p.letters += len(s)
+	if !wutf8.ValidString(s) {
+		return wrkrMap{"$": "bytes", "v": wbase64.StdEncoding.EncodeToString([]byte(s))}
+	}
+	return s
+}
+
+func (p *wrkrParts) part(v wreflect.Value) interface{} {
+	for v.IsValid() && v.Kind() == wreflect.Interface {
+		v = v.Elem()
+	}
 	if !v.IsValid() {
 		return nil
 	}
-	if wrkrParts++; d == 0 {
-		wrkrParts = 0
+	if !v.Type().Implements(wrkrError) {
+		switch v.Kind() {
+		case wreflect.Bool:
+			return v.Bool()
+		case wreflect.Int, wreflect.Int8, wreflect.Int16, wreflect.Int32, wreflect.Int64:
+			if n := v.Int(); n > 1<<53 || n < -1<<53 {
+				return wrkrMap{"$": "bigint", "v": wfmt.Sprint(n)}
+			}
+			return v.Int()
+		case wreflect.Uint, wreflect.Uint8, wreflect.Uint16, wreflect.Uint32, wreflect.Uint64, wreflect.Uintptr:
+			if n := v.Uint(); n > 1<<53 {
+				return wrkrMap{"$": "bigint", "v": wfmt.Sprint(n)}
+			}
+			return v.Uint()
+		case wreflect.Float32, wreflect.Float64:
+			f := v.Float()
+			if wmath.IsNaN(f) || wmath.IsInf(f, 0) {
+				return wrkrMap{"$": wfmt.Sprint(f)}
+			}
+			if f == 0 && wmath.Signbit(f) {
+				return wrkrMap{"$": "-0.0"}
+			}
+			// (2.0 is not 2, and JSON does not tell them apart.)
+			if f == wmath.Trunc(f) && wmath.Abs(f) <= 1<<53 {
+				return wrkrMap{"$": "float", "v": f}
+			}
+			return f
+		case wreflect.String:
+			return p.text(v.String())
+		}
 	}
-	if d > 10 || wrkrParts > 2000 { // things that point at each other have no end
-		return wrkrMap{"$": "deep"}
+	place := wrkrPlace{t: v.Type()}
+	switch v.Kind() {
+	case wreflect.Ptr, wreflect.Map, wreflect.Func, wreflect.Chan, wreflect.Slice:
+		if v.IsNil() {
+			return nil
+		}
+		place.at = v.Pointer()
+		if v.Kind() == wreflect.Slice {
+			place.n = v.Len()
+		}
 	}
-	name := v.Type().Name()
-	if v.CanInterface() && v.Kind() != wreflect.Interface && !(v.Kind() == wreflect.Ptr && v.IsNil()) {
+	// (Two empty slices may share a place, and a struct has none of its own.)
+	known := place.at != 0 && (v.Kind() != wreflect.Slice || place.n > 0)
+	if n, ok := p.at[place]; ok && known {
+		return wrkrMap{"$n": n}
+	}
+	p.things = append(p.things, v)
+	if known {
+		p.at[place] = len(p.things) - 1
+	}
+	return wrkrMap{"$n": len(p.things) - 1}
+}
+
+func (p *wrkrParts) list(v wreflect.Value) []interface{} {
+	p.full(v.Len())
+	out := []interface{}{}
+	for i := 0; i < v.Len(); i++ {
+		out = append(out, p.part(v.Index(i)))
+	}
+	return out
+}
+
+func (p *wrkrParts) table(v wreflect.Value) interface{} {
+	p.full(v.Len())
+	// (A map has no order: its entries are told in the order of what their keys are.)
+	type entry struct {
+		by  string
+		key wreflect.Value
+	}
+	entries, plain := []entry{}, true
+	for _, k := range v.MapKeys() {
+		by, _ := wjson.Marshal(wrkrSer(k))
+		entries = append(entries, entry{string(by), k})
+		plain = plain && k.Kind() == wreflect.String && wutf8.ValidString(k.String()) && !wstrings.HasPrefix(k.String(), "$")
+	}
+	wsort.Slice(entries, func(i, j int) bool { return entries[i].by < entries[j].by })
+	fields, pairs := wrkrMap{}, []interface{}{}
+	for _, e := range entries {
+		if x := v.MapIndex(e.key); plain {
+			fields[e.key.String()] = p.part(x)
+		} else {
+			pairs = append(pairs, []interface{}{p.part(e.key), p.part(x)})
+		}
+	}
+	if plain {
+		return fields
+	}
+	return wrkrMap{"$": "Map", "v": pairs}
+}
+
+// The fields a struct shows, and whether it has others.
+func (p *wrkrParts) fields(v wreflect.Value) (out wrkrMap, hides bool) {
+	out = wrkrMap{}
+	for i := 0; i < v.NumField(); i++ {
+		if f := v.Type().Field(i); f.PkgPath == "" || p.whole {
+			out[f.Name] = p.part(v.Field(i))
+		} else {
+			hides = true
+			p.kept = append(p.kept, wrkrHeld{p.now, f.Name, v.Field(i)})
+		}
+	}
+	return out, hides
+}
+
+func (p *wrkrParts) written(v wreflect.Value) interface{} {
+	if t := v.Type(); t.PkgPath() == wrkrOwn && wstrings.HasPrefix(t.Name(), "wrkrStub") {
+		return wrkrMap{"$": "given"}
+	}
+	if v.CanInterface() {
 		switch x := v.Interface().(type) {
 		case wtime.Time:
 			return wrkrMap{"$": "Date", "v": x.Format(wtime.RFC3339Nano)}
 		case wreflect.Type:
 			return wrkrMap{"$": "class", "name": x.String()}
 		case error:
-			return wrkrFault(x)
-		case []byte:
-			if len(x) > 6000 {
-				x = x[:6000]
+			told := wrkrMap{"$": "Error", "name": wrkrNameOf(x), "message": p.text(x.Error())}
+			if with := p.carried(x); len(with) > 0 {
+				told["with"] = with
 			}
-			if wrkrText(x) {
-				return wrkrMap{"$": "bytes", "text": string(x)}
+			return told
+		case []byte:
+			if s, ok := p.text(string(x)).(string); ok && wstrings.IndexByte(s, 0) < 0 {
+				return wrkrMap{"$": "bytes", "text": s}
 			}
 			return wrkrMap{"$": "bytes", "v": wbase64.StdEncoding.EncodeToString(x)}
 		case *wbytes.Buffer:
-			return wrkrMap{"$": "Buffer", "v": x.String()}
+			return wrkrMap{"$": "Buffer", "v": p.text(x.String())}
 		}
 	}
+	name := v.Type().Name()
 	switch v.Kind() {
-	case wreflect.Bool:
-		return v.Bool()
-	case wreflect.Int, wreflect.Int8, wreflect.Int16, wreflect.Int32, wreflect.Int64:
-		return v.Int()
-	case wreflect.Uint, wreflect.Uint8, wreflect.Uint16, wreflect.Uint32, wreflect.Uint64, wreflect.Uintptr:
-		return v.Uint()
-	case wreflect.Float32, wreflect.Float64:
-		if f := v.Float(); wmath.IsNaN(f) || wmath.IsInf(f, 0) {
-			return wrkrMap{"$": wfmt.Sprint(f)}
-		}
-		return v.Float()
-	case wreflect.String:
-		s := v.String()
-		if len(s) > 20000 {
-			s = s[:20000] + wfmt.Sprintf("...(%d)", len(s))
-		}
-		return s
-	case wreflect.Interface:
-		return wrkrSer(v.Elem(), d)
 	case wreflect.Ptr:
-		if v.IsNil() {
-			return nil
+		if v.Elem().Kind() == wreflect.Ptr {
+			return p.part(v.Elem())
 		}
-		return wrkrSer(v.Elem(), d+1)
+		return p.written(v.Elem())
 	case wreflect.Slice, wreflect.Array:
-		out := []interface{}{}
-		for i := 0; i < v.Len() && i < 500; i++ {
-			out = append(out, wrkrSer(v.Index(i), d+1))
-		}
-		return out
+		return p.list(v)
 	case wreflect.Map:
-		out := wrkrMap{}
-		for i, k := range v.MapKeys() {
-			if i < 300 {
-				out[wfmt.Sprint(wrkrSer(k, d+1))] = wrkrSer(v.MapIndex(k), d+1)
-			}
-		}
-		return out
+		return p.table(v)
 	case wreflect.Func:
-		if v.IsNil() {
-			return nil
+		// (Every function that reflection makes is one the code was given.)
+		if v.Pointer() == wrkrMadeFunc {
+			return wrkrMap{"$": "function", "name": ""}
 		}
-		return wrkrMap{"$": "function", "name": ""}
+		return wrkrMap{"$": "function", "name": "", "unread": true}
 	case wreflect.Struct:
-		out, shown := wrkrMap{}, false
-		for i := 0; i < v.NumField(); i++ {
-			if f := v.Type().Field(i); f.PkgPath == "" {
-				out[f.Name], shown = wrkrSer(v.Field(i), d+1), true
-			}
-		}
-		// (One that shows no field says what it is as text, when it can.)
-		if !shown && v.NumField() > 0 {
-			p := v
+		out, hides := p.fields(v)
+		if len(out) == 0 && hides {
+			// (One that shows no field says what it is as text.)
+			q := v
 			if v.CanAddr() {
-				p = v.Addr()
+				q = v.Addr()
 			}
-			if p.CanInterface() {
-				if s, ok := p.Interface().(wfmt.Stringer); ok {
-					return wrkrMap{"$": name, "v": s.String()}
+			if q.CanInterface() {
+				if s, ok := q.Interface().(wfmt.Stringer); ok {
+					return wrkrMap{"$": name, "v": p.text(s.String())}
 				}
 			}
 		}
@@ -195,28 +434,57 @@ func wrkrSer(v wreflect.Value, d int) interface{} {
 			return out
 		}
 		return wrkrMap{"$": name, "v": out}
-	case wreflect.Chan:
-		return wrkrMap{"$": "channel"}
 	}
-	return wrkrMap{"$": v.Kind().String()}
+	return p.scalar(v)
 }
 
-func wrkrText(b []byte) bool {
-	for _, c := range b {
-		if c == 0 || c >= 0x80 {
-			return false
-		}
+// A pointer to something that stands for itself is told as that; a channel cannot be read.
+func (p *wrkrParts) scalar(v wreflect.Value) interface{} {
+	switch v.Kind() {
+	case wreflect.Complex64, wreflect.Complex128:
+		return wrkrMap{"$": "complex", "v": wfmt.Sprint(v.Complex())}
+	case wreflect.Chan, wreflect.UnsafePointer, wreflect.Invalid:
+		return wrkrMap{"$": v.Kind().String(), "unread": true}
 	}
-	return true
+	return p.part(v)
+}
+
+var wrkrMadeFunc = wreflect.MakeFunc(wreflect.TypeOf(func() {}), func([]wreflect.Value) []wreflect.Value { return nil }).Pointer()
+
+func wrkrNameOf(err error) string { return wstrings.TrimPrefix(wreflect.TypeOf(err).String(), "*") }
+
+// What an error carries beside its message: the fields it shows, and what it says was the cause.
+func (p *wrkrParts) carried(err error) wrkrMap {
+	v, out := wreflect.ValueOf(err), wrkrMap{}
+	for v.Kind() == wreflect.Ptr && !v.IsNil() {
+		v = v.Elem()
+	}
+	if v.Kind() == wreflect.Struct {
+		out, _ = p.fields(v)
+	}
+	if cause := werrors.Unwrap(err); cause != nil {
+		out["cause"] = p.part(wreflect.ValueOf(cause))
+	}
+	return out
 }
 
 func wrkrFault(err error) wrkrMap {
-	return wrkrMap{"$": "Error", "name": wstrings.TrimPrefix(wreflect.TypeOf(err).String(), "*"), "message": err.Error()}
+	told := wrkrMap{"name": wrkrNameOf(err), "message": err.Error()}
+	if m, ok := wrkrSer(wreflect.ValueOf(err)).(wrkrMap); ok {
+		if parts, ok := m["$all"].([]interface{}); ok {
+			if first, ok := parts[0].(wrkrMap); ok && first["with"] != nil {
+				told["with"] = wrkrMap{"$all": append([]interface{}{first["with"]}, parts[1:]...)}
+			} else if m["aside"] != nil {
+				told["with"] = wrkrMap{"$all": []interface{}{wrkrMap{}}}
+			}
+			if m["aside"] != nil {
+				told["with"].(wrkrMap)["aside"] = m["aside"]
+			}
+		}
+	}
+	return told
 }
 
-// ---- what the code is given
-
-// The answers of the methods of one given object: { method: { $f, a } }.
 type wrkrGiven struct {
 	fields wrkrMap
 	used   map[string]int
@@ -818,8 +1086,6 @@ func wrkrMaker(t wreflect.Type) (made wreflect.Value, ok bool) {
 	return made, made.IsValid()
 }
 
-var wrkrParts int
-
 var wrkrMade = map[wreflect.Type]wreflect.Value{}
 
 func wrkrInstance(t wreflect.Type, ctor []interface{}) (wreflect.Value, error) {
@@ -870,9 +1136,7 @@ func wrkrGuard(run func() wrkrMap, ms float64) (row wrkrMap) {
 func wrkrResults(out []wreflect.Value) wrkrMap {
 	if n := len(out); n > 0 && out[n-1].Type() == wrkrError {
 		if !out[n-1].IsNil() {
-			f := wrkrFault(out[n-1].Interface().(error))
-			delete(f, "$")
-			return wrkrMap{"ok": false, "error": f}
+			return wrkrMap{"ok": false, "error": wrkrFault(out[n-1].Interface().(error))}
 		}
 		out = out[:n-1]
 	}
@@ -880,30 +1144,44 @@ func wrkrResults(out []wreflect.Value) wrkrMap {
 		return wrkrMap{"ok": true, "value": nil}
 	}
 	if len(out) == 1 {
-		return wrkrMap{"ok": true, "value": wrkrSer(out[0], 0)}
+		return wrkrMap{"ok": true, "value": wrkrSer(out[0])}
 	}
-	list := []interface{}{}
-	for _, v := range out {
-		list = append(list, wrkrSer(v, 0))
-	}
-	return wrkrMap{"ok": true, "value": list}
+	return wrkrMap{"ok": true, "value": wrkrList(out)}
 }
 
-func wrkrPrinted() string {
-	at, _ := wrkrSaid.Seek(0, wio.SeekCurrent)
-	b := make([]byte, 4000)
-	n, _ := wrkrSaid.ReadAt(b, 0)
-	if at > 0 {
-		wrkrSaid.Truncate(0)
-		wrkrSaid.Seek(0, wio.SeekStart)
+// One call: what it gives, written down. (What the writing takes is not the code's time.)
+func wrkrCalled(f wreflect.Value, args []wreflect.Value, ms float64) (row wrkrMap, out []wreflect.Value) {
+	if row := wrkrGuard(func() wrkrMap { out = wrkrInvoke(f, args); return wrkrMap{} }, ms); len(row) > 0 {
+		return row, nil
 	}
-	return wstrings.TrimSpace(string(b[:n]))
+	row = wrkrGuard(func() wrkrMap { return wrkrResults(out) }, 30000)
+	if row["timeout"] != nil {
+		return wrkrMap{"ok": true, "value": wrkrMap{"$all": []interface{}{wrkrCut("a value that takes too long to be read")}}}, nil
+	}
+	return row, out
+}
+
+// What was printed since it was last asked, into the row.
+func wrkrPrinted(row wrkrMap) {
+	n, _ := wrkrSaid.Seek(0, wio.SeekCurrent)
+	if n == 0 {
+		return
+	}
+	if float64(n) > wrkrMostLetters {
+		row["rest"] = wrkrCut("what it printed is too long to be compared")
+	} else {
+		b := make([]byte, n)
+		wrkrSaid.ReadAt(b, 0)
+		row["printed"] = wstrings.ToValidUTF8(string(b), "\uFFFD")
+	}
+	wrkrSaid.Truncate(0)
+	wrkrSaid.Seek(0, wio.SeekStart)
 }
 
 func wrkrFiles() wrkrMap {
-	out := wrkrMap{}
+	out, size := wrkrMap{}, int64(0)
 	wfilepath.Walk(wrkrWork, func(p string, info wos.FileInfo, err error) error {
-		if err != nil || p == wrkrWork || len(out) >= 40 {
+		if err != nil || p == wrkrWork {
 			return nil
 		}
 		rel, _ := wfilepath.Rel(wrkrWork, p)
@@ -911,14 +1189,15 @@ func wrkrFiles() wrkrMap {
 			out[wfilepath.ToSlash(rel)+"/"] = "folder"
 			return nil
 		}
-		b, _ := wos.ReadFile(p)
-		if len(b) > 6000 {
-			b = b[:6000]
+		if size += info.Size(); float64(size) > wrkrMostLetters {
+			out[wfilepath.ToSlash(rel)] = wrkrCut("files too large to be compared")
+			return nil
 		}
-		if wrkrText(b) {
+		b, _ := wos.ReadFile(p)
+		if wutf8.Valid(b) && wbytes.IndexByte(b, 0) < 0 {
 			out[wfilepath.ToSlash(rel)] = string(b)
 		} else {
-			out[wfilepath.ToSlash(rel)] = wrkrMap{"$": "bytes", "size": info.Size()}
+			out[wfilepath.ToSlash(rel)] = wrkrMap{"$": "bytes", "size": info.Size(), "v": wbase64.StdEncoding.EncodeToString(b)}
 		}
 		return nil
 	})
@@ -928,16 +1207,44 @@ func wrkrFiles() wrkrMap {
 func wrkrList(args []wreflect.Value) []interface{} {
 	out := []interface{}{}
 	for _, a := range args {
-		out = append(out, wrkrSer(a, 0))
+		out = append(out, wrkrSer(a))
 	}
 	return out
 }
 
+// What a call leaves for later (a goroutine, a function that waits for its time) is part of what it does. All of it gets this
+// long; then it is said to go on.
+const wrkrLater = 250 * wtime.Millisecond
+
+func wrkrLeft() int { return wruntime.NumGoroutine() + wtime.WrkrDue() }
+
+// All that is left of a call since there were `before` is done; false when something still goes on.
+func wrkrAfterwards(before int) bool {
+	for i := wtime.Duration(0); wrkrLeft() > before; i += wtime.Millisecond {
+		if i >= wrkrLater {
+			return false
+		}
+		wtime.Sleep(wtime.Millisecond)
+	}
+	return true
+}
+
 func wrkrOnce(f wreflect.Value, args []wreflect.Value, ms float64) wrkrMap {
 	wrkrSameAgain()
-	row := wrkrGuard(func() wrkrMap { return wrkrResults(wrkrInvoke(f, args)) }, ms)
+	before := wrkrLeft()
+	row, out := wrkrCalled(f, args, ms)
 	if row["timeout"] == nil {
+		later := wrkrLeft() > before
+		done := wrkrAfterwards(before)
 		effects := wrkrMap{"args": wrkrList(args)}
+		if !done {
+			effects["goesOn"] = "time"
+		}
+		if later && row["value"] != nil {
+			if now := wrkrResults(out)["value"]; !wreflect.DeepEqual(now, row["value"]) {
+				effects["after"] = now
+			}
+		}
 		wrkrMu.Lock()
 		if len(wrkrAsked) > 0 {
 			effects["calls"] = wrkrAsked
@@ -946,13 +1253,118 @@ func wrkrOnce(f wreflect.Value, args []wreflect.Value, ms float64) wrkrMap {
 		if files := wrkrFiles(); len(files) > 0 {
 			effects["files"] = files
 		}
+		open, aside := wrkrChanged()
+		effects["world"], effects["beside"] = open, wrkrMap{"$all": []interface{}{""}, "aside": aside}
 		row["effects"] = effects
 	}
-	if said := wrkrPrinted(); said != "" {
-		row["printed"] = said
-	}
+	wrkrPrinted(row)
 	return row
 }
+
+// ---- what a call leaves in the world: the variables of the package and of those it uses, and the environment
+//
+// They are filled in by a table that is written beside this file. What a package further off holds is not looked at.
+
+type wrkrVar struct {
+	name string
+	v    wreflect.Value
+	own  bool // is it the package's own affair?
+}
+
+var (
+	wrkrVars  []wrkrVar
+	wrkrWorld = map[string][2]string{} // as others see it written, and what it keeps to itself, when this was last asked
+	wrkrEnv   = wrkrEnviron()
+)
+
+func wrkrEnviron() map[string]string {
+	all := map[string]string{}
+	for _, x := range wos.Environ() {
+		if at := wstrings.Index(x, "="); at > 0 {
+			all[x[:at]] = x[at+1:]
+		}
+	}
+	return all
+}
+
+func wrkrLacks(what string) {
+	wrkrMu.Lock()
+	defer wrkrMu.Unlock()
+	for _, x := range wrkrLacking {
+		if x == what {
+			return
+		}
+	}
+	wrkrLacking = append(wrkrLacking, what)
+}
+
+// What is not as it was when this was last asked: by name what others can see, and a mark of what the package keeps to itself.
+func wrkrChanged() (open, aside wrkrMap) {
+	now, kept := map[string][2]string{}, []interface{}{}
+	open, aside = wrkrMap{}, wrkrMap{}
+	parts, letters := wrkrMostParts, wrkrMostLetters
+	wrkrMostParts, wrkrMostLetters = 50000, 1000000 // (as much of one thing as is looked at after each call)
+	defer func() { wrkrMostParts, wrkrMostLetters = parts, letters }()
+	see := func(name string, v wreflect.Value, own bool) {
+		told := wrkrSer(v)
+		text, private := "", ""
+		if m, ok := told.(wrkrMap); ok && m["aside"] != nil {
+			a, _ := wjson.Marshal(m["aside"])
+			b, _ := wjson.Marshal(wrkrMap{"$all": m["$all"]})
+			text, private = string(b), string(a)
+		} else {
+			b, _ := wjson.Marshal(told)
+			text = string(b)
+		}
+		if text == wrkrTooMuch {
+			wrkrLacks("what " + name + " holds, which is too much to be looked at after each call")
+		}
+		// (Of what cannot be read, whether it is still the same one.)
+		if k := v.Kind(); (k == wreflect.Func || k == wreflect.Chan) && !v.IsNil() {
+			text += wfmt.Sprintf(" %d", v.Pointer())
+		}
+		now[name] = [2]string{text, private}
+		was, ok := wrkrWorld[name]
+		if ok && was == now[name] {
+			return
+		}
+		if own || ok && was[0] == text {
+			kept = append(kept, []interface{}{name, told})
+		} else {
+			open[name] = told
+		}
+	}
+	for _, x := range wrkrVars {
+		see(x.name, x.v, x.own)
+	}
+	env := wrkrEnviron()
+	for name, x := range env {
+		if was, ok := wrkrEnv[name]; !ok || was != x {
+			see("os.Getenv("+name+")", wreflect.ValueOf(x), false)
+		}
+	}
+	for name := range wrkrEnv {
+		if _, ok := env[name]; !ok {
+			see("os.Getenv("+name+")", wreflect.Value{}, false)
+		}
+	}
+	for name := range wrkrWorld {
+		if _, ok := now[name]; !ok {
+			open[name] = nil
+		}
+	}
+	if len(kept) > 0 {
+		b, _ := wjson.Marshal(kept)
+		aside["kept"] = wfmt.Sprintf("%x", wsha1.Sum(b))
+	}
+	wrkrWorld = now
+	return open, aside
+}
+
+var wrkrTooMuch = func() string {
+	b, _ := wjson.Marshal(wrkrMap{"$all": []interface{}{wrkrCut("a value too large to be written down")}})
+	return string(b)
+}()
 
 func wrkrClear() {
 	list, _ := wos.ReadDir(wrkrWork)
@@ -1011,7 +1423,7 @@ func wrkrFresh(op wrkrMap, path string) (err error) {
 		if err != nil {
 			return err
 		}
-		wrkrUsed, wrkrState = obj.MethodByName, func() interface{} { return wrkrSer(obj, 0) }
+		wrkrUsed, wrkrState = obj.MethodByName, func() interface{} { return wrkrSer(obj) }
 	case "answer":
 		fns, out, args, err := wrkrGivenOut(wreflect.ValueOf(wrkrFuncs[path]), ctor)
 		if err != nil {
@@ -1052,8 +1464,13 @@ func wrkrReply(n int, op wrkrMap, ms float64) {
 		if err != nil {
 			step["error"] = wrkrFault(err)
 		} else {
-			for k, v := range wrkrGuard(func() wrkrMap { return wrkrResults(wrkrInvoke(f, args)) }, 1000) {
+			before := wrkrLeft()
+			row, _ := wrkrCalled(f, args, 1000)
+			for k, v := range row {
 				step[k] = v
+			}
+			if row["timeout"] == nil && !wrkrAfterwards(before) {
+				step["goesOn"] = "time"
 			}
 		}
 		wrkrMu.Lock()
@@ -1156,7 +1573,17 @@ func TestMain(*wtesting.M) {
 		return m
 	}
 	job := next()
+	wrkrKey, _ = job["key"].(string)
 	wrkrRoot, _ = job["root"].(string)
+	seed, _ := job["seed"].(float64)
+	wrkrSeed = int64(seed)
+	clock, _ := job["clock"].(wrkrMap)
+	at, _ := clock["at"].(float64)
+	step, _ := clock["step"].(float64)
+	wrkrBegins, wrkrStep = int64(at)*1000000, int64(step)*1000
+	most, _ := job["most"].(wrkrMap)
+	wrkrMostParts, _ = most["parts"].(float64)
+	wrkrMostLetters, _ = most["letters"].(float64)
 	wrkrTemp = wos.TempDir()
 	if real, err := wfilepath.EvalSymlinks(wrkrTemp); err == nil {
 		wrkrTemp = real
@@ -1176,6 +1603,8 @@ func TestMain(*wtesting.M) {
 	if ms == 0 {
 		ms = 3000
 	}
+	wrkrChanged()
+	wrkrLacking = nil
 	wrkrWrite(wrkrMap{"loaded": true})
 	n := 0
 	for op := next(); op != nil; op = next() {
@@ -1198,10 +1627,12 @@ func TestMain(*wtesting.M) {
 
 // The held clock, and what the standard library asks before it lets anything out (guest-go.js puts the questions there).
 func wrkrHold() {
-	wtime.WrkrNow = wrkrClock.UnixNano()
+	wtime.WrkrSet(wrkrBegins, wrkrStep)
+	wfmt.WrkrPlace = wrkrNumber
 	wos.WrkrMay = func(op, path string) bool {
-		if op == "start" {
+		if op == "StartProcess" {
 			wrkrNote("start a program", path)
+			wrkrKept("what comes after a program, which is not started here")
 			return false
 		}
 		if path == wos.DevNull {
@@ -1215,14 +1646,27 @@ func wrkrHold() {
 			at = wfilepath.Join(real, wfilepath.Base(at))
 		}
 		rel, err := wfilepath.Rel(wrkrTemp, at)
-		return err == nil && rel != ".." && !wstrings.HasPrefix(rel, ".."+string(wfilepath.Separator))
+		if err == nil && rel != ".." && !wstrings.HasPrefix(rel, ".."+string(wfilepath.Separator)) {
+			return true
+		}
+		wrkrNote(op, path)
+		wrkrKept("what was to be written outside the temp folder")
+		return false
 	}
 	wnet.WrkrMay = func(address string) bool {
+		// (What goes through a connection is only known of a request.)
+		wrkrMu.Lock()
+		told := wrkrTold[address]
+		wrkrMu.Unlock()
+		if !told {
+			wrkrLacks("what was to be sent to " + address)
+		}
 		host, _, err := wnet.SplitHostPort(address)
 		if err != nil || host == "" || host == "localhost" || wnet.ParseIP(host).IsLoopback() {
 			return true
 		}
 		wrkrNote("connect", address)
+		wrkrKept("what comes after a connection to " + host + ", which is refused here")
 		return false
 	}
 }
