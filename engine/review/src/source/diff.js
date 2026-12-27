@@ -73,12 +73,16 @@ export function visibleLines(file) {
   return s;
 }
 
+/** Letters of one line that a reader is given: a minified file is one line with a library on it. What is left out is counted. */
+export const WIDE = 2000;
+export const short = (text) => (text.length > WIDE ? `${text.slice(0, WIDE)} ... (${text.length - WIDE} more letters)` : text);
+
 /** Render a hunk with new-side line numbers, the format the reviewer model reads. */
 export function renderHunk(h) {
   const out = [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@ ${h.header}`];
   for (const l of h.lines) {
     const n = l.type === '-' ? '    ' : String(l.newLine).padStart(4);
-    out.push(`${n} ${l.type}${l.text}`);
+    out.push(`${n} ${l.type}${short(l.text)}`);
   }
   return out.join('\n');
 }
