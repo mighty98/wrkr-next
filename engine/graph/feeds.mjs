@@ -65,12 +65,12 @@ export function feeds(r, path, only) {
   return [...out];
 }
 
-const MANY = 10_000;   // lines: of a change that so much leads to, whatever is farther away says nothing about it any more
+const MANY = 10_000;   // lines followed for one change; whoever asks is told how many were left (`left`)
 
 /**
  * Everything that leads to lines of code: Map path -> Map line -> how many steps away. `lines`: Map path -> Set of line
  * numbers. Followed to the end, or until there are MANY: that step is still finished, so that the same change has the same
- * answer on a slow machine. `users`: who uses a definition, when somebody else knows that than the graph (change.mjs).
+ * answer on a slow machine; `left` on the Map counts the lines known by then to lead there that were not followed. `users`: who uses a definition, when somebody else knows that than the graph (change.mjs).
  */
 export function leads(graph, lines, { users = (d) => graph.users(d) } = {}) {
   const out = new Map(), asked = new Set();
@@ -91,5 +91,6 @@ export function leads(graph, lines, { users = (d) => graph.users(d) } = {}) {
     }
     now = [...next];
   }
+  out.left = now.reduce((n, [path, set]) => n + [...set].filter((l) => !out.get(path)?.has(l)).length, 0);
   return out;
 }
