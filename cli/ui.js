@@ -89,7 +89,7 @@ async function routes() {
     'POST findings/:id/dismiss': (root, id, { reason }) => {
       const why = String(reason ?? '').trim();
       if (why.length < 3) throw new Error('say why it is not a problem here');
-      return runs.dismiss(root, id, why);
+      return { learning: there(runs.dismiss(root, id, why).learning, 'no such finding') };
     },
     'POST findings/:id/reopen': (root, id) => { runs.reopen(root, id); return {}; },
     'POST learnings/:id/forget': (root, id) => there(learnings.deleteLearning(root, id), 'no such learning'),

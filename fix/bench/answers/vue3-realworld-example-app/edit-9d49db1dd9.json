@@ -1,0 +1,19 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "public/main.css",
+   "startLine": 44,
+   "endLine": 44,
+   "replacement": "  --text-muted: #999;\n  --text-muted-strong: #757575;"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1214,
+   "endLine": 1214,
+   "replacement": "  color: var(--text-muted-strong);"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Added --text-muted-strong #757575 (4.61:1 on white) and pointed the .article-preview .preview-link p rule at it, lifting the description from 2.85:1 to a passing contrast."
+}

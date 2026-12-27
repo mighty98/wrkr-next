@@ -1,0 +1,107 @@
+// The files a finding is checked against, read again with nothing left out (tree.mjs), and the way a reader says that it met
+// something it has not worked out.
+import { read, ready } from './tree.mjs';
+
+/** Thrown when something is met that is not worked out: where it stands, and what it is. */
+export class Undecided { constructor(file, node, what, outside) { Object.assign(this, { path: file?.path, line: node?.line || 0, what, outside }); } }
+/** Stops here: `node` is not worked out. Without words of its own it is called what the grammar calls it. */
+export const stop = (file, node, what) => { throw new Undecided(file, node, what || `${node.type.replaceAll('_', ' ')} is not worked out here`); };
+
+/** Stops at something that is not of the project. */
+export const outside = (file, node, what) => { throw new Undecided(file, node, `${what} is outside of the project`, true); };
+
+/** Thrown when it is worked out that the finding is not so. */
+export class Denied {}
+/** Stops here: the name is there, the arguments fit. (Where and what are for whoever reads this code.) */
+export const deny = (file, node, what) => { throw Object.assign(new Denied(), { path: file.path, line: node?.line, what }); };
+
+/** How much source text may be open as trees at a time, in characters: more of it is read again when it is asked for. It says how fast an answer comes, never what it is. */
+const OPEN = 1e6;
+
+/** By grammar: leaves that can be a plain word and are no name of the file: words of the language, members, labels, text. */
+const WORDS = Object.fromEntries(Object.entries({
+  typescript: `property_identifier private_property_identifier statement_identifier string_fragment comment html_comment jsx_text regex_pattern regex_flags predefined_type accessibility_modifier override_modifier number this super null undefined true false`,
+  go: 'field_identifier label_name blank_identifier interpreted_string_literal_content raw_string_literal_content comment iota nil true false',
+  java: 'type_identifier string_fragment multiline_string_fragment line_comment block_comment this super null_literal true false void_type boolean_type',
+  python: 'string_content comment integer float none true false pass_statement break_statement continue_statement',
+}).map(([l, s]) => [l, new Set(s.split(' '))]));
+WORDS.tsx = WORDS.typescript;
+
+/** One file: its tree, and where each name is written in it. */
+class File {
+  constructor(path, root, words) { this.path = path; this.root = root; this.words = words; this.kept = new Map(); }
+  /** What was worked out about this file once. */
+  keep(key, work) { if (!this.kept.has(key)) this.kept.set(key, work()); return this.kept.get(key); }
+  /** Every leaf with this text whose kind is one of `kinds`. A stop where one is of a kind that nobody has heard of: it can be a name too. */
+  written(text, kinds) {
+    const all = this.keep('written', () => { const by = new Map(); for (const n of this.root.all()) if (n.named && !n.kids.length) { const l = by.get(n.text); if (l) l.push(n); else by.set(n.text, [n]); } return by; });
+    return (all.get(text) || []).filter((n) => kinds.has(n.type) || this.word(n));
+  }
+  /** Nothing for a word that is no name; a stop where that is not known. */
+  word(n) { return this.words.has(n.type) ? false : stop(this, n, `it is not known what ${n.text} is here (${n.type.replaceAll('_', ' ')})`); }
+}
+
+export class Files {
+  /** `all`: the files the graph knows of, `rest` those it leaves out; `failed`: those that could not be read; `search`: which files have a word, for a project that is not here as text. */
+  constructor({ r, texts, all, failed, search, rest, ignored, limit = Infinity }) {
+    const known = new Set(all);
+    Object.assign(this, { r, failed, search, ignored, limit, rest: rest ? rest.paths() : [], shut: new Set(failed.map((f) => f.path)) });
+    this.paths = [...all, ...this.rest]; this.known = new Set(this.paths);
+    this.texts = (l) => { const own = l.filter((p) => known.has(p)), more = rest ? l.filter((p) => !known.has(p) && this.known.has(p)) : []; return new Map([...texts(own), ...(more.length ? rest.read(more) : [])]); };
+    this.words = new Map(); this.hides = new Map(); this.open = new Map(); this.gone = new Map(); this.size = 0; this.age = 0; }
+  /** The files of a kind that the graph has not read, with what text there is. */
+  unread(kind) { const l = [...this.failed.map((f) => f.path), ...this.rest].filter((p) => kind.test(p)), had = this.texts(l); return l.map((p) => [p, had.get(p) || '']); }
+  /** Every file, whatever it is, that has this word somewhere. */
+  having(word) {
+    // (as a word of its own, which is how git looks for it: `setattr` is not found in `__setattr__`)
+    if (!this.words.has(word)) { const is = new RegExp(`(?<!\\w)${word.replace(/[^\w]/g, '\\$&')}(?!\\w)`); this.words.set(word, this.search ? this.search(word) : [...this.texts(this.paths)].filter(([, t]) => is.test(t)).map(([p]) => p)); }
+    return this.words.get(word);
+  }
+  /** Stops where a file of the project stands under this address with whatever ending, or in a folder of that name: then that one can be meant. Also where git would not take it in: then a program writes it. `at`: without an ending; `was`: the file that was there. */
+  empty(file, node, at, was) {
+    const there = this.paths.find((p) => p.startsWith(`${at}.`) || p.startsWith(`${at}/`));
+    if (there) stop(file, node, `${there} can be what is meant`);
+    const out = this.ignored?.of([was]);
+    if (out === null || out?.has(was)) stop(file, node, out ? `git leaves ${was} out, so a program can write it` : `whether a program writes ${was} is not known`);
+  }
+  /** Stops where a file of this kind could stand in a folder and git leaves it out: then a program can write it, and what is missing here can be in it. */
+  hidden(file, node, at, kind) {
+    const out = this.#hides(kind);
+    if (!out || out.has(at)) stop(file, node, out ? `git leaves files like ${out.get(at)} out, so a program can write one` : 'what git leaves out is not known');
+  }
+  /** The same for one file, by its path. */
+  unseen(file, node, path, kind) {
+    const out = this.#hides(kind);
+    if (!out || (out.has(path.slice(0, path.lastIndexOf('/') + 1)) && !this.known.has(path) && this.ignored.of([path])?.size !== 0)) stop(file, node, out ? `git leaves ${path} out, so a program can write it` : 'what git leaves out is not known');
+  }
+  /** The folders in which git leaves out some file of a kind, { ends, not }. */
+  #hides(kind) {
+    if (!this.ignored) return new Map();
+    // (every folder that has such a file is asked about at once: each time git is asked takes as long as all of them)
+    if (!this.hides.has(kind)) this.hides.set(kind, this.ignored.kinds([...new Set(this.paths.filter((p) => kind.ends.some((e) => p.endsWith(e))).map((p) => p.slice(0, p.lastIndexOf('/') + 1)))], kind, (p) => this.known.has(p)));
+    return this.hides.get(kind);
+  }
+  /** The paths of the files that an import can mean, as the graph finds them, also of one that is not open there; `unsure` at them: why another copy can be the one that is taken (which/). */
+  behind(lang, i, path) { const { r } = this, to = r.langs[lang].module(r, i, { path, lang }); return Object.assign(to.lack ? [to.lack] : to.map((m) => m.path), to.unsure && { unsure: to.unsure }); }
+  /** The one file of the project behind an import, or a stop. */
+  one(lang, i, file, node) {
+    const to = this.behind(lang, i, file.path);
+    if (to.length !== 1) return to.length ? stop(file, node, `'${i.from}' can be more than one file`) : outside(file, node, `'${i.from}'`);
+    return to.unsure ? stop(file, node, to.unsure) : to[0];
+  }
+  /** A file of the project, or a stop: it could not be opened, or not all of it could be read. `from` and `node`: who asks. (Its text is enough: it does not have to be open in the graph.) */
+  of(path, grammar, from = null, node = null) {
+    // (one that was let go and that somebody still holds a part of is the same one again: two parts are compared by what they are)
+    const had = this.open.get(path) || this.gone.get(path)?.deref();
+    if (had) { if (!this.open.delete(path)) this.size += had.root.end; this.open.set(path, had); return had; }
+    const text = this.known.has(path) && !this.shut.has(path) ? this.texts([path]).get(path) : null, root = text === undefined || text === null || text.length > this.limit ? null : read(grammar, text);
+    if (!root) stop(from, node, `${path} could not be opened`);
+    for (const n of root.all()) if (n.lost) stop({ path }, n, 'not all of the file can be read');
+    const file = new File(path, root, WORDS[grammar]);
+    root.file = file; this.gone.set(path, new WeakRef(file));   // (whoever holds a part holds all of it)
+    this.open.set(path, file); this.size += root.end;
+    for (const [p, f] of this.open) { if (this.size <= OPEN || f === file) break; this.open.delete(p); this.size -= f.root.end; this.age++; }
+    return file;
+  }
+}
+export { ready };

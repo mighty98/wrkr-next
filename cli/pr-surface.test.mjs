@@ -9,7 +9,7 @@ import path from 'node:path';
 import { startMock, prState, TOKEN } from './githost/mock-hosts.js';
 import { createHost } from './githost/index.js';
 import { postSurface, conclusion, inlineCandidates, inlineComment, replaced, surfaceSummary } from './pr-surface.js';
-import { adviceLines, makeRun, runLine, uncheckedLines } from './runs.js';
+import { adviceLines, makeRun, noneFound, runLine, uncheckedLines } from './runs.js';
 
 const HOSTS = {
   github: (url) => ({ kind: 'github', api: url, repo: 'o/r' }),
@@ -59,6 +59,38 @@ test('dependencies the security check could not look at are said, in the run lin
   const clean = makeRun({ root, check: 'security', raw: { findings: [], details: { unchecked: [] } }, failOn: 'high' });
   assert.equal(clean.details, undefined);
   assert.doesNotMatch(runLine(clean) + surfaceSummary([clean]), /not checked/);
+});
+
+test('what was found and could not be decided never ends as passed: the status is neutral and it stands near the top', () => {
+  const run = (findings, more) => makeRun({ root, check: 'review', raw: { findings, details: { noted: [{ file: 'd.rb', reason: 'not asked here' }], undecided: [{ title: '`pay` is gone from a.rb but is still used at b.rb:4', why: 'far.rb could not be opened, and it can have what is missing here', file: 'a.rb', line: 2 }, { title: 'no line', why: 'x', file: 'c.rb' }] } }, failOn: 'high', ...more });
+  const c = conclusion([run([])]), md = surfaceSummary([run([])]);
+  assert.deepEqual([c.conclusion, c.why], ['neutral', 'Review: 2 possible problems could not be decided']);
+  assert.match(md, /^## the wrkr\n\n\*\*Not everything could be decided\.\*\*[^\n]*\n\n\*\*Found, but not decided \(please look\)\*\*\n\n- `pay` is gone from a\.rb but is still used at b\.rb:4 \(a\.rb:2\)\. Not decided: far\.rb could not be opened/);
+  assert.match(md, /- no line \(c\.rb\)\./);
+  assert.match(md, /\| Review \| not decided \|/);
+  assert.doesNotMatch(md, /passes|Nothing blocks/);
+  assert.match(md, /What the review did not check there[^]*d\.rb: not asked here/);
+  // the stored run says it in every sentence of its own, also when there was no AI, and beside a finding
+  const plain = run([]), noAi = run([], { noAi: true }), both = run([{ id: 'review:1', severity: 'low', title: 'x', file: 'a.rb', line: 1 }]);
+  assert.deepEqual([plain.result, plain.summary.undecided, plain.summary.headline], ['neutral', 2, 'nothing certain found, and 2 possible problems could not be decided']);
+  assert.match(noAi.summary.headline, /^AI review not run[^]*, and 2 possible problems could not be decided$/);
+  assert.match(both.summary.headline, /^1 finding, and 2 possible/);
+  assert.match(runLine(plain), /nothing certain found, and 2 possible problems could not be decided$/);
+  assert.match(runLine(both), /^Code review: 1 problem \(1 low\), and 2 possible/);
+  assert.equal(noneFound({ learned: 1, undecided: 1, unproven: 'not everything ran' }), 'nothing new found; 1 finding your team already answered, and 1 possible problem could not be decided, but not everything ran');
+  // a check that does not decide whether the change goes in says it, and the status stays
+  assert.equal(conclusion([run([])], ['security']).conclusion, 'success');
+  // what blocks still blocks
+  assert.equal(conclusion([run([{ id: 'review:1', severity: 'high', title: 'x', file: 'a.rb', line: 1, kind: 'breaks' }])]).conclusion, 'failure');
+});
+
+test('what was held back is never "nothing found", and stands before the lists a long comment is cut in', () => {
+  assert.deepEqual([noneFound(), noneFound({ learned: 2 }), noneFound({ learned: 1, unproven: 'not everything ran' })], ['nothing found', 'nothing new found; 2 findings your team already answered', 'nothing new found; 1 finding your team already answered, but not everything ran']);
+  const findings = Array.from({ length: 100 }, (_, i) => ({ id: `review:${i}`, check: 'review', severity: 'high', title: `${i} ${'x'.repeat(900)}`, file: 'a.js', line: i + 1 })), held = { by: new Map([[findings[99], { id: 'l1', reason: 'the router checks it' }]]), again: new Map() };
+  const md = surfaceSummary([makeRun({ root: root, check: 'review', raw: null, findings, held })]);
+  assert.match(md, /the router checks it[^]*cut to fit/);
+  const seen = makeRun({ root: '.', check: 'verify', raw: { exercised: { state: 'unseen' } }, findings: [findings[0]], held: { by: new Map([[findings[0], { id: 'l1', reason: 'r' }]]), again: new Map() } });
+  assert.match(runLine(seen), /nothing new found; 1 finding your team already answered, but your change was not seen running/);
 });
 
 for (const kind of Object.keys(HOSTS)) {
