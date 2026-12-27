@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "This footer span (AppFooter.vue:10) is coloured var(--text-light) #bbb by footer .attribution, about 1.9:1. Add one new token --text-light-strong #757575 (4.61:1) in the theme block and point that rule at it. The Thinkster link (#222) is about 3.45:1 from the new grey, outside the 3:1 band, so no underline is needed. The same rule also colours the second .attribution span in the Vue footer (AppFooter.vue:15), so one edit fixes both findings and widens the on-screen change; check it in the replay. If the token already exists from the other footer finding, reuse it.",
+ "sites": [
+  {
+   "file": "public/main.css",
+   "startLine": 45,
+   "endLine": 45,
+   "change": "keep --text-light; add new token --text-light-strong: #757575"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1103,
+   "endLine": 1103,
+   "change": "color var(--text-light) to var(--text-light-strong)"
+  }
+ ],
+ "risk": "medium"
+}

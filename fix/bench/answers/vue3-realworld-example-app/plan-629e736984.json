@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "Banner paragraph colour is var(--text-muted) #999 (2.85:1 on white). Add one new token --text-muted-strong #757575 (4.61:1, same neutral hue) in the theme block after --text-muted, and point the rule that sets the colour at it. No existing token passes without moving the scale. The paragraph has no links, so no underline change is needed.",
+ "sites": [
+  {
+   "file": "public/main.css",
+   "startLine": 44,
+   "endLine": 44,
+   "change": "keep --text-muted; add new token --text-muted-strong: #757575"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1252,
+   "endLine": 1252,
+   "change": "color var(--text-muted) to var(--text-muted-strong)"
+  }
+ ],
+ "risk": "low"
+}
