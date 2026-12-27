@@ -165,3 +165,17 @@ test('wrkr report: a conformance report that fails what failed, and never claims
   assert.equal(empty.status, 2, 'no run yet: say so, exit 2');
   assert.match(empty.stdout, /No accessibility run yet/);
 });
+
+test('verify: with something open nothing has passed, and beside a finding it stands in the headline', async () => {
+  const { makeRun, runLine } = await import('./runs.js'), { conclusion } = await import('./pr-surface.js'), f = { id: 'a', title: 'Broken', severity: 'high', file: 'a.js', line: 1 };
+  const of = (raw) => { const r = makeRun({ root: process.cwd(), check: 'verify', raw: { findings: [], flows: [], exercised: { state: 'ran' }, ...raw } }); assert.ok(runLine(r).includes(r.summary.headline.replace(/^1 finding[^;]*/, '')), runLine(r)); return [r.result, r.summary.headline, conclusion([r]).conclusion, r.details?.open?.length ?? 0]; };
+  assert.deepEqual(of({}), ['pass', 'nothing found', 'success', 0]);
+  // what anybody has entered, whatever its reason is called; each reason once, with the first things it is said of
+  const limit = 'not tried: the check stopped at its limit of 300 steps', calls = { what: 'total()', why: 'it fails on every input outside the app' };
+  assert.deepEqual(of({ open: ['a', 'b', 'c', 'd', 'e'].map((what) => ({ what, why: limit })).concat(calls, calls) }), ['neutral', `no finding; open: ${limit}: a, b, c and 2 more; ${calls.why}: total()`, 'neutral', 6]);
+  assert.deepEqual(of({ findings: [f], open: [calls] }).slice(0, 2), ['neutral', `1 finding; open: ${calls.why}: total()`]);
+  // what makes all of it worth nothing stands in the place of "nothing found", and beside a finding with what is open
+  assert.deepEqual(of({ open: [calls], not_compared: 'the app did not come up here' }).slice(0, 2), ['neutral', `nothing found, but the app did not come up here; open: ${calls.why}: total()`]);
+  assert.equal(of({ findings: [f], open: [calls], not_compared: 'the check came to a stop' })[1], `1 finding; open: the check came to a stop; ${calls.why}: total()`);
+  assert.deepEqual(of({ meant: [{}] }).slice(0, 2), ['pass', 'no finding; the AI holds 1 difference for what the change was made for']);
+});

@@ -41,11 +41,12 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
   const F = window.__flows;
   const pathOf = F.pathOf;
   const roots = scope ? scope.map((p) => { try { return document.querySelector(p); } catch { return null; } }).filter(Boolean) : [document.body];
-  const inScope = (el) => roots.some((r) => r === el || r.contains(el));
-  const ears = (app && window.__wrkrHeard) || new Map();
+  const inScope = (el) => !!parts || roots.some((r) => r === el || r.contains(el));
+  const ears = (app && window.__wrkrHeard) || new Map(), parts = app && window.__wrkrParts;   // (parts.js: what the page is made of, web components too)
   // An element's place without its number among its like.
-  const places = new Map(), place = (el) => { if (!el?.localName) return ''; if (!places.has(el)) places.set(el, `${place(el.parentElement)} > ${el.localName}${el.id ? `#${el.id}` : ''}`); return places.get(el); };
-  // Those that can be seen; where many are alike, no more are looked at than are told.
+  const places = new Map(), place = (el) => { if (!el?.localName) return ''; if (!places.has(el)) places.set(el, `${place(parts ? parts.over(el) : el.parentElement)} > ${el.localName}${el.id ? `#${el.id}` : ''}`); return places.get(el); };
+  // Those that can be seen; where many are alike, no more are looked at than are told, and how many that leaves out is said.
+  let more = 0;
   const few = (els, answer) => {
     if (!app) return els.filter(visible);
     const by = new Map(), out = new Set();
@@ -53,23 +54,23 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
     for (const l of by.values()) {
       let n = 0, i = 0;
       for (; i < l.length && n < app.most - 1; i++) if (visible(l[i])) { out.add(l[i]); n++; }
-      for (let k = l.length - 1; k >= i; k--) if (visible(l[k])) { out.add(l[k]); break; }
+      for (let k = l.length - 1; k >= i; k--) if (visible(l[k])) { out.add(l[k]); more += k - i; break; }
     }
     return els.filter((el) => out.has(el));
   };
   const nearer = (a, b) => (a.far ?? Infinity) - (b.far ?? Infinity);
   const ownEar = (el, events) => (ears.get(el) ?? []).filter((h) => events.includes(h.event)).sort(nearer)[0];
-  // The function that answers for an element: its own, else that of what it stands in.
+  // The function that answers for an element: its own, else that of what it stands in. ears: all of that one's, { event, at, to }.
   const way = (el, ...kinds) => {
     if (!app) return {};
     const events = kinds.flatMap((k) => app.EVENTS[k] ?? [k]);
-    for (let x = el; x; x = x.parentElement) { const h = ownEar(x, events); if (h) return { far: h.far, at: h.at, shown: F.isVisible(el) }; }
-    return { far: null, at: null, shown: F.isVisible(el) };
+    for (let x = el; x; x = parts.up(x)) { const h = ownEar(x, events); if (h) return { far: h.far, at: h.at, ears: ears.get(x).filter((e) => events.includes(e.event)), shown: F.isVisible(el) }; }
+    return { far: null, at: null, ears: [], shown: F.isVisible(el) };
   };
   const boxed = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility({ checkVisibilityCSS: true }) && !el.matches(':disabled, [aria-disabled=true]'); };
   const visible = (el) => (app ? boxed(el) : F.isVisible(el));
   const text = (el) => (el.innerText ?? el.value ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const all = [...new Set(roots.flatMap((r) => [r, ...r.querySelectorAll('*')]))];
+  const all = parts ? [document.body, ...parts.roots().flatMap((r) => [...(r === document ? r.body : r).querySelectorAll('*')])] : [...new Set(roots.flatMap((r) => [r, ...r.querySelectorAll('*')]))];
 
   // Forms: fields a user fills, and the control that submits.
   const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]), select, textarea';
@@ -77,21 +78,21 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
     const own = [...(f.labels ?? [])].map((l) => { const c = l.cloneNode(true); c.querySelectorAll('input, select, textarea, button').forEach((x) => x.remove()); return c.textContent; }).join(' ');
     return own.replace(/\s+/g, ' ').trim();
   };
-  const forms = [...document.forms].filter(inScope).map((form) => {
+  const forms = (parts ? parts.all('form') : [...document.forms]).filter(inScope).map((form) => {
     const fields = [...form.elements].filter((f) => f.matches(FIELD) && visible(f) && !f.disabled).map((f) => ({
-      path: pathOf(f), tag: f.localName, type: f.localName === 'input' ? (f.type || 'text') : f.localName, name: f.name || null,
+      path: pathOf(f), tag: f.localName, type: f.localName === 'input' ? (f.type || 'text') : f.localName, name: f.name || null, ...(app ? { id: f.id } : {}),
       required: f.required, pattern: f.getAttribute('pattern'), min: f.getAttribute('min'), max: f.getAttribute('max'), step: f.getAttribute('step'),
       minlength: f.minLength >= 0 ? f.minLength : null, maxlength: f.maxLength >= 0 ? f.maxLength : null,
       label: labelOf(f), placeholder: f.getAttribute('placeholder'),
       options: f.localName === 'select' ? [...f.options].map((o) => ({ value: o.value, text: o.text.trim(), disabled: o.disabled })) : null,
-      group: f.type === 'radio' ? f.name : null, ...(app ? { value: f.value, checked: !!f.checked } : {}),
+      group: f.type === 'radio' ? f.name : null, ...(app ? { value: f.value, checked: !!f.checked, ears: way(f, 'typing', 'click').ears } : {}),
     }));
     // HTML: the form's default button is the first submit button in tree order.
     const submit = [...form.elements].find((e) => (e.localName === 'button' && (e.type === 'submit')) || (e.localName === 'input' && ['submit', 'image'].includes(e.type)));
     return {
       path: pathOf(form), novalidate: form.noValidate, method: form.method, action: form.getAttribute('action'), actionUrl: form.action, fields,
       submit: submit && visible(submit) ? { path: pathOf(submit), text: text(submit) || submit.value || submit.getAttribute('aria-label') || '' } : null,
-      ...(app ? [way(form, 'submit'), ...(submit ? [way(submit, 'click')] : []), ...[...form.elements].map((x) => way(x, 'typing'))].sort(nearer).find((w) => w.at) ?? { far: null, at: null } : {}),
+      ...(app ? { ...[way(form, 'submit'), ...(submit ? [way(submit, 'click')] : []), ...[...form.elements].map((x) => way(x, 'typing'))].sort(nearer).find((w) => w.at) ?? { far: null, at: null }, ears: [way(form, 'submit'), ...(submit ? [way(submit, 'click')] : [])].flatMap((w) => w.ears) } : {}),
     };
   }).filter((f) => f.fields.length);
   const inForm = new Set(forms.flatMap((f) => [...f.fields.map((x) => x.path), f.submit?.path]).filter(Boolean));
@@ -167,7 +168,7 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
   }).filter(Boolean);
   const asked = (f) => ({ type: f.localName === 'input' ? f.type : f.localName, min: f.getAttribute('min'), max: f.getAttribute('max'), step: f.getAttribute('step'), pattern: f.getAttribute('pattern'), minlength: f.minLength >= 0 ? f.minLength : null, maxlength: f.maxLength >= 0 ? f.maxLength : null });
   const editable = app ? all.filter((e) => e.matches('[contenteditable=""], [contenteditable=true]')) : [];
-  const fields = [...fieldEls.filter((f) => visible(f) && f.localName !== 'select' && !['checkbox', 'radio', ...(app ? ['color', 'file'] : ['range', 'color', 'file'])].includes(f.type) && !(app && f.readOnly)), ...editable.filter(visible)].map((f) => ({ path: pathOf(f), text: nameOfField(f), tag: f.localName, role: f.getAttribute('role'), field: true, inForm: !!f.form, native: true, focusable: true, ...placeOf(f), ...(app ? { ...way(f, 'typing'), heard: ears.has(f), meta: asked(f), filled: !!(f.value ?? f.textContent) } : {}) }));
+  const fields = [...fieldEls.filter((f) => visible(f) && f.localName !== 'select' && !['checkbox', 'radio', ...(app ? ['color', 'file'] : ['range', 'color', 'file'])].includes(f.type) && !(app && f.readOnly)), ...editable.filter(visible)].map((f) => ({ path: pathOf(f), text: nameOfField(f), tag: f.localName, role: f.getAttribute('role'), field: true, inForm: !!f.form, native: true, focusable: true, ...placeOf(f), ...(app ? { ...way(f, 'typing'), heard: ears.has(f), meta: asked(f), filled: !!(f.value ?? f.textContent), value: f.value ?? f.textContent, name: f.name || f.id } : {}) }));
   // Links outside navigation landmarks are tasks only inside shown content.
   const inNav = new Set(navLinks.map((n) => n.path));
   const contentLinks = scope || app ? few(all.filter((a) => a.matches('a[href]') && a.target !== '_blank' && !inNav.has(pathOf(a))), (a) => way(a, 'click')).map((a) => ({ path: pathOf(a), text: text(a), href: a.href, ...way(a, 'click') })) : [];
@@ -179,17 +180,17 @@ export const CANDIDATES = ([NATIVE, scope, app = null]) => {
   const hover = new Set();
   for (const el of all) if (app ? ownEar(el, app.EVENTS.hover) : F.listeners?.hover?.has(el) || el.onmouseover || el.onmouseenter) hover.add(el);
   const rules = [];
-  const walk = (list) => { for (const r of list) { if (r.cssRules && !r.selectorText) walk(r.cssRules); else if (r.selectorText) rules.push(r.selectorText); } };
-  for (const s of document.styleSheets) { try { walk(s.cssRules); } catch {} }
-  for (const sel of rules) for (const part of sel.split(',')) {
+  const walk = (list, root) => { for (const r of list) { if (r.cssRules && !r.selectorText) walk(r.cssRules, root); else if (r.selectorText) rules.push([r.selectorText, root]); } };
+  for (const root of parts ? parts.roots() : [document]) for (const s of [...root.styleSheets, ...(parts ? root.adoptedStyleSheets : [])]) { try { walk(s.cssRules, root); } catch {} }
+  for (const [sel, root] of rules) for (const part of sel.split(',')) {
     const m = /^(.*?:hover)(?=[\s>+~])(.*)$/.exec(part.trim());
     if (!m || !m[2].trim()) continue;
     const host = m[1].replace(/:hover/g, '');
-    try { for (const el of document.querySelectorAll(host || '*')) if (inScope(el) && visible(el)) hover.add(el); } catch {}
+    try { for (const el of root.querySelectorAll(host || '*')) if (inScope(el) && visible(el)) hover.add(el); } catch {}
   }
   const others = ['dblclick', 'rightclick'].flatMap((k) => few(twice.filter(([kind]) => kind === k).map(([, , el]) => el), (el) => way(el, k === 'dblclick' ? k : 'contextmenu')).map((el) => ({ kind: k, path: pathOf(el), text: text(el), ...way(el, k === 'dblclick' ? k : 'contextmenu') })));
   const hovers = few([...hover], (el) => way(el, 'hover')).map((el) => ({ path: pathOf(el), text: text(el), tag: el.localName, ...placeOf(el), ...way(el, 'hover') }));
-  return { forms, navLinks, controls, contentLinks, hovers, selects, toggles, fields, url: location.href, ...(app ? { others } : {}) };
+  return { forms, navLinks, controls, contentLinks, hovers, selects, toggles, fields, url: location.href, ...(app ? { others, more } : {}) };
 };
 
 const goalOf = (e) => {
