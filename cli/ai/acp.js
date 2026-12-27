@@ -3,6 +3,7 @@
 // runs one (the agent opens its own browser sign-in and answers when it is done). When the agent
 // offers none, its own login command runs in a terminal. We never see or store a token.
 import { spawn } from 'node:child_process';
+import { killTree } from '../../engine/processes.js';
 
 export class Acp {
   constructor(cmd, { env = {}, cwd = process.cwd(), timeoutMs = 5 * 60_000 } = {}) {
@@ -66,7 +67,7 @@ export class Acp {
 
   async authMethods() { const init = await this.start(); return Array.isArray(init?.authMethods) ? init.authMethods : []; }
   async authenticate(methodId) { await this.start(); return this.request('authenticate', { methodId }); }
-  close() { try { this.proc?.stdin.end(); this.proc?.kill(); } catch { /* gone */ } }
+  close() { try { this.proc?.stdin.end(); } catch { /* gone */ } if (this.proc) killTree(this.proc); }
 }
 
 /** Run a sign-in command where a person can use it: this terminal, or a new terminal window. */

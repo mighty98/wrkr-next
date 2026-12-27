@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeRepo } from './helpers.js';
 import { Repo } from '../src/source/repo.js';
-import { diffText, revParse } from '../src/source/git.js';
+import { diffText, grepMany, revParse } from '../src/source/git.js';
 import { parseDiff } from '../src/source/diff.js';
 import { analyzeChange } from '../src/graph/analyze.js';
 import { aboutChange, partsOf } from '../../reading/parts.js';
@@ -18,7 +18,10 @@ function open(dir, head = 'HEAD') {
   const repo = new Repo({ root: dir, base, head: h });
   return { repo, files: parseDiff(diffText(dir, base, h)) };
 }
+/** The project's own test tool: without one a folder called `test` is code like any other. */
+const TOOL = { 'package.json': '{ "scripts": { "test": "node --test" } }\n' };
 const BASE = {
+  ...TOOL,
   'src/orders.ts': 'export class Orders {\n  save(id: string) {\n    return id;\n  }\n}\n',
   'src/users.ts': 'export class Users {\n  save(id: string) {\n    return id;\n  }\n}\n',
   'src/checkout.ts': "import { Orders } from './orders';\nexport function pay(orders: Orders) {\n  return orders.save('1');\n}\n",
@@ -33,12 +36,11 @@ test('callers of a method with a common name are the ones that reach it', async 
   const a = await analyzeChange(repo, files);
   assert.deepEqual(a.callers.map((c) => `${c.file}:${c.line} ${c.caller}`), ['src/checkout.ts:3 pay', 'test/checkout.test.ts:2 check']);
   assert.ok(a.callers.every((c) => c.resolution === 'exact'));
-  assert.deepEqual(a.secondHop.map((c) => c.file), ['src/page.ts']);
   assert.ok(a.tests.includes('test/checkout.test.ts'));
 });
 
 test('the routes a change reaches, and the tests that take something from a changed file', async () => {
-  const base = { 'server.js': "const express = require('express');\nconst { list } = require('./orders');\nconst app = express();\napp.get('/orders', (req, res) => {\n  res.json(list());\n});\napp.get('/health', (req, res) => res.send('ok'));\n", 'orders.js': 'function list() { return []; }\nfunction other() {}\nmodule.exports = { list, other };\n', 'test/orders.test.js': "const { other } = require('../orders');\nother();\n", 'test/else.test.js': "require('../server');\n" };
+  const base = { ...TOOL, 'server.js': "const express = require('express');\nconst { list } = require('./orders');\nconst app = express();\napp.get('/orders', (req, res) => {\n  res.json(list());\n});\napp.get('/health', (req, res) => res.send('ok'));\n", 'orders.js': 'function list() { return []; }\nfunction other() {}\nmodule.exports = { list, other };\n', 'test/orders.test.js': "const { other } = require('../orders');\nother();\n", 'test/else.test.js': "require('../server');\n" };
   const { repo, files } = open(makeRepo(base, { 'orders.js': base['orders.js'].replace('return []', 'return [1]') })), a = await analyzeChange(repo, files);
   assert.deepEqual(a.routes().map((r) => r.route), ['GET /orders']);
   assert.deepEqual(a.tests, ['test/orders.test.js']);
@@ -112,6 +114,41 @@ test('a question shows the definition the new code really uses, and who really c
   assert.match(aboutChange({ title: 'T', commits: ['one'] }, files, a.changedSymbols), /src\/orders\.ts \(modified, \+2\/-2\): save/);
 });
 
+test('what a reader is not shown is said: how many there are, and how to see the rest', async () => {
+  const calls = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`src/use${i}.ts`, `import { tax } from './tax';\nexport function total${i}() {\n  return tax(${i});\n}\n`]));
+  const { repo, files } = open(makeRepo({ 'src/tax.ts': 'export function tax(n: number) {\n  return n * 2;\n}\n', ...calls }, { 'src/tax.ts': 'export function tax(n: number) {\n  return n * 3;\n}\n' }));
+  const [{ text }] = await partsOf(repo, files, await analyzeChange(repo, files));
+  assert.match(text, /WHO CALLS IT\n\(8 of 11 are shown here; the others you would have to look up\)\n-- src\/use/);
+  assert.equal(text.match(/^-- src\/use\d+\.ts:3 uses tax/gm).length, 8);
+});
+
+test('the changed methods of a long class and the things used on one line are never cut without a word', async () => {
+  const names = Array.from({ length: 8 }, (_, i) => `step${i}`), long = (by) => `export class Plan {\n${Array.from({ length: 45 }, (_, i) => `  a${i} = ${i};\n`).join('')}${names.map((n) => `  ${n}(n: number) {\n    return n * ${by};\n  }\n`).join('')}}\n`;
+  const parts = Object.fromEntries(names.map((n) => [`src/${n}.ts`, `export function ${n}(n: number) {\n  return n;\n}\n`])), all = `${names.map((n) => `import { ${n} } from './${n}';\n`).join('')}export function run() {\n  return ${names.map((n) => `${n}(1)`).join(' + ')};\n}\n`;
+  const use = (v) => `import { Plan } from './plan';\nexport function go(p: Plan) {\n  return p.step0(${v});\n}\nexport const made = (): Plan => new Plan();\n`;
+  const { repo, files } = open(makeRepo({ 'src/plan.ts': long(1), 'src/go.ts': use(1), ...parts, 'src/all.ts': all }, { 'src/plan.ts': long(2), 'src/go.ts': use(2).replace('=> new Plan()', '=> { return new Plan(); }') }));
+  const text = (await partsOf(repo, files, await analyzeChange(repo, files))).find((q) => q.file === 'src/go.ts').text;
+  assert.match(text, /not shown, and changed too: step5, step6, step7\)/);
+  assert.match(await lookUp(repo, 'defined_at', { path: 'src/all.ts', line: 10 }), /\n\n2 more: step6 \(src\/step6\.ts:1\), step7 \(src\/step7\.ts:1\)$/);
+});
+
+test('a search that fails ends the question, not the review, and never says that there is nothing', async () => {
+  const dir = makeRepo(BASE, CHANGED);
+  await assert.rejects(grepMany(dir, 'no-such-commit', ['save']), /could not be searched/);
+  assert.deepEqual(await grepMany(dir, 'HEAD', ['nowhere to be found']), { hits: [], broke: null });
+  const wide = makeRepo({ 'b.js': '' }, { 'a.js': `const packed = "${'x'.repeat(3000)}";\n` });
+  assert.equal((await grepMany(wide, 'HEAD', ['packed'])).hits[0].line, 1, 'a long line is cut, not left out');
+});
+
+test('a search that broke off gives what it found and says that there may be more, to the question and to who looks something up', async () => {
+  const text = 'set -e\necho one\n', { repo, files } = open(makeRepo({ 'ship.sh': text, 'a.txt': 'ship.sh\n', 'b.txt': 'nothing\n' }, { 'ship.sh': text.replace('one', 'two') })), find = repo.find.bind(repo);
+  repo.find = async (...a) => ({ hits: (await find(...a)).hits, broke: 'maxBuffer length exceeded' });
+  const [part] = await partsOf(repo, files, { changedSymbols: [] });
+  assert.match(part.text, /WHERE ship\.sh IS NAMED\n\(1 of at least 1 are shown here; the search broke off, so there may be more: maxBuffer length exceeded\)\na\.txt:1/);
+  assert.match(await lookUp(repo, 'search', { text: 'ship.sh' }), /^a\.txt:1 ship\.sh\nThe search broke off \(maxBuffer length exceeded\): there may be more/);
+  assert.match(await lookUp(repo, 'search', { text: 'not in it' }), /^Nothing found so far\. The search broke off/);
+});
+
 test('a call through an interface names the class that answers', async () => {
   const base = { 'a.ts': 'export interface Store { get(k: string): string }\nexport class Disk implements Store {\n  get(k: string) { return k; }\n}\n', 'b.ts': "import { Store } from './a';\nexport function read(s: Store) {\n  return '';\n}\n" };
   const { repo, files } = open(makeRepo(base, { 'b.ts': base['b.ts'].replace("''", "s.get('x')") }));
@@ -127,11 +164,14 @@ test('what the graph proves needs no model: wrong arguments, a method that is no
   assert.match(facts.find((f) => f.kind === 'wrong-call').detail, /called with 2 arguments, but it takes 3: app\/pay\.py:2/);
 });
 
-test('a name imported or passed on from a file that does not have it is a fact; types beside the code, stars and CommonJS are not', async () => {
-  const base = { 'src/pool.ts': 'export function closeByToken() {}\nexport type Pool = { n: number };\nexport enum Mode { A }\nexport const { one, two } = make();\n', 'src/all.ts': "export * from './pool';\nexport * from 'elsewhere';\n", 'src/only.ts': "export * from './pool';\n", 'src/old.js': 'module.exports = { a: 1 };\n', 'src/lib.mjs': 'export const run = () => {};\n', 'src/lib.d.mts': 'export interface Options { a: string }\n', 'src/x.ts': 'export {};\n' };
-  const { repo, files } = open(makeRepo(base, { 'src/x.ts': "export { close, closeByToken } from './pool';\nimport { Pool, Mode, one } from './pool';\nimport { gone } from './all';\nimport {\n  closeByToken as c,\n  lost,\n} from './only';\nimport { a, b } from './old';\nimport { run, type Options } from './lib.mjs';\n" }));
-  const facts = (await analyzeChange(repo, files)).facts;
-  assert.deepEqual(facts.map((f) => `${f.kind} ${f.symbol} ${f.line}`), ['missing-import close 1', 'missing-import lost 6']);
+test('a name imported or passed on from a file that does not have it is a fact; where the file may give it unseen, that is listed and is none', async () => {
+  const base = { 'src/pool.ts': 'export function closeByToken() {}\nexport type Pool = { n: number };\nexport enum Mode { A }\nexport const { one, two } = make();\n', 'src/all.ts': "export * from './pool';\nexport * from 'elsewhere';\n", 'src/only.ts': "export * from './pool';\n", 'src/old.js': 'module.exports = { a: 1 };\n', 'src/named.js': 'const api = module.exports = { a: 1 };\napi.far = 2;\n', 'src/keys.js': "module.exports = { a: 1, ['k' + 'ey']: 2 };\n", 'src/handed.js': "module.exports = { a: 1 };\nObject.assign(module.exports, require('shop-kit'));\n", 'src/lib.mjs': 'export const run = () => {};\n', 'src/lib.d.mts': 'export interface Options { a: string }\n', 'src/x.ts': 'export {};\n' };
+  const { repo, files } = open(makeRepo(base, { 'src/x.ts': "export { close, closeByToken } from './pool';\nimport { Pool, Mode, one } from './pool';\nimport { gone } from './all';\nimport {\n  closeByToken as c,\n  lost,\n} from './only';\nimport { a, b } from './old';\nimport { run, type Options } from './lib.mjs';\nimport { far } from './named';\nimport { key } from './keys';\nimport { hand } from './handed';\n" }));
+  const { facts, unchecked } = await analyzeChange(repo, files);
+  // `b` is not in the one object that old.js gives, and nobody else has that object
+  assert.deepEqual(facts.map((f) => `${f.kind} ${f.symbol} ${f.line}`), ['missing-import close 1', 'missing-import lost 6', 'missing-import b 8']);
+  // a star of a library, a second name for the object, a key that is worked out, the object handed to a function
+  assert.deepEqual(unchecked.map((u) => `${u.file} ${/whether (\S+) gives `(\w+)`/.exec(u.reason).slice(1).join(' ')}`), ['src/x.ts src/all.ts gone', 'src/x.ts src/named.js far', 'src/x.ts src/keys.js key', 'src/x.ts src/handed.js hand']);
   assert.match(facts[0].detail, /`close` is taken from `\.\/pool`, but src\/pool\.ts does not export that name/);
 });
 

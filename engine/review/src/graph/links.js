@@ -2,7 +2,6 @@
 // followed through imports, types and values, never matched by name.
 // Files in a language the graph has no reader for are not covered: `covers` says so.
 import { languageOf } from '../../../graph/index.mjs';
-import { isGenerated, isTest } from '../source/lang.js';
 
 export const bare = (name) => name.split(/[.#]|::/).pop();
 const PLACES = new Set(['line', 'start', 'end', 'l']);   // where something stands says nothing about what it is
@@ -29,7 +28,7 @@ export class Links {
   }
 
   /** Does the graph read this file's language? */
-  static reads(file) { return !!file && !!languageOf(file) && !isGenerated(file); }
+  static reads(file) { return !!file && !!languageOf(file); }
   covers(file) { return Links.reads(file); }
 
   /** The definition a parsed symbol { name, start, end } of a file is. */
@@ -51,14 +50,17 @@ export class Links {
    * The places that use a definition, one per caller: code before tests, named directly before
    * reached through a subclass, a guess from the name (Ruby writes no types) last. A class is used where it is named, or where one of its methods is.
    */
-  users(def) {
+  users(def) { return this.using(def, (r) => `${r.from.path}#${r.from.name || r.line}`); }
+  /** Every line that uses it, also several in one function. */
+  places(def) { return this.using(def, (r) => `${r.from.path}:${r.line}`); }
+  using(def, keyOf) {
     const seen = new Set(), out = [], { refs, uses } = this.into(def);
     for (const r of [...refs, ...uses]) {
       if (r.from.path === def.path && r.from.start && r.from.start >= def.start && r.from.end <= def.end) continue;
-      const k = `${r.from.path}#${r.from.name || r.line}`;
+      const k = keyOf(r);
       if (seen.has(k)) continue;
       seen.add(k);
-      out.push({ file: r.from.path, line: r.line, caller: r.from.name ? bare(r.from.name) : null, start: r.from.start || null, end: r.from.end || null, def: r.from.name ? r.from : null, via: r.via || null, test: isTest(r.from.path) });
+      out.push({ file: r.from.path, line: r.line, caller: r.from.name ? bare(r.from.name) : null, start: r.from.start || null, end: r.from.end || null, def: r.from.name ? r.from : null, via: r.via || null, test: this.graph.isTest(r.from.path) });
     }
     const sure = (u) => ({ override: 1, likely: 2 }[u.via] || 0);
     return out.sort((a, b) => a.test - b.test || sure(a) - sure(b));

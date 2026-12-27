@@ -63,3 +63,21 @@ test('cliDifferences: a cosmetic help-text change is NOT flagged (0 false alarms
   const head = [{ argv: ['--help'], exitCode: 0, stdout: 'new shinier help', stderr: '', timedOut: false }];
   assert.deepEqual(cliDifferences(base, head, { bin: 'tool' }), []);
 });
+
+test('driveCli: a program that prints a lot is not taken for one that was stopped', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-cli-long-'));
+  try {
+    for (const [f, code] of [['base.js', 0], ['head.js', 3]]) writeFileSync(join(dir, f), `process.stdout.write('word '.repeat(400000), () => process.exit(${code}));`);
+    const [base, head] = ['base.js', 'head.js'].map((f) => driveCli(dir, { cmd: 'node', baseArgs: [f] }, [['--help']]));
+    assert.deepEqual([base[0].exitCode, head[0].exitCode], [0, 3]);
+    assert.match(cliDifferences(base, head)[0].message, /exits 3 where the base exited 0/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('what a function prints differs behind the part that is kept', async () => {
+  const { tidy } = await import('./guests.js'), long = 'word '.repeat(2000), said = (t) => tidy({ ok: true, printed: t }, 'ecma').printed;
+  assert.equal(said(`${long}a`), said(`${long}a`));
+  assert.notEqual(said(`${long}a`), said(`${long}b`));
+  assert.ok(said(`${long}a`).length < 4100);
+  assert.equal(said('short '), 'short');
+});
