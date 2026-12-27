@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { chromium } from 'playwright';
 import { launchOptions } from '../../engine/browser.js';
 import { side } from './drive.js';
-import { each, enter, go, look } from './walk.js';
+import { each, enter, go, level, look } from './walk.js';
 
 const PAGE = `<!doctype html><button id="start">Start</button><button id="deal">Deal</button><button id="find">Find</button><button id="both">Both</button><button id="post">Post</button>
 <p id="left"></p><p id="cards"></p><p id="found"></p><p id="either"></p><p id="polls"></p><p id="told"></p><p id="sent"></p><canvas></canvas><script>
@@ -30,7 +30,7 @@ $('post').onclick = async () => { await fetch('/data', { method: 'POST' }); $('t
 test('clock: the same steps end at the same moment with the same chance, whatever the server takes', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 240_000 }, async () => {
   const waits = [0, 45, 230], servers = waits.map((ms) => createServer((q, r) => { if (q.url === '/data') setTimeout(() => r.setHeader('content-type', 'application/json').end('[1,2,3]'), ms * (0.6 + Math.random())); else r.setHeader('content-type', 'text/html').end(PAGE); }).listen(0, '127.0.0.1'));
   await each(servers, (s) => new Promise((ok) => (s.listening ? ok() : s.once('listening', ok))));
-  const browser = await chromium.launch(launchOptions({ headless: true, args: ['--disable-frame-rate-limit'] }));
+  const browser = await chromium.launch(launchOptions({ headless: true }));
   try {
     const sides = servers.map((s, i) => side(browser, { name: `after ${waits[i]} ms`, url: `http://127.0.0.1:${s.address().port}/`, ours: true })), vs = await each(sides, (s) => s.window());
     const seen = await each(vs, async (v) => {
@@ -45,4 +45,46 @@ test('clock: the same steps end at the same moment with the same chance, whateve
     assert.deepEqual(seen[0].slice(0, 9).map((l) => l.slice(2)), seen[0].slice(9).map((l) => l.slice(2)), 'a second visit is as the first');
     for (const x of seen.slice(1)) assert.deepEqual(x, seen[0]);
   } finally { await browser.close(); for (const s of servers) { s.closeAllConnections(); s.close(); } }
+});
+
+// The number of timers that go off in one go bounds the work. It never decides where a page stands.
+test('clock: a page that goes on for good is known by it and compared; one that never comes to rest is not, on either side, and that is told', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 240_000 }, async () => {
+  const page = (code) => `<!doctype html><style>@keyframes turn { to { opacity: .5 } } .on { animation: turn 1s }</style><p id="n"></p><i id="i">i</i><button id="b">Say</button><p id="s"></p><script>let n = 0; const put = () => { document.getElementById('n').textContent = ++n; };
+document.getElementById('b').onclick = () => setTimeout(() => { document.getElementById('s').textContent = 'said'; }, 300); ${code}</script>`;
+  const pages = {
+    '/loop': page('const tick = () => { put(); setTimeout(tick, 3); }; tick();'),
+    '/turns': page("const i = document.getElementById('i'), again = () => { i.className = ''; void i.offsetWidth; i.className = 'on'; put(); }; i.onanimationend = again; again();"),
+    // (each timer is set by other code than the one before)
+    '/never': page("window.put = put; const step = (k) => new Function('put', 'step', 'k', 'put(); setTimeout(() => step(k + 1), 3); //# sourceURL=http://' + location.host + '/part' + k + '.js')(put, step, k); step(0);"),
+  };
+  const servers = [0, 1].map(() => createServer((q, r) => r.setHeader('content-type', 'text/html').end(pages[q.url] ?? '')).listen(0, '127.0.0.1'));
+  await each(servers, (s) => new Promise((ok) => (s.listening ? ok() : s.once('listening', ok))));
+  const browser = await chromium.launch(launchOptions({ headless: true })), known = { never: new Set(), loops: new Set() };
+  try {
+    const sides = servers.map((s, i) => Object.assign(side(browser, { name: String(i), url: `http://127.0.0.1:${s.address().port}/`, ours: true }), known)), vs = await each(sides, (s) => s.window()), seen = {};
+    for (const path of Object.keys(pages)) for (let n = 0; n < 2; n++) {
+      await each(vs, (v) => enter(v, path)); await level(vs); const opened = vs.map((v) => v.apart);
+      await each(vs, (v) => go(v, { kind: 'click', path: '#b' })); await level(vs);
+      const [a, b] = (await look(vs)).map((x) => x.snap.lines.join(' ')); assert.match(a, /said/); if (!vs[0].apart) assert.equal(a, b);
+      (seen[path] ??= []).push([...opened, ...vs.map((v) => v.apart)]);
+    }
+    assert.deepEqual(seen, { '/loop': [Array(4).fill('endless'), Array(4).fill(null)], '/turns': [Array(4).fill(null), Array(4).fill(null)], '/never': [Array(4).fill('endless'), Array(4).fill('endless')] });
+  } finally { await browser.close(); for (const s of servers) { s.closeAllConnections(); s.close(); } }
+});
+
+test('clock: an animation is over when a person sees it over, one for good is drawn seldom, and work given as text is done', { skip: !!process.env.WRKR_SKIP_BROWSER, timeout: 120_000 }, async () => {
+  const page = `<!doctype html><button id="b">Count</button><p id="n"></p><p id="t"></p><p id="g"></p><script>
+let g = 0; const good = () => { document.getElementById('g').textContent = 'drawn ' + ++g; requestAnimationFrame(good); }; good();
+document.getElementById('b').onclick = () => { let n = 0, t0 = Date.now(); const up = () => { document.getElementById('n').textContent = 'n ' + ++n + ' after ' + (Date.now() - t0); if (n < 100) requestAnimationFrame(up); }; up();
+  setTimeout("document.getElementById('t').textContent = 'told'", 100); };</script>`;
+  const server = createServer((q, r) => r.setHeader('content-type', 'text/html').end(page)).listen(0, '127.0.0.1'), browser = await chromium.launch(launchOptions({ headless: true }));
+  await new Promise((ok) => (server.listening ? ok() : server.once('listening', ok)));
+  try {
+    const s = side(browser, { name: 'app', url: `http://127.0.0.1:${server.address().port}/`, ours: true }), v = await s.window();
+    const drawn = async () => Number(/drawn (\d+)/.exec((await v.lines()).join('\n'))[1]);
+    await enter(v, '/'); await level([v]); assert.ok(s.loops.size, 'it is seen to go on for good'); await enter(v, '/');
+    const before = await drawn(); await go(v, { kind: 'click', path: '#b' });
+    const l = (await v.lines()).join('\n'), [, n, ms] = /n (\d+) after (\d+)/.exec(l); assert.equal(Number(n), 100, l); assert.ok(ms < 2000, l); assert.match(l, /told/);
+    assert.ok((await drawn()) - before < 20, `${before} and then ${await drawn()}`);
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 });
