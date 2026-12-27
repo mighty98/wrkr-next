@@ -5,8 +5,9 @@ them, and writes what came back. It decides nothing: which inputs, which sequenc
 means is worked out in JavaScript, for every language alike.
 
 What it changes in the process, so that two runs of the same code agree and nobody is harmed:
-  - the clock stands still (sleeping moves it on), chance and ids come from a seeded generator;
+  - the clock moves on by the same each time it is read, and by what is waited; chance and ids come from a seeded generator;
   - network connections leave only for this machine, no program is started: both are refused and noted;
+  - whatever else Python asks its audit hook about is refused too, unless it is known to change nothing outside (HARMLESS);
   - files are written only in the temp folder the code runs in;
   - what it prints is kept; a module that is not there is replaced by a stand-in.
 
@@ -23,6 +24,7 @@ import base64
 import builtins
 import collections.abc
 import contextlib
+import copyreg
 import ctypes
 import dataclasses
 import datetime
@@ -30,6 +32,8 @@ import enum
 import faulthandler
 import functools
 import gc
+import hashlib
+import http.client
 import importlib
 import importlib.abc
 import importlib.machinery
@@ -37,6 +41,7 @@ import importlib.metadata
 import importlib.util
 import inspect
 import io
+import itertools
 import json
 import logging
 import opcode
@@ -51,9 +56,11 @@ import tempfile
 import textwrap
 import threading
 import time
+import traceback
 import types
 import typing
 import uuid
+import weakref
 from traceback import walk_tb
 
 real_now = time.monotonic
@@ -61,13 +68,25 @@ source, pending = os.dup(0), b''
 sink = os.fdopen(os.dup(1), 'wb')
 trouble = os.dup(2)
 nowhere = os.open(os.devnull, os.O_RDWR)
-for fd in (0, 1, 2):
+for fd in (0, 2):   # (what is written to 1 past everything here comes where the answers come, and is seen there)
     os.dup2(nowhere, fd)
 
 
+lacking = []  # what the next answer cannot have here, in words
+ran = set()  # the marks (marks.js) that were passed since the last line
+restart_marks = None
+
+
 def write(row):
-    sink.write(json.dumps(row, ensure_ascii=True, allow_nan=False).encode('ascii') + b'\n')
-    sink.flush()
+    if ran and ('input' in row or 'loaded' in row):
+        row = {**row, 'ran': sorted(ran)}
+    if lacking and 'input' in row:
+        row = {**row, 'lacks': [cut(x) for x in dict.fromkeys(lacking)]}
+        lacking.clear()
+    if ran and restart_marks:
+        restart_marks()
+    ran.clear()
+    send(json.dumps(row, ensure_ascii=True, allow_nan=False).encode('ascii'))
 
 
 def next_line():
@@ -81,7 +100,16 @@ def next_line():
     return json.loads(line.decode('utf-8'))
 
 
+def sender(key):
+    """What writes an answer: on a line of its own, behind the key it was given. The code that is called does not get that."""
+    def send(line):
+        sink.write(b'\n%s %s\n' % (key, line))
+        sink.flush()
+    return send
+
+
 job = next_line()
+send = sender(job.pop('key').encode('ascii'))
 root = os.path.realpath(job['root'])
 scratch = os.path.realpath(tempfile.gettempdir())
 
@@ -91,14 +119,21 @@ scratch = os.path.realpath(tempfile.gettempdir())
 class Kept(io.BytesIO):
     """Standard output and error, together, as they come."""
 
+    full = False
+
     def close(self):
         pass
+
+    def write(self, b):
+        self.full = self.full or self.tell() > job['most']['letters']
+        return len(b) if reading or self.full else super().write(b)
 
     def take(self):
         said = self.getvalue().decode('utf-8', 'replace')
         self.seek(0)
         self.truncate()
-        return said
+        full, self.full = self.full, False
+        return {**({'printed': said} if said else {}), **({'rest': cut('what it printed is too long to be compared')} if full else {})}
 
 
 printed = Kept()
@@ -107,29 +142,47 @@ sys.stderr = sys.__stderr__ = io.TextIOWrapper(printed, encoding='utf-8', errors
 sys.stdin = sys.__stdin__ = io.TextIOWrapper(io.BytesIO(b''), encoding='utf-8')
 sys.argv = ['wrkr']
 
+
+# A trace names lines, and those move with every change of a file: an error is printed without it, and without where in
+# memory the function was it came from.
+def said_plainly(what):
+    if what.exc_type is not Stop:
+        print('%s: %s' % (what.exc_type.__name__, what.exc_value), file=sys.stderr)
+
+
+format_trace, traceback.StackSummary.format = traceback.StackSummary.format, lambda self, **_: []
+threading.excepthook = sys.unraisablehook = said_plainly
+
 # ---- the same answers from the world on every run ----
 
-START = 1736942400.0  # 2025-01-15 12:00 UTC
-SEED = 0x2F6B3A1D
-clock = START
+START, STEP = job['clock']['at'] / 1000, job['clock']['step'] / 1e6
+SEED = job['seed']
+waited_for = 0.0   # by the call that is made
+clock = begins = START   # begins: what a call finds, once the file is loaded
+
+
+def now():
+    global clock
+    clock += STEP
+    return clock
 
 
 def slept(seconds):
-    global clock
-    note('sleep', [seconds])
+    global clock, waited_for
+    waited_for += max(0.0, float(seconds))
     clock += max(0.0, float(seconds))
 
 
 def fixed(real):
-    return lambda when=None: real(clock if when is None else when)
+    return lambda when=None: real(now() if when is None else when)
 
 
-time.time = lambda: clock
-time.time_ns = lambda: int(clock * 1e9)
+time.time = now
+time.time_ns = lambda: int(now() * 1e9)
 for name in ('monotonic', 'perf_counter', 'process_time', 'thread_time'):
     if hasattr(time, name):
-        setattr(time, name, lambda: clock - START + 1000.0)
-        setattr(time, name + '_ns', lambda: int((clock - START + 1000.0) * 1e9))
+        setattr(time, name, lambda: now() - START + 1000.0)
+        setattr(time, name + '_ns', lambda: int((now() - START + 1000.0) * 1e9))
 time.sleep = slept
 time.gmtime, time.localtime, time.ctime = fixed(time.gmtime), fixed(time.localtime), fixed(time.ctime)
 time.asctime = (lambda real: lambda t=None: real(time.localtime() if t is None else t))(time.asctime)
@@ -143,8 +196,8 @@ def give(cls, **methods):
 
 
 UTC = datetime.timezone.utc
-give(datetime.datetime, now=classmethod(lambda cls, tz=None: cls.fromtimestamp(clock, tz)), today=classmethod(lambda cls: cls.fromtimestamp(clock)), utcnow=classmethod(lambda cls: cls.fromtimestamp(clock, UTC).replace(tzinfo=None)))
-give(datetime.date, today=classmethod(lambda cls: cls.fromtimestamp(clock)))
+give(datetime.datetime, now=classmethod(lambda cls, tz=None: cls.fromtimestamp(now(), tz)), today=classmethod(lambda cls: cls.fromtimestamp(now())), utcnow=classmethod(lambda cls: cls.fromtimestamp(now(), UTC).replace(tzinfo=None)))
+give(datetime.date, today=classmethod(lambda cls: cls.fromtimestamp(now())))
 
 seed_random = random.Random.seed
 dice = random.Random(SEED)
@@ -163,9 +216,11 @@ uuid.getnode = lambda *a: 0x02420A000001
 
 
 def same_again():
-    """Chance and the clock from the start: how much of them the last call used does not matter."""
-    global clock
-    clock = START
+    """Chance and the clock from the start, nothing left of the last call: how much of them it used does not matter."""
+    global clock, waited_for
+    let_go()
+    clock, waited_for = begins, 0.0
+    handed_over.clear()
     seed_random(dice, SEED)
     seed_random(random._inst, SEED)
     uuid._last_timestamp = None
@@ -174,17 +229,47 @@ def same_again():
 # ---- what the code may not do ----
 
 asked = []      # what the code asked of the outside: given functions, and the world
+MOST_ASKED = 5000
+ours = weakref.WeakSet()  # the functions the code was given: nothing in them is unknown
 watching = False
 
 
 def note(name, args):
-    if not watching and len(asked) < 5000:
-        asked.append({'call': name, 'with': [ser(a) for a in args]})
+    if not watching and not reading and len(asked) <= MOST_ASKED:
+        asked.append({'call': name, 'with': [ser(a) for a in args]} if len(asked) < MOST_ASKED else cut('what it asked after the first %d questions' % MOST_ASKED))
+
+
+held_back = []   # the errors that stand for something called code is kept from, while the file is loaded
+
+
+def held(e, kept):
+    """Something is refused: what comes after that, no answer can have (`kept`, in words). Said where it happens among what was asked."""
+    if not watching and not reading:
+        asked.append({'refused': kept})
+        if kept not in lacking:
+            lacking.append(kept)
+            send(json.dumps({'refused': kept}).encode('ascii'))
+    if held_back is not None:
+        held_back.append(e)
+    return e
+
+
+def held_in_loading(e=None):
+    """What the loading was kept from, and whether that is what ended it (`e`)."""
+    said, seen = [str(x) for x in held_back], []
+    while e is not None and not any(e is x for x in seen):
+        if any(e is x for x in held_back):
+            return said + ['the end of the loading']
+        seen.append(e)
+        e = e.__cause__ or e.__context__
+    return said
 
 
 def inside(path):
-    if isinstance(path, int) or path is None:
+    if path is None:
         return True
+    if isinstance(path, int):   # (an open file: which one, and whether to be read or written, it does not say)
+        return False
     path = os.path.abspath(os.fsdecode(path))
     if path == os.path.abspath(os.devnull):
         return True
@@ -196,7 +281,8 @@ def only_here(*which):
     def check(args):
         for i in which:
             if i < len(args) and not inside(args[i]):
-                raise PermissionError(13, 'Permission denied (the wrkr lets called code write only in its temp folder)', os.fsdecode(args[i]))
+                note('change a file', args)
+                raise held(PermissionError(13, 'Permission denied (the wrkr lets called code write only in its temp folder)', args[i] if isinstance(args[i], int) else os.fsdecode(args[i])), 'what was to be written outside the temp folder')
     return check
 
 
@@ -205,7 +291,7 @@ WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
 def opened(args):
     path, mode, flags = args
-    if (flags & WRITES if isinstance(flags, int) else mode and re.search('[wax+]', str(mode))):
+    if not isinstance(path, int) and (flags & WRITES if isinstance(flags, int) else mode and re.search('[wax+]', str(mode))):
         only_here(0)(args)
 
 
@@ -214,49 +300,135 @@ def is_local(host):
     return host in (None, '', 'localhost', '127.0.0.1', '::1', '0.0.0.0', '::')
 
 
+dialled = []     # [host, port] of each connection that was asked for: what goes through one is only known of a request
+listening = weakref.WeakSet()
+
+
+def its_own(port):
+    """Is it a port that this program itself was given? That is another one each time."""
+    for s in list(listening):
+        try:
+            if s.getsockname()[1] == port:
+                return True
+        except (OSError, IndexError):
+            pass
+    return False
+
+
+def requests_of(cls):
+    """A request is noted whole: where to, how, its headers, and what is in it."""
+    real = cls.request
+
+    @functools.wraps(real)
+    def request(self, method, url, body=None, headers=None, **kw):
+        note('request', [method, '%s:%s' % (self.host, 'its own port' if its_own(self.port) else self.port), url, dict(headers or {}), body])
+        try:
+            return real(self, method, url, body=body, headers={} if headers is None else headers, **kw)
+        finally:
+            dialled[:] = [x for x in dialled if x[0] != self.host]
+    cls.request = request
+
+
+requests_of(http.client.HTTPConnection)
+
+
+TO_HOST = 'what comes after a connection to %s, which is refused here'
+
+
 def connects(args):
     address = args[1] if len(args) > 1 else None
+    if isinstance(address, tuple) and not watching and not (is_local(address[0]) and its_own(address[1])):
+        dialled.append(address[:2])
     if isinstance(address, tuple) and not is_local(address[0]):
         note('connect', address[:2])
-        raise ConnectionRefusedError(111, 'Connection refused (no network while the wrkr calls code)')
+        raise held(ConnectionRefusedError(111, 'Connection refused (no network while the wrkr calls code)'), TO_HOST % address[0])
 
 
 def looks_up(args):
+    if isinstance(args[0], tuple):   # (getnameinfo has a port beside it)
+        args = args[0]
     if not is_local(args[0]):
         note('connect', args[:2])
-        raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known (no network while the wrkr calls code)')
+        if not watching and len(args) > 1:
+            dialled.append(tuple(args[:2]))
+        raise held(socket.gaierror(socket.EAI_NONAME, 'Name or service not known (no network while the wrkr calls code)'), TO_HOST % args[0])
+
+
+def asked_first(cls, name, address):
+    """Python asks a hook only once it has looked up the name, and of what asyncio does on Windows not at all."""
+    real = getattr(cls, name)
+
+    @functools.wraps(real)
+    def method(self, *args, **kw):
+        connects((self, address(args) or kw.get('addr')))
+        return real(self, *args, **kw)
+    setattr(cls, name, method)
+
+
+for _name in ('connect', 'connect_ex', 'sendto'):
+    asked_first(socket.socket, _name, lambda args: args[-1] if args else None)
 
 
 def starts(args):
     what = args[1] if len(args) > 1 and isinstance(args[1], (list, tuple, str)) else args[0]
     note('start a program', [what])
-    raise FileNotFoundError(2, 'No such file or directory (the wrkr starts no program for called code)', str(args[0]))
+    raise held(FileNotFoundError(2, 'No such file or directory (the wrkr starts no program for called code)', str(args[0])), 'what comes after a program, which is not started here')
 
 
-def refuse(args):
-    raise PermissionError(1, 'Operation not permitted (while the wrkr calls code)')
 
+forking = False   # (the guest itself makes a copy of the process, see `apart`)
 
 GUARD = {
-    'open': opened, 'sqlite3.connect': lambda a: None if a[0] == ':memory:' else only_here(0)(a), 'socket.connect': connects, 'socket.sendto': connects, 'socket.getaddrinfo': looks_up, 'socket.gethostbyname': looks_up,
-    'subprocess.Popen': starts, 'os.system': starts, 'os.exec': starts, 'os.posix_spawn': starts, 'os.spawn': starts, 'os.startfile': starts, 'pty.spawn': starts,
-    'os.remove': only_here(0), 'os.rmdir': only_here(0), 'os.mkdir': only_here(0), 'os.rename': only_here(0, 1), 'os.link': only_here(1), 'os.symlink': only_here(1),
+    'open': opened, 'sqlite3.connect': lambda a: None if a[0] == ':memory:' else only_here(0)(a), 'socket.bind': lambda a: listening.add(a[0]), 'socket.connect': connects, 'socket.sendto': connects, 'socket.sendmsg': connects, 'socket.getaddrinfo': looks_up, 'socket.gethostbyaddr': looks_up, 'socket.getnameinfo': looks_up, 'socket.gethostbyname': looks_up,
+    'os.fork': lambda a: forking or starts(['a copy of this program']), 'os.forkpty': lambda a: starts(['a copy of this program']), 'webbrowser.open': starts, '_winapi.CreateProcess': starts, '_winapi.CopyFile2': only_here(1), '_posixsubprocess.fork_exec': starts, 'subprocess.Popen': starts, 'os.system': starts, 'os.exec': starts, 'os.posix_spawn': starts, 'os.spawn': starts, 'os.startfile': starts, 'pty.spawn': starts,
+    'os.remove': only_here(0), 'os.rmdir': only_here(0), 'os.mkdir': only_here(0), 'os.rename': only_here(0, 1), 'os.link': only_here(0, 1), 'os.symlink': only_here(0, 1),
     'os.truncate': only_here(0), 'os.chmod': only_here(0), 'os.chown': only_here(0), 'os.utime': only_here(0), 'os.chflags': only_here(0), 'os.setxattr': only_here(0), 'os.removexattr': only_here(0),
-    'os.kill': refuse, 'os.killpg': refuse, 'signal.pthread_kill': refuse, 'winreg.CreateKey': refuse, 'winreg.SetValue': refuse, 'winreg.DeleteKey': refuse, 'winreg.DeleteValue': refuse,
 }
+# (Asked for by name here, as Python asks its hook when a function of its own library is looked up.)
+_LATER = ctypes.pythonapi.PyType_Modified, ctypes.pythonapi.PyThreadState_SetAsyncExc
+# What Python asks about that changes nothing outside this program, or only tells of something that is asked about once more when it is done.
+HARMLESS = set('''_thread.start_joinable_thread _thread.start_new_thread array.__new__ builtins.breakpoint builtins.id builtins.input builtins.input/result
+    code.__new__ compile cpython._PySys_ClearAuditHooks cpython.PyInterpreterState_Clear cpython.run_command cpython.run_file cpython.run_module
+    ctypes.addressof ctypes.cdata ctypes.cdata/buffer ctypes.create_string_buffer ctypes.create_unicode_buffer ctypes.get_errno ctypes.get_last_error
+    ctypes.set_errno ctypes.set_last_error exec fcntl.fcntl fcntl.flock fcntl.lockf ftplib.connect ftplib.sendcmd function.__new__ gc.get_objects gc.get_referents
+    gc.get_referrers glob.glob glob.glob/2 http.client.connect http.client.send imaplib.open imaplib.send import marshal.dumps marshal.load marshal.loads
+    mmap.__new__ msvcrt.get_osfhandle msvcrt.locking msvcrt.open_osfhandle object.__delattr__ object.__getattr__ object.__setattr__ os._clearenv
+    os.add_dll_directory os.chdir os.fwalk os.getxattr os.listdir os.listdrives os.listmounts os.listvolumes os.listxattr os.lockf os.putenv os.scandir
+    os.unsetenv os.walk pathlib.Path.glob pathlib.Path.rglob pathlib.Path.walk pdb.Pdb pickle.find_class poplib.connect poplib.putline resource.setrlimit setopencodehook
+    shutil.chown shutil.copyfile shutil.copymode shutil.copystat shutil.copytree shutil.make_archive shutil.move shutil.rmtree shutil.unpack_archive
+    smtplib.connect smtplib.send socket.__new__ socket.gethostname socket.getservbyname socket.getservbyport sqlite3.connect/handle sys._current_exceptions
+    sys._current_frames sys._getframe sys._getframemodulename sys.addaudithook sys.excepthook sys.monitoring.register_callback
+    sys.set_asyncgen_hook_finalizer sys.set_asyncgen_hook_firstiter sys.setprofile sys.settrace sys.unraisablehook telnetlib.Telnet.open
+    telnetlib.Telnet.write tempfile.mkdtemp tempfile.mkstemp time.sleep urllib.Request winreg.EnumKey winreg.EnumValue winreg.ExpandEnvironmentStrings
+    winreg.OpenKey winreg.OpenKey/result winreg.PyHKEY.Detach winreg.QueryInfoKey winreg.QueryValue'''.split())
 
 
 def audit(event, args):
     check = GUARD.get(event)
     if check:
         check(args)
+    elif event not in HARMLESS:
+        note(event, args)
+        raise held(PermissionError(1, 'Operation not permitted (while the wrkr calls code): %s' % event), 'what comes after %s, which is not known to be harmless' % event)
 
+
+# (Up to Python 3.13 this one starts a program and asks no hook.)
+with contextlib.suppress(ImportError):
+    import _posixsubprocess
+    _posixsubprocess.fork_exec = lambda *args: starts(args)
 
 sys.addaudithook(audit)
 
 # ---- loading ----
 
 stood_in = []
+handed_over = []   # what a stand-in was given: only the library would know what to do with it
+at_load = []       # the same, while the file was loaded: it is in every answer after that
+
+
+def takes(to, *what):
+    if not watching and not reading:
+        handed_over.append(json.dumps([to, [ser(x) for x in what]], sort_keys=True))
 
 
 class StandIn:
@@ -268,10 +440,15 @@ class StandIn:
     def __getattr__(self, name):
         if name.startswith('__') and name.endswith('__'):
             raise AttributeError(name)
-        value = self.__dict__[name] = StandIn(name)
+        value = self.__dict__[name] = StandIn('%s.%s' % (self.__name__, name))
         return value
 
+    def __setattr__(self, name, value):
+        takes('%s.%s =' % (self.__name__, name), value)
+        self.__dict__[name] = value
+
     def __call__(self, *args, **kw):
+        takes(self.__name__, args, kw)
         # used as a decorator it gives the function or class back
         return args[0] if len(args) == 1 and not kw and (inspect.isroutine(args[0]) or inspect.isclass(args[0])) else StandIn(self.__name__)
 
@@ -279,10 +456,11 @@ class StandIn:
         return () if any(isinstance(b, type) for b in bases) else (object,)
 
     def __getitem__(self, key):
-        return StandIn(self.__name__)
+        takes(self.__name__ + '[]', key)
+        return StandIn(self.__name__ + '[]')
 
     def __setitem__(self, key, value):
-        pass
+        takes(self.__name__ + '[] =', key, value)
 
     def __iter__(self):
         return iter(())
@@ -376,12 +554,50 @@ class StandInModule(types.ModuleType):
     def __getattr__(self, name):
         if name.startswith('__') and name.endswith('__'):
             raise AttributeError(name)
-        value = StandIn(name)
+        value = StandIn('%s.%s' % (self.__name__, name))
         self.__dict__[name] = value
         return value
 
 
 sys.meta_path.append(Missing())
+
+
+def watch_marks():
+    """The instructions of the files with marks that the marks stand for (marks.js) say when they run. Nothing in the code is changed."""
+    places = {os.path.normcase(os.path.realpath(os.path.join(root, *p.split('/')))): {tuple(at): n for n, *at in x} for p, x in (job.get('marked') or {}).items()}
+    if not places:
+        return
+    says, tool = sys.monitoring, sys.monitoring.DEBUGGER_ID + 3
+    real, kept = importlib.machinery.SourceFileLoader.get_code, {}
+
+    def watch(code, at):
+        stand = [(line, column, end, last) for line, end, column, last in code.co_positions()]
+        marks = {i * 2: at[p] for i, p in enumerate(stand) if p in at}
+        if marks:
+            kept[id(code)] = (code, marks)
+            says.set_local_events(tool, code, says.events.INSTRUCTION)
+        for x in code.co_consts:
+            if isinstance(x, types.CodeType):
+                watch(x, at)
+
+    def came(code, offset):
+        n = kept[id(code)][1].get(offset)
+        if n is not None:
+            ran.add(n)
+        return says.DISABLE   # (not asked again until the next answer is written)
+
+    def get_code(self, name):
+        code, at = real(self, name), places.get(os.path.normcase(os.path.realpath(self.get_filename(name))))
+        if at and code:
+            watch(code, at)
+        return code
+    says.use_tool_id(tool, 'wrkr')
+    says.register_callback(tool, says.events.INSTRUCTION, came)
+    importlib.machinery.SourceFileLoader.get_code = get_code
+    return says.restart_events
+
+
+restart_marks = watch_marks()
 
 
 def source_root(file):
@@ -429,64 +645,203 @@ def load(path):
 
 
 # ---- what came back ----
+#
+# A value is written whole, as a list of its parts, each once (value.js says how it reads). What is marked as private goes
+# aside: what is not the same there is no difference, and is not the same.
 
 work = None
+MOST = job['most']
+hidden = False   # private fields too, as if they were none
+reading = False  # while a value is read, what its properties ask or print is not the code's doing
 
-MOST = 2000  # parts of one value that are written down: things that point at each other have no end
-parts = 0
-hidden = False  # private fields too: only to see whether anything changed
+
+class TooLarge(Exception):
+    pass
 
 
-def ser(v, held=(), d=0):
-    """A value as it is told to the one who asks; `held`: what it is inside of."""
-    global parts
-    if v is None or v is True or v is False:
-        return v
-    kind = type(v)
-    if kind is str:
-        return v if v.isascii() and len(v) <= 20000 else text(v)
-    if kind is int:
-        return v if -2 ** 53 <= v <= 2 ** 53 else {'$': 'bigint', 'v': str(v)[:2000]}
-    if kind is float:
-        return v if v == v and abs(v) != float('inf') else {'$': str(v)}
-    parts = parts + 1 if d else 0
-    if d > 10 or parts > MOST:
-        return {'$': 'deep'}
-    if id(v) in held:
-        return {'$': 'circular'}
-    inside = {*held, id(v)}
+def cut(why):
+    """What takes the place of something that is not told whole: never the same as anything."""
+    return {'$': 'more', 'why': why, 'unread': True}
+
+
+def ser(v):
+    """A value as it is told to the one who asks."""
+    global reading
+    things, at, out, letters, private = [], {}, [], 0, []
+
+    def part(x):
+        nonlocal letters
+        if x is None or x is True or x is False:
+            return x
+        kind = type(x)
+        if kind is str:
+            letters += len(x)
+            return x if x.isascii() else x.encode('utf-8', 'backslashreplace').decode('utf-8')
+        if kind is int:
+            return x if -2 ** 53 <= x <= 2 ** 53 else {'$': 'bigint', 'v': digits(x)}
+        if kind is float:
+            # (2.0 is not 2, and JSON does not tell them apart.)
+            return {'$': str(x)} if x != x or abs(x) == float('inf') or str(x) == '-0.0' else {'$': 'float', 'v': x} if x.is_integer() and abs(x) <= 2 ** 53 else x
+        if id(x) not in at:
+            at[id(x)] = len(things)
+            things.append(x)
+        return {'$n': at[id(x)]}
+    first = part(v)
+    if not isinstance(first, dict):
+        return first
+    if '$n' not in first:
+        return {'$all': [first]}
+    was, reading = reading, True
     try:
-        return written_as(kind)(v, lambda x: ser(x, inside, d + 1))
-    except RecursionError:
-        raise
-    except Exception:
-        return {'$': kind.__name__, 'v': 'unreadable'}
+        for x in things:
+            if len(things) > MOST['parts'] or letters > MOST['letters']:
+                raise TooLarge
+            try:
+                out.append(written_as(type(x))(x, part))
+                private += [[len(out) - 1, *held] for held in private_of(x)]
+            except TooLarge:
+                raise
+            except Exception:
+                out.append({'$': type(x).__name__, 'unread': True})
+        return {'$all': out, **({'aside': {'private': whole(private)}} if private else {})}
+    except TooLarge:
+        return {'$all': [cut('a value too large to be written down')]}
+    finally:
+        reading = was
 
 
-def text(v):
-    v = v.encode('utf-8', 'backslashreplace').decode('utf-8')
-    return v if len(v) <= 20000 else v[:20000] + '...(%d)' % len(v)
+def whole(v):
+    """A value with its private fields among the others."""
+    global hidden
+    was, hidden = hidden, True
+    try:
+        return ser(v)
+    finally:
+        hidden = was
 
 
-def fields_of(kind, names, shown):
-    """An object by what it shows: its own fields and slots, those not marked as private."""
-    def fields(v, go):
-        out = {k: x for k, x in (getattr(v, '__dict__', None) or {}).items() if type(k) is str and (hidden or k[:1] != '_')}
-        for name in names:
-            if name not in out and (hidden or name[:1] != '_') and hasattr(v, name):
+is_private = lambda k: type(k) is str and k[:1] == '_' and k[:2] != '__'
+
+
+def private_of(v):
+    """What an object holds and marks as its own affair: [(name, value)]."""
+    if hidden or isinstance(v, (type, types.ModuleType, types.FunctionType, BaseException)):
+        return []
+    held = getattr(v, '__dict__', None) if '__dict__' in dir(type(v)) else None
+    out = {k: x for k, x in held.items() if is_private(k)} if type(held) is dict else {}
+    out.update((n, getattr(v, n)) for n in slots_of(type(v)) if is_private(n) and hasattr(v, n))
+    if in_repo(getattr(sys.modules.get(type(v).__module__), '__file__', None)):
+        out.update((n, says(v, n)) for n in properties_of(type(v)) if is_private(n) and n not in out)
+    return sorted(out.items())
+
+
+@functools.lru_cache(None)
+def slots_of(kind):
+    return [n for c in kind.__mro__ for s in [c.__dict__.get('__slots__', ())] for n in ((s,) if isinstance(s, str) else s)]
+
+
+def digits(x):
+    try:
+        return str(x)
+    except ValueError:  # (Python writes out no more than some thousand digits.)
+        return hex(x)
+
+
+def named(pairs, part):
+    """Fields by their names; in pairs when a name is none, or looks like a mark of this protocol."""
+    pairs = list(pairs)
+    return {part(k): part(x) for k, x in pairs} if all(type(k) is str and k[:1] != '$' for k, _ in pairs) else [[part(k), part(x)] for k, x in pairs]
+
+
+@functools.lru_cache(None)
+def properties_of(kind):
+    return [n for c in kind.__mro__ for n, d in vars(c).items() if isinstance(d, (property, functools.cached_property))]
+
+
+def says(v, name):
+    """What a property answers."""
+    try:
+        return getattr(v, name)
+    except Exception as e:
+        return 'fails: %s' % e
+
+
+def fields_of(kind, slots, shown):
+    """An object by what it shows: its own fields and slots, and what its properties say; those marked as private stand aside."""
+    asked_for = [n for n in properties_of(kind) if n[:1] != '_']
+
+    def fields(v, part):
+        out = {k: x for k, x in (getattr(v, '__dict__', None) or {}).items() if type(k) is str and (hidden or not is_private(k))}
+        for name in slots:
+            if name not in out and (hidden or not is_private(name)) and hasattr(v, name):
                 out[name] = getattr(v, name)
-        out = {k: go(out[k]) for k in sorted(out)[:300]}
-        return {'$': kind.__name__, 'v': out} if shown else out
+        for name in () if hidden or not shown else asked_for:
+            if name not in out:
+                out[name] = says(v, name)
+        fields = named(sorted(out.items()), part)
+        return {'$': kind.__name__, 'v': fields} if shown else {'$': 'object', 'v': fields} if isinstance(fields, list) else fields
     return fields
 
 
-def sized(v, go):
-    return [go(x) for x in v[:500]] + ([{'$': 'more', 'n': len(v) - 500}] if len(v) > 500 else [])
+def each(v, part):
+    if len(v) > MOST['parts']:
+        raise TooLarge
+    return [part(x) for x in v]
 
 
-def table(v, go):
-    items = list(dict.items(v))[:300]
-    return {k: go(x) for k, x in items} if all(type(k) is str for k, _ in items) else {'$': 'Map', 'v': [[go(k), go(x)] for k, x in items]}
+def table(v, part):
+    if len(v) > MOST['parts']:
+        raise TooLarge
+    return named(dict.items(v), part)
+
+
+def plain_table(v, part):
+    fields = table(v, part)
+    return {'$': 'Map', 'v': fields} if isinstance(fields, list) else fields
+
+
+sorting = 0
+
+
+def unordered(v, part):
+    """The entries of a set, which has no order, always in the same one: by what they are."""
+    global sorting
+    # (A set in a set in a set: from there on as they come, or one that holds itself would never end.)
+    if sorting > 2:
+        return each(v, part)
+    sorting += 1
+    try:
+        return each([x for _, x in sorted(((json.dumps(ser(x), sort_keys=True), x) for x in v), key=lambda x: x[0])], part)
+    finally:
+        sorting -= 1
+
+
+def made_of(v, part):
+    """An object of a library: what Python itself would need to make it again. One that cannot be made again cannot be read."""
+    how = v.__reduce_ex__(2)
+    if isinstance(how, str):
+        return {'$': type(v).__name__, 'v': how}
+    maker, args, state, items, pairs = (tuple(how) + (None,) * 5)[:5]
+    args = args[1:] if maker in (copyreg.__newobj__, copyreg.__newobj_ex__) else args[2:] if maker is copyreg._reconstructor else args
+    held = [*args, *([] if state is None else [state]), *([] if items is None else [list(items)]), *([] if pairs is None else [list(pairs)])]
+    return {'$': type(v).__name__, 'v': part(held[0]) if len(held) == 1 else [part(x) for x in held]}
+
+
+def error_fields(e):
+    """What an error carries beside its message."""
+    more = {k: x for k, x in sorted(getattr(e, '__dict__', {}).items())}
+    if len(e.args) != 1 or type(e.args[0]) is not str:
+        more['args'] = list(e.args)
+    if e.__cause__ is not None:
+        more['cause'] = e.__cause__
+    return more
+
+
+def message_of(e):
+    try:
+        return str(e)
+    except Exception:
+        return ''
 
 
 @functools.lru_cache(None)
@@ -494,49 +849,51 @@ def written_as(kind):
     """How values of a class are written: looked up once for each class."""
     name = kind.__name__
     has = lambda *classes: issubclass(kind, classes)
-    as_ = lambda what: lambda v, go: {'$': name, 'v': what(v, go)}
+    # (A class made of one of Python's own kinds may have fields beside.)
+    beside = lambda v, part: named(((k, x) for k, x in sorted(vars(v).items()) if hidden or not is_private(k)), part) if getattr(v, '__dict__', None) else {}
+    as_ = lambda what: lambda v, part: {'$': name, 'v': what(v, part), **({'with': more} if (more := beside(v, part)) else {})}
     if has(StandIn, StandInModule):
-        return lambda v, go: {'$': 'stand-in'}
+        return lambda v, part: {'$': 'stand-in'}
     if has(enum.Enum):
-        return lambda v, go: {'$': name, 'v': str(v.name)}
+        return lambda v, part: {'$': name, 'v': str(v.name)}
     if has(bytes, bytearray, memoryview):
-        return lambda v, go: {'$': 'bytes', 'v': base64.b64encode(bytes(v)[:6000]).decode('ascii')}
+        return lambda v, part: {'$': 'bytes', **({} if kind is bytes else {'of': name}), 'v': part(base64.b64encode(bytes(v)).decode('ascii'))}
     if has(Object):
         return fields_of(kind, (), False)
     if has(type):
-        return lambda v, go: {'$': 'class', 'name': v.__name__}
+        return lambda v, part: {'$': 'class', 'name': '%s.%s' % (v.__module__, v.__qualname__)}
     if has(types.FunctionType, types.MethodType, types.BuiltinFunctionType, types.MethodDescriptorType, types.WrapperDescriptorType, types.MethodWrapperType):
-        return lambda v, go: {'$': 'function', 'name': '' if '<' in getattr(v, '__qualname__', '<') else v.__name__}
+        return lambda v, part: {'$': 'function', 'name': '' if '<' in getattr(v, '__qualname__', '<') else v.__name__, **({} if v in ours else {'unread': True})}
     if has(types.ModuleType):
-        return lambda v, go: {'$': 'module', 'name': v.__name__}
+        return lambda v, part: {'$': 'module', 'name': v.__name__}
     if has(BaseException):
-        return lambda v, go: {'$': 'Error', 'name': name, 'message': str(v)}
+        return lambda v, part: {'$': 'Error', 'name': name, 'message': part(message_of(v)), **({'with': named(error_fields(v).items(), part)} if error_fields(v) else {})}
     if has(dict):
-        return table if kind is dict else as_(table)
+        return plain_table if kind is dict else as_(table)
+    if has(Yielded):
+        return lambda v, part: {'$': 'iterator', 'v': each(v, part), **({} if v.gave is None else {'ends': part(v.gave)}), **({} if v.ended else {'rest': cut('what an iterator gives after the first %d' % len(v))})}
     if has(list):
-        return sized if kind is list else as_(sized)
+        return each if kind is list else as_(each)
     if has(tuple):
-        return as_(lambda v, go: {k: go(getattr(v, k)) for k in v._fields} if hasattr(kind, '_fields') else sized(v, go))
+        return as_(lambda v, part: named(((k, getattr(v, k)) for k in v._fields), part) if hasattr(kind, '_fields') else each(v, part))
     if has(set, frozenset):
-        return lambda v, go: {'$': 'Set', 'v': sorted((go(x) for x in list(v)[:300]), key=lambda x: json.dumps(x, sort_keys=True))}
+        return lambda v, part: {'$': 'Set', 'v': unordered(v, part)}
     if has(datetime.date, datetime.time):
-        return lambda v, go: {'$': 'Date', 'v': v.isoformat()}
+        return lambda v, part: {'$': 'Date', 'v': v.isoformat()}
     if has(re.Pattern):
-        return lambda v, go: {'$': 'RegExp', 'v': str(v.pattern)}
+        return lambda v, part: {'$': 'RegExp', 'v': part(v.pattern), 'flags': v.flags}
+    if has(re.Match):
+        return lambda v, part: {'$': 'Match', 'v': [part(v.re), part(v.string), *(part(x) for x in v.regs)]}
     if has(collections.abc.Awaitable):
-        return lambda v, go: {'$': 'Promise'}
+        return lambda v, part: {'$': 'Promise', 'unread': True}
     if in_repo(getattr(sys.modules.get(kind.__module__), '__file__', None)) or '__dict__' in dir(kind) and kind.__repr__ is object.__repr__:
-        slots = [n for c in kind.__mro__ for s in [c.__dict__.get('__slots__', ())] for n in ((s,) if isinstance(s, str) else s)]
-        return fields_of(kind, slots, True)
-    return lambda v, go: {'$': name, 'v': repr(v)[:4000]}
+        return fields_of(kind, slots_of(kind), True)
+    return made_of
 
 
 def error_of(e):
-    try:
-        message = str(e)
-    except Exception:
-        message = ''
-    return {'name': type(e).__name__, 'message': message[:2000]}
+    more = error_fields(e)
+    return {'name': type(e).__name__, 'message': message_of(e), **({'with': ser(more)} if more else {})}
 
 
 # ---- what the code is given ----
@@ -607,6 +964,7 @@ def given(spec):
                 handed[handed_as(name, i, handed)] = v
         return answer(x)
     fn.__name__ = fn.__qualname__ = name
+    ours.add(fn)
     return fn
 
 
@@ -739,6 +1097,106 @@ class Watchdog(threading.Thread):
 watchdog = None
 
 
+# ---- what a call leaves for later ----
+#
+# A timer, a thread or a task that a call does not wait for is part of what it does: the guest sees it through. A timer goes
+# off as soon as nothing is left to do but wait for it, and the clock moves on to it.
+
+LATER = {'timers': 20, 'seconds': 0.25}   # so many of one call, and so long for each and for all else; then it is said to go on
+due = []        # the timers that wait for their time
+fired = 0       # how many of this call went off
+over = True     # has the call answered?
+loops = []      # the event loops of this call
+fails = []      # what failed in a task that nobody awaits
+
+
+def waits():
+    """Does the called code do nothing but wait for another thread?"""
+    frame = top = sys._current_frames().get(threading.main_thread().ident)
+    while frame:
+        if frame.f_code is threading.Thread.start.__code__:
+            return False   # (it only waits until the thread is there)
+        frame = frame.f_back
+    return over or top.f_code.co_filename == threading.__file__
+
+
+def run_timer(self):
+    global clock, fired, waited_for
+    at, end = clock + self.interval, real_now() + self.interval
+    mine = (at, len(due), self)
+    due.append(mine)
+    while not self.finished.wait(0.005):
+        if real_now() >= end or fired < LATER['timers'] and waits() and mine is min(due, key=lambda d: d[:2]):
+            break
+    due.remove(mine)
+    if not self.finished.is_set():
+        waited_for += max(0.0, at - clock)
+        clock, fired = max(clock, at), fired + 1
+        self.function(*self.args, **self.kwargs)
+    self.finished.set()
+
+
+threading.Timer.run = run_timer
+
+
+def at_rest(t):
+    """A thread of a pool that has nothing to do: it waits there for as long as the program runs."""
+    pool, frame = sys.modules.get('concurrent.futures.thread'), sys._current_frames().get(t.ident)
+    return bool(pool and frame and frame.f_code is pool._worker.__code__ and t in pool._threads_queues and pool._threads_queues[t].empty())
+
+
+def see_through(loop):
+    """The tasks of a loop that nobody awaits, to their end; else what ended the wait."""
+    import asyncio
+    if not asyncio.all_tasks(loop):
+        return None
+
+    async def rest():
+        while tasks := asyncio.all_tasks() - {asyncio.current_task()}:
+            await asyncio.wait(tasks)
+    loop.left, loop.ended = LATER['timers'], None
+    loop.end = real_now() + LATER['seconds']
+    try:
+        bounded(lambda: loop.run_until_complete(rest()), 1)
+    except (Stop, RuntimeError):
+        return loop.ended or 'time'
+
+
+def afterwards(before):
+    """All that a call left is done: (was there something, what ended the wait when it still goes on)."""
+    global over
+    over, some, ended = True, bool(loops), None
+    for loop in loops:
+        ended = see_through(loop) or ended
+    seen, end = fired, real_now() + LATER['seconds']
+    while busy := [t for t in threading.enumerate() if t not in before and t is not watchdog and not at_rest(t)]:
+        some = True
+        if fired != seen:
+            seen, end = fired, real_now() + LATER['seconds']
+        if fired >= LATER['timers'] and due or real_now() > end:
+            ended = 'timers' if fired >= LATER['timers'] and due else 'time'
+            for t in busy:
+                if plain_isinstance(t, threading.Timer):
+                    t.cancel()
+                else:
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(t.ident), ctypes.py_object(Stop))
+            busy[0].join(0.05)
+            break
+        busy[0].join(0.005)
+    return some, ended
+
+
+def let_go():
+    global fired, over
+    for loop in loops:
+        loop.close()
+    if loops:
+        gc.collect()   # (a task that failed says so when it goes)
+    loops.clear()
+    fails.clear()
+    fired, over = 0, False
+
+
 def bounded(run, seconds):
     """What `run` gives; Stop when it takes longer."""
     global watchdog
@@ -761,22 +1219,26 @@ def waited(v):
     real = loop._selector.select
 
     def select(timeout=None):
-        global clock
+        global clock, waited_for
         # (a real wait only while another thread may still have something to say)
         events = real(0 if timeout is not None and timeout <= 0 else 0.05 if threading.active_count() > 2 else 0)
         if not events and timeout is None:
             events = real(0.05)
         if not events and timeout:
             clock += timeout
+            waited_for += timeout
+            loop.left -= 1
+        if loop.end and (loop.left < 0 or real_now() > loop.end):
+            loop.ended = 'timers' if loop.left < 0 else 'time'
+            loop.stop()
         return events
-    loop._selector.select, loop.time = select, lambda: clock
+    loop._selector.select, loop.time, loop.left, loop.end = select, now, 0, None
+    loop.set_exception_handler(lambda _, what: fails.append(error_of(what['exception'])) if 'exception' in what else None)
     asyncio.set_event_loop(loop)
     try:
         return loop.run_until_complete(wait())
     finally:
-        for t in asyncio.all_tasks(loop):
-            t.cancel()
-        loop.close()
+        loops.append(loop)
         asyncio.set_event_loop(None)
 
 
@@ -791,67 +1253,199 @@ def settle(v):
     if inspect.isawaitable(v):
         return waited(v)
     if isinstance(v, types.GeneratorType) or isinstance(v, collections.abc.Iterator) and not isinstance(v, io.IOBase):
-        out = []
-        for x in v:
-            out.append(x)
-            if len(out) >= 300:
-                break
-        return Yielded(out)
+        out = Yielded()
+        out.ended = False
+        while len(out) < 300 and not out.ended:
+            try:
+                out.append(next(v))
+            except StopIteration as e:
+                out.ended, out.gave = True, e.value
+        return out
     return v
 
 
 class Yielded(list):
-    """What an iterator gave."""
+    """What an iterator gave; `ended`: all of it; `gave`: what it answered then."""
+    ended, gave = True, None
 
 
 Yielded.__name__ = 'iterator'
 
 
 def files_in(folder):
-    out = {}
+    out, size = {}, 0
     for at, dirs, names in os.walk(folder):
         dirs.sort()
         for name in sorted(dirs) + sorted(names):
-            if len(out) >= 40:
-                return out
             full = os.path.join(at, name)
             key = os.path.relpath(full, folder).replace(os.sep, '/')
             if name in dirs:
                 out[key + '/'] = 'folder'
                 continue
             try:
+                size += os.path.getsize(full)
+                if size > MOST['letters']:
+                    out[key] = cut('files too large to be compared')
+                    continue
                 with open(full, 'rb') as f:
-                    b = f.read(6000)
-                out[key] = {'$': 'bytes', 'size': os.path.getsize(full)} if b'\0' in b else b.decode('utf-8', 'replace')
+                    b = f.read()
+                try:
+                    text = None if b'\0' in b else b.decode('utf-8')
+                except UnicodeDecodeError:
+                    text = None
+                out[key] = {'$': 'bytes', 'size': len(b), 'v': base64.b64encode(b).decode('ascii')} if text is None else text
             except OSError:
-                out[key] = {'$': 'unreadable'}
+                out[key] = {'$': 'file', 'unread': True}
     return out
+
+
+# ---- what a call leaves in the world: what the files of the project hold, and what the whole program shares ----
+
+PLAIN = (type(None), bool, int, float, complex, str, bytes)
+AS_MUCH = {'parts': 50_000, 'letters': 1_000_000}   # as much of one thing as is looked at after each call
+ABOUT_IT = {'__name__', '__doc__', '__package__', '__loader__', '__spec__', '__file__', '__cached__', '__builtins__', '__path__', '__annotations__', '__module__', '__qualname__', '__dict__', '__weakref__', '__slots__'}   # (what Python itself says of a module or a class)
+shared = dict(vars(builtins))
+its_environment = dict(os.environ)
+TOO_LARGE = {'$all': [cut('a value too large to be written down')]}
+world = {}   # name -> (the thing, as it was written)
+
+
+def held_by(modules):
+    """[(name, value, is it a file's own affair)] of all that these modules hold, as far as they are the project's."""
+    for module in modules:
+        file = getattr(module, '__file__', None) if type(module) is types.ModuleType else None
+        if type(file) is not str or not in_repo(file):
+            continue
+        at = os.path.relpath(os.path.realpath(file), root).replace(os.sep, '/')
+        for name, v in list(vars(module).items()):
+            if name in ABOUT_IT or isinstance(v, types.ModuleType):
+                continue
+            yield '%s: %s' % (at, name), v, is_private(name)
+            if isinstance(v, type) and v.__module__ == module.__name__:
+                for k, x in list(vars(v).items()):
+                    if k not in ABOUT_IT and type(x) not in (types.GetSetDescriptorType, types.MemberDescriptorType):
+                        yield '%s: %s.%s' % (at, name, k), x, is_private(name) or is_private(k)
+
+
+def shared_now():
+    """The same of what is not as it was in what the whole program shares."""
+    for name, v in list(vars(builtins).items()):
+        if name not in shared or v is not shared[name]:
+            yield 'builtins.%s' % name, v, name == '_'
+    for name in {*its_environment, *os.environ}:
+        if os.environ.get(name) != its_environment.get(name):
+            yield 'os.environ.%s' % name, os.environ.get(name), False
+
+
+def as_held(name, v):
+    """(the thing, as others see it written, what it keeps to itself). (Of what cannot be read, whether it is still the same one.)"""
+    global MOST
+    if type(v) in PLAIN or isinstance(v, (type, types.FunctionType)):
+        return v, None, None
+    most, MOST = MOST, AS_MUCH
+    try:
+        told = ser(v)
+    finally:
+        MOST = most
+    if told == TOO_LARGE:
+        lacking.append('what %s holds, which is too much to be looked at after each call' % name)
+    aside = told.pop('aside', None) if isinstance(told, dict) else None
+    return v, json.dumps(told, sort_keys=True), json.dumps(aside, sort_keys=True)
+
+
+def still(had, now):
+    v, text, _ = had
+    return text == now[1] and (text is not None or v is now[0] or type(v) in PLAIN and type(v) is type(now[0]) and v == now[0])
+
+
+def changed_world():
+    """What is not as it was when this was last asked: ({ name: value }, the same of what a file keeps to itself)."""
+    global world
+    now, out = {}, ({}, {})
+    for name, v, own in itertools.chain(held_by(list(sys.modules.values())), shared_now()):
+        now[name] = as_held(name, v)
+        if name not in world or not still(world[name], now[name]):
+            out[own][name] = v
+        elif world[name][2] != now[name][2]:
+            out[1][name] = v
+    for name in world:
+        if name not in now:
+            out[0][name] = None
+    world = now
+    return out
+
+
+# What a file holds when it is loaded is no doing of the one that asked for it. (Of the file that is called, it is what is compared.)
+called = os.path.normcase(os.path.realpath(os.path.join(root, job.get('file') or '')))
+exec_module = importlib.machinery.SourceFileLoader.exec_module
+
+
+def loads(self, module):
+    exec_module(self, module)
+    if module.__name__ == 'asyncio.windows_events':
+        asked_first(module.IocpProactor, 'connect', lambda args: args[1])
+        asked_first(module.IocpProactor, 'sendto', lambda args: args[3] if len(args) > 3 else None)
+    if os.path.normcase(os.path.realpath(self.path)) != called:
+        world.update((name, as_held(name, v)) for name, v, _ in held_by([module]))
+
+
+importlib.machinery.SourceFileLoader.exec_module = loads
+
+
+def short(v):
+    """A value to be told of once: something long by how it begins and a mark of the whole."""
+    told = ser(v)
+    text = json.dumps(told, sort_keys=True)
+    return told if len(text) <= 10_000 else {'$': 'more', 'v': text[:200], 'n': len(text) - 200, 'mark': hashlib.sha1(text.encode()).hexdigest()}
+
+
+def beside():
+    """Marks of what is not for others to see, and of what only a library that is not there could tell."""
+    opened, kept = changed_world()
+    given = at_load + handed_over
+    aside = {**({'kept': whole(kept)} if kept else {}), **({'handed': hashlib.sha1('\n'.join(given).encode()).hexdigest()} if given else {}), **({'waited': '%.6f' % waited_for} if waited_for else {})}
+    return {'world': {k: ser(v) for k, v in opened.items()}, 'beside': {'$all': [''], 'aside': aside}}
+
+
+def read(value):
+    """An answer written down: what that takes is not the code's time."""
+    try:
+        return bounded(lambda: ser(value), 30)
+    except Stop:
+        return {'$all': [cut('a value that takes too long to be read')]}
 
 
 def once(run, args, ms, effects=True):
     """One call: its answer, what it printed, and what it did."""
     asked.clear()
+    dialled.clear()
     printed.take()
     same_again()
-    row = {}
+    row, before, answer = {}, set(threading.enumerate()), None
     try:
-        value = bounded(lambda: ser(settle(run())), ms / 1000)
-        row = {'ok': True, 'value': value}
+        answer = bounded(lambda: settle(run()), ms / 1000)
+        row = {'ok': True, 'value': read(answer)}
     except Stop:
         row = {'timeout': True}
     except BaseException as e:
         row = {'ok': False, 'error': error_of(e)}
     if effects and not row.get('timeout'):
+        some, goes_on = afterwards(before)
         row['effects'] = {'args': [ser(None if a is ABSENT else a) for a in args]}
+        if goes_on:
+            row['effects']['goesOn'] = goes_on
+        if some and row['ok'] and repr(now := read(answer)) != repr(row['value']):
+            row['effects']['after'] = now
+        if fails:
+            row['effects']['fails'] = list(fails)
         files = files_in(work)
+        lacking.extend('what was to be sent to %s:%s' % (h, p) for h, p in dialled)
+        row['effects'].update(beside())
         if asked:
             row['effects']['calls'] = list(asked)
         if files:
             row['effects']['files'] = files
-    said = printed.take()[:20000]
-    if said:
-        row['printed'] = said
-    return row
+    return {**row, **printed.take()}
 
 
 # ---- watching: what a function reads of its arguments ----
@@ -1328,12 +1922,15 @@ def watch(run, turns):
     """One way through the code: the shape, and where it decided; how to answer there is said (ways.js)."""
     global watching
     w = Watch(turns)
-    watching, builtins.isinstance = True, watched_isinstance
+    watching, builtins.isinstance, before = True, watched_isinstance, set(threading.enumerate())
     try:
         bounded(lambda: run(w), 1.5)
     except (Exception, Stop, SystemExit):
         pass   # (what it read so far counts)
+    try:
+        afterwards(before)   # (what it reads later counts too)
     finally:
+        let_go()
         watching, builtins.isinstance = False, plain_isinstance
     return {'shape': w.root, 'trace': w.trace}
 
@@ -1604,7 +2201,12 @@ def tap_at(op):
 
 def apart(run, seconds):
     """Do something in a copy of the process, where the system can do that: what a test changes stays with it."""
-    child = os.fork() if hasattr(os, 'fork') else None
+    global forking
+    forking = True
+    try:
+        child = os.fork() if hasattr(os, 'fork') else None
+    finally:
+        forking = False
     if child == 0:
         faulthandler.dump_traceback_later(seconds, exit=True, file=trouble if 'WRKR_DEBUG' in os.environ else nowhere)
     if not child:
@@ -1732,7 +2334,7 @@ def fresh(op):
         spec = importlib.util.spec_from_file_location(module.__name__, module.__file__)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        current = lambda name: getattr(module, name), lambda: ser({k: v for k, v in vars(module).items() if not k.startswith('_') and not callable(v) and not plain_isinstance(v, types.ModuleType)})
+        current = lambda name: getattr(module, name), lambda: ser(types.SimpleNamespace(**{k: v for k, v in vars(module).items() if k[:2] != '__' and not callable(v) and not plain_isinstance(v, types.ModuleType)}))
     elif op['fresh'] == 'answer':
         functions, state = handout(at_path(op['path'], module), arguments(op['make']))
         current = functions.__getitem__, state
@@ -1745,15 +2347,19 @@ def step(op):
     args = arguments(op['args'])
     shown = [ser(None if a is ABSENT else a) for a in args]
     asked.clear()
-    row = {'call': op['step'], 'given': shown}
+    let_go()
+    row, before = {'call': op['step'], 'given': shown}, set(threading.enumerate())
     was = current[2]() if len(current) > 2 else None
     try:
         fn = current[0](op['step'])
-        row.update(bounded(lambda: {'ok': True, 'value': ser(settle(apply(fn, args)))}, op.get('ms', 1000) / 1000))
+        row.update(ok=True, value=read(bounded(lambda: settle(apply(fn, args)), op.get('ms', 1000) / 1000)))
     except Stop:
         row['timeout'] = True
     except BaseException as e:
         row['error'] = error_of(e)
+    goes_on = None if row.get('timeout') else afterwards(before)[1]
+    if goes_on:
+        row['goesOn'] = goes_on
     row.update(asked=list(asked), state=current[1]())
     if was is not None:
         row['idle'] = not asked and current[2]() == was
@@ -1774,6 +2380,7 @@ def run_probe(op):
 def tested(n, i, op, spec, ms):
     made = from_test(op, spec)
     if made is None:
+        write({'call': n, 'input': i, 'away': True})
         return
     run, args, kw = made
     shown = {'given': [ser(a) for a in args], 'named': {k: ser(v) for k, v in kw.items()}, 'values': [v.value for v in written(spec['path'], spec['name'])[1]][:40]}
@@ -1843,6 +2450,8 @@ def answer(n, op, module):
                     # (A test takes 2 s at most, one that is turned is run twice; the two calls that follow what a call may take.)
                     tap_at(op)
                     apart(lambda: tested(n, i, op, given_in['$test'], ms), 4 + 3 * ms / 1000)
+                else:
+                    write({'call': n, 'input': i, 'away': True})
                 continue
             args = arguments(given_in['args'] if op.get('method') else given_in)
             if op.get('method'):
@@ -1862,7 +2471,7 @@ def answer(n, op, module):
 
 
 def main():
-    global work
+    global work, held_back, begins
     work = os.path.realpath(tempfile.mkdtemp(prefix='wrkr-calls-%d-' % os.getpid()))
     write({'work': work})
     if root not in sys.path:
@@ -1879,11 +2488,18 @@ def main():
             same_again()
             module = load(job['file'])
         except BaseException as e:
-            write({'load': error_of(e)})
+            write({'load': error_of(e), 'held': held_in_loading(e)})
             return
     if stood_in:
         write({'stoodIn': stood_in[:8]})
-    write({'loaded': True})
+    # (It writes its requests itself, and does not ask Python's own class to.)
+    if 'urllib3.connection' in sys.modules:
+        requests_of(sys.modules['urllib3.connection'].HTTPConnection)
+    at_load.extend(handed_over)
+    left = changed_world()[0]
+    write({'loaded': True, 'held': held_in_loading(), 'left': {k: short(v) for k, v in left.items() if not isinstance(v, (type, types.FunctionType, StandIn))}})
+    lacking.clear()
+    held_back, begins = None, float(-(-clock // 1))   # (on a whole second: what the loading took says nothing)
     os.chdir(work)
     n, op = 0, next_line()
     while op is not None:
@@ -1895,7 +2511,7 @@ def main():
 try:
     main()
 except BaseException:
-    import traceback
+    traceback.StackSummary.format = format_trace
     os.write(trouble, traceback.format_exc().encode('utf-8', 'replace'))
 finally:
     try:
