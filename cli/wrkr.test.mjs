@@ -165,3 +165,23 @@ test('wrkr report: a conformance report that fails what failed, and never claims
   assert.equal(empty.status, 2, 'no run yet: say so, exit 2');
   assert.match(empty.stdout, /No accessibility run yet/);
 });
+
+test('verify: with something open nothing has passed, and beside a finding it stands in the headline', async () => {
+  const { makeRun, runLine } = await import('./runs.js'), open = (why, more = {}) => ({ why, after: 'click "Add" on /', what: 'x', lines: [], was: ['Order 1000'], now: ['Order undefined-1'], ...more }), f = { id: 'a', title: 'Broken', severity: 'high', file: 'a.js', line: 1 };
+  const of = (raw) => { const r = makeRun({ root: process.cwd(), check: 'verify', raw: { findings: [], flows: [], lines: [], exercised: { state: 'ran' }, ...raw } }); assert.ok(runLine(r).includes(r.summary.headline.replace(/^1 finding[^;]*/, '')), runLine(r)); return [r.result, r.summary.headline]; };
+  const both = '1 place shows something else each time in both versions, which was not compared (before "Order 1000", now "Order undefined-1")';
+  assert.deepEqual(of({ open: [open('varies')] }), ['neutral', both]);
+  assert.deepEqual(of({ open: [open('again')] }), ['neutral', '1 difference was seen and not settled (1 not there again after the same steps)']);
+  assert.deepEqual(of({ open: [open('held')] }), ['neutral', 'the versions hold 1 other value that no screen showed']);
+  assert.match(of({ findings: [f], open: [open('varies')], not_compared: 'the check came to a stop' })[1], /1 place shows something else.*; not all was checked: the check came to a stop$/);
+  // the pair comes from where the changed lines ran
+  assert.match(of({ open: [open('varies', { was: ['10:01'], now: ['10:02'] }), open('varies', { lines: ['a.js:1'] })] })[1], /^2 places show .*\(one of them: before "Order 1000", now "Order undefined-1"\)$/);
+});
+
+test('verify never says "nothing found" where a value is open at which the versions differ', async () => {
+  const { makeRun, runLine } = await import('./runs.js'), line = (more) => ({ file: 'a.js', from: 2, to: 2, answer: 'same', after: [], values: {}, why: null, ...more });
+  const of = (more) => { const r = makeRun({ root: process.cwd(), check: 'verify', raw: { findings: [], flows: [], lines: [line(more)], exercised: { state: 'ran' } } }); return [r.result, r.summary.headline, runLine(r).replace(/^[^:]*: /, '')]; };
+  const at = { alike: { was: 'n > 1', now: 'n > 2', at: '`n` is 2' } }, unmet = { code: 'n > 9', path: 'b.js', line: 8, is: true }, differs = 'the versions differ when `n` is 2 (a.js:2), which nobody was seen to reach', part = { alike: { was: 'f(1)', now: 'f(2)', unknown: 'both' } }, unjudged = 'the changed line could not be judged';
+  for (const [more, result, says] of [[{}, 'pass', 'nothing found'], [at, 'pass', `no difference seen in what was tried: ${differs}`], [part, 'pass', `no difference seen in what was tried: ${unjudged}`], [{ ...at, unmet: [unmet] }, 'pass', `no difference seen in what was tried: ${differs}; 1 case behind the change was not met`],
+    [{ ...at, unmet: [{ ...unmet, own: true }] }, 'neutral', `no difference seen; the change was checked only in part: \`n > 9\` (b.js:8) was never true; ${differs}`]]) assert.deepEqual(of(more), [result, says, says]);
+});

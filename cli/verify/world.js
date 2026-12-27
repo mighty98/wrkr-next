@@ -77,12 +77,12 @@ export function serviceEntry(root, env = process.env) {
   return null;
 }
 
-/** Whether this change can be verified in a world here, and if not, why (said in the report). */
 /** Is the worlds runtime installed next to this CLI? It is not part of the npm package yet. */
-export function worldsRuntimeInstalled(resolve = (s) => import.meta.resolve(s)) {
+function worldsRuntimeInstalled(resolve = (s) => import.meta.resolve(s)) {
   try { resolve('@thewrkr/worlds/runner-world'); return true; } catch { return false; }
 }
 
+/** Whether this change can be verified in a world here, and if not, why (said in the report). */
 export function worldAvailability(root, { env = process.env, docker, runtime = worldsRuntimeInstalled } = {}) {
   if (env.WRKR_VERIFY_WORLD === 'off') return { ok: false, why: 'worlds are turned off (WRKR_VERIFY_WORLD=off)' };
   if (!runtime()) return { ok: false, why: 'the worlds runtime is not part of this install yet (it ships with the wrkr source; the npm package runs the screen diff)' };
@@ -178,7 +178,7 @@ function dockerRun(docker, args, { input, timeoutMs = 60 * 60_000, onErr = () =>
 }
 
 /** Builds the runner image once per version of the worlds packages; returns its tag. */
-export async function ensureRunner(docker, { log = () => {} } = {}) {
+async function ensureRunner(docker, { log = () => {} } = {}) {
   const files = runnerContext();
   const digest = createHash('sha256');
   for (const f of files) digest.update(f.name).update('\0').update(f.data).update('\0');
@@ -192,7 +192,7 @@ export async function ensureRunner(docker, { log = () => {} } = {}) {
 
 // ---- the AI author and judge ----
 
-export const AUTHOR_SCHEMA = {
+const AUTHOR_SCHEMA = {
   type: 'object', required: ['env', 'outside', 'data', 'requests'],
   properties: {
     env: { type: 'object', additionalProperties: { type: 'string' } },
@@ -201,7 +201,7 @@ export const AUTHOR_SCHEMA = {
     requests: { type: 'array', items: { type: 'object', required: ['method', 'path', 'why'], properties: { method: { type: 'string' }, path: { type: 'string' }, why: { type: 'string' } } } },
   },
 };
-export const WORLD_JUDGE_SCHEMA = {
+const WORLD_JUDGE_SCHEMA = {
   type: 'object', required: ['verdicts'],
   properties: { verdicts: { type: 'array', items: { type: 'object', required: ['request', 'verdict', 'why'], properties: { request: { type: 'integer' }, verdict: { enum: ['broken', 'intended', 'unsure'] }, why: { type: 'string' }, file: { type: 'string' }, line: { type: 'integer' } } } } },
 };

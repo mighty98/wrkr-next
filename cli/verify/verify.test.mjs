@@ -3,7 +3,9 @@
 // the acceptance run uses a real coding agent).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { routeOfFile, matches, touchedRoutes } from './routes.js';
@@ -11,6 +13,8 @@ import { urlsIn } from './apps.js';
 import { writeRepro, readRepro } from './repro.js';
 import { makeShop } from './fixtures/shop-repo.mjs';
 import { changes } from './git.js';
+import { verifyLocal } from './index.js';
+import { makeRun } from '../runs.js';
 
 test('routes: file-based routing, patterns and importers', () => {
   assert.equal(routeOfFile('app/page.tsx'), '/');
@@ -126,6 +130,25 @@ test('verify: the shop branch that loses cents is caught, signed in, with a repr
       assert.equal(ok.ok, true, ok.outcome);
     } finally { base.stop(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('verify: an app that does not come up is no pass; one without screens passes when no request of the change is left', async () => {
+  const vendor = fileURLToPath(new URL('./fixtures/mug-shop/vendor/express', import.meta.url)), server = `import express from 'express';\nimport { total } from './sums.js';\nconst app = express();\napp.get('/orders', (q, r) => r.json({ total: total([1, 2]) }));\napp.listen(process.env.PORT);\n`;
+  const sums = "export function total(l) {\n  return l.reduce((s, x) => s + x, 0);\n}\n", add = 'export const add = (a, b) => a + b;\n';
+  const ran = async (files, path, now) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wrkr-api-')), git = (...a) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, windowsHide: true }).status, 0, a.join(' '));
+    try {
+      writeFileSync(join(dir, 'package.json'), '{ "name": "sums", "type": "module", "scripts": { "dev": "node server.js" }, "dependencies": { "express": "*" } }'); writeFileSync(join(dir, '.gitignore'), 'node_modules\n');
+      for (const [p, text] of Object.entries(files)) writeFileSync(join(dir, p), text);
+      mkdirSync(join(dir, 'node_modules')); cpSync(vendor, join(dir, 'node_modules/express'), { recursive: true });
+      git('init', '-qb', 'main'); git('add', '-A'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'work'); writeFileSync(join(dir, path), now); git('commit', '-qam', 'two');
+      const { summary, result } = makeRun({ check: 'verify', raw: await verifyLocal({ root: dir, base: 'main', world: false, log: () => {} }), root: dir });
+      return `${result}: ${summary.headline}`;
+    } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
+  };
+  assert.match(await ran({ 'server.js': 'process.exit(1);\n', 'add.js': add }, 'add.js', add.replace('a + b;', '{ return a + b; };')), /^neutral: nothing found, but the screens were not checked: .*was tried/);
+  assert.equal(await ran({ 'server.js': server, 'sums.js': sums }, 'sums.js', sums.replace('=> s + x', '=> { return s + x; }')), 'neutral: nothing found, but GET /orders was not asked');
+  assert.match(await ran({ 'server.js': server, 'sums.js': sums, 'add.js': add }, 'add.js', add.replace('a + b;', '{ return a + b; };')), /^pass: /);
 });
 
 test('verify counts what its AI calls cost on a key; a coding agent or an endpoint counts 0', async () => {
