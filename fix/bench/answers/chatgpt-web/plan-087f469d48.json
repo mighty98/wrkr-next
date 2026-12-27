@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The button shows only a sort icon (up/down arrows with a dot). Its dropdown holds the chat sort options, so the name is the action: sort chats. Add aria-label on the element itself. No visible text changes.",
+ "sites": [
+  {
+   "file": "src/lib/Sidebar.svelte",
+   "startLine": 59,
+   "endLine": 59,
+   "change": "add aria-label=\"Sort chats\" to the sort trigger button"
+  }
+ ],
+ "risk": "low"
+}
