@@ -2,12 +2,21 @@
 // compiled into a temp folder with the project's libraries. Nothing is written into the project, nothing is fetched.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scratch } from './scratch.js';
 
+// Where the marks (marks.js) are kept: in a package, as nothing in one can name a class outside all of them.
+const RAN = `package wrkr;
+public final class Ran {
+  public static final java.util.Set<Integer> passed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  public static void at(int n) { passed.add(n); }
+  public static <T> T at(int n, T v) { passed.add(n); return v; }
+${['boolean', 'byte', 'char', 'short', 'int', 'long', 'float', 'double'].map((t) => `  public static ${t} at(int n, ${t} v) { passed.add(n); return v; }`).join('\n')}
+}
+`;
 const GUEST = fileURLToPath(new URL('./Guest.java', import.meta.url));
 const windows = process.platform === 'win32';
 const run = (command, args, cwd, ms = 300_000) => { const r = spawnSync(command, args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28, timeout: ms, shell: windows && /\.(cmd|bat)$/.test(command) }); return { ok: r.status === 0, out: r.stdout ?? '', err: `${r.stderr ?? ''}${r.error?.message ?? ''}` }; };
@@ -53,18 +62,29 @@ const libraries = (home, file) => {
 };
 
 /** The guest itself, compiled once. */
-const guest = () => once('guest', () => { const at = scratch('guest-java'), r = run('javac', ['-nowarn', '-Xlint:none', '-d', at, GUEST], at); if (!r.ok) throw new Error(`the Java guest does not build: ${r.err.split('\n')[0]}`); return at; });
+const guest = () => once('guest', () => { const at = scratch('guest-java'), ran = join(at, 'Ran.java'); writeFileSync(ran, RAN); const r = run('javac', ['-nowarn', '-Xlint:none', '-d', at, GUEST, ran], at); if (!r.ok) throw new Error(`the Java guest does not build: ${r.err.split('\n')[0]}`); return at; });
 
-/** The command that starts the guest on one file's folder. Throws when the file does not compile. */
-export function buildJava(root, home, file) {
+/** The command that starts the guest on one file's folder; `marked`: files that are read with marks (marks.js), as { path: text }. Throws when the file does not compile. */
+export function buildJava(root, home, file, marked = {}) {
   const at = scratch('java'), jars = libraries(home, file);
   const said = join(at, 'arguments');
   const quote = (s) => `"${s.replaceAll('\\', '\\\\')}"`;
-  writeFileSync(said, ['-nowarn', '-Xlint:none', '-parameters', '-g', '-implicit:class', '-proc:full', '-encoding', 'UTF-8', '-d', quote(join(at, 'classes')), '-sourcepath', quote(rootsOf(root, file).map((d) => join(root, d)).join(delimiter)), ...(jars.length ? ['-cp', quote(jars.join(delimiter))] : ['-cp', quote(at)]), quote(join(root, file))].join('\n'));
+  // (A copy with marks lies in the folder of its package, and is found before the file itself.)
+  const copies = {};
+  for (const [p, text] of Object.entries(marked)) {
+    const to = copies[p] = join(at, 'marked', ...(/^\s*package\s+([\w.]+)\s*;/m.exec(text)?.[1].split('.') ?? []), basename(p));
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, text);
+  }
+  const roots = [...(Object.keys(copies).length ? [join(at, 'marked')] : []), ...rootsOf(root, file).map((d) => join(root, d))];
+  writeFileSync(said, ['-nowarn', '-Xlint:none', '-parameters', '-g', '-implicit:class', '-proc:full', '-encoding', 'UTF-8', '-d', quote(join(at, 'classes')), '-sourcepath', quote(roots.join(delimiter)), '-cp', quote([...jars, guest()].join(delimiter)), quote(copies[file] ?? join(root, file))].join('\n'));
   let r = run('javac', [`@${said}`], root);
   if (!r.ok && /-proc:full/.test(r.err)) { writeFileSync(said, readFileSync(said, 'utf8').replace('-proc:full\n', '')); r = run('javac', [`@${said}`], root); }   // (JDK 20 and before)
   if (!r.ok) throw new Error(`does not compile: ${(r.err.split('\n').find((l) => /error:/.test(l)) ?? r.err.split('\n')[0]).replace(root, '').slice(0, 200)}`);
-  return ['java', ['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC', '-Xshare:auto', '-Djava.awt.headless=true', '-cp', guest(), 'Guest', join(at, 'classes'), ...jars]];
+  // A trace names lines, which move with every change of a file: errors have none. (A wish of ours to the machine; one that
+  // does not know it runs without, see `flags` in guests.js.)
+  const alike = ['-XX:-StackTraceInThrowable'];
+  return ['java', [...alike, '-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC', '-Xshare:auto', '-Djava.awt.headless=true', '-cp', guest(), 'Guest', join(at, 'classes'), ...jars]];
 }
 
 /** Is there a JDK (a compiler, not only a machine to run on), 11 or later? */

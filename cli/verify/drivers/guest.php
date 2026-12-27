@@ -22,11 +22,15 @@ final class Stop extends \Error {}
 final class Ended extends \Error {}
 final class Absent {}
 
-const NOW = 1736942400; // 2025-01-15 12:00 UTC
-const SEED = 0x2f6b3a1d;
 
 function ln(): ?array { $l = fgets(\STDIN); return $l === false ? null : json_decode($l, true, 512, JSON_BIGINT_AS_STRING); }
-function put(array $row): void { fwrite(\STDOUT, json_encode($row, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES, 512) . "\n"); }
+/** The marks (marks.js) that were passed since the last line. */
+final class Marks { public static array $ran = []; public static array $texts = []; }
+function ran(int $n, mixed $value = null): mixed { Marks::$ran[$n] = $n; return $value; }
+function there(int $n, mixed $value): mixed { return $value === null ? null : ran($n, $value); }
+/** What writes an answer: on a line of its own, behind the key the guest was given. The code that is called does not get that. */
+function sender(?string $key = null): \Closure { static $send; return $send ??= static function (string $line) use ($key): void { fwrite(\STDOUT, "\n$key $line\n"); }; }
+function put(array $row): void { if (isset($row['input']) && Held::$lacking) { $row['lacks'] = array_map(fn ($x) => cut($x), array_keys(Held::$lacking)); Held::$lacking = []; } if ((isset($row['input']) || isset($row['loaded'])) && Marks::$ran) $row['ran'] = array_values(Marks::$ran); Marks::$ran = []; sender()(json_encode($row, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES, 512)); }
 function simple(mixed $v): bool { return $v === null || is_scalar($v); }
 
 // ---- what the outside answers ----
@@ -35,41 +39,94 @@ final class Held {
     public static array $asked = [];
     public static string $work = '';
     public static string $temp = '';
-    public static int $slept = 0;
+    /** What the clock says, in microseconds: at the start, when the file is loaded, now. It moves on by $step each time it is read. */
+    public static int $start = 0;
+    public static int $begins = 0;
+    public static int $clock = 0;
+    public static int $step = 0;
+    public static int $seed = 0;
+    /** What the code wants to have done when the program ends: here, when the call has answered. */
+    public static array $later = [];
     /** Functions of PHP that the project's code gets from here. */
     public const TURNED = ['time', 'microtime', 'hrtime', 'date', 'gmdate', 'mktime', 'strtotime', 'getdate', 'localtime', 'sleep', 'usleep', 'rand', 'mt_rand', 'random_int', 'random_bytes', 'uniqid', 'lcg_value', 'openssl_random_pseudo_bytes',
         'file_put_contents', 'fopen', 'unlink', 'rename', 'mkdir', 'rmdir', 'copy', 'touch', 'chmod', 'symlink', 'link', 'move_uploaded_file',
-        'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'mail', 'fsockopen', 'pfsockopen', 'stream_socket_client', 'curl_exec', 'curl_multi_exec', 'file_get_contents', 'file', 'get_headers', 'gethostbyname', 'dns_get_record'];
+        'register_shutdown_function', 'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'mail', 'curl_init', 'curl_setopt', 'curl_setopt_array', 'curl_reset', 'fsockopen', 'pfsockopen', 'stream_socket_client', 'curl_exec', 'curl_multi_exec', 'file_get_contents', 'file', 'get_headers', 'gethostbyname', 'dns_get_record'];
 
-    public static function note(string $name, array $with): void { if (count(self::$asked) < 5000) self::$asked[] = ['call' => $name, 'with' => array_map(fn ($x) => ser($x), $with)]; }
+    private const ASKED = 5000;
+    /** How much of one value is written down. */
+    public static array $most = [];
+    /** What the next answer cannot have here, in words. */
+    public static array $lacking = [];
+    /** How long the call waited, in microseconds. */
+    public static int $waited = 0;
+    /** What each request of curl was told: [option => value]. */
+    private static ?\WeakMap $told = null;
+    /** While a value is read, what it asks is not the code's doing. */
+    public static bool $reading = false;
+    /** The functions the code was given: nothing in them is unknown. */
+    public static \WeakMap $ours;
 
-    public static function again(): void { self::$asked = []; self::$slept = 0; mt_srand(SEED); srand(SEED); }
+    public static function note(string $name, array $with): void {
+        $n = count(self::$asked);
+        if (self::$reading || $n > self::ASKED) return;
+        self::$asked[] = $n < self::ASKED ? ['call' => $name, 'with' => array_map(fn ($x) => ser($x), array_values($with))] : cut('what it asked after the first ' . self::ASKED . ' questions');
+    }
+
+    /** Something the code is kept from: PHP tells that with a false. While the file is loaded it is written down. */
+    public static array $held = [];
+    public static bool $loaded = false;
+    private static function lacks(string $what): void { self::$lacking[$what] = true; }
+    private static function none(string $f, array $a): bool { if (!self::$loaded) self::$held[] = $f . ' ' . json_encode($a[0] ?? null, JSON_PARTIAL_OUTPUT_ON_ERROR); return false; }
+
+    public static function again(): void { World::$handed = []; self::$waited = 0; self::$asked = []; self::$later = []; self::$clock = self::$begins; mt_srand(self::$seed); srand(self::$seed); }
+
+    private static function seconds(): int { return intdiv(self::clock(), 1000000); }
+    public static function clock(): int { return self::$clock += self::$step; }
 
     public static function __callStatic(string $f, array $a): mixed {
-        $now = NOW + self::$slept;
         switch ($f) {
-            case 'time': return $now;
-            case 'microtime': return ($a[0] ?? false) ? (float) $now : "0.00000000 $now";
-            case 'hrtime': return ($a[0] ?? false) ? (1000 + self::$slept) * 1000000000 : [1000 + self::$slept, 0];
-            case 'date': case 'gmdate': return $f($a[0], $a[1] ?? $now);
-            case 'getdate': case 'localtime': $a[0] ??= $now; return $f(...$a);
-            case 'mktime': return count($a) < 6 ? mktime(...($a + array_map('intval', explode(' ', date('H i s n j Y', $now))))) : mktime(...$a);
-            case 'strtotime': return strtotime($a[0], $a[1] ?? $now);
-            case 'sleep': case 'usleep': self::note('sleep', $a); self::$slept += $f === 'sleep' ? $a[0] : intdiv($a[0], 1000000); return $f === 'sleep' ? 0 : null;
+            case 'time': return self::seconds();
+            case 'microtime': $now = self::clock(); return ($a[0] ?? false) ? $now / 1000000 : sprintf('%.8F %d', $now % 1000000 / 1000000, intdiv($now, 1000000));
+            case 'hrtime': $now = 1000000000 + self::clock() - self::$start; return ($a[0] ?? false) ? $now * 1000 : [intdiv($now, 1000000), $now % 1000000 * 1000];
+            case 'date': case 'gmdate': return $f($a[0], $a[1] ?? self::seconds());
+            case 'getdate': case 'localtime': $a[0] ??= self::seconds(); return $f(...$a);
+            case 'mktime': return count($a) < 6 ? mktime(...($a + array_map('intval', explode(' ', date('H i s n j Y', self::seconds()))))) : mktime(...$a);
+            case 'strtotime': return strtotime($a[0], $a[1] ?? self::seconds());
+            case 'sleep': case 'usleep': $long = $f === 'sleep' ? $a[0] * 1000000 : $a[0]; self::$waited += $long; self::$clock += $long; return $f === 'sleep' ? 0 : null;
+            case 'register_shutdown_function': self::$later[] = $a; return null;
             case 'rand': case 'mt_rand': return $a ? mt_rand(min($a), max($a)) : mt_rand();
             case 'random_int': return mt_rand($a[0], $a[1]);
             case 'lcg_value': return mt_rand() / mt_getrandmax();
             case 'random_bytes': case 'openssl_random_pseudo_bytes': $b = ''; for ($i = 0; $i < $a[0]; $i++) $b .= chr(mt_rand(0, 255)); return $b;
-            case 'uniqid': return ($a[0] ?? '') . sprintf('%08x%05x', $now, mt_rand(0, 0xfffff));
-            case 'exec': case 'shell_exec': case 'system': case 'passthru': case 'proc_open': case 'popen': case 'mail': self::note($f === 'mail' ? 'mail' : 'start a program', $f === 'mail' ? $a : [$a[0]]); return false;
-            case 'fsockopen': case 'pfsockopen': case 'stream_socket_client': case 'gethostbyname': case 'dns_get_record': self::note('connect', array_slice($a, 0, 2)); return false;
-            case 'curl_exec': case 'curl_multi_exec': self::note('request', [curl_getinfo($a[0], CURLINFO_EFFECTIVE_URL)]); return false;
+            case 'uniqid': return ($a[0] ?? '') . sprintf('%08x%05x', self::seconds(), mt_rand(0, 0xfffff));
+            case 'exec': case 'shell_exec': case 'system': case 'passthru': case 'proc_open': case 'popen': case 'mail': self::note($f === 'mail' ? 'mail' : 'start a program', $f === 'mail' ? $a : [$a[0]]); return self::none($f, $a);
+            case 'fsockopen': case 'pfsockopen': case 'stream_socket_client': self::note('connect', array_slice($a, 0, 2)); self::lacks('what was to be sent to ' . $a[0] . ($f === 'stream_socket_client' ? '' : ':' . ($a[1] ?? ''))); return self::none($f, $a);
+            case 'gethostbyname': case 'dns_get_record': self::note('connect', array_slice($a, 0, 2)); return self::none($f, $a);
+            case 'curl_init': $h = curl_init(...$a); self::told($h, isset($a[0]) ? [CURLOPT_URL => $a[0]] : [], true); return $h;
+            case 'curl_reset': self::told($a[0], [], true); curl_reset($a[0]); return null;
+            case 'curl_setopt': self::told($a[0], [$a[1] => $a[2]]); return curl_setopt(...$a);
+            case 'curl_setopt_array': self::told($a[0], $a[1]); return curl_setopt_array(...$a);
+            // (A request is noted whole: all that it was told, by the names curl has for it.)
+            case 'curl_exec':
+                $names = array_flip(array_filter(get_defined_constants(true)['curl'], fn ($k) => str_starts_with($k, 'CURLOPT_'), ARRAY_FILTER_USE_KEY));
+                $told = [];
+                foreach (self::$told[$a[0]] ?? [] as $k => $x) $told[$names[$k] ?? "option $k"] = $x;
+                ksort($told);
+                self::note('request', [curl_getinfo($a[0], CURLINFO_EFFECTIVE_URL), $told]);
+                return self::none($f, []);
+            case 'curl_multi_exec': self::lacks('what several requests at once were to send'); return self::none($f, []);
         }
-        if (in_array($f, ['fopen', 'file_get_contents', 'file', 'get_headers', 'copy'], true) && preg_match('~^(https?|ftp|ssh2)://~i', (string) $a[0])) { self::note('request', [$a[0]]); return false; }
+        if (in_array($f, ['fopen', 'file_get_contents', 'file', 'get_headers', 'copy'], true) && preg_match('~^(https?|ftp|ssh2)://~i', (string) $a[0])) { self::note('request', [$a[0], ...array_map(fn ($c) => stream_context_get_options($c), array_values(array_filter($a, 'is_resource')))]); return self::none($f, $a); }
         $written = ['file_put_contents' => [0], 'unlink' => [0], 'rename' => [0, 1], 'mkdir' => [0], 'rmdir' => [0], 'copy' => [1], 'touch' => [0], 'chmod' => [0], 'symlink' => [1], 'link' => [1], 'move_uploaded_file' => [1], 'fopen' => preg_match('/[waxc+]/', (string) ($a[1] ?? 'r')) ? [0] : []][$f] ?? [];
-        foreach ($written as $i) if (!self::inside((string) $a[$i])) return false;
+        foreach ($written as $i) if (!self::inside((string) $a[$i])) {
+            self::note(['file_put_contents' => 'write a file', 'fopen' => 'write to'][$f] ?? $f, $a);
+            self::lacks('what was to be written outside the temp folder');
+            return self::none($f, $a);
+        }
         return $f(...$a);
     }
+
+    private static function told(\CurlHandle $h, array $more, bool $anew = false): void { self::$told ??= new \WeakMap(); self::$told[$h] = $more + ($anew ? [] : self::$told[$h] ?? []); }
 
     public static function inside(string $path): bool {
         if (preg_match('~^php://|^(/dev/null|nul)$~i', $path)) return true;
@@ -108,7 +165,7 @@ final class Source {
 
     public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool {
         $this->h = self::real(function () use ($path, $mode, $options) {
-            if (($options & 128) && str_starts_with(str_replace('\\', '/', (string) realpath($path)), ROOT_AT) && !str_contains($path, '/vendor/')) { $h = fopen('php://memory', 'w+'); fwrite($h, self::turn(file_get_contents($path))); rewind($h); return $h; }
+            if (($options & 128) && str_starts_with(str_replace('\\', '/', (string) realpath($path)), ROOT_AT) && !str_contains($path, '/vendor/')) { $h = fopen('php://memory', 'w+'); fwrite($h, self::turn(Marks::$texts[substr(str_replace('\\', '/', (string) realpath($path)), strlen(ROOT_AT))] ?? file_get_contents($path))); rewind($h); return $h; }
             return $this->context ? @fopen($path, $mode, (bool) ($options & STREAM_USE_PATH), $this->context) : @fopen($path, $mode, (bool) ($options & STREAM_USE_PATH));
         });
         return (bool) $this->h;
@@ -137,50 +194,208 @@ final class Source {
     public function dir_closedir(): bool { closedir($this->d); return true; }
 }
 
-class Today extends \DateTime { public function __construct(string $t = 'now', ?\DateTimeZone $z = null) { parent::__construct('@' . (NOW + Held::$slept)); if ($z) $this->setTimezone($z); else $this->setTimezone(new \DateTimeZone('UTC')); if ($t !== 'now' && $t !== '') { $x = date_parse($t); empty($x['relative']) && $x['year'] !== false ? parent::__construct($t, $z) : $this->modify($t); } } }
+class Today extends \DateTime { public function __construct(string $t = 'now', ?\DateTimeZone $z = null) { parent::__construct(sprintf('@%d.%06d', intdiv($now = Held::clock(), 1000000), $now % 1000000)); if ($z) $this->setTimezone($z); else $this->setTimezone(new \DateTimeZone('UTC')); if ($t !== 'now' && $t !== '') { $x = date_parse($t); empty($x['relative']) && $x['year'] !== false ? parent::__construct($t, $z) : $this->modify($t); } } }
 class TodayStill extends \DateTimeImmutable { public function __construct(string $t = 'now', ?\DateTimeZone $z = null) { $d = new Today($t, $z); parent::__construct($d->format('Y-m-d H:i:s.u'), $d->getTimezone()); } }
 
 // ---- what came back ----
 
-function ser(mixed $v, array $stack = [], int $d = 0): mixed {
-    if ($v === null || is_bool($v)) return $v;
-    if (is_int($v)) return abs($v) <= 2 ** 53 ? $v : ['$' => 'bigint', 'v' => (string) $v];
-    if (is_float($v)) return is_finite($v) ? $v : ['$' => (string) $v];
-    if (is_string($v)) return preg_match('//u', $v) ? (strlen($v) > 20000 ? substr($v, 0, 20000) . '...(' . strlen($v) . ')' : $v) : ['$' => 'bytes', 'v' => base64_encode(substr($v, 0, 6000))];
-    if (is_resource($v)) return ['$' => 'resource'];
-    static $parts = 0;
-    $parts = $d ? $parts + 1 : 0;
-    if ($d > 10 || $parts > 2000) return ['$' => 'deep']; // things that point at each other have no end
-    if (is_array($v)) { $out = []; foreach (array_slice($v, 0, 500, true) as $k => $x) $out[$k] = ser($x, $stack, $d + 1); return $out ?: ($v === [] ? [] : (object) []); }
-    if (in_array($v, $stack, true)) return ['$' => 'circular'];
-    $stack[] = $v;
-    if ($v instanceof \Closure) return ['$' => 'function', 'name' => ''];
-    if ($v instanceof Given) return ser($v->fields, $stack, $d + 1) ?: (object) [];
-    if ($v instanceof Recorded) return ['$' => 'given'];
-    if ($v instanceof \Throwable) return ['$' => 'Error'] + fault($v);
-    if ($v instanceof \DateTimeInterface) return ['$' => 'Date', 'v' => $v->format('Y-m-d\TH:i:s.vP')];
-    if ($v instanceof \UnitEnum) return ['$' => (new \ReflectionClass($v))->getShortName(), 'v' => $v->name];
-    $c = new \ReflectionObject($v);
-    $name = $c->isAnonymous() ? 'object' : $c->getShortName();
-    if ($v instanceof \Generator || $v instanceof \Iterator) { $l = []; foreach ($v as $k => $x) { $l[] = is_int($k) ? ser($x, $stack, $d + 1) : [ser($k), ser($x, $stack, $d + 1)]; if (count($l) >= 300) break; } return ['$' => 'iterator', 'v' => $l]; }
-    // What an object shows: its public fields, and those it has a method to read.
-    $shown = [];
-    foreach (get_object_vars($v) as $k => $x) $shown[$k] = ser($x, $stack, $d + 1);
-    for ($up = $c; $up; $up = $up->getParentClass()) foreach ($up->getProperties() as $p) {
-        $k = $p->getName();
-        if (isset($shown[$k]) || $p->isStatic() || $p->isPublic()) continue;
-        foreach (['get' . ucfirst($k), 'is' . ucfirst($k), $k] as $m) if ($c->hasMethod($m) && $c->getMethod($m)->isPublic()) { $shown[$k] = $p->isInitialized($v) ? ser($p->getValue($v), $stack, $d + 1) : null; break; }
-    }
-    if (!$shown && $v instanceof \Stringable) try { return ['$' => $name, 'v' => (string) $v]; } catch (\Throwable) { /* it has no text now */ }
-    ksort($shown);
-    return ['$' => $name, 'v' => $shown ?: (object) []];
+final class TooLarge extends \Error {}
+/** What an iterator gave when it was gone through; `ended`: all of it; `gave`: what it answered then. */
+final class Yielded { public function __construct(public array $all, public bool $ended, public mixed $gave = null) {} }
+
+/** What takes the place of something that is not told whole: never the same as anything. */
+function cut(string $why): array { return ['$' => 'more', 'why' => $why, 'unread' => true]; }
+
+/** A value, written whole, as a list of its parts, each object once (value.js says how it reads). */
+function ser(mixed $v, bool $whole = false): mixed {
+    $parts = new Parts($whole);
+    $first = $parts->part($v);
+    if (!is_array($first)) return $first;
+    if (!isset($first['$n'])) return ['$all' => [$first]];
+    $was = Held::$reading;
+    Held::$reading = true;
+    try { $all = $parts->all(); return ['$all' => $all] + ($parts->kept ? ['aside' => ['private' => ser($parts->kept, true)]] : []); } catch (TooLarge) { return ['$all' => [cut('a value too large to be written down')]]; } finally { Held::$reading = $was; }
 }
 
-function fault(\Throwable $e): array { return ['name' => (new \ReflectionClass($e))->getShortName(), 'message' => substr($e->getMessage(), 0, 2000)]; }
+/** `kept`: private fields, which stand aside: what is not the same there is no difference, and is not the same. `whole`: they are told among the others. */
+final class Parts {
+    public array $kept = [];
+    private int $now = 0;
+    public function __construct(private bool $whole) {}
+
+    private array $things = [];
+    private array $at = [];
+    private int $letters = 0;
+
+    public function all(): array {
+        $out = [];
+        for ($i = 0; $i < count($this->things); $i++) {
+            if (count($this->things) > Held::$most['parts'] || $this->letters > Held::$most['letters']) throw new TooLarge();
+            $this->now = $i;
+            try { $out[] = $this->written($this->things[$i]); } catch (TooLarge | Stop $e) { throw $e; } catch (\Throwable) { $out[] = ['$' => get_debug_type($this->things[$i]), 'unread' => true]; }
+        }
+        return $out;
+    }
+
+    public function part(mixed $v): mixed {
+        if ($v === null || is_bool($v)) return $v;
+        if (is_int($v)) return abs($v) <= 2 ** 53 ? $v : ['$' => 'bigint', 'v' => (string) $v];
+        // (2.0 is not 2, and JSON does not tell them apart.)
+        if (is_float($v)) return !is_finite($v) || (string) $v === '-0' ? ['$' => (string) $v] : ($v === floor($v) && abs($v) <= 2 ** 53 ? ['$' => 'float', 'v' => $v] : $v);
+        if (is_string($v)) { $this->letters += strlen($v); return preg_match('//u', $v) ? $v : ['$' => 'bytes', 'v' => base64_encode($v)]; }
+        if ($v instanceof \UnitEnum) return ['$' => (new \ReflectionClass($v))->getShortName(), 'v' => $v->name];
+        if (!is_object($v) && !is_array($v)) return ['$' => 'resource', 'unread' => true];
+        if ($v === []) return [];
+        // (An array is a value in PHP: the same one in two places is two.)
+        $id = is_object($v) ? spl_object_id($v) : null;
+        if ($id !== null && isset($this->at[$id])) return ['$n' => $this->at[$id]];
+        $this->things[] = $v;
+        $n = count($this->things) - 1;
+        if ($id !== null) $this->at[$id] = $n;
+        return ['$n' => $n];
+    }
+
+    private function each(array $all): array { if (count($all) > Held::$most['parts']) throw new TooLarge(); return array_map(fn ($x) => $this->part($x), array_values($all)); }
+
+    /** Fields by their names, or null when a key is no name, or looks like a mark of this protocol. */
+    private function named(array $fields): ?object {
+        foreach ($fields as $k => $_) if (is_int($k) || $k === '' || $k[0] === '$' || !preg_match('//u', $k)) return null;
+        return (object) array_map(fn ($x) => $this->part($x), $fields);
+    }
+
+    private function pairs(array $fields): array { $out = []; foreach ($fields as $k => $x) $out[] = [$this->part($k), $this->part($x)]; return $out; }
+
+    private function written(mixed $v): mixed {
+        if (is_array($v)) { if (count($v) > Held::$most['parts']) throw new TooLarge(); return array_is_list($v) ? $this->each($v) : $this->named($v) ?? ['$' => 'Map', 'v' => $this->pairs($v)]; }
+        if ($v instanceof \Closure) return ['$' => 'function', 'name' => ''] + (isset(Held::$ours[$v]) ? [] : ['unread' => true]);
+        if ($v instanceof Given) return $this->named($v->fields) ?? ['$' => 'object', 'v' => $this->pairs($v->fields)];
+        if ($v instanceof Recorded) return ['$' => 'given'];
+        if ($v instanceof Yielded) return ['$' => 'iterator', 'v' => $this->each($v->all)] + ($v->gave === null ? [] : ['ends' => $this->part($v->gave)]) + ($v->ended ? [] : ['rest' => cut('what an iterator gives after the first ' . count($v->all))]);
+        if ($v instanceof \Throwable) { $more = errorFields($v); return ['$' => 'Error', 'name' => (new \ReflectionClass($v))->getShortName(), 'message' => $this->part(messageOf($v))] + ($more ? ['with' => $this->named($more) ?? $this->pairs($more)] : []); }
+        if ($v instanceof \DateTimeInterface) return ['$' => 'Date', 'v' => $v->format('Y-m-d\TH:i:s.uP')];
+        $c = new \ReflectionObject($v);
+        $name = $c->isAnonymous() ? 'object' : $c->getShortName();
+        if ($v instanceof \Generator) return ['$' => $name, 'unread' => true];
+        [$shown, $held] = shown($v, $c);
+        if ($this->whole) { $shown += $held; ksort($shown); } else foreach ($held as $k => $x) $this->kept[] = [$this->now, $k, $x];
+        if ($shown) return ['$' => $name, 'v' => $this->named($shown) ?? $this->pairs($shown)];
+        if ($v instanceof \Stringable) return ['$' => $name, 'v' => $this->part((string) $v)];
+        for ($up = $c; $up && !$up->isInternal(); $up = $up->getParentClass());
+        // (A list or a table of PHP's own says what it holds when it is asked how to store it.)
+        if ($up && method_exists($v, '__serialize')) return ['$' => $name, 'v' => $this->part($v->__serialize())];
+        return $up && !$v instanceof \stdClass ? ['$' => $name, 'unread' => true] : ['$' => $name, 'v' => (object) []];
+    }
+}
+
+/** What an object shows, its public fields and those it has a method to read; and its others. */
+function shown(object $v, \ReflectionClass $c, ?string $upTo = null): array {
+    $shown = $upTo ? [] : get_object_vars($v);
+    $held = [];
+    for ($up = $c; $up && $up->getName() !== $upTo; $up = $up->getParentClass()) foreach ($up->getProperties() as $p) {
+        $k = $p->getName();
+        if (array_key_exists($k, $shown) || array_key_exists($k, $held) || $p->isStatic() || $p->getDeclaringClass()->getName() !== $up->getName()) continue;
+        $read = $p->isPublic();
+        foreach (['get' . ucfirst($k), 'is' . ucfirst($k), $k] as $m) $read = $read || $c->hasMethod($m) && $c->getMethod($m)->isPublic();
+        $is = $p->isInitialized($v) ? $p->getValue($v) : null;
+        if ($read) $shown[$k] = $is; else $held[$k] = $is;
+    }
+    ksort($shown);
+    ksort($held);
+    return [$shown, $held];
+}
+
+/** The message of an error, without the place of the call that PHP puts behind it: lines move with every change of a file. */
+function messageOf(\Throwable $e): string {
+    $by = $e->getTrace()[0] ?? [];
+    $place = isset($by['file'], $by['line']) ? ", called in {$by['file']} on line {$by['line']}" : '';
+    $said = $e->getMessage();
+    return $place !== '' && str_ends_with($said, $place) ? substr($said, 0, -strlen($place)) : $said;
+}
+
+/** What an error carries beside its message: its code, its cause, and the fields the project gave it. */
+function errorFields(\Throwable $e): array {
+    $c = new \ReflectionObject($e);
+    for ($up = $c; !$up->isInternal(); $up = $up->getParentClass());
+    [$shown, $held] = shown($e, $c, $up->getName());
+    return $shown + $held + ($e->getCode() ? ['code' => $e->getCode()] : []) + ($e->getPrevious() ? ['cause' => $e->getPrevious()] : []);
+}
+
+function fault(\Throwable $e): array { $more = errorFields($e); return ['name' => (new \ReflectionClass($e))->getShortName(), 'message' => messageOf($e)] + ($more ? ['with' => ser($more)] : []); }
 
 // ---- what the code is given ----
 
 interface Recorded {}
+
+/** What a call leaves in the world: the static properties of the project's classes, and what the whole program shares. */
+final class World {
+    /** As much of one thing as is looked at after each call. */
+    private const MOST = ['parts' => 50000, 'letters' => 1000000];
+    /** name => [as others see it written, what it keeps to itself], when this was last asked. */
+    private static array $was = [];
+    /** What a stand-in was given (only the library would know what to do with it): by this call, and while the file was loaded. */
+    public static array $handed = [];
+    public static array $atLoad = [];
+
+    public static function handed(string $to, array $with): void { if (!Held::$reading) self::$handed[] = json_encode([$to, array_map(fn ($x) => ser($x), $with)], JSON_PARTIAL_OUTPUT_ON_ERROR); }
+
+    /** [name, value, is it the class's own affair?, what a class itself puts there]. */
+    private static function now(): iterable {
+        foreach (get_declared_classes() as $n) {
+            $c = new \ReflectionClass($n);
+            $file = str_replace('\\', '/', (string) $c->getFileName());
+            if (!str_starts_with($file, ROOT_AT) || str_contains($file, '/vendor/') || $c->isAnonymous()) continue;
+            foreach ($c->getProperties(\ReflectionProperty::IS_STATIC) as $p) if ($p->getDeclaringClass()->getName() === $c->getName()) {
+                $k = $p->getName();
+                $read = $p->isPublic();
+                foreach (['get' . ucfirst($k), 'is' . ucfirst($k), $k] as $m) $read = $read || $c->hasMethod($m) && $c->getMethod($m)->isPublic();
+                yield [substr($file, strlen(ROOT_AT)) . ": $n::\$$k", $p->isInitialized() ? $p->getValue() : null, !$read, $p->getDefaultValue()];
+            }
+        }
+        foreach ($GLOBALS as $k => $v) yield ["\$$k", $v, false, null];
+        foreach (getenv() as $k => $v) yield ["getenv($k)", $v, false, null];
+    }
+
+    private static function parts(mixed $told): array { return array_map(fn ($x) => json_encode($x, JSON_PARTIAL_OUTPUT_ON_ERROR), is_array($told) && isset($told['$all']) ? [$told['$all'], $told['aside'] ?? null] : [$told, null]); }
+
+    /** What is not as it was when this was last asked: [name => value] of what others can see, and of what a class or an object keeps to itself. */
+    public static function changed(): array {
+        $now = [];
+        $out = [[], []];
+        $most = Held::$most;
+        Held::$most = self::MOST;
+        Held::$reading = true;
+        try {
+            foreach (self::now() as [$name, $v, $own, $first]) {
+                $told = ser($v);
+                $says = is_array($told) && is_array($told['$all'][0] ?? null) ? $told['$all'][0] : [];
+                if (isset($says['why'])) Held::$lacking["what $name holds, which is too much to be looked at after each call"] = true;
+                // (Of what cannot be read, whether it is still the same one.)
+                [$seen, $aside] = self::parts($told);
+                $now[$name] = [$seen . (is_object($v) && isset($says['unread']) ? spl_object_id($v) : ''), $aside];
+                $had = self::$was[$name] ?? self::parts(ser($first));
+                if ($now[$name] !== $had) $out[$own || $now[$name][0] === $had[0] ? 1 : 0][$name] = $told;
+            }
+            foreach (array_diff_key(self::$was, $now) as $name => $_) $out[0][$name] = null;
+        } finally { Held::$most = $most; Held::$reading = false; }
+        self::$was = $now;
+        return $out;
+    }
+
+    /** The same as part of an answer; what is not for others to see, and what only a library that is not there could tell, as marks. */
+    public static function effects(): array {
+        [$open, $kept] = self::changed();
+        $given = [...self::$atLoad, ...self::$handed];
+        $mark = fn ($x) => sha1(json_encode($x, JSON_PARTIAL_OUTPUT_ON_ERROR));
+        return ['world' => (object) $open, 'beside' => ['$all' => [''], 'aside' => (object) (($kept ? ['kept' => $mark($kept)] : []) + ($given ? ['handed' => $mark($given)] : []) + (Held::$waited ? ['waited' => (string) Held::$waited] : []))]];
+    }
+
+    /** What others can see after the loading; something long by how it begins and a mark of the whole. */
+    public static function left(): array {
+        self::$atLoad = self::$handed;
+        $short = function (mixed $told): mixed { $text = json_encode($told, JSON_PARTIAL_OUTPUT_ON_ERROR); return strlen($text) <= 10000 ? $told : ['$' => 'more', 'v' => substr($text, 0, 200), 'n' => strlen($text) - 200, 'mark' => sha1($text)]; };
+        return array_map($short, self::changed()[0]);
+    }
+}
 
 /** An object with the fields the code reads; one that is a function is called. */
 final class Given implements \ArrayAccess {
@@ -204,7 +419,7 @@ final class Guest {
     /** A function that notes each call and answers in turn, the last answer for every call after; `$of` is what its type says it answers. */
     public static function given(array $spec, ?\ReflectionType $of = null): \Closure {
         $n = 0;
-        return function (...$args) use ($spec, $of, &$n) {
+        $fn = function (...$args) use ($spec, $of, &$n) {
             $name = $spec['$f'];
             $answers = $spec['a'] ?? [];
             if ($n > 1000) throw new \RuntimeException("$name was called more than 1000 times");
@@ -216,6 +431,8 @@ final class Guest {
             if (is_array($x) && ($x['$throw'] ?? 0) === 1) throw new \RuntimeException("$name failed");
             return self::make($x, $of);
         };
+        Held::$ours[$fn] = true;
+        return $fn;
     }
 
     /** An implementation of an interface (or of what an abstract class leaves open) that notes what it is asked. */
@@ -409,11 +626,43 @@ final class Guest {
         try { return $do(); } finally { pcntl_alarm(0); }
     }
 
-    private static function files(string $dir, string $rel = ''): array {
+    private const YIELDS = 300;
+
+    /** What an iterator gives is what it answers: gone through to its end, or as far as that. */
+    private static function gone(mixed $v): mixed {
+        if (!$v instanceof \Iterator) return $v;
+        $all = [];
+        foreach ($v as $k => $x) { if (count($all) >= self::YIELDS) return new Yielded($all, false); $all[] = is_int($k) ? $x : [$k, $x]; }
+        return new Yielded($all, true, $v instanceof \Generator ? $v->getReturn() : null);
+    }
+
+    /** What a call gives, written down: what that takes is not the code's time. */
+    private static function answer(\Closure $run, float $seconds, mixed &$got = null): array {
+        $got = self::bounded($seconds, fn () => self::gone($run()));
+        return ['ok' => true, 'value' => self::read_whole($got)];
+    }
+    private static function read_whole(mixed $got): mixed { try { return self::bounded(30, fn () => ser($got)); } catch (Stop) { return ['$all' => [cut('a value that takes too long to be read')]]; } }
+
+    private const LATER = 20;
+
+    /** What the code wants to have done when the program ends, as many as that: [what failed in it, what ended the wait when there is more]. */
+    private static function afterwards(float $seconds): array {
+        $fails = [];
+        for ($n = 0; Held::$later; $n++) {
+            if ($n === self::LATER) { Held::$later = []; return [$fails, 'timers']; }
+            $do = array_shift(Held::$later);
+            try { self::bounded($seconds, fn () => array_shift($do)(...$do)); } catch (Stop) { $fails[] = ['name' => 'Error', 'message' => 'it did not come to an end']; } catch (\Throwable $e) { $fails[] = fault($e); }
+        }
+        return [$fails, null];
+    }
+
+    private static function files(string $dir, string $rel = '', int &$size = 0): array {
         $out = [];
         foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $n) {
-            if (count($out) > 40) break;
-            if (is_dir("$dir/$n")) $out += ["$rel$n/" => 'folder'] + self::files("$dir/$n", "$rel$n/"); else $out["$rel$n"] = ser(substr((string) file_get_contents("$dir/$n"), 0, 6000));
+            if (is_dir("$dir/$n")) { $out += ["$rel$n/" => 'folder'] + self::files("$dir/$n", "$rel$n/", $size); continue; }
+            if (($size += filesize("$dir/$n")) > Held::$most['letters']) { $out["$rel$n"] = cut('files too large to be compared'); continue; }
+            $b = (string) file_get_contents("$dir/$n");
+            $out["$rel$n"] = preg_match('//u', $b) && !str_contains($b, "\0") ? $b : ['$' => 'bytes', 'size' => strlen($b), 'v' => base64_encode($b)];
         }
         return $out;
     }
@@ -424,15 +673,23 @@ final class Guest {
         Held::again();
         $level = ob_get_level();
         ob_start();
-        try { $row = ['ok' => true, 'value' => self::bounded($seconds, fn () => ser($run(...$args)))]; } catch (Stop) { $row = ['timeout' => true]; } catch (\Throwable $e) { $row = ['ok' => false, 'error' => fault($e)]; }
+        $got = null;
+        try { $row = self::answer(fn () => $run(...$args), $seconds, $got); } catch (Stop) { $row = ['timeout' => true]; } catch (\Throwable $e) { $row = ['ok' => false, 'error' => fault($e)]; }
+        $left = Held::$later !== [];
+        [$fails, $goes] = isset($row['timeout']) ? [[], null] : self::afterwards($seconds);
         $said = '';
         while (ob_get_level() > $level) $said = ob_get_clean() . $said;
         if ($effects && !isset($row['timeout'])) {
             $row['effects'] = ['args' => array_map(fn ($a) => ser($a), array_values($args))];
+            if ($fails) $row['effects']['fails'] = $fails;
+            if ($goes) $row['effects']['goesOn'] = $goes;
+            // (The answer once more: what came later may have changed it.)
+            if ($left && !empty($row['ok'])) $row['effects']['after'] = self::read_whole($got);
             if (Held::$asked) $row['effects']['calls'] = Held::$asked;
             if ($files = self::files(Held::$work)) $row['effects']['files'] = $files;
+            $row['effects'] += World::effects();
         }
-        if ($said !== '') $row['printed'] = substr($said, 0, 20000);
+        if (strlen($said) > Held::$most['letters']) $row['rest'] = cut('what it printed is too long to be compared'); elseif ($said !== '') $row['printed'] = $said;
         return $row;
     }
 
@@ -464,8 +721,10 @@ final class Guest {
                 $f = (self::$use)($op['step']);
                 $args = self::args(new \ReflectionFunction($f), self::parsed($op['args']));
                 $row['given'] = array_map(fn ($a) => ser($a), array_values($args));
-                $row += self::bounded(1, fn () => ['ok' => true, 'value' => ser($f(...$args))]);
+                $row += self::answer(fn () => $f(...$args), 1);
             } catch (Stop) { $row['timeout'] = true; } catch (\Throwable $e) { $row += ['given' => []]; $row['error'] = fault($e); }
+            [$fails, $goes] = isset($row['timeout']) ? [[], null] : self::afterwards(1);
+            $row += ($fails ? ['fails' => $fails] : []) + ($goes ? ['goesOn' => $goes] : []);
             ob_end_clean();
             put(['call' => $n, 'input' => 0, 'step' => $row + ['asked' => Held::$asked, 'state' => (self::$state)()]]);
             return;
@@ -540,6 +799,15 @@ final class Node {
 
 (function (): void {
     $job = ln();
+    [$_SERVER, $_ENV, $_REQUEST];   // (PHP puts them there when a file that names them is read: that is no doing of the code)
+    sender($job['key']);
+    unset($job['key']);
+    Held::$seed = $job['seed'];
+    Held::$start = Held::$begins = Held::$clock = $job['clock']['at'] * 1000;
+    Held::$step = $job['clock']['step'];
+    Held::$most = $job['most'];
+    Marks::$texts = $job['marked'] ?? [];
+    Held::$ours = new \WeakMap();
     define('Wrkr\ROOT_AT', str_replace('\\', '/', realpath($job['root'])) . '/');
     Held::$temp = realpath(sys_get_temp_dir());
     Held::$work = Held::$temp . DIRECTORY_SEPARATOR . 'wrkr-calls-' . getmypid() . '-' . bin2hex(random_bytes(4));
@@ -568,16 +836,20 @@ final class Node {
         foreach ($by as $frame) if (in_array($frame['function'] ?? '', ['class_exists', 'interface_exists', 'enum_exists', 'is_a', 'is_subclass_of'], true)) return;
         $stood[] = $c;
         $at = strrpos($c, '\\');
-        eval(($at ? 'namespace ' . substr($c, 0, $at) . '; ' : '') . 'class ' . ($at === false ? $c : substr($c, $at + 1)) . ' { public function __construct(...$a) {} public function __call($n, $a) { return null; } public static function __callStatic($n, $a) { return null; } public function __get($n) { return null; } }');
+        eval(($at ? 'namespace ' . substr($c, 0, $at) . '; ' : '') . 'class ' . ($at === false ? $c : substr($c, $at + 1)) . ' { public function __construct(...$a) { \Wrkr\World::handed(static::class, $a); } public function __call($n, $a) { \Wrkr\World::handed(static::class . "->$n", $a); return null; } public static function __callStatic($n, $a) { \Wrkr\World::handed(static::class . "::$n", $a); return null; } public function __get($n) { return null; } public function __set($n, $v) { \Wrkr\World::handed(static::class . "->$n =", [$v]); } }');
     });
     if (!empty($job['file'])) {
         $text = (string) file_get_contents(ROOT_AT . $job['file']);
         Guest::$ns = preg_match('/^\s*(?:<\?php\s+)?namespace\s+([\w\\\\]+)\s*[;{]/m', $text, $m) ? $m[1] : '';
         foreach ($own['autoload']['files'] ?? [] as $f) if ($f !== $job['file'] && is_file(ROOT_AT . $f)) try { Guest::load($f); } catch (\Throwable) { /* it is not needed for this one */ }
-        try { Held::again(); Guest::load($job['file']); } catch (\Throwable $e) { put(['load' => fault($e)]); return; }
+        World::changed();
+        try { Held::again(); Guest::load($job['file']); } catch (\Throwable $e) { put(['load' => fault($e), 'held' => Held::$held]); return; }
     }
     if (count($stood)) put(['stoodIn' => array_slice((array) $stood, 0, 8)]);
-    put(['loaded' => true]);
+    put(['loaded' => true, 'held' => Held::$held, 'left' => (object) World::left()]);
+    Held::$lacking = [];
+    Held::$loaded = true;
+    Held::$begins = (int) ceil(Held::$clock / 1000) * 1000; // (on a whole millisecond: how much of one the loading took says nothing)
     chdir(Held::$work);
     for ($n = 0; ($op = ln()) !== null; $n++) { Guest::reply($n, $op, ($job['timeoutMs'] ?? 3000) / 1000); put(['done' => $n]); }
 })();

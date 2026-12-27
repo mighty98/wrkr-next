@@ -59,6 +59,13 @@ or download a browser once. `wrkr doctor` shows what is set up.
   shows is reported as broken, what it clears is not mentioned. Together with a review
   (`wrkr check`), the change is read once for both.
 
+  A function that is called this way writes only in temporary folders, reaches no network beyond this
+  computer and starts no other program. For JavaScript and TypeScript, Node itself refuses files
+  elsewhere, programs and libraries in machine code; the rest, and the other languages, the wrkr holds.
+  What cannot be compared because of that is said. This is a guard against accidents and no wall: the
+  code runs on your computer, reads what you can read, and reaches what runs there, such as a local
+  database. Use it on code you would run yourself.
+
   The wrkr clicks and types in your app. When a setting (`.env`, or your shell) leads to a database
   on another computer, it does not start the app by itself and names the setting.
 - **Fix**: an AI for code. Accessibility fixes on a built site work without one.
