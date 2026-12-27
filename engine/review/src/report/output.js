@@ -33,14 +33,14 @@ export function summaryMarkdown(r, { inline = true, marker = '', html = true } =
     for (const f of r.findings) L.push(`| ${ICON[f.severity]} | ${esc(f.title)} | \`${f.file}:${f.line}\` | ${f.status} |`);
     if (!inline) for (const f of r.findings) L.push('', `### ${f.id} ${esc(f.title)}`, `\`${f.file}:${f.line}\``, '', commentBody(f, { html }));
   }
-  // blast radius: short by design
-  const br = [];
+  // blast radius: short, and what is not listed is counted
+  const br = [], few = (l, n, say = (x) => `\`${x}\``) => l.slice(0, n).map(say).join(', ') + (l.length > n ? ` and ${l.length - n} more` : '');
   const changed = b.changed_symbols.filter((s) => s.change !== 'added');
-  if (changed.length) br.push(`- **Changed interfaces/behavior:** ${changed.slice(0, 8).map((s) => `\`${s.name}\` (${s.change})`).join(', ')}${changed.length > 8 ? ` +${changed.length - 8} more` : ''}`);
-  if (b.untouched_callers) br.push(`- **Call sites outside this PR:** ${b.untouched_callers} in ${b.affected_files.length} files: ${b.affected_files.slice(0, 6).map((x) => `\`${x}\``).join(', ')}${b.affected_files.length > 6 ? ' …' : ''}`);
-  if (b.routes.length) br.push(`- **Routes/entry points:** ${[...new Set(b.routes.map((x) => x.route))].slice(0, 8).map((x) => `\`${x}\``).join(', ')}`);
-  if (b.tests.length) br.push(`- **Tests to run:** ${b.tests.slice(0, 8).map((x) => `\`${x}\``).join(', ')}${b.tests.length > 8 ? ' …' : ''}`);
-  if (b.cochange_missing.length) br.push(`- **Usually changes together but not in this PR:** ${b.cochange_missing.slice(0, 4).map((c) => `\`${c.with}\` (with \`${c.file}\`, ${c.count}x)`).join(', ')}`);
+  if (changed.length) br.push(`- **Changed interfaces/behavior:** ${few(changed, 8, (s) => `\`${s.name}\` (${s.change})`)}`);
+  if (b.untouched_callers) br.push(`- **Uses outside this PR:** ${b.untouched_callers} in ${b.affected_files.length} file${b.affected_files.length === 1 ? '' : 's'}: ${few(b.affected_files, 6)}`);
+  if (b.routes.length) br.push(`- **Routes/entry points:** ${few([...new Set(b.routes.map((x) => x.route))], 8)}`);
+  if (b.tests.length) br.push(`- **Tests to run:** ${few(b.tests, 8)}`);
+  if (b.cochange_missing.length) br.push(`- **Usually changes together but not in this PR:** ${few(b.cochange_missing, 4, (c) => `\`${c.with}\` (with \`${c.file}\`, ${c.count}x)`)}`);
   if (br.length) L.push('', '### Blast radius', ...br);
   if (r.summary.walkthrough.length) {
     L.push('', ...open(html, 'Walkthrough', ''));
@@ -86,6 +86,9 @@ export function toSarif(r) {
   };
 }
 
+/** What was not looked at, together by the reason. */
+function byReason(list) { const out = new Map(); for (const { file, reason } of list || []) { if (!out.has(reason)) out.set(reason, []); out.get(reason).push(file); } return out; }
+
 export function toText(r) {
   const L = [r.summary.headline, ''];
   for (const f of r.findings) {
@@ -95,7 +98,9 @@ export function toText(r) {
     if (f.change) L.push(`   to correct it: ${f.change}`);
   }
   const b = r.blast_radius;
-  L.push('', `Blast radius: ${b.changed_symbols.length} changed symbols, ${b.untouched_callers} outside call sites in ${b.affected_files.length} files, ${b.tests.length} related tests, ${b.routes.length} routes`);
+  L.push('', `Blast radius: ${b.changed_symbols.length} changed symbols, ${b.untouched_callers} use${b.untouched_callers === 1 ? '' : 's'} outside the change, ${b.affected_files.length} other file${b.affected_files.length === 1 ? '' : 's'}, ${b.tests.length} related tests, ${b.routes.length} routes`);
+  for (const [why, files] of byReason(r.unchecked)) L.push(`Not looked at, or not to the end: ${files.join(', ')} (${why})`);
+  for (const [why, files] of byReason(r.noted)) L.push(`${files.join(', ')}: ${why}`);
   L.push(r.ai?.mode === 'agent' ? `AI: ${r.ai.text}; ${r.cost.calls.length} calls` : `Cost: $${r.cost.total_usd.toFixed(4)} over ${r.cost.calls.length} calls (${r.mode})`);
   return L.join('\n');
 }
