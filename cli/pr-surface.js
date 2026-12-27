@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHost, detectHost, describeHost, withGhToken } from './githost/index.js';
 import { walkthroughMarkdown, assessmentLine } from './walkthrough.js';
-import { QUESTIONS, notListedLine, questionLines, uncheckedLines } from './runs.js';
+import { QUESTIONS, asideTexts, keptAt, notListedLine, questionLines, gapsOf, unsure } from './runs.js';
 
 const MARK = 'wrkr:state';
 const STATE_RE = /<!-- wrkr:state (\{.*?\}) -->|\[\/\/\]: # \(wrkr:state (\{.*?\})\)/s;
@@ -16,13 +16,15 @@ const LABEL = { review: 'Review', security: 'Security', accessibility: 'Accessib
 const norm = (c) => (c === 'agent-readiness' ? 'agent_readiness' : c);
 const esc = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
-/** The status of "the wrkr": failure when a check in block_on blocks; neutral when one of them could not run. */
+/** The status of "the wrkr": failure when a check in block_on blocks; neutral when one of them could not run, or when any check left something open. */
 export function conclusion(runs, blockOn = ['review', 'security']) {
   const gated = runs.filter((r) => blockOn.includes(norm(r.check)));
   const failing = gated.filter((r) => r.summary.blocking > 0);
   if (failing.length) return { conclusion: 'failure', why: failing.map((r) => `${LABEL[r.check]}: ${r.summary.blocking} blocking`).join('; ') };
   const notRun = gated.filter((r) => r.summary.status === 'error' || r.summary.status === 'skipped');
   if (notRun.length) return { conclusion: 'neutral', why: notRun.map((r) => `${LABEL[r.check]} did not run: ${r.summary.note ?? r.summary.status}`).join('; ') };
+  const open = runs.filter((r) => unsure(r.summary));
+  if (open.length) return { conclusion: 'neutral', open: true, why: open.map((r) => `${LABEL[r.check]}: ${r.summary.headline}`).join('; ') };
   return { conclusion: 'success', why: 'nothing blocks' };
 }
 
@@ -70,7 +72,7 @@ export function inlineBody(f, { html = true, fix = null } = {}) {
 
 export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['review', 'security'], inlined = new Set(), state = { v: 1 } } = {}) {
   const c = conclusion(runs, blockOn);
-  const head = c.conclusion === 'failure' ? 'Blocking problems found' : c.conclusion === 'neutral' ? 'Some checks did not run' : 'Nothing blocks this change';
+  const head = c.conclusion === 'failure' ? 'Blocking problems found' : c.conclusion === 'neutral' ? (c.open ? 'Nothing blocks this change, and not all of it was checked' : 'Some checks did not run') : 'Nothing blocks this change';
   const L = ['## the wrkr', '', `**${head}.** ${c.why}.`, ''];
   // The walkthrough from the code review's own model call: what the change does, file by file, risk areas.
   const walk = runs.find((r) => norm(r.check) === 'review' && r.walkthrough)?.walkthrough;
@@ -80,7 +82,7 @@ export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['rev
   L.push('| Check | Result | Problems | How checked | AI | Cost |', '|---|---|---|---|---|---|');
   for (const r of runs) {
     const s = r.summary;
-    const result = s.status === 'skipped' ? `not run: ${esc(s.note)}` : s.status === 'error' ? `error: ${esc(s.note)}` : s.blocking ? `fails (${s.blocking} at ${s.fail_on} or worse)` : 'passes';
+    const result = s.status === 'skipped' ? `not run: ${esc(s.note)}` : s.status === 'error' ? `error: ${esc(s.note)}` : s.blocking ? `fails (${s.blocking} at ${s.fail_on} or worse)` : unsure(s) ? 'not all checked' : 'passes';
     const how = [...new Set(r.findings.map((f) => f.how_checked).filter(Boolean))].join(', ') || '-';
     L.push(`| ${LABEL[r.check] ?? r.check}${blockOn.includes(norm(r.check)) ? '' : ' (informational)'} | ${result} | ${s.findings} | ${esc(how)} | ${esc(r.ai?.label ?? 'no AI')} | ${r.cost?.usd ? `$${r.cost.usd.toFixed(2)}` : '$0'} |`);
   }
@@ -99,8 +101,8 @@ export function surfaceSummary(runs, { html = true, runUrl = '', blockOn = ['rev
   // (asked, not claimed: they stay in the summary and never become a comment on a line)
   const asked = runs.flatMap((r) => questionLines(r.details?.questions));
   if (asked.length) L.push('', ...(html ? [`<details><summary><b>${QUESTIONS}</b></summary>`, ''] : [`### ${QUESTIONS}`, '']), ...asked.map((q) => `- ${esc(q)}`), ...(html ? ['', '</details>'] : []));
-  const gaps = runs.flatMap((r) => uncheckedLines(r.details?.unchecked));
-  if (gaps.length) L.push('', '**Dependencies not checked for known vulnerabilities**', '', ...gaps.map((g) => `- ${esc(g)}`));
+  for (const [title, lines] of gapsOf(runs)) L.push('', `**${title}**`, '', ...lines.map((g) => `- ${esc(g)}`));
+  for (const [title, lines] of runs.flatMap((r) => asideTexts(r.details?.aside ?? [], 20, `${keptAt(r)} of this build`))) L.push('', ...(html ? [`<details><summary><b>${title}</b></summary>`, ''] : [`### ${title}`, '']), ...lines.map((x) => `- ${esc(x)}`), ...(html ? ['', '</details>'] : []));
   const learned = runs.flatMap((r) => r.findings).filter((f) => f.learned).length;
   if (learned) L.push('', `${learned} finding${learned === 1 ? ' is' : 's are'} skipped: ${learned === 1 ? 'it matches' : 'they match'} what this repository learned from dismissals (\`wrkr learnings\`, .wrkr/learnings.json).`);
   L.push('', `${html ? '<sub>' : '*'}One comment, updated on every push.${runUrl ? ` [Build](${runUrl}).` : ''} Settings: .wrkr.yml (pr.block_on, pr.max_inline).${html ? '</sub>' : '*'}`);
