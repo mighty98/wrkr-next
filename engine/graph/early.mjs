@@ -1,7 +1,7 @@
 // What a change reaches, before the project has been looked at as a whole: the changed files in both versions, what they
 // use, and the files that write the names it changes. Only what is certain without the rest may be told from this: a
 // subclass, another implementation or somebody who asks by another name may be anywhere.
-import { BY_FOLDER, BY_PATH, languageOf } from './load.mjs';
+import { BY_FOLDER, BY_PATH, languageOf, roomNow } from './load.mjs';
 import { filesWith, writers } from './project.mjs';
 import { rounds } from './rounds.mjs';
 import { Who } from './who.mjs';
@@ -17,7 +17,10 @@ export class Early {
   async open() {
     // `declare module './shop'` can stand in any file
     if (!this.declaring) { this.declaring = filesWith(this.change.root, this.change.head, ['declare module'], '*.ts'); for (const p of this.declaring) this.paths.add(p); }
-    ({ graphs: this.graphs } = await rounds(this.versions, [...this.paths], [], () => {}, true));
+    const { graphs, room } = await rounds(this.versions, [...this.paths], [], () => {}, roomNow);
+    // (a file that is there in one version only because of that is told as a change by nobody)
+    if (room.full) throw new Error('there is not enough memory to tell anything early');
+    this.graphs = graphs;
     for (const g of this.graphs) g.resolver.around.declared = [...g.resolver.mods.values()].flatMap((m) => m.declares || []);
   }
   graph(which) { return this.graphs[which === 'base' ? 0 : 1]; }

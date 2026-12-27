@@ -524,7 +524,7 @@ async function keyboardChecks(page, { pixels = true } = {}) {
     last = now;
   }
   if (cdp) await cdp.detach().catch(() => {});
-  if (process.env.WRKR_DEBUG) console.log('keyboard profile', JSON.stringify(prof), 'candidates', candidates.length, 'order', order.length);
+  if (process.env.WRKR_DEBUG) console.error('keyboard profile', JSON.stringify(prof), 'candidates', candidates.length, 'order', order.length);
   for (const [cause, g] of obscured) {
     await page.evaluate(([MARK, ids, f]) => {
       const els = ids.map((id) => document.querySelector(`[${MARK}="${id}"]`)).filter(Boolean);
@@ -712,7 +712,7 @@ async function checkOnce(page, { only = null, reloaded = { at: 0 }, bestPractice
       clearTimeout(timer);
       const vp = page.viewportSize();
       if (mainPage && original && vp && (vp.width !== original.width || vp.height !== original.height)) await page.setViewportSize(original).catch(() => {});
-      if (process.env.WRKR_DEBUG) console.log(`  check ${name} ${Date.now() - t0} ms`);
+      if (process.env.WRKR_DEBUG) console.error(`  check ${name} ${Date.now() - t0} ms`);
       // Run time per check (RUNTIME.md profile).
       await page.evaluate(([name, ms]) => window.__wrkr?.timings.push({ check: name, ms }), [name, Date.now() - t0]).catch(() => {});
     }

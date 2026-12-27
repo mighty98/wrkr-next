@@ -24,12 +24,11 @@ export function typescriptPath() {
 }
 
 export const CODE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/;
-export const SKIP_DIR = /(?:^|\/)(?:node_modules|dist|build|coverage|vendor|out|\.next|\.nuxt|\.output)\//;
 const TESTISH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|tests?|spec|specs|e2e|fixtures?|playwright)\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$/;
 
-/** A source file whose functions can be called (not a test, declaration, bundle or build output). */
-export const isCallable = (p) => CODE.test(p) && !/\.d\.[cm]?ts$/.test(p) && !/\.min\.js$/.test(p) && !SKIP_DIR.test(p) && !TESTISH.test(p);
-export const isSearchable = (p) => CODE.test(p) && !/\.d\.[cm]?ts$/.test(p) && !/\.min\.js$/.test(p) && !SKIP_DIR.test(p);
+/** A source file whose functions can be called (no test, no declaration); whether the project's people wrote it is asked of the graph (`oursOf`). */
+export const isCallable = (p) => isSearchable(p) && !TESTISH.test(p);
+export const isSearchable = (p) => CODE.test(p) && !/\.d\.[cm]?ts$/.test(p);
 
 // ---------------------------------------------------------------------------------------------
 // The diff
