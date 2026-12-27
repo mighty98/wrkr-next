@@ -146,7 +146,7 @@ export function describeJob(j) {
   for (const c of j.checks) {
     const what = c.state === 'running' ? (j.now.phase ? `${j.now.phase}${j.now.total ? ` ${j.now.done}/${j.now.total}${j.now.unit ? ` ${j.now.unit}` : ''}` : ''}${j.now.label ? `, now ${j.now.label}` : ''}` : 'running')
       : c.state === 'skipped' || c.state === 'error' ? `${c.state}${c.note ? `: ${c.note}` : ''}`
-      : `${c.findings ?? 0} problem${c.findings === 1 ? '' : 's'}${c.blocking ? `, ${c.blocking} blocking` : ''}`;
+      : !c.findings && c.note ? c.note : `${c.findings ?? 0} problem${c.findings === 1 ? '' : 's'}${c.blocking ? `, ${c.blocking} blocking` : ''}`;
     L.push(`  ${c.name ?? c.check}: ${what}`);
   }
   if (Object.keys(j.counts).length) L.push(`  so far: ${Object.entries(j.counts).map(([k, v]) => `${v} ${k}`).join(', ')}`);

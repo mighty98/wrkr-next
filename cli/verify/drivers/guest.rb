@@ -4,11 +4,11 @@
 #
 # It loads one file of a checked-out tree, watches what its methods read, gives them functions, calls them, and writes
 # what came back. It decides nothing: which inputs, which sequences and what a difference means is worked out in
-# JavaScript. The clock stands still, chance is seeded, files are written only in the temp folder, no connection leaves
+# JavaScript. The clock moves on by the same each time it is read, chance is seeded, files are written only in the temp folder, no connection leaves
 # this machine and no program starts. A library that is not there is replaced by a stand-in.
 #
 # A symbol is written as a text that begins with a colon (":paid"), as a key of a hash too.
-# Standard library only, Ruby 2.7 or later.
+# Standard library only, Ruby 3.0 or later.
 
 require 'json'
 require 'time'
@@ -22,40 +22,235 @@ require 'securerandom'
 require 'timeout'
 require 'bigdecimal' rescue nil
 
+# An object that has no printed form of its own is printed by its name and what it holds, not by where in memory it is;
+# an error without the lines it came through, as those move with every change of a file.
+module Kernel
+  def to_s = "#<#{Kernel.instance_method(:class).bind_call(self)}>"
+
+  def inspect
+    held = Kernel.instance_method(:instance_variables).bind_call(self)
+    inside = Thread.current[:wrkr_inspected] ||= {}.compare_by_identity
+    return to_s if held.empty?
+    return "#<#{Kernel.instance_method(:class).bind_call(self)} ...>" if inside[self]
+    inside[self] = true
+    begin
+      "#<#{Kernel.instance_method(:class).bind_call(self)} #{held.map { |i| "#{i}=#{instance_variable_get(i).inspect}" }.join(', ')}>"
+    ensure
+      inside.delete(self)
+    end
+  end
+end
+
+class Exception
+  alias wrkr_full_message full_message
+  def full_message(**) = "#{message} (#{self.class})"
+  def backtrace = []
+end
+
 module Wrkr
   IN = $stdin.dup
   OUT = $stdout.dup
   OUT.sync = true
   TROUBLE = $stderr.dup
   JOB = JSON.parse(IN.gets)
+  # An answer goes on a line of its own, behind the key the guest was given. The code that is called does not get that.
+  key = JOB.delete('key')
+  define_singleton_method(:send_line) { |line| OUT.write("\n#{key} #{line}\n") }
   ROOT = File.realpath(JOB['root'])
   TEMP = File.realpath(Dir.tmpdir)
   WORK = File.realpath(Dir.mktmpdir('wrkr-calls-'))
-  START = 1_736_942_400 # 2025-01-15 12:00 UTC
-  SEED = 0x2f6b3a1d
+  START = Rational(JOB['clock']['at'], 1000)
+  STEP = Rational(JOB['clock']['step'], 1_000_000)
+  SEED = JOB['seed']
   REAL_CLOCK = Process.method(:clock_gettime)
 
+  MOST = JOB['most']
+  MOST_ASKED = 5000
+  YIELDS = 300
+
   class Refused < StandardError; end
+  class TooLarge < StandardError; end
 
-  class << self
-    attr_accessor :clock, :asked, :handed, :watching, :said, :dice, :stood_in
+  # What an iterator gave when it was gone through; `ended`: all of it.
+  Yielded = Struct.new(:all, :ended)
+  # A function the code was given: nothing in it is unknown.
+  GIVEN = ObjectSpace::WeakMap.new
 
-    def write(row)
-      OUT.write(JSON.generate(row) + "\n")
+  # The parts of one value, in the order they are met; one that stands in several places is there once. Variables without a
+  # reader stand aside (`kept`): what is not the same there is no difference, and is not the same. `whole`: they are told
+  # among the others.
+  class Parts
+    attr_reader :kept
+
+    def initialize(whole)
+      @whole = whole
+      @kept = []
+      @things = []
+      @at = {}.compare_by_identity
+      @letters = 0
     end
 
+    def all
+      out = []
+      i = 0
+      while i < @things.size
+        raise TooLarge if @things.size > MOST['parts'] || @letters > MOST['letters']
+        out << begin
+          hidden(@things[i]).each { |n| @kept << [i, n, @things[i].instance_variable_get("@#{n}")] }
+          written(@things[i])
+        rescue TooLarge
+          raise
+        rescue StandardError, SystemStackError
+          { '$' => @things[i].class.name.to_s, unread: true }
+        end
+        i += 1
+      end
+      out
+    end
+
+    def part(v)
+      return { '$' => 'stand-in' } if StandIn === v
+      return { '$' => 'probe' } if Probe === v
+      case v
+      when nil, true, false then v
+      when Integer then v.abs <= 2**53 ? v : { '$' => 'bigint', v: v.to_s }
+      # (2.0 is not 2, and JSON does not tell them apart.)
+      when Float then !v.finite? || v.to_s == '-0.0' ? { '$' => v.to_s } : v == v.floor && v.abs <= 2**53 ? { '$' => 'float', v: v } : v
+      when String then text(v)
+      when Symbol then ":#{v}"
+      else
+        n = @at[v] ||= (@things << v).size - 1
+        { '$n' => n }
+      end
+    end
+
+    # A text; one that begins like a symbol says that it is a text, one that is none is told by its bytes.
+    def text(s)
+      @letters += s.size
+      t = s.encoding == Encoding::BINARY ? s.dup.force_encoding('UTF-8') : s.encode('UTF-8')
+      return bytes(s) unless t.valid_encoding?
+      t.start_with?(':') ? { '$' => 'text', v: t } : t
+    rescue EncodingError
+      bytes(s)
+    end
+
+    def bytes(s) = { '$' => 'bytes', v: [s].pack('m0') }
+
+    # Fields by their names; in pairs when a key is no name, or looks like a mark of this protocol.
+    def named(pairs)
+      plain = pairs.all? { |k, _| k.is_a?(Symbol) || k.is_a?(String) && k.valid_encoding? && !k.start_with?('$', ':') }
+      plain ? pairs.to_h { |k, x| [k.is_a?(Symbol) ? ":#{k}" : k, part(x)] } : pairs.map { |k, x| [part(k), part(x)] }
+    end
+
+    def each(all)
+      raise TooLarge if all.size > MOST['parts']
+      all.map { |x| part(x) }
+    end
+
+    def written(v)
+      name = v.class.name.to_s
+      case v
+      when Array then each(v)
+      when Given then named(v.fields.sort)
+      when Hash
+        fields = named(v.to_a)
+        fields.is_a?(Array) ? { '$' => 'Map', v: fields } : fields
+      when Set then { '$' => 'Set', v: each(sorted(v.to_a)) }
+      when Yielded then { '$' => 'iterator', v: each(v.all) }.merge(v.ended ? {} : { rest: Wrkr.cut("what an iterator gives after the first #{v.all.size}") })
+      when Proc, Method, UnboundMethod then { '$' => 'function', name: v.is_a?(Proc) ? '' : v.name.to_s }.merge(GIVEN[v] ? {} : { unread: true })
+      when Module then { '$' => 'class', name: v.name.to_s }
+      when Range then { '$' => 'Range', v: [part(v.begin), part(v.end), v.exclude_end?] }
+      when Exception
+        more = Wrkr.error_fields(v)
+        { '$' => 'Error', name: name, message: part(v.message.to_s) }.merge(more.empty? ? {} : { with: named(more.to_a) })
+      when Time then { '$' => 'Date', v: v.getutc.iso8601(9) }
+      when Date then { '$' => 'Date', v: v.iso8601 }
+      when Regexp then { '$' => 'RegExp', v: v.inspect }
+      when Enumerator then { '$' => 'iterator', unread: true }
+      when Struct then { '$' => name, v: named(v.each_pair.map { |k, x| [k.to_s, x] }) }
+      else shown(v, name)
+      end
+    end
+
+    def held(v) = v.instance_variables.sort.map { |i| i.to_s.delete('@') }
+    def reader?(v, n) = v.respond_to?(n) && v.method(n).arity.zero?
+
+    # The variables of an object that `written` says nothing of. (A set is told by its entries.)
+    def hidden(v)
+      case v
+      when Given, Set, Module then []
+      when Array, Hash, Struct, Range, Regexp, Time, Date then @whole ? [] : held(v)
+      else @whole ? [] : held(v).reject { |n| reader?(v, n) }
+      end
+    end
+
+    # An object by what it shows: its variables that it has a reader for, or else its text.
+    def shown(v, name)
+      fields = held(v).select { |n| @whole || reader?(v, n) }
+      return { '$' => name, v: named(fields.map { |n| [n, v.instance_variable_get("@#{n}")] }) } unless fields.empty?
+      return { '$' => name, v: part(v.to_s) } if v.class.instance_method(:to_s).owner != Kernel
+      built_in?(v.class) ? { '$' => name, unread: true } : { '$' => name, v: {} }
+    end
+
+    # A class of Ruby itself, written in C: what its objects hold is not in variables.
+    def built_in?(c) = c != Object && c.name && Object.const_source_location(c.name) == []
+
+    # The entries of a set, which are the same in any order, always in one: by what they are.
+    def sorted(all)
+      # (A set in a set in a set: from there on as they come, or one that holds itself would never end.)
+      return all if (@@sorting ||= 0) > 2
+      @@sorting += 1
+      begin
+        all.sort_by { |x| JSON.generate(Wrkr.ser(x)) }
+      ensure
+        @@sorting -= 1
+      end
+    end
+  end
+
+  class << self
+    attr_accessor :begun, :fails, :clock, :asked, :handed, :watching, :reading, :said, :dice, :stood_in
+
+    # A mark (marks.js) was passed.
+    def ran(n) = (@ran ||= {})[n] = true
+
+    def write(row)
+      row = row.merge(ran: @ran.keys) if (row.key?(:input) || row.key?(:loaded)) && @ran && !@ran.empty?
+      @ran = nil
+      send_line(JSON.generate(row))
+    end
+
+    # What the clock says, and that moves it on.
+    def now = self.clock += STEP
+
     def again
-      self.clock = START
+      self.clock = @begins || START
       self.asked = []
+      self.begun = []
+      self.fails = []
       self.dice = Random.new(SEED)
       Kernel.srand(SEED)
     end
 
     def note(name, args)
-      asked << { call: name, with: args.map { |a| ser(a) } } if !watching && asked.size < 5000
+      return if watching || reading || asked.size > MOST_ASKED
+      asked << (asked.size < MOST_ASKED ? { call: name, with: args.map { |a| ser(a) } } : cut("what it asked after the first #{MOST_ASKED} questions"))
     end
 
     # ---- what the code may not do
+
+    # The errors that stand for something called code is kept from, while the file is loaded.
+    def held(error)
+      (@held ||= []) << error unless @loaded
+      error
+    end
+
+    # What the loading was kept from, and whether that is what ended it.
+    def held_in_loading(error = nil)
+      said = (@held ||= []).map(&:message)
+      error = error.cause while error && @held.none? { |h| h.equal?(error) }
+      error ? said + ['the end of the loading'] : said
+    end
 
     def inside?(path)
       at = File.expand_path(path.respond_to?(:to_path) ? path.to_path : path.to_s, WORK)
@@ -67,76 +262,69 @@ module Wrkr
     end
 
     def may(path)
-      raise Errno::EACCES, "#{path} (the wrkr lets called code write only in its temp folder)" unless inside?(path)
+      raise held(Errno::EACCES.new("#{path} (the wrkr lets called code write only in its temp folder)")) unless inside?(path)
     end
 
     def leave(host, port)
       return if [nil, '', 'localhost', '127.0.0.1', '::1', '0.0.0.0'].include?(host)
       note('connect', [host.to_s, port])
-      raise Errno::ECONNREFUSED, 'no network while the wrkr calls code'
+      raise held(Errno::ECONNREFUSED.new('no network while the wrkr calls code'))
     end
 
     def program(args)
       note('start a program', args.reject { |a| a.is_a?(Hash) })
-      raise Errno::ENOENT, 'the wrkr starts no program for called code'
+      raise held(Errno::ENOENT.new('the wrkr starts no program for called code'))
     end
 
     # ---- what came back
 
     def clean(text) = text.dup.force_encoding('UTF-8').scrub
 
-    def ser(v, stack = [], d = 0)
-      return { '$' => 'stand-in' } if StandIn === v
-      return { '$' => 'probe' } if Probe === v
-      case v
-      when nil, true, false then return v
-      when Integer then return v.abs <= 2**53 ? v : { '$' => 'bigint', v: v.to_s }
-      when Float then return v.finite? ? v : { '$' => v.to_s }
-      when String then return v.encoding == Encoding::BINARY && !v.ascii_only? ? { '$' => 'bytes', v: [v[0, 6000]].pack('m0') } : clean(v.size > 20_000 ? "#{v[0, 20_000]}...(#{v.size})" : v)
-      when Symbol then return ":#{v}"
-      when Proc, Method, UnboundMethod then return { '$' => 'function', name: v.is_a?(Proc) ? '' : v.name.to_s }
-      when Module then return { '$' => 'class', name: v.name.to_s }
+    # What takes the place of something that is not told whole: never the same as anything.
+    def cut(why) = { '$' => 'more', why: why, unread: true }
+
+    # A value is written whole, as a list of its parts, each once (value.js says how it reads).
+    def ser(v, whole = false)
+      parts = Parts.new(whole)
+      first = parts.part(v)
+      return first unless first.is_a?(Hash)
+      return { '$all' => [first] } unless first.key?('$n')
+      was, self.reading = reading, true
+      begin
+        all = parts.all
+        { '$all' => all }.merge(parts.kept.empty? ? {} : { aside: { private: ser(parts.kept, true) } })
+      rescue TooLarge
+        { '$all' => [cut('a value too large to be written down')] }
+      ensure
+        self.reading = was
       end
-      @parts = d.zero? ? 0 : @parts + 1
-      return { '$' => 'deep' } if d > 10 || @parts > 2000 # (things that point at each other have no end)
-      return { '$' => 'circular' } if stack.any? { |x| x.equal?(v) }
-      stack += [v]
-      case v
-      when Array then v.first(500).map { |x| ser(x, stack, d + 1) }
-      when Given then v.fields.sort.to_h.transform_values { |x| ser(x, stack, d + 1) }
-      when Hash then v.first(300).to_h { |k, x| [k.is_a?(String) ? k : k.is_a?(Symbol) ? ":#{k}" : k.inspect, ser(x, stack, d + 1)] }
-      when Set then { '$' => 'Set', v: v.first(300).map { |x| ser(x, stack, d + 1) }.sort_by(&:to_json) }
-      when Range then { '$' => 'Range', v: v.inspect }
-      when Exception then { '$' => 'Error', name: v.class.name, message: clean(v.message.to_s) }
-      when Time then { '$' => 'Date', v: v.utc.iso8601(3) }
-      when Date then { '$' => 'Date', v: v.iso8601 }
-      when Regexp then { '$' => 'RegExp', v: v.source }
-      when Enumerator then { '$' => 'iterator', v: v.first(300).map { |x| ser(x, stack, d + 1) } }
-      when Struct then { '$' => v.class.name.to_s, v: v.to_h.to_h { |k, x| [k.to_s, ser(x, stack, d + 1)] } }
-      else shown(v, stack, d)
-      end
-    rescue StandardError
-      { '$' => v.class.name.to_s, v: 'unreadable' }
     end
 
-    # What an object shows: its variables that it has a reader for.
-    def shown(v, stack, d)
-      own = v.class.instance_method(:to_s).owner != Kernel || !v.instance_variables.any?
-      fields = v.instance_variables.sort.select { |i| v.respond_to?(i.to_s.delete('@')) && v.method(i.to_s.delete('@')).arity.zero? }
-      return { '$' => v.class.name.to_s, v: clean(v.to_s) } if fields.empty? && own && !v.to_s.start_with?('#<')
-      { '$' => v.class.name.to_s, v: fields.to_h { |i| [i.to_s.delete('@'), ser(v.instance_variable_get(i), stack, d + 1)] } }
+    # An answer written down: what that takes is not the code's time.
+    def read(value)
+      bounded(30) { ser(value) }
+    rescue Stop
+      { '$all' => [cut('a value that takes too long to be read')] }
+    end
+
+    # What an error carries beside its message: what it has a reader for, and its cause.
+    def error_fields(e)
+      own = e.instance_variables.map { |i| i.to_s.delete('@') }.sort
+      more = own.to_h { |n| [n, e.instance_variable_get("@#{n}")] }
+      more['cause'] = e.cause if e.cause
+      more
     end
 
     def fault(e)
-      message = e.message.to_s.lines.first.to_s.strip
-      { name: e.class.name, message: clean(message)[0, 2000] }
+      more = error_fields(e)
+      { name: e.class.name, message: clean(e.message.to_s) }.merge(more.empty? ? {} : { with: ser(more) })
     end
 
     # ---- what the code is given
 
     def given(spec)
       name, answers, used = spec['$f'], spec['a'] || [], 0
-      lambda do |*args, **kw, &block|
+      fn = lambda do |*args, **kw, &block|
         x = answers[[used, answers.size - 1].min] unless answers.empty?
         used += 1
         raise "#{name} was called more than 1000 times" if used > 1000
@@ -152,6 +340,7 @@ module Wrkr
         raise "#{name} failed" if x.is_a?(Hash) && x['$throw'] == 1
         revive(x)
       end
+      GIVEN[fn] = fn
     end
 
     def symbol(text) = text =~ /\A:[A-Za-z_]\w*[?!=]?\z/ ? text[1..].to_sym : text
@@ -210,19 +399,49 @@ module Wrkr
 
     def settle(v)
       return v if Probe === v
-      v.is_a?(Enumerator) || (defined?(Enumerator::Lazy) && v.is_a?(Enumerator::Lazy)) ? v.first(300).each : v
+      return v unless v.is_a?(Enumerator)
+      all = v.first(YIELDS + 1)
+      Yielded.new(all.first(YIELDS), all.size <= YIELDS)
     end
 
     def bounded(seconds, &block) = Timeout.timeout(seconds, Stop, &block)
 
     # ---- one call
 
+    # A thread that a call does not wait for is part of what it does. All of them get this long; then they are said to go on.
+    LATER = 0.25
+
+    # What ended the wait, when something still goes on.
+    def afterwards
+      till = Process.clock_gettime(Process::CLOCK_MONOTONIC, held: false) + LATER
+      goes_on = nil
+      while (t = begun.shift)
+        begin
+          next if t.join([till - Process.clock_gettime(Process::CLOCK_MONOTONIC, held: false), 0].max)
+          goes_on = 'time'
+          t.kill
+        rescue Exception => e
+          fails << fault(e)
+        end
+      end
+      goes_on
+    end
+
+    # The threads of this call from here on. (The first call with a limit begins one of Ruby's own.)
+    def from_here
+      self.begun = []
+      self.fails = []
+      yield
+    end
+
     def files
-      Dir.glob('**/*', File::FNM_DOTMATCH, base: WORK).reject { |f| f.end_with?('.') && File.basename(f) =~ /\A\.\.?\z/ }.sort.first(40).to_h do |f|
+      size = 0
+      Dir.glob('**/*', File::FNM_DOTMATCH, base: WORK).reject { |f| f.end_with?('.') && File.basename(f) =~ /\A\.\.?\z/ }.sort.to_h do |f|
         full = File.join(WORK, f)
         next ["#{f}/", 'folder'] if File.directory?(full)
-        b = File.binread(full, 6000).to_s
-        [f, b.include?("\0") ? { '$' => 'bytes', size: File.size(full) } : clean(b)]
+        next [f, cut('files too large to be compared')] if (size += File.size(full)) > MOST['letters']
+        b = File.binread(full).force_encoding('UTF-8')
+        [f, b.include?("\0") || !b.valid_encoding? ? { '$' => 'bytes', size: b.bytesize, v: [b].pack('m0') } : b]
       end
     end
 
@@ -230,19 +449,28 @@ module Wrkr
       again
       said.truncate(0)
       said.rewind
+      answer = nil
       row = begin
-        { ok: true, value: bounded(seconds) { ser(settle(yield)) } }
+        answer = bounded(seconds) { from_here { settle(yield) } }
+        { ok: true, value: read(answer) }
       rescue Stop then { timeout: true }
       rescue SystemExit, NoMemoryError, ScriptError, StandardError, SystemStackError => e then { ok: false, error: fault(e) }
       rescue UncaughtThrowError => e then { ok: false, error: fault(e) }
       end
       if effects && !row[:timeout]
+        some = !begun.empty?
+        goes_on = afterwards
+        now = read(answer) if some && row[:ok]
         left = files
         row[:effects] = { args: args.map { |a| ser(a.equal?(ABSENT) ? nil : a) } }
+        row[:effects][:goesOn] = goes_on if goes_on
+        row[:effects][:fails] = fails unless fails.empty?
+        row[:effects][:after] = now if now && now != row[:value]
         row[:effects][:calls] = asked unless asked.empty?
         row[:effects][:files] = left unless left.empty?
       end
-      text = clean(said.string)[0, 20_000]
+      text = clean(said.string)
+      return row.merge(rest: cut('what it printed is too long to be compared')) if text.size > MOST['letters']
       row[:printed] = text unless text.empty?
       row
     end
@@ -259,10 +487,11 @@ module Wrkr
       self.watching = true
       begin
         again
-        bounded(1.5) { yield w }
+        bounded(1.5) { from_here { yield w } }
       rescue Stop, SystemExit, ScriptError, StandardError, SystemStackError, UncaughtThrowError
         nil # (what it read so far counts)
       end
+      afterwards # (what it reads later counts too)
       { shape: w.root, trace: w.trace }
     ensure
       self.watching = false
@@ -286,6 +515,13 @@ module Wrkr
 
     # ---- what is asked of it
 
+    # The files with marks are read with them.
+    def read_with_marks
+      texts = (JOB['marked'] || {}).transform_keys { |p| File.realpath(File.join(ROOT, p)) }
+      return if texts.empty?
+      RubyVM::InstructionSequence.define_singleton_method(:load_iseq) { |path| (text = texts[path]) && RubyVM::InstructionSequence.compile(text, path, path) }
+    end
+
     def load_file(path)
       full = File.join(ROOT, path)
       Kernel.require(full)
@@ -307,8 +543,8 @@ module Wrkr
       self.handed = {}
       f, params = target(path)
       answer = apply(f, params, args)
-      own = answer.is_a?(Proc) || answer.is_a?(Method) ? { '()' => answer } : answer.is_a?(Hash) ? answer.select { |_, v| v.is_a?(Proc) }.transform_keys { |k| ser(k) } : {}
-      [own.merge(handed), -> { ser([answer, args.map { |a| a.equal?(ABSENT) ? nil : a }]) }]
+      own = answer.is_a?(Proc) || answer.is_a?(Method) ? { '()' => answer } : answer.is_a?(Hash) ? answer.select { |_, v| v.is_a?(Proc) }.transform_keys { |k| k.is_a?(Symbol) ? ":#{k}" : k.to_s } : {}
+      [own.merge(handed), -> { [ser(answer), args.map { |a| ser(a.equal?(ABSENT) ? nil : a) }] }]
     end
 
     def fresh(op)
@@ -333,10 +569,13 @@ module Wrkr
       again
       begin
         f = @use.call(op['step'])
-        row.merge!(ok: true, value: bounded(1) { ser(settle(apply(f, f.parameters, args))) })
+        row.merge!(ok: true, value: read(bounded(1) { from_here { settle(apply(f, f.parameters, args)) } }))
       rescue Stop then row[:timeout] = true
       rescue SystemExit, ScriptError, StandardError, SystemStackError => e then row[:error] = fault(e)
       end
+      goes_on = afterwards unless row[:timeout]
+      row[:goesOn] = goes_on if goes_on
+      row[:fails] = fails unless fails.empty?
       row.merge(asked: asked, state: @state.call)
     end
 
@@ -417,6 +656,7 @@ module Wrkr
       $VERBOSE = nil
       self.stood_in = []
       self.handed = {}
+      read_with_marks
       (JOB['roots'] || []).each { |d| $LOAD_PATH.unshift(File.join(ROOT, d)) }
       again
       Hold.install
@@ -424,18 +664,20 @@ module Wrkr
         begin
           load_file(JOB['file'])
         rescue SystemExit, ScriptError, StandardError => e
-          return write(load: fault(e))
+          return write(load: fault(e), held: held_in_loading(e))
         end
       end
       write(stoodIn: stood_in.first(8)) unless stood_in.empty?
-      write(loaded: true)
+      write(loaded: true, held: held_in_loading)
+      @loaded = true
+      @begins = clock.ceil(3) # (on a whole millisecond: how much of one the loading took says nothing)
       Dir.chdir(WORK)
       n = 0
       while (line = IN.gets)
         begin
           reply(n, JSON.parse(line))
         rescue StandardError => e
-          TROUBLE.puts(e.full_message) if ENV['WRKR_DEBUG']
+          TROUBLE.puts(e.wrkr_full_message) if ENV['WRKR_DEBUG']
           write(call: n, input: 0, ok: false, error: fault(e))
         end
         write(done: n)
@@ -703,11 +945,19 @@ module Wrkr
     WRITES = /[wa+]/.freeze
 
     def self.install
-      at = -> { Wrkr.clock }
+      at = -> { Wrkr.now }
       Time.singleton_class.prepend(Module.new { define_method(:now) { |**kw| Time.at(at.call, **kw) }; define_method(:new) { |*a, **kw| a.empty? ? Time.at(at.call) : super(*a, **kw) } })
       Date.singleton_class.prepend(Module.new { define_method(:today) { |*| Time.at(at.call).to_date } })
       DateTime.singleton_class.prepend(Module.new { define_method(:now) { |*| Time.at(at.call).to_datetime } })
-      Process.singleton_class.prepend(Module.new { define_method(:clock_gettime) { |id = nil, unit = :float_second| t = at.call - START + 1000; unit.to_s.start_with?('milli') ? t * 1000 : unit.to_s.start_with?('nano') ? t * 1_000_000_000 : unit.to_s.start_with?('micro') ? t * 1_000_000 : unit.to_s.start_with?('float') ? t.to_f : t } })
+      parts = { 'second' => 1, 'millisecond' => 1000, 'microsecond' => 1_000_000, 'nanosecond' => 1_000_000_000 }
+      Process.singleton_class.prepend(Module.new do
+        define_method(:clock_gettime) do |id = nil, unit = :float_second, held: true|
+          next super(id, unit) unless held
+          # (Every other clock counts from some start of its own.)
+          t = (at.call - (id == Process::CLOCK_REALTIME ? 0 : START - 1000)) * parts.fetch(unit.to_s.delete_prefix('float_'))
+          unit.to_s.start_with?('float_') ? t.to_f : t.floor
+        end
+      end)
       kernel = Module.new do
         define_method(:sleep) { |s = 0| Wrkr.note('sleep', [s]); Wrkr.clock += s; s.to_i }
         %i[system spawn exec `].each { |name| define_method(name) { |*args| Wrkr.program(args) } }
@@ -720,6 +970,9 @@ module Wrkr
           false
         end
       end
+      # (What ends a thread is told as a failure of the call, without the place in memory that Ruby prints with it.)
+      Thread.report_on_exception = false
+      Thread.singleton_class.prepend(Module.new { %i[new start fork].each { |name| define_method(name) { |*a, **kw, &b| super(*a, **kw, &b).tap { |t| Wrkr.begun << t } } } })
       Object.prepend(kernel)
       Kernel.singleton_class.prepend(kernel)
       Process.singleton_class.prepend(Module.new { define_method(:spawn) { |*a| Wrkr.program(a) }; define_method(:kill) { |*| raise Errno::EPERM } })
@@ -764,7 +1017,7 @@ end
 begin
   Wrkr.main
 rescue Exception => e # rubocop:disable Lint/RescueException
-  Wrkr::TROUBLE.puts(e.full_message) if ENV['WRKR_DEBUG']
+  Wrkr::TROUBLE.puts(e.wrkr_full_message) if ENV['WRKR_DEBUG']
 ensure
   begin
     Dir.chdir(Wrkr::TEMP)

@@ -2,12 +2,12 @@
 //
 // All that is decided is decided here in JavaScript, once: which inputs (calls.js), which sequences (play.js), what a
 // difference is and how it is said. A guest is a program in the language of the code. It loads the code, watches what a
-// function reads, gives it functions, calls it, and writes down what came back. It holds the clock and chance still,
-// lets nothing out to the network and nothing written outside the temp folder.
+// function reads, gives it functions, calls it, and writes down what came back. It holds chance still, moves
+// the clock on by the same each time it is read, lets nothing out to the network and nothing written outside the temp folder.
 //
-// The guest reads one JSON object per line. The first says where: { root, home, file, timeoutMs, ... } (`home` has the
-// installed libraries). Then questions:
-//   { path, method?, inputs: [text] }                call it with each input, twice on the same objects
+// The guest reads one JSON object per line. The first says where: { key, root, home, file, seed, clock, timeoutMs, most, marked?, ... } (`home` has
+// the installed libraries, `marked` the files that are read with marks in them: { path: text }, or their places, marks.js). Then questions:
+//   { path, method?, construct?, inputs: [text] }     call it (or make an object of it) with each input, twice on the same objects
 //   { path, method?, ctor?, inner?, make?, shape, turns? }   watch it: what does it read of its arguments?
 //   { path, fresh: 'module'|'instance'|'answer', make? }   a fresh copy of what is used in a sequence
 //   { step: name, args }                             use one function of that copy
@@ -19,15 +19,23 @@
 // another, { ..., turn: [which, value] }: then it is the first call that is given something else than before;
 // its answer says what was `given`, and the plain `values` in the test.
 //
-// It answers in JSON lines: { work } its temp folder; { load: error } or { stoodIn: [names] }? { loaded }; then for question n
-//   { call: n, input: i, ok, value | error | timeout, printed?, effects?: { calls, files, args }, again? }
+// It answers in JSON lines, each on a line of its own behind the key it was given and a space. The code it calls does not get
+// that key: what else comes that way, that code wrote, and the answer it stands before is not taken for a whole one.
+// First { work } its temp folder (the JavaScript guest is given one); { load: error } or { stoodIn: [names] }? { loaded }; then for question n
+//   { call: n, input: i, ok, value | error | timeout, printed?, effects?: { calls, files, args, fails?, after?, goesOn? }, again?, lacks? }
+//     (fails: errors nobody caught; after: the answer, when it is another one later; goesOn: 'timers' or 'time', what ended the wait for something it
+//     began)
 //   { call: n, input: 0, shape, arity, trace? }     { call: n, missing }
 //   { call: n, input: 0, state } or { ..., step: { call, given, value | error | timeout, asked, state, idle? } }
 //     (idle: it asked for nothing and changed nothing, not even what others cannot see)
+//     (lacks: what its answers cannot have here, as a mark each: something the language itself refused, or a library that is not loaded)
 //   { call: n, input: i, came: [how often] }     (a probe that fails: `within`, when it was the project's code that failed)
-// and { done: n }. Places, addresses and traces in it are made alike by the one who asks.
+// and { done: n }. An answer, and `loaded`, also says which marks were passed on the way: `ran: [number]`. The places of the checkout and of the temp folder in it are made alike by the one who asks.
 //
-// Values are JSON; what JSON has no word for is { $: kind, v }. An argument may also be { $f: name, a: [answers] }, a
+// A value comes back whole, as a list of its parts (value.js says how it reads). Nothing in it says where in memory a
+// thing is: an object without a printed form of its own is written by its name and what it holds, an error without the
+// lines it came through. What cannot be read, and what is larger than `most` says, is marked as unread; private fields, and
+// the order of fields where that says nothing by itself, stand apart from the rest. An argument may also be { $f: name, a: [answers] }, a
 // function that notes each call and answers in turn (the last answer for good; { $throw: 1 } fails, { $later: x } is
 // awaited); { $o: fields } an object with fields where { } is a dictionary, { $is: class, $o } one of that class;
 // { $t } a tuple, { $b } bytes, { $s } a set, { $m } a dictionary with other keys; { $u: 1 } nothing given.
@@ -38,13 +46,16 @@
 
 import { PYTHON_CODE } from '../../../engine/reading/prompts.js';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { typescriptPath } from './calls.js';
 import { buildGo } from './guest-go.js';
 import { buildJava, jdk } from './guest-java.js';
+import { asideOf, nameAside, shortText, told } from './value.js';
 
 // (new URL: infra/pack-closure.mjs sees them, so a package without these files is never published.)
 const FILE = {
@@ -101,7 +112,7 @@ function rubyRoots(root) {
   return [...new Set(files.map((f) => /^(?:.*?\/)?(?:lib|app\/[^/]+)(?=\/)/.exec(f)?.[0]).filter(Boolean))];
 }
 /** Ruby, with the project's own libraries when they are installed. */
-const ruby = (home) => (!answers('ruby', ['-e', 'exit RUBY_VERSION >= "2.7"']) ? null : existsSync(join(home, 'Gemfile')) && spawnSync('bundle', ['check'], { cwd: home, windowsHide: true }).status === 0 ? ['bundle', 'exec', 'ruby'] : ['ruby']);
+const ruby = (home) => (!answers('ruby', ['-e', 'exit RUBY_VERSION >= "3.0"']) ? null : existsSync(join(home, 'Gemfile')) && spawnSync('bundle', ['check'], { cwd: home, windowsHide: true }).status === 0 ? ['bundle', 'exec', 'ruby'] : ['ruby']);
 
 /** The Python of the project: its own virtual environment, the one that is active, or the system's. */
 function python(root) {
@@ -114,16 +125,28 @@ function python(root) {
 }
 
 /**
+ * What Node holds back for a whole process, whatever way the code in it takes: it writes in one folder and starts no program, no
+ * thread and no library in machine code. Its database writes where it likes, so called code does not get it. Null: this Node
+ * cannot hold that back.
+ */
+const HOLDS = (() => {
+  const has = (f) => process.allowedNodeEnvironmentFlags.has(f), on = ['--permission', '--experimental-permission'].find(has), db = has('--no-experimental-sqlite');
+  return on && (db || !isBuiltin('node:sqlite')) ? [on, '--no-warnings', '--allow-fs-read=*', ...(db ? ['--no-experimental-sqlite'] : [])] : null;
+})();
+
+/**
  * How each guest is started: `find` its tools (`home` is the checkout whose environment is used: the base's side borrows
- * head's), then `start` gives the command, built first where the language is compiled.
+ * head's), then `start` gives the command, built first where the language is compiled. `flags`: arguments of the command for the
+ * n-th try, `own`: it is held in a folder that is made for it.
  */
 const GUESTS = {
-  ecma: { find: () => process.execPath, start: (node) => [node, [FILE.ecma]], env: { NODE_OPTIONS: '', NODE_ENV: 'test' }, facts: (root) => ({ ts: typescriptPath(), workspaces: workspacesOf(root) }) },
-  python: { find: python, start: (at) => [at, ['-W', 'ignore', FILE.python]], env: { PYTHONHASHSEED: '0', PYTHONPATH: '', PYTHONSTARTUP: '', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, facts: (root) => ({ roots: pythonRoots(root) }), missing: 'Python 3.8 or later is not installed' },
-  go: { find: () => (answers('go', ['version']) ? 'go' : null), start: async (_, root, file) => [await buildGo(root, file), []], built: 'folder', env: { GODEBUG: 'randautoseed=0,randseednop=0' }, missing: 'Go is not installed' },
-  ruby: { find: ruby, start: ([command, ...args], root, file, home) => [command, [...args, '-W0', FILE.ruby], { BUNDLE_GEMFILE: join(home, 'Gemfile') }], facts: (root) => ({ roots: rubyRoots(root) }), missing: 'Ruby 2.7 or later is not installed' },
+  ecma: { find: () => HOLDS && process.execPath, start: (node) => [node, [FILE.ecma]], flags: (n, dir) => [...HOLDS, `--allow-fs-write=${dir}`, `--diagnostic-dir=${dir}`], own: true, missing: `Node ${process.versions.node} cannot keep called code from writing to other folders (a newer one can)`, env: { NODE_OPTIONS: '', NODE_ENV: 'test' }, facts: (root) => ({ ts: typescriptPath(), workspaces: workspacesOf(root) }) },
+  python: { find: python, start: (at) => [at, ['-W', 'ignore', FILE.python]], env: { PYTHONPATH: '', PYTHONSTARTUP: '', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, facts: (root) => ({ roots: pythonRoots(root) }), missing: 'Python 3.8 or later is not installed' },
+  go: { find: () => (answers('go', ['version']) ? 'go' : null), start: async (_, root, file, home, marked) => [await buildGo(root, file, marked), []], built: 'folder', env: { GODEBUG: 'randautoseed=0,randseednop=0' }, tried: (n) => ({ GOMAXPROCS: String(n) }), missing: 'Go is not installed' },
+  ruby: { find: ruby, start: ([command, ...args], root, file, home) => [command, [...args, '-W0', '--disable=did_you_mean,error_highlight', FILE.ruby], { BUNDLE_GEMFILE: join(home, 'Gemfile') }], facts: (root) => ({ roots: rubyRoots(root) }), missing: 'Ruby 3.0 or later is not installed' },
   php: { find: () => (answers('php', ['-r', 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);']) ? 'php' : null), start: (at) => [at, ['-d', 'display_errors=0', '-d', 'opcache.enable_cli=0', FILE.php]], facts: (root) => ({ files: phpClasses(root) }), missing: 'PHP 8.1 or later is not installed' },
-  java: { find: jdk, start: (_, root, file, home) => buildJava(root, home, file), built: 'file', missing: 'no JDK (11 or later) is installed' },
+  // (In the first try all objects have the same number for their place in memory, else each another one: the order of a set hangs on it.)
+  java: { find: jdk, flags: (n) => ['-XX:+IgnoreUnrecognizedVMOptions', '-XX:+UnlockExperimentalVMOptions', `-XX:hashCode=${n ? 0 : 2}`, ...(n ? [`-Djava.util.concurrent.ForkJoinPool.common.parallelism=${n}`] : [])], start: (_, root, file, home, marked) => buildJava(root, home, file, marked), built: 'file', missing: 'no JDK (11 or later) is installed' },
 };
 export const SPOKEN = Object.keys(GUESTS);
 /**
@@ -150,83 +173,120 @@ export const forget = () => kept.clear();
 const toolsOf = (lang, home) => once(`tools ${lang} ${home}`, () => GUESTS[lang].find(home));
 const factsOf = (lang, root) => once(`facts ${lang} ${root}`, () => GUESTS[lang].facts?.(root));
 /** The command of a guest: one for all files, or one built for a file or its folder. */
-const commandOf = (lang, home, root, file) => { const G = GUESTS[lang]; return once(`command ${lang} ${G.built ? `${root} ${G.built === 'file' ? file : posix.dirname(file)}` : home}`, async () => G.start(toolsOf(lang, home), root, file, home)); };
+const commandOf = (lang, home, root, file, marked) => { const G = GUESTS[lang]; return once(`command ${lang} ${G.built ? `${root} ${G.built === 'file' ? file : posix.dirname(file)} ${!!marked}` : home}`, async () => G.start(toolsOf(lang, home), root, file, home, marked)); };
 /** Why code in a language cannot be called here, or null. */
 export const unable = (lang, home) => (toolsOf(lang, home) ? null : GUESTS[lang].missing);
 
-// What a program says of where it runs, and nothing of what it does: the places of the checkout and of the temp folder,
-// addresses of objects, the lines of a trace. The two versions run in different places, so all of it reads the same.
-const NOISE = {
-  ecma: [], python: [[/\bat 0x[0-9A-Fa-f]+/g, 'at 0x0']], go: [[/\b0x[0-9a-f]{6,}/g, '0x0']], java: [[/@[0-9a-f]{5,8}\b/g, '@0'], [/(\$\$Lambda)[^\s@"]*/g, '$1']], ruby: [[/0x[0-9a-f]{8,}/g, '0x0']], php: [[/#\d+ \(/g, '#0 (']],
-};
-const TRACE = { python: /^ {2}File ".*", line \d+(?:, in .*)?\n(?: {4}.*\n)*/gm, java: /^\s+at [\w.$/<>]+\(.*\)\n/gm, ruby: /^\s*from .*:\d+:in .*\n/gm };
+// What a guest writes down of one value, or of all that was printed, or of all files of a call. Said where it is not enough.
+const MOST = { parts: 1_000_000, letters: 32_000_000 };
+// Letters of what was printed, or of one file, that are kept to be shown.
+const SHOWN = 6000;
+
 /** A path as it can stand in a line of JSON: as it is, with the other slashes, and quoted once more. */
 const written = (p) => { const one = JSON.stringify(p).slice(1, -1); return [JSON.stringify(one).slice(1, -1), one, p.split(sep).join('/')]; };
 const real = (p) => { try { return realpathSync.native(p); } catch { return p; } };
-const placesOf = (work, root) => [[work, '<tmp>'], [root, '<root>'], [tmpdir(), '<root>']].flatMap(([p, as]) => [...new Set([p, real(p)])].flatMap(written).map((x) => [x, as]));
-/** What was printed or written into a file, as it reads: without colours and traces. */
-// eslint-disable-next-line no-control-regex
-const readable = (text, lang) => { const t = text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r\n/g, '\n'); return TRACE[lang] ? t.replace(TRACE[lang], '') : t; };
-/** The answer to one input, with what it printed and left behind made readable. */
-function tidy(r, lang) {
-  const { printed, ...rest } = r, said = printed ? readable(printed, lang).trim().slice(0, 4000) : '';
-  for (const [f, text] of Object.entries(rest.effects?.files ?? {})) if (typeof text === 'string') rest.effects.files[f] = readable(text, lang);
-  if (rest.again) rest.again = tidy(rest.again, lang);
-  return said ? { ...rest, printed: said } : rest;
+const placesOf = (work, root, ...more) => [[work, '<tmp>'], ...more, [root, '<root>'], [tmpdir(), '<the temp folder>']].flatMap(([p, as]) => [...new Set([p, real(p)])].flatMap(written).map((x) => [x, as]));
+/**
+ * An answer of a guest as it is kept (value.js): short enough to be told, with `unread`, the names of what in it nobody can
+ * read, and `aside`, a mark for each kind of thing in it that is not for others to see.
+ */
+export function tidy(row) {
+  const unread = new Set(), aside = {};
+  const keep = (x) => {
+    if (x === null || typeof x !== 'object') return x;
+    if (Array.isArray(x)) return x.map(keep);
+    if (Array.isArray(x.$all)) { for (const [kind, mark] of asideOf(x, unread)) (aside[kind] ??= []).push(mark); return told(x, unread); }
+    const { unread: not, ...said } = x;
+    if (not === true && typeof x.$ === 'string') unread.add(x.why ?? x.$); else if ('unread' in x) said.unread = not;
+    return nameAside(x, Object.fromEntries(Object.entries(said).map(([k, y]) => [k, keep(y)])));
+  };
+  const texts = (r) => {
+    if (typeof r.printed === 'string') r.printed = shortText(r.printed, SHOWN);
+    for (const [f, x] of Object.entries(r.effects?.files ?? {})) r.effects.files[f] = typeof x === 'string' ? shortText(x, SHOWN) : x.v ? { ...x, v: shortText(x.v, SHOWN) } : x;
+    if (r.again) texts(r.again);
+    return r;
+  };
+  const kept = texts(keep(row));
+  // (Where the time ended the wait, how far it had come is chance.)
+  if (kept.step?.goesOn === 'time') { delete kept.step.goesOn; unread.add('what still goes on after a call'); }
+  return { ...kept, ...(unread.size ? { unread: [...unread] } : {}), ...(Object.keys(aside).length ? { aside } : {}) };
 }
+
+/** Something came where the answers come, and the guest did not send it. */
+const STRANGE = { $: 'more', why: 'what the code wrote where the answers go', unread: true };
 
 /** Where the time went, by what was asked (only kept when WRKR_DEBUG is set). */
 export const spent = {};
 
 /**
+ * What chance is made from in a guest. Another one shows what of an answer is chance; where two things can come out, every
+ * second try shows nothing, so there are several. All else that no version decides is another one in each try as well: the
+ * time it begins (month, day of the week, hour, minute, second), how fast its clock goes, and how many threads share the work.
+ */
+export const SEEDS = [0x2f6b3a1d, 0x51c8e97b, 0x1b873593, 0x64e6546b, 0x3c6ef372, 0x5be0cd19, 0x428a2f98, 0x71374491];
+// Milliseconds from the start of one try to that of the next: 47 days, 5 hours, 13 minutes and 7.123 seconds.
+const APART = ((47 * 24 + 5) * 60 + 13) * 60_000 + 7_123;
+/** The clock of a guest: when it begins (`at`, in ms), and by how much it moves on each time it is read (`step`, in microseconds), so that
+ * what waits for a time gets there. Less than a millisecond: a time that is counted in those does not hang on how often it was asked for. */
+const clockOf = (n) => ({ at: Date.UTC(2025, 0, 15, 12) + n * APART, step: [100, 10, 300, 30][n % 4] });
+
+/**
  * A guest at work, once it is started. `ask(question, ms)` resolves to its lines, or to null once it has stopped; it is
  * stopped when it takes longer than `limitMs` in all, or `ms` for this one question. `about` is what there is to say of
- * it: { load, stoodIn, killed, spoke }.
+ * it: { load, stoodIn, killed, spoke, ended (with what), ran (while it was loaded) }.
  */
-export async function open({ lang = 'ecma', root, home = root, file, timeoutMs = 3000, limitMs = 150_000 }) {
+export async function open({ lang = 'ecma', root, home = root, file, marked, seed = SEEDS[0], timeoutMs = 3000, limitMs = 150_000 }) {
   let command, args, more;
   // (Code that does not build is code that does not load.)
-  try { [command, args, more] = await commandOf(lang, home, root, file); } catch (e) { return { ask: async () => null, count: () => 0, lines: () => [], over: () => true, about: { load: { name: 'Error', message: e.message }, stoodIn: [], killed: false, spoke: true }, end: async () => {} }; }
-  const child = spawn(command, args, { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', process.env.WRKR_DEBUG ? 'inherit' : 'ignore'], env: { ...process.env, TZ: 'UTC', LANG: 'C', LC_ALL: 'C', FORCE_COLOR: '0', NO_COLOR: '1', ...GUESTS[lang].env, ...(args[0] === 'exec' ? more : {}) } });
+  try { [command, args, more] = await commandOf(lang, home, root, file, marked); } catch (e) { return { ask: async () => null, count: () => 0, lines: () => [], over: () => true, about: { load: { name: 'Error', message: e.message }, stoodIn: [], killed: false, spoke: true, ran: [], held: [] }, end: async () => {} }; }
+  // Its own folder: `work`, where the calls are made, and what it gets as the system's temp folder.
+  const G = GUESTS[lang], n = Math.max(0, SEEDS.indexOf(seed)), own = G.own ? real(mkdtempSync(join(tmpdir(), 'wrkr-calls-'))) : null, key = randomBytes(16).toString('hex');
+  if (own) for (const d of ['work', 'tmp']) mkdirSync(join(own, d));
+  const child = spawn(command, [...G.flags?.(n, own) ?? [], ...args], { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', process.env.WRKR_DEBUG ? 'inherit' : 'ignore'], env: { ...process.env, TZ: 'UTC', LANG: 'C', LC_ALL: 'C', FORCE_COLOR: '0', NO_COLOR: '1', PYTHONHASHSEED: String(seed), ...G.env, ...(n && G.tried ? G.tried(n) : {}), ...(own ? { TMPDIR: join(own, 'tmp'), TEMP: join(own, 'tmp'), TMP: join(own, 'tmp') } : {}), ...(args[0] === 'exec' ? more : {}) } });
   let since = Date.now();
   const took = (what) => { if (!process.env.WRKR_DEBUG) return; const now = Date.now(), s = spent[what] ??= { n: 0, ms: 0, worst: 0 }; s.n++; s.ms += now - since; s.worst = Math.max(s.worst, now - since); since = now; };
-  const about = { load: null, stoodIn: [], killed: false, spoke: false };
+  const about = { load: null, stoodIn: [], killed: false, spoke: false, ended: null, ran: [], held: [] };
   const asked = [];
-  let work = null, rest = '', done = null, over = false, places = [];
+  let work = own && join(own, 'work'), rest = [], done = null, over = false, places = own ? placesOf(work, root, [join(own, 'tmp'), '<the temp folder>'], [own, '<the folder of the temp folder>']) : [], strange = false;
   const stop = () => { about.killed = true; try { child.kill('SIGKILL'); } catch { /* gone */ } };
   const timer = setTimeout(stop, limitMs);
   const hear = (line) => {
     if (!line.trim()) return;
+    if (!line.startsWith(`${key} `)) { strange = true; return; }
+    line = line.slice(key.length + 1);
     let r;
-    if (!work) { try { r = JSON.parse(line); } catch { return; } if (r.work) { work = r.work; places = placesOf(work, root); return; } }
+    if (!work) { try { r = JSON.parse(line); } catch { strange = true; return; } if (r.work) { work = r.work; places = placesOf(work, root); return; } }
     for (const [place, as] of places) if (line.includes(place)) line = line.replaceAll(place, as);
-    for (const [what, as] of NOISE[lang]) line = line.replace(what, as);
-    try { r = JSON.parse(line); } catch { return; }
+    try { r = JSON.parse(line); } catch { strange = true; return; }
     about.spoke = true;
-    if (r.load) about.load = r.load;
+    if (r.held) about.held = r.held;
+    if (r.load) about.load = tidy(r.load);
     else if (r.stoodIn) about.stoodIn = r.stoodIn;
-    else if (r.loaded) took('start');
+    else if (r.loaded) { took('start'); about.ran = r.ran ?? []; strange = false; }
     else if (Number.isInteger(r.done)) { took(asked[r.done].kind); asked[r.done].over = true; asked[r.done].answer(asked[r.done].lines); }
-    else if (Number.isInteger(r.call)) { const { call, ...said } = r; asked[call]?.lines.push(tidy(said, lang)); }
+    else if (Number.isInteger(r.call)) { const { call, ...said } = r; asked[call]?.lines.push(tidy(strange ? { ...said, disturbed: true, lacks: [...said.lacks ?? [], STRANGE] } : said)); strange = false; }
   };
   child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (c) => { const lines = (rest + c).split('\n'); rest = lines.pop(); lines.forEach(hear); });
+  // (A long line comes in many pieces: they are put together once, when it is over.)
+  child.stdout.on('data', (c) => { const ends = c.split('\n'); rest.push(ends.shift()); for (const next of ends) { hear(rest.join('')); rest = [next]; } });
   const closed = new Promise((res) => { done = res; });
   child.on('error', () => {});
   child.on('close', (code, signal) => {
     clearTimeout(timer);
+    about.ended = code ?? signal;
     if (process.env.WRKR_DEBUG && (code || signal)) console.error(`guest for ${file} ended with ${code ?? signal}`);
-    hear(rest);
+    hear(rest.join(''));
     // A guest that wrote nothing at all failed before loading anything: say so, never "same answers".
     if (!about.spoke) about.load = { name: 'Error', message: 'the call runner stopped before loading the module' };
     // (Its temp folder, also when the limit stopped it before it could remove it.)
-    if (work && basename(work).startsWith('wrkr-calls-')) { try { rmSync(work, { recursive: true, force: true }); } catch { /* best effort */ } }
+    const folder = own ?? work;
+    if (folder && basename(folder).startsWith('wrkr-calls-')) { try { rmSync(folder, { recursive: true, force: true }); } catch { /* best effort */ } }
     over = true;
     for (const a of asked) a.answer(null);
     done();
   });
   child.stdin.on('error', () => {});
-  child.stdin.write(`${JSON.stringify({ root, home, file, timeoutMs, ...factsOf(lang, root) })}\n`);
+  child.stdin.write(`${JSON.stringify({ key, ...(own ? { work } : {}), root, home, file, seed, clock: clockOf(n), timeoutMs, most: MOST, marked, ...factsOf(lang, root) })}\n`);
   return {
     ask: (question, ms) => new Promise((said) => {
       const own = ms && setTimeout(stop, ms), answer = (x) => { clearTimeout(own); said(x); };
@@ -249,17 +309,17 @@ async function answered(guest, call, ms) {
   // taking too long, else ended by it.
   if (!said && !guest.about.load && !missing && (n === 0 || guest.over(n - 1))) {
     const at = Array.from({ length: call.inputs?.length ?? 1 }).findIndex((_, i) => !results[i]);
-    if (at >= 0 && !call.visits && !call.inputs?.[at]?.includes('"$test"')) results[at] = guest.about.killed ? { timeout: true } : { ok: false, error: { name: 'Error', message: 'the program ended' } };
+    if (at >= 0 && !call.visits && !call.inputs?.[at]?.includes('"$test"')) results[at] = guest.about.killed ? { timeout: true } : { ok: false, error: { name: 'Error', message: `the program ended with ${guest.about.ended}` } };
   }
-  return { load: guest.about.load, stoodIn: guest.about.stoodIn, missing, results };
+  return { load: guest.about.load, held: guest.about.held, stoodIn: guest.about.stoodIn, missing, results };
 }
 
-/** Ask one side all of these questions, of a guest of their own. Resolves to { load, missing, results: [[result per input] per call], stoodIn }. */
+/** Ask one side all of these questions, of a guest of their own. Resolves to { load, held (what the loading was kept from), ran (while it was loaded), missing, results: [[result per input] per call], stoodIn }. */
 export async function runSide({ calls, ...where }) {
   const guest = await open(where), all = calls.map((c) => answered(guest, c));
   await guest.end();
   const said = await Promise.all(all);
-  return { load: guest.about.load, stoodIn: guest.about.stoodIn, missing: new Set(said.flatMap((r, n) => (r.missing ? [n] : []))), results: said.map((r) => r.results) };
+  return { load: guest.about.load, held: guest.about.held, ran: guest.about.ran, stoodIn: guest.about.stoodIn, missing: new Set(said.flatMap((r, n) => (r.missing ? [n] : []))), results: said.map((r) => r.results) };
 }
 
 /**

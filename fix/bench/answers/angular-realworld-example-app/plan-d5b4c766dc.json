@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The field is the user's own email on both the sign-in and sign-up forms, which is the case the recipe allows. Add autocomplete='email' to the email input (line 35, inside the input at lines 30-36). The rule-based fixer held this only as a judgement call; the field itself settles it. No visible change.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 35,
+   "endLine": 35,
+   "change": "add autocomplete='email' to the email input"
+  }
+ ],
+ "risk": "low"
+}

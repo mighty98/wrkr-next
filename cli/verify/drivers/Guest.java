@@ -21,7 +21,7 @@ import java.util.stream.BaseStream;
  * a recorded implementation, a function type a recorded function.
  *
  * What a class of the project or of its libraries asks of the outside goes through Held instead: while a class is
- * loaded, its calls of the clock, of chance, of files, sockets and programs are pointed there. The clock stands still,
+ * loaded, its calls of the clock, of chance, of files, sockets and programs are pointed there. The clock moves on each time it is read,
  * chance is seeded, files are written only in the temp folder, no connection leaves this machine and no program starts.
  */
 public final class Guest {
@@ -32,7 +32,15 @@ public final class Guest {
   static Path work, temp, root;
   static final List<Object> asked = Collections.synchronizedList(new ArrayList<>());
   static final Map<String, Object> handed = new LinkedHashMap<>();
-  static final ByteArrayOutputStream said = new ByteArrayOutputStream();
+  static final Said said = new Said();
+
+  static final class Said extends ByteArrayOutputStream {
+    boolean full;
+
+    @Override public synchronized void write(int b) { if (!reading && !(full |= count > mostLetters)) super.write(b); }
+    @Override public synchronized void write(byte[] b, int from, int n) { if (!reading && !(full |= count > mostLetters)) super.write(b, from, n); }
+    @Override public synchronized void reset() { super.reset(); full = false; }
+  }
 
   // ---- JSON ----
 
@@ -120,8 +128,13 @@ public final class Guest {
     return m;
   }
 
+  /** What an answer begins with, on a line of its own. The code that is called does not get it. */
+  private static String key;
+
   static void write(Map<String, Object> row) {
-    StringBuilder b = new StringBuilder();
+    if ((row.containsKey("input") || row.containsKey("loaded")) && !wrkr.Ran.passed.isEmpty()) row.put("ran", new ArrayList<>(wrkr.Ran.passed));
+    wrkr.Ran.passed.clear();
+    StringBuilder b = new StringBuilder("\n").append(key).append(' ');
     Json.write(b, row);
     synchronized (OUT) { OUT.print(b.append('\n')); OUT.flush(); }
   }
@@ -132,66 +145,185 @@ public final class Guest {
   @SuppressWarnings("unchecked")
   static List<Object> list(Object x) { return x instanceof List ? (List<Object>) x : new ArrayList<>(); }
 
+  static final int MOST_ASKED = 5000;
+
   static void note(String name, Object... with) {
+    if (reading || asked.size() > MOST_ASKED) return;
     List<Object> l = new ArrayList<>();
     for (Object x : with) l.add(ser(x));
-    if (asked.size() < 5000) asked.add(map("call", name, "with", l));
+    asked.add(asked.size() < MOST_ASKED ? map("call", name, "with", l) : cut("what it asked after the first " + MOST_ASKED + " questions"));
   }
 
   // ---- what came back ----
+  //
+  // A value is written whole, as a list of its parts, each once (value.js says how it reads).
 
-  static int parts; // of one value: things that point at each other have no end
+  static double mostParts, mostLetters;
+  static volatile boolean reading; // while a value is read, what its methods ask or print is not the code's doing
 
-  static Object ser(Object v) { parts = 0; return ser(v, new IdentityHashMap<>(), 0); }
+  /** What takes the place of something that is not told whole: never the same as anything. */
+  static Map<String, Object> cut(String why) { return map("$", "more", "why", why, "unread", true); }
 
-  static Object ser(Object v, IdentityHashMap<Object, Object> stack, int d) {
-    if (v == null || v instanceof Boolean || v instanceof Integer || v instanceof Short || v instanceof Byte) return v;
-    if (v instanceof Long) return Math.abs((Long) v) <= 1L << 53 ? v : map("$", "bigint", "v", v.toString());
-    if (v instanceof Double || v instanceof Float) { double x = ((Number) v).doubleValue(); return Double.isNaN(x) || Double.isInfinite(x) ? map("$", String.valueOf(x)) : (Object) x; }
-    if (v instanceof CharSequence || v instanceof Character) { String s = v.toString(); return s.length() > 20000 ? s.substring(0, 20000) + "...(" + s.length() + ")" : s; }
-    if (v instanceof Enum) return map("$", ((Enum<?>) v).getDeclaringClass().getSimpleName(), "v", ((Enum<?>) v).name());
-    if (v instanceof Class) return map("$", "class", "name", ((Class<?>) v).getName());
-    if (v instanceof Throwable) { Map<String, Object> e = fault((Throwable) v); e.put("$", "Error"); return e; }
-    if (v instanceof byte[]) return map("$", "bytes", "v", Base64.getEncoder().encodeToString((byte[]) v));
-    if (d > 10 || parts++ > 2000) return map("$", "deep");
-    if (stack.containsKey(v)) return map("$", "circular");
-    stack.put(v, v);
+  static final class TooLarge extends RuntimeException {}
+
+  static Object ser(Object v) { return ser(v, false); }
+
+  /** `whole`: private fields among the others; else they stand aside: what is not the same there is no difference, and is not the same. */
+  static Object ser(Object v, boolean whole) {
+    Parts parts = new Parts(whole);
+    Object first = parts.part(v);
+    if (obj(first) == null) return first;
+    if (!obj(first).containsKey("$n")) return map("$all", List.of(first));
+    boolean was = reading;
+    reading = true;
     try {
+      List<Object> out = new ArrayList<>();
+      for (int i = 0; i < parts.things.size(); i++) {
+        if (parts.things.size() > mostParts || parts.letters > mostLetters) throw new TooLarge();
+        Object x = parts.things.get(i);
+        parts.now = i;
+        try { out.add(parts.written(x)); } catch (TooLarge e) { throw e; } catch (ReflectiveOperationException | RuntimeException | StackOverflowError e) { out.add(map("$", x.getClass().getSimpleName(), "unread", true)); }
+      }
+      return parts.aside.isEmpty() ? map("$all", out) : map("$all", out, "aside", map("private", ser(parts.aside, true)));
+    } catch (TooLarge e) {
+      return map("$all", List.of(cut("a value too large to be written down")));
+    } finally { reading = was; }
+  }
+
+  static final class Parts {
+    final List<Object> things = new ArrayList<>();
+    final IdentityHashMap<Object, Integer> at = new IdentityHashMap<>();
+    final List<Object> aside = new ArrayList<>(); // [the thing's number, the name of its private field, what it holds]
+    final boolean whole;
+    int now;
+    long letters;
+
+    Parts(boolean whole) { this.whole = whole; }
+
+    String text(String s) { letters += s.length(); return s; }
+
+    Object part(Object v) {
+      if (v == null || v instanceof Boolean || v instanceof Integer || v instanceof Short || v instanceof Byte) return v;
+      if (v instanceof Long) return Math.abs((Long) v) <= 1L << 53 ? v : map("$", "bigint", "v", v.toString());
+      if (v instanceof Double || v instanceof Float) { double x = ((Number) v).doubleValue(); return Double.isNaN(x) || Double.isInfinite(x) || x == 0 && 1 / x < 0 ? map("$", String.valueOf(x)) : x == Math.rint(x) && Math.abs(x) <= 1L << 53 ? map("$", "float", "v", x) : (Object) x; }
+      if (v instanceof CharSequence || v instanceof Character) return text(v.toString());
+      if (v instanceof Enum) return map("$", ((Enum<?>) v).getDeclaringClass().getSimpleName(), "v", ((Enum<?>) v).name());
+      if (v instanceof Class) return map("$", "class", "name", ((Class<?>) v).getName());
+      Integer n = at.putIfAbsent(v, things.size());
+      if (n == null) { n = things.size(); things.add(v); }
+      return map("$n", n);
+    }
+
+    List<Object> each(Iterator<?> i) { List<Object> l = new ArrayList<>(); while (i.hasNext()) { if (l.size() > mostParts) throw new TooLarge(); l.add(part(i.next())); } return l; }
+
+    /** By their names; in pairs when a name is none, or looks like a mark of this protocol. */
+    Object named(List<Object[]> pairs) {
+      boolean plain = true;
+      for (Object[] p : pairs) plain &= p[0] instanceof String && !((String) p[0]).startsWith("$");
+      Map<String, Object> m = new LinkedHashMap<>();
+      List<Object> l = new ArrayList<>();
+      for (Object[] p : pairs) if (plain) m.put(text((String) p[0]), part(p[1])); else l.add(Arrays.asList(part(p[0]), part(p[1])));
+      return plain ? m : l;
+    }
+
+    /** What has no order, always in the same one: by what it is. */
+    <T> List<T> sorted(Collection<T> all, java.util.function.Function<T, Object> by) {
+      // (A set in a set in a set: from there on as they come, or one that holds itself would never end.)
+      if (sorting > 2) return new ArrayList<>(all);
+      sorting++;
+      try {
+        Map<T, String> text = new IdentityHashMap<>();
+        for (T x : all) { StringBuilder b = new StringBuilder(); Json.write(b, ser(by.apply(x))); text.put(x, b.toString()); }
+        List<T> l = new ArrayList<>(all);
+        l.sort(Comparator.comparing(text::get));
+        return l;
+      } finally { sorting--; }
+    }
+
+    Object written(Object v) throws ReflectiveOperationException {
       Class<?> c = v.getClass();
-      if (c.isArray()) { List<Object> l = new ArrayList<>(); for (int i = 0; i < Array.getLength(v) && i < 500; i++) l.add(ser(Array.get(v, i), stack, d + 1)); return l; }
-      if (v instanceof Optional) return map("$", "Optional", "v", ser(((Optional<?>) v).orElse(null), stack, d + 1));
-      if (v instanceof BaseStream) v = ((BaseStream<?, ?>) v).iterator();
-      if (v instanceof Iterator) { List<Object> l = new ArrayList<>(); for (Iterator<?> i = (Iterator<?>) v; i.hasNext() && l.size() < 300;) l.add(ser(i.next(), stack, d + 1)); return map("$", "iterator", "v", l); }
+      String name = c.getSimpleName();
+      if (v instanceof Throwable) { Map<String, Object> e = map("$", "Error", "name", name, "message", String.valueOf(((Throwable) v).getMessage())); Object more = named(errorFields((Throwable) v)); if (more instanceof List || !((Map<?, ?>) more).isEmpty()) e.put("with", more); return e; }
+      if (v instanceof byte[]) return map("$", "bytes", "v", text(Base64.getEncoder().encodeToString((byte[]) v)));
+      if (c.isArray()) { List<Object> l = new ArrayList<>(); int n = Array.getLength(v); if (n > mostParts) throw new TooLarge(); for (int i = 0; i < n; i++) l.add(part(Array.get(v, i))); return l; }
+      if (v instanceof Optional) return map("$", "Optional", "v", part(((Optional<?>) v).orElse(null)));
+      if (v instanceof Yielded) { Yielded y = (Yielded) v; Map<String, Object> m = map("$", "iterator", "v", each(y.all.iterator())); if (!y.ended) m.put("rest", cut("what an iterator gives after the first " + y.all.size())); return m; }
+      if (v instanceof BaseStream || v instanceof Iterator) return map("$", "iterator", "unread", true);
       if (v instanceof Collection) {
-        List<Object> l = new ArrayList<>();
-        for (Object x : (Collection<?>) v) if (l.size() < 500) l.add(ser(x, stack, d + 1));
-        if (!(v instanceof Set) || v instanceof SortedSet || v instanceof LinkedHashSet) return l;
-        l.sort(Comparator.comparing(x -> { StringBuilder b = new StringBuilder(); Json.write(b, x); return b.toString(); }));
-        return map("$", "Set", "v", l);
+        Collection<?> all = (Collection<?>) v;
+        if (all.size() > mostParts) throw new TooLarge();
+        if (!(v instanceof Set) || v instanceof SortedSet || v instanceof LinkedHashSet) return each(all.iterator());
+        return map("$", "Set", "v", each(sorted(all, x -> x).iterator()));
       }
-      if (v instanceof Map) { Map<String, Object> m = new TreeMap<>(); for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) if (m.size() < 300) m.put(String.valueOf(ser(e.getKey(), stack, d + 1)), ser(e.getValue(), stack, d + 1)); return m; }
-      if (v instanceof Given) return ser(((Given) v).fields, stack, d + 1);
-      if (Proxy.isProxyClass(c) || c.isSynthetic() || c.getName().contains("$$Lambda")) return map("$", "function", "name", "");
-      if (!ours(c)) return map("$", c.getSimpleName(), "v", v.toString());
-      // What an object shows: its public fields and what its getters say.
-      Map<String, Object> shown = new TreeMap<>();
-      for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) for (Field f : k.getDeclaredFields()) {
-        if (Modifier.isStatic(f.getModifiers()) || f.isSynthetic() || shown.containsKey(f.getName())) continue;
-        String up = Character.toUpperCase(f.getName().charAt(0)) + f.getName().substring(1);
-        boolean seen = Modifier.isPublic(f.getModifiers());
-        for (String g : new String[] {"get" + up, "is" + up, f.getName()}) try { seen |= Modifier.isPublic(c.getMethod(g).getModifiers()); } catch (NoSuchMethodException e) { /* not shown so */ }
-        if (seen) { f.setAccessible(true); shown.put(f.getName(), ser(f.get(v), stack, d + 1)); }
+      if (v instanceof Map) {
+        Collection<? extends Map.Entry<?, ?>> all = ((Map<?, ?>) v).entrySet();
+        if (all.size() > mostParts) throw new TooLarge();
+        List<Object[]> pairs = new ArrayList<>();
+        for (Map.Entry<?, ?> e : v instanceof SortedMap || v instanceof LinkedHashMap ? all : sorted(all, e -> e.getKey())) pairs.add(new Object[] {e.getKey(), e.getValue()});
+        Object fields = named(pairs);
+        return fields instanceof List ? map("$", "Map", "v", fields) : fields;
       }
-      if (shown.isEmpty()) try { if (c.getMethod("toString").getDeclaringClass() != Object.class) return map("$", c.getSimpleName(), "v", v.toString()); } catch (NoSuchMethodException e) { /* always there */ }
-      return map("$", c.getSimpleName(), "v", shown);
-    } catch (ReflectiveOperationException | RuntimeException e) {
-      return map("$", v.getClass().getSimpleName(), "v", "unreadable");
-    } finally { stack.remove(v); }
+      if (v instanceof Given) return written(((Given) v).fields);
+      if (Proxy.isProxyClass(c)) return Proxy.getInvocationHandler(v) instanceof Given ? map("$", "function", "name", "") : map("$", "function", "name", "", "unread", true);
+      if (c.isSynthetic() || c.getName().contains("$$Lambda")) return map("$", "function", "name", "", "unread", true);
+      // (An object of a library says what it is itself, or nobody can say it.)
+      if (!ours(c)) return says(c) ? map("$", name, "v", text(v.toString())) : map("$", name, "unread", true);
+      List<Object[]> shown = new ArrayList<>(), held = new ArrayList<>();
+      for (Object[] f : fieldsOf(v, Object.class)) (whole || (Boolean) f[2] ? shown : held).add(f);
+      for (Object[] f : held) aside.add(Arrays.asList(now, f[0], f[1]));
+      return shown.isEmpty() && says(c) ? map("$", name, "v", text(v.toString())) : map("$", name, "v", named(shown));
+    }
+  }
+
+  static int sorting;
+
+  static boolean says(Class<?> c) { try { return c.getMethod("toString").getDeclaringClass() != Object.class; } catch (NoSuchMethodException e) { return false; } }
+
+  /** The fields of an object: [name, what it holds, does it show it? (a public one, or one it has a getter for)]. */
+  static List<Object[]> fieldsOf(Object v, Class<?> upTo) throws ReflectiveOperationException {
+    Class<?> c = v.getClass();
+    Map<String, Object[]> all = new TreeMap<>();
+    for (Class<?> k = c; k != null && k != upTo; k = k.getSuperclass()) for (Field f : k.getDeclaredFields()) {
+      if (Modifier.isStatic(f.getModifiers()) || f.isSynthetic() || all.containsKey(f.getName())) continue;
+      String up = Character.toUpperCase(f.getName().charAt(0)) + f.getName().substring(1);
+      boolean seen = Modifier.isPublic(f.getModifiers());
+      for (String g : new String[] {"get" + up, "is" + up, f.getName()}) try { seen |= Modifier.isPublic(c.getMethod(g).getModifiers()); } catch (NoSuchMethodException e) { /* not shown so */ }
+      f.setAccessible(true);
+      all.put(f.getName(), new Object[] {f.getName(), f.get(v), seen});
+    }
+    return new ArrayList<>(all.values());
+  }
+
+  /** What an error carries beside its message: the fields the project gave it, and what it says was the cause. */
+  static List<Object[]> errorFields(Throwable e) {
+    List<Object[]> l = new ArrayList<>();
+    if (ours(e.getClass())) try { Class<?> up = e.getClass(); while (ours(up)) up = up.getSuperclass(); l.addAll(fieldsOf(e, up)); } catch (ReflectiveOperationException none) { /* its message says it all */ }
+    if (e.getCause() != null && e.getCause() != e) l.add(new Object[] {"cause", e.getCause()});
+    return l;
   }
 
   static boolean ours(Class<?> c) { return c.getClassLoader() instanceof Loader && ((Loader) c.getClassLoader()).own(c.getName()); }
 
-  static Map<String, Object> fault(Throwable e) { return map("name", e.getClass().getSimpleName(), "message", String.valueOf(e.getMessage())); }
+  static Map<String, Object> fault(Throwable e) {
+    Map<String, Object> m = map("name", e.getClass().getSimpleName(), "message", String.valueOf(e.getMessage())), more = new LinkedHashMap<>();
+    for (Object[] f : errorFields(e)) more.put((String) f[0], f[1]);
+    if (!more.isEmpty()) m.put("with", ser(more));
+    return m;
+  }
+
+  /** What an iterator or a stream gave when it was gone through; `ended`: all of it. */
+  static final class Yielded { final List<Object> all = new ArrayList<>(); boolean ended; }
+
+  static final int YIELDS = 300;
+
+  static Object gone(Object v) {
+    if (!(v instanceof BaseStream || v instanceof Iterator)) return v;
+    Yielded y = new Yielded();
+    Iterator<?> i = v instanceof BaseStream ? ((BaseStream<?, ?>) v).iterator() : (Iterator<?>) v;
+    while (y.all.size() < YIELDS && i.hasNext()) y.all.add(i.next());
+    y.ended = y.all.size() < YIELDS || !i.hasNext();
+    return y;
+  }
 
   // ---- what the code is given ----
 
@@ -276,7 +408,7 @@ public final class Guest {
     if (c == OffsetDateTime.class) return at.atOffset(ZoneOffset.UTC);
     if (c == Duration.class) return Duration.ofSeconds((long) n);
     if (c == Date.class) return Date.from(at);
-    if (c == Clock.class) return Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC);
+    if (c == Clock.class) return new Held.Moving(ZoneOffset.UTC);
     if (c == ZoneId.class) return ZoneOffset.UTC;
     if (c == Locale.class) return Locale.ROOT;
     if (c == BigDecimal.class) return new BigDecimal(s);
@@ -304,6 +436,7 @@ public final class Guest {
     Map<String, Object> m = obj(x);
     if (m != null && (m.containsKey("$u"))) x = null;
     if (m != null && m.containsKey("$t")) x = m.get("$t");
+    if (m != null && m.containsKey("$name")) { if (!c.isEnum()) return fail(x, c); x = m.get("$name"); }
     if (x == null) return !c.isPrimitive() ? null : c == boolean.class ? (Object) false : c == char.class ? (Object) '\0' : c == int.class ? (Object) 0 : c == long.class ? (Object) 0L : c == double.class ? (Object) 0.0 : c == float.class ? (Object) 0f : c == short.class ? (Object) (short) 0 : (Object) (byte) 0;
     if (c == Object.class) return x instanceof Double && (Double) x == Math.rint((Double) x) ? (Object) ((Double) x).intValue() : m != null && m.containsKey("$f") ? null : x;
     if (c == String.class || c == CharSequence.class) return x instanceof Double ? String.valueOf(((Double) x).longValue()) : x instanceof String ? x : fail(x, c);
@@ -442,14 +575,55 @@ public final class Guest {
 
   interface Run { Object go() throws Throwable; }
 
+  // What a call leaves for later on a thread it does not wait for is part of what it does. It gets this long; then it is
+  // said to go on. (A virtual thread is not seen here.)
+  static final long LATER = 250;
+  static final ThreadGroup threads = Thread.currentThread().getThreadGroup();
+  static final Thread self = Thread.currentThread();
+  static final Set<Thread> left = Collections.newSetFromMap(new WeakHashMap<>());   // those that were waited for long enough
+  static final List<Object> fails = Collections.synchronizedList(new ArrayList<>());   // what ended a thread, with nobody to catch it
+  static Object answer;
+
+  /** A thread of a pool or a timer that has nothing to do: it waits there for as long as the program runs. */
+  static boolean rests(Thread t) {
+    if (t instanceof ForkJoinWorkerThread) return ((ForkJoinWorkerThread) t).getPool().isQuiescent();
+    boolean ready = false, timed = false;
+    for (StackTraceElement e : t.getStackTrace()) {
+      ready |= e.getClassName().equals("java.util.concurrent.ThreadPoolExecutor") && e.getMethodName().equals("getTask") || e.getClassName().equals("java.util.TimerThread") && e.getMethodName().equals("mainLoop");
+      timed |= e.getClassName().endsWith("DelayedWorkQueue") || e.getClassName().equals("java.util.TimerThread");
+    }
+    return ready && (t.getState() == Thread.State.WAITING || !timed && t.getState() == Thread.State.TIMED_WAITING);
+  }
+
+  static List<Thread> busy() {
+    Thread[] all = new Thread[threads.activeCount() + 16];
+    List<Thread> l = new ArrayList<>();
+    for (int i = threads.enumerate(all) - 1; i >= 0; i--) if (all[i] != self && !left.contains(all[i]) && !rests(all[i])) l.add(all[i]);
+    return l;
+  }
+
+  /** All that a call left is done; false when something still goes on. */
+  static boolean afterwards() {
+    long end = System.nanoTime() + LATER * 1_000_000;
+    boolean done = ForkJoinPool.commonPool().awaitQuiescence(LATER, TimeUnit.MILLISECONDS);
+    List<Thread> l = busy();
+    for (; !l.isEmpty() && System.nanoTime() < end; l = busy()) try { l.get(0).join(1); } catch (InterruptedException e) { break; }
+    left.addAll(l);
+    return done && l.isEmpty();
+  }
+
   static Map<String, Object> guard(Run run, long ms) {
+    fails.clear();
+    left.addAll(busy());
+    answer = null;
     Map<String, Object> row = new ConcurrentHashMap<>();
     Object[] got = new Object[1];
     Thread t = new Thread(null, () -> {
       try {
         Object v = run.go();
         if (v instanceof CompletionStage) v = ((CompletionStage<?>) v).toCompletableFuture().get(ms, TimeUnit.MILLISECONDS);
-        got[0] = ser(v);
+        got[0] = gone(v);
+        answer = got[0];
         row.put("ok", true);
       } catch (Throwable e) {
         while ((e instanceof InvocationTargetException || e instanceof UndeclaredThrowableException || e instanceof ExecutionException) && e.getCause() != null) e = e.getCause();
@@ -463,7 +637,7 @@ public final class Guest {
     try { t.join(ms); } catch (InterruptedException e) { /* as if it were over */ }
     if (!row.containsKey("ok")) return map("timeout", true);
     Map<String, Object> out = map("ok", row.get("ok"));
-    if (row.containsKey("error")) out.put("error", row.get("error")); else out.put("value", got[0]);
+    if (row.containsKey("error")) out.put("error", row.get("error")); else out.put("value", ser(got[0]));
     return out;
   }
 
@@ -473,26 +647,36 @@ public final class Guest {
     again();
     Map<String, Object> row = guard(run, ms);
     if (!row.containsKey("timeout")) {
+      boolean done = afterwards();
       Map<String, Object> effects = map("args", sers(args)), files = new TreeMap<>();
+      long size = 0;
+      if (!done) effects.put("goesOn", "time");
+      if (!fails.isEmpty()) effects.put("fails", new ArrayList<>(fails));
+      if (row.containsKey("value")) { Object now = ser(answer); if (!Objects.equals(now, row.get("value"))) effects.put("after", now); }
       if (!asked.isEmpty()) effects.put("calls", new ArrayList<>(asked));
       try (java.util.stream.Stream<Path> all = Files.walk(work)) {
-        for (Path p : (Iterable<Path>) all.sorted()::iterator) if (!p.equals(work) && files.size() < 40) {
+        for (Path p : (Iterable<Path>) all.sorted()::iterator) if (!p.equals(work)) {
           String name = work.relativize(p).toString().replace('\\', '/');
-          files.put(Files.isDirectory(p) ? name + "/" : name, Files.isDirectory(p) ? "folder" : new String(Files.readAllBytes(p), StandardCharsets.UTF_8));
+          if (Files.isDirectory(p)) { files.put(name + "/", "folder"); continue; }
+          if ((size += Files.size(p)) > mostLetters) { files.put(name, cut("files too large to be compared")); continue; }
+          byte[] b = Files.readAllBytes(p);
+          String text = new String(b, StandardCharsets.UTF_8);
+          files.put(name, text.indexOf(0) < 0 && Arrays.equals(b, text.getBytes(StandardCharsets.UTF_8)) ? text : map("$", "bytes", "size", b.length, "v", Base64.getEncoder().encodeToString(b)));
         }
       }
       if (!files.isEmpty()) effects.put("files", files);
       row.put("effects", effects);
     }
     String s = said.toString(StandardCharsets.UTF_8);
+    if (said.full) row.put("rest", cut("what it printed is too long to be compared"));
     said.reset();
-    if (!s.isEmpty()) row.put("printed", s.length() > 20000 ? s.substring(0, 20000) : s);
+    if (!s.isEmpty()) row.put("printed", s);
     return row;
   }
 
-  static void again() { asked.clear(); Held.dice = new Random(SEED); Held.ids = 0; }
+  static void again() { asked.clear(); Held.dice = new Random(seed); Held.ids = 0; Held.passed.set(0); }
 
-  static final long SEED = 0x2f6b3a1dL;
+  static long seed;
 
   static void clear() throws IOException {
     try (java.util.stream.Stream<Path> all = Files.walk(work)) { for (Path p : (Iterable<Path>) all.sorted(Comparator.reverseOrder())::iterator) if (!p.equals(work)) Files.deleteIfExists(p); }
@@ -565,7 +749,8 @@ public final class Guest {
           Object[] got = handout(path, given);
           Map<String, Object> all = new HashMap<>(handed);
           uses = name -> { Object[] f = (Object[]) all.get(name); return new Object[] {f[0], onlyMethod((Class<?>) f[1])}; };
-          state = () -> ser(got);
+          Object[] args = (Object[]) got[1];
+          state = () -> Arrays.asList(ser(got[0]), sers(args));
         } else throw new IllegalArgumentException("a class cannot be loaded anew");
         write(map("call", n, "input", 0, "state", state.get()));
       } catch (Exception | LinkageError e) { write(map("call", n, "input", 0, "error", fault(e))); }
@@ -582,6 +767,8 @@ public final class Guest {
         Object[] args = make(m.getGenericParameterTypes(), list(parsed(op.get("args"))));
         step.put("given", sers(args));
         step.putAll(guard(() -> m.invoke(f[0], args), 1000));
+        if (!step.containsKey("timeout") && !afterwards()) step.put("goesOn", "time");
+        if (!fails.isEmpty()) step.put("fails", new ArrayList<>(fails));
       } catch (Exception e) { step.putIfAbsent("given", new ArrayList<>()); step.put("error", fault(e)); }
       step.put("asked", new ArrayList<>(asked));
       step.put("state", state.get());
@@ -650,6 +837,14 @@ public final class Guest {
     BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
     System.setIn(new ByteArrayInputStream(new byte[0]));
     Map<String, Object> job = obj(Json.read(in.readLine()));
+    key = String.valueOf(job.remove("key"));
+    seed = ((Number) job.get("seed")).longValue();
+    Held.start = Instant.ofEpochMilli(((Number) obj(job.get("clock")).get("at")).longValue());
+    Held.step = ((Number) obj(job.get("clock")).get("step")).longValue() * 1000;
+    // (Which number an object gets for its place in memory goes on from the last one: others in each try.)
+    for (long n = (seed & 0xffff) + 1; n > 0; n--) System.identityHashCode(new Object());
+    mostParts = ((Number) obj(job.get("most")).get("parts")).doubleValue();
+    mostLetters = ((Number) obj(job.get("most")).get("letters")).doubleValue();
     root = Paths.get(String.valueOf(job.get("root"))).toRealPath();
     temp = Paths.get(System.getProperty("java.io.tmpdir")).toRealPath();
     work = Files.createTempDirectory(temp, "wrkr-calls-").toRealPath();
@@ -657,6 +852,7 @@ public final class Guest {
     PrintStream kept = new PrintStream(said, true, "UTF-8");
     System.setOut(kept);
     System.setErr(kept);
+    Thread.setDefaultUncaughtExceptionHandler((t, e) -> fails.add(fault(e)));
     TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
     Locale.setDefault(Locale.ROOT);
     System.setProperty("user.dir", work.toString());
@@ -829,9 +1025,12 @@ public final class Guest {
     @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
     @interface For { Class<?> value(); String name() default ""; boolean on() default false; }
 
-    static Random dice = new Random(SEED);
+    static Random dice = new Random(seed);
     static long ids;
-    static long slept;
+    /** The clock: when it began, by how much it moves on each time it is read, and how far it is (in nanoseconds). */
+    static Instant start = Instant.ofEpochMilli(NOW);
+    static long step;
+    static final java.util.concurrent.atomic.AtomicLong passed = new java.util.concurrent.atomic.AtomicLong();
 
     static void may(String path) throws IOException {
       Path at = Paths.get(path);
@@ -848,25 +1047,32 @@ public final class Guest {
       throw new ConnectException("Connection refused (no network while the wrkr calls code)");
     }
 
-    @For(System.class) public static long currentTimeMillis() { return NOW + slept; }
-    @For(System.class) public static long nanoTime() { return (1000 + slept) * 1_000_000L; }
+    @For(System.class) public static long currentTimeMillis() { return instant().toEpochMilli(); }
+    @For(System.class) public static long nanoTime() { return 1_000_000_000_000L + passed.addAndGet(step); }
     @For(System.class) public static void exit(int status) { throw new IllegalStateException("exit " + status); }
     @For(value = Runtime.class, on = true) public static void halt(Runtime r, int status) { throw new IllegalStateException("halt " + status); }
-    @For(Thread.class) public static void sleep(long ms) { note("sleep", ms); slept += ms; }
+    @For(Thread.class) public static void sleep(long ms) { note("sleep", ms); passed.addAndGet(ms * 1_000_000); }
     @For(Math.class) public static double random() { return dice.nextDouble(); }
     @For(UUID.class) public static UUID randomUUID() { return new UUID(dice.nextLong() & ~0xf000L | 0x4000L, dice.nextLong() & ~(3L << 62) | 1L << 63); }
-    static Clock still() { return Clock.fixed(Instant.ofEpochMilli(NOW + slept), ZoneOffset.UTC); }
-    @For(value = Instant.class, name = "now") public static Instant instant() { return still().instant(); }
-    @For(value = LocalDate.class, name = "now") public static LocalDate date() { return LocalDate.now(still()); }
-    @For(value = LocalTime.class, name = "now") public static LocalTime time() { return LocalTime.now(still()); }
-    @For(value = LocalDateTime.class, name = "now") public static LocalDateTime dateTime() { return LocalDateTime.now(still()); }
-    @For(value = LocalDate.class, name = "now") public static LocalDate dateIn(ZoneId z) { return LocalDate.now(still().withZone(z)); }
-    @For(value = LocalDateTime.class, name = "now") public static LocalDateTime dateTimeIn(ZoneId z) { return LocalDateTime.now(still().withZone(z)); }
-    @For(value = ZonedDateTime.class, name = "now") public static ZonedDateTime zoned() { return ZonedDateTime.now(still()); }
-    @For(value = ZonedDateTime.class, name = "now") public static ZonedDateTime zonedIn(ZoneId z) { return ZonedDateTime.now(still().withZone(z)); }
-    @For(value = OffsetDateTime.class, name = "now") public static OffsetDateTime offset() { return OffsetDateTime.now(still()); }
-    @For(Clock.class) public static Clock systemUTC() { return still(); }
-    @For(Clock.class) public static Clock systemDefaultZone() { return still(); }
+    static final class Moving extends Clock {
+      private final ZoneId zone;
+      Moving(ZoneId zone) { this.zone = zone; }
+      @Override public ZoneId getZone() { return zone; }
+      @Override public Clock withZone(ZoneId z) { return new Moving(z); }
+      @Override public Instant instant() { return Held.instant(); }
+    }
+    static Clock clock() { return new Moving(ZoneOffset.UTC); }
+    @For(value = Instant.class, name = "now") public static Instant instant() { return start.plusNanos(passed.addAndGet(step)); }
+    @For(value = LocalDate.class, name = "now") public static LocalDate date() { return LocalDate.now(clock()); }
+    @For(value = LocalTime.class, name = "now") public static LocalTime time() { return LocalTime.now(clock()); }
+    @For(value = LocalDateTime.class, name = "now") public static LocalDateTime dateTime() { return LocalDateTime.now(clock()); }
+    @For(value = LocalDate.class, name = "now") public static LocalDate dateIn(ZoneId z) { return LocalDate.now(clock().withZone(z)); }
+    @For(value = LocalDateTime.class, name = "now") public static LocalDateTime dateTimeIn(ZoneId z) { return LocalDateTime.now(clock().withZone(z)); }
+    @For(value = ZonedDateTime.class, name = "now") public static ZonedDateTime zoned() { return ZonedDateTime.now(clock()); }
+    @For(value = ZonedDateTime.class, name = "now") public static ZonedDateTime zonedIn(ZoneId z) { return ZonedDateTime.now(clock().withZone(z)); }
+    @For(value = OffsetDateTime.class, name = "now") public static OffsetDateTime offset() { return OffsetDateTime.now(clock()); }
+    @For(Clock.class) public static Clock systemUTC() { return clock(); }
+    @For(Clock.class) public static Clock systemDefaultZone() { return clock(); }
 
     @For(Files.class) public static Path write(Path p, byte[] bytes, OpenOption... o) throws IOException { may(p.toString()); return Files.write(at(p), bytes, o); }
     @For(Files.class) public static Path write(Path p, Iterable<? extends CharSequence> lines, OpenOption... o) throws IOException { may(p.toString()); return Files.write(at(p), lines, o); }
@@ -922,12 +1128,12 @@ public final class Guest {
     }
 
     public static class Dice extends Random {
-      public Dice() { super(SEED + ids++); }
+      public Dice() { super(seed + ids++); }
       public Dice(long seed) { super(seed); }
     }
 
     public static class Today extends Date {
-      public Today() { super(NOW + slept); }
+      public Today() { super(currentTimeMillis()); }
       public Today(long t) { super(t); }
       @SuppressWarnings("deprecation") public Today(int y, int m, int d) { super(y, m, d); }
       @SuppressWarnings("deprecation") public Today(int y, int m, int d, int h, int n) { super(y, m, d, h, n); }
