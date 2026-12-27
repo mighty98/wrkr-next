@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 35,
+   "endLine": 35,
+   "replacement": "                type=\"text\"\n                autocomplete=\"email\""
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The email field asks for the user's own email on the sign-in and sign-up forms, so the autocomplete token email is added to the existing input with no visible change."
+}

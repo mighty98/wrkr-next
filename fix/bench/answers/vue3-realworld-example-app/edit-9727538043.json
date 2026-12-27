@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/pages/Login.vue",
+   "startLine": 31,
+   "endLine": 38,
+   "replacement": "              <input\n                type=\"email\"\n                class=\"form-control form-control-lg\"\n                aria-label=\"Email\"\n                v-model=\"form.email\"\n                required\n                placeholder=\"Email\"\n                autocomplete=\"email\"\n              >"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The sign-in email field asks for the user's own email, so the HTML autocomplete token \"email\" is added to it; nothing visible changes."
+}
