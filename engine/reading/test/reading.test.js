@@ -1,6 +1,7 @@
 // How suspicions become what a person sees.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +100,17 @@ test('memory: the same question is asked once; a reader who looked things up onl
     new Memory(dir).tidy(Date.now() + 31 * 86_400_000); await ask('part 1');
     assert.equal(asked.at(-1), 'part 1', 'what nobody needed for a month is gone');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('memory: an answer that is committed came with the project, and is not read', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wrkr-readings-')), dir = join(root, 'kept');
+  try {
+    const git = (...a) => assert.equal(spawnSync('git', a, { cwd: root }).status, 0), asked = [], ask = () => new Memory(dir).answer('part', ['read'], async () => { asked.push(1); return { json: { said: 'fine' } }; });
+    git('init', '-q'); await ask(); await ask();
+    assert.equal(asked.length, 1);
+    git('add', '-f', 'kept'); await ask();
+    assert.equal(asked.length, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('places: code that only moved keeps its answer, and the answer says the new lines', () => {

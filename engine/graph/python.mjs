@@ -1,7 +1,8 @@
 // Python files to facts, and what Python needs from the resolver.
 import { posix } from 'node:path';
+import { Built, inOrder, moved, which } from './which/python.mjs';
 import { onlySometimes, returnsNothing } from './narrow.mjs';
-import { endOf, field, grammar, joined, keyed, kids, lineOf, named, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, named, text } from './parse.mjs';
 
 export const extensions = ['.py'];
 
@@ -58,7 +59,7 @@ function quoted(n) {
 
 function moduleOf(root, path) {
   const mod = { path, lang: 'python', fns: [], classes: [], imports: [], binds: [], refs: [], lambdas: [], stars: [], names: [] };
-  walk(root, { fn: mod, scope: mod, cls: null, q: '' });
+  walk(root, { mod, fn: mod, scope: mod, cls: null, q: '' });
   return mod;
 }
 
@@ -77,6 +78,8 @@ function visit(n, at) {
     case 'augmented_assignment': {
       const left = field(n, 'left'), l = expr(left, at), r = expr(field(n, 'right'), at), more = field(n, 'operator')?.text === '+=' && joined(l, r);
       if (more && left.type === 'identifier') at.fn.binds.push({ to: left.text, v: { k: 'expr', e: more } });
+      if (left.type === 'identifier') { if (field(n, 'operator')?.text === '|=') (at.fn.puts ||= []).push({ o: l, e: null, line: lineOf(n) }); }   // `body |= more`
+      else putting(l, { e: more || null }, lineOf(n), at);
       return undefined;
     }
     case 'for_statement': {
@@ -105,9 +108,10 @@ function visit(n, at) {
     // what is taken in here may fail, or never runs: nobody can say of it that it breaks
     case 'try_statement': return walk(n, { ...at, soft: true });
     case 'if_statement': if (/^(typing\.)?TYPE_CHECKING$/.test(field(n, 'condition')?.text)) return walk(n, { ...at, soft: true }); return walk(n, at);
+    case 'delete_statement': for (const c of kids(n).flatMap((x) => (x.type === 'expression_list' ? kids(x) : [x]))) putting(expr(c, at), { e: null, gone: true }, lineOf(c), at); return undefined;   // `del body["x"]`
     case 'block': case 'module': case 'expression_statement': case 'elif_clause': case 'else_clause': case 'while_statement':
     case 'finally_clause': case 'with_statement': case 'with_clause': case 'match_statement': case 'case_clause':
-    case 'delete_statement': case 'raise_statement': case 'assert_statement': return walk(n, at);
+    case 'raise_statement': case 'assert_statement': return walk(n, at);
     default: expr(n, at); return undefined;
   }
 }
@@ -168,12 +172,15 @@ function defineClass(n, at, decs, base) {
     c.bases.push(t || { k: 'of', e });
   }
   for (const d of decs) expr(d, at);
+  if (decs.length) c.marked = true;
   at.scope.classes.push(c);
   walk(field(n, 'body'), { fn: c, scope: c, cls: c, q: base.q + '.' });
   for (const b of c.binds) if (typeof b.to === 'string') c.fields.push({ n: b.to, e: b.v, t: null, line: b.line });
   c.binds = [];
 }
 
+/** Something is put into a field (`gone`: the field is taken out): of an object by a name, or one whose name is worked out. */
+function putting(to, what, line, at) { if (to?.k === 'attr' || to?.k === 'sub') (at.fn.puts ||= []).push({ o: to.o, key: to.k === 'attr' ? to.n : to.key, ...what, line }); }
 /** `x = value`, `self.x = value`, `a, b = value`. */
 function store(n, v, at) {
   switch (n.type) {
@@ -189,7 +196,7 @@ function store(n, v, at) {
     case 'pattern_list': case 'tuple_pattern': case 'list_pattern': case 'tuple': case 'list':
       kids(n).forEach((x, i) => store(x, { k: 'item', i, of: v }, at)); return undefined;
     case 'parenthesized_expression': case 'list_splat_pattern': case 'as_pattern_target': return store(kids(n)[0], v, at);
-    case 'subscript': { const e = expr(n, at); if (e.key !== undefined) e.set = true; return undefined; }   // `body["x"] = 1`
+    case 'subscript': { const e = expr(n, at); if (e.key !== undefined) Object.assign(e, { set: true, ...(v.k === 'expr' ? { gives: v.e } : {}) }); else if (e.i === null) putting(e, { e: v.k === 'expr' ? v.e : null }, lineOf(n), at); return undefined; }   // `body["x"] = 1`, `body[key] = 1`
     default: expr(n, at); return undefined;
   }
 }
@@ -233,7 +240,8 @@ function expr(n, at) {
     }
     case 'string': case 'concatenated_string': return text('str', written(n, at));
     case 'integer': case 'float': case 'true': case 'false': case 'none': return { k: 'lit', t: n.type };
-    case 'comparison_operator': case 'not_operator': case 'unary_operator': many(kids(n)); return { k: 'lit', t: 'bool' };
+    case 'comparison_operator': { const l = kids(n).map((x) => expr(x, at)), ops = n.children.filter((x) => !kids(n).some((y) => y.id === x.id)).map((x) => x.text); for (let i = 0; i + 1 < l.length; i++) compared(at, l.length === 2 ? ops.join(' ') : ops[i], l[i], l[i + 1], n); return { k: 'lit', t: 'bool' }; }
+    case 'not_operator': case 'unary_operator': many(kids(n)); return { k: 'lit', t: 'bool' };
     case 'keyword_argument': return expr(field(n, 'value'), at);
     case 'type': return null;
     case 'assignment': visit(n, at); return null;
@@ -306,6 +314,12 @@ function imports(n, at) {
 
 const CONTAINER = { pop: 'one', get: 'one', popleft: 'one', setdefault: 'one', copy: 'self', values: 'seq', items: 'pairs' };
 const none = () => new Set();
+/** Those of these files that are open; `lack` is one that is there and is not. */
+function files(r, paths) {
+  const out = [];
+  for (const p of paths) { const m = r.file(p); if (m) out.push(m); else if (r.known?.has(p)) out.lack = p; }
+  return out;
+}
 
 export const policy = {
   lastWins: true,
@@ -313,9 +327,10 @@ export const policy = {
   iterate: [['__iter__', '__next__'], ['__aiter__', '__anext__']],
   operators: { '+': '__add__', '-': '__sub__', '*': '__mul__', '/': '__truediv__', '|': '__or__', '&': '__and__', '%': '__mod__', '//': '__floordiv__', '@': '__matmul__' },
 
-  open(r, mods) {
+  open(r, mods, config) {
     r.dotted = new Map();   // `app.views` -> the paths of files that can be it
     const all = r.known ? [...r.known.keys()].filter((p) => p.endsWith('.py')) : mods.map((m) => m.path), has = (p) => (r.known || r.mods).has(p);
+    r.built = new Built(config, all);
     for (const path of all) {
       const parts = path.replace(/\.py$/, '').replace(/\/__init__$/, '').split('/');
       // a source root is a folder that is not itself a package: `import jwt` inside app/utils is not app/utils/jwt.py
@@ -323,25 +338,27 @@ export const policy = {
     }
   },
 
-  /** `from ..a import b`, `import a.b`: a module by its dotted name, from any source root. */
+  /** `from ..a import b`, `import a.b`: a module by its dotted name, from any source root. `lack`: a file that can be it, is there and is not open. */
   module(r, i, from) {
     const dots = /^\.*/.exec(i.from)[0].length, rest = i.from.slice(dots);
     if (dots) {
       let dir = posix.dirname(from.path);
       for (let k = 1; k < dots; k++) dir = posix.dirname(dir);
       const at = rest ? posix.join(dir, rest.replaceAll('.', '/')) : dir;
-      return [`${at}.py`, `${at}/__init__.py`].map((p) => r.file(posix.normalize(p))).filter(Boolean);
+      const there = inOrder(at).map((p) => posix.normalize(p)).find((p) => r.file(p) || r.known?.has(p));
+      return there ? files(r, [there]) : [];
     }
-    const all = r.dotted.get(rest) || [];
-    if (all.length < 2) return all.map((p) => r.file(p)).filter(Boolean);
-    // several source roots have it: the one nearest to the file that asks
-    const near = (p) => { const a = p.split('/'), b = from.path.split('/'); let k = 0; while (k < a.length && a[k] === b[k]) k++; return k; };
-    const best = Math.max(...all.map(near));
-    return all.filter((p) => near(p) === best).slice(0, 1).map((p) => r.file(p)).filter(Boolean);
+    const all = r.dotted.get(rest);
+    if (!all) return [];
+    const { path, unsure, more } = which(all, rest, from.path, r);
+    return Object.assign(files(r, [path]), { unsure, more });
   },
+  /** Why an address may lead elsewhere than `module` says, or null. */
+  doubt(r, to, i, path, files) { return to.unsure || (to.more ? moved(files) : null); },
 
   /** `from package import module`. */
-  importFallback(r, i, from) { return this.module(r, { from: /^\.+$/.test(i.from) ? i.from + i.name : `${i.from}.${i.name}` }, from).map((m) => r.mod(m)); },
+  importFallback(r, i, from) { return this.inside(r, i, from).map((m) => r.mod(m)); },
+  inside(r, i, from) { return this.module(r, { from: /^\.+$/.test(i.from) ? i.from + i.name : `${i.from}.${i.name}` }, from); },
   submodule(r, m, n) {
     if (!/(^|\/)__init__\.py$/.test(m.path)) return null;
     const dir = posix.dirname(m.path), at = r.file(posix.join(dir, `${n}.py`)) || r.file(posix.join(dir, n, '__init__.py'));
