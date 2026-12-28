@@ -101,7 +101,7 @@ export function readJob(root, id, { tail = 400 } = {}) {
     if (e.event === 'found') found.push({ title: e.title, where: e.where, rule: e.rule });
     if (e.event === 'scope') cur.scope = e.line;
     if (e.event === 'check') { cur.check = e.check; cur.phase = null; cur.done = 0; cur.total = 0; cur.label = null; checks.push({ check: e.check, name: e.name, state: 'running' }); }
-    if (e.event === 'checked') { const c = checks.findLast((x) => x.check === e.check); if (c) Object.assign(c, { state: e.status, findings: e.findings, blocking: e.blocking, note: e.note, unproven: !!e.unproven, gap: e.gap ?? null }); }
+    if (e.event === 'checked') { const c = checks.findLast((x) => x.check === e.check); if (c) Object.assign(c, { state: e.status, findings: e.findings, blocking: e.blocking, note: e.note, unproven: !!e.unproven, learned: e.learned ?? 0, gap: e.gap ?? null }); }
     if (e.event === 'phase') { cur.phase = e.name; cur.total = e.total ?? 0; cur.done = 0; cur.unit = e.unit; }
     if (e.event === 'step' || e.event === 'at') { cur.done = e.done ?? cur.done + 1; if (e.total) cur.total = e.total; if (e.label) cur.label = e.label; }
     if (e.event === 'working') { cur.label = e.label; if (e.total) cur.total = e.total; }

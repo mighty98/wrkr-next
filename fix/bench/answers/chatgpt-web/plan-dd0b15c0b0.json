@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "The link gets its faded look from the global .is-disabled rule (opacity .50) shared by every disabled control. Fixing contrast means changing that shared style, which is a design-token decision for the authors and affects the whole app.",
+ "sites": [],
+ "risk": "medium"
+}
