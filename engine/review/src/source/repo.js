@@ -6,7 +6,9 @@ import { Change } from '../../../graph/change.mjs';
 import { readMany, treeOf } from '../../../graph/project.mjs';
 import { Links } from '../graph/links.js';
 import { learn, learnEnv } from '../../../secrets/index.js';
-import { isGenerated } from './lang.js';
+import { oursOf, testsOf } from '../../../graph/project.mjs';
+
+const LONGEST = 2_000_000;   // letters
 
 export class Repo {
   /** @param say see Change; `about`, set by the review, are the files it is about */
@@ -22,6 +24,17 @@ export class Repo {
     learnEnv(root);
     this.graphs = {};
     this.files = new Map();
+    this.long = new Set();   // files longer than LONGEST: they count as not there, and the review says so
+  }
+
+  /** Why nobody of this project wrote a file, or null when it is theirs: see engine/graph/ours.mjs. */
+  theirs(file, side = 'head') { return oursOf(this.root, side === 'head' ? this.head : this.base).not(file); }
+  /** Is this file one of the project's tests? By the tool that runs them, before the change or after it. */
+  isTest(file) { return testsOf(this.root, this.head).is(file) || testsOf(this.root, this.base).is(file); }
+  /** Why a file that is theirs is not read all the same, or null: what it says of itself, or that it is too long. */
+  says(file, side = 'head') {
+    const text = this.read(file, side);
+    return this.long.has(`${side}:${file}`) ? `longer than ${LONGEST / 1e6} MB` : text === null ? 'could not be read' : oursOf(this.root, side === 'head' ? this.head : this.base).not(file, text)?.why ?? null;
   }
 
   read(file, side = 'head') {
@@ -46,7 +59,7 @@ export class Repo {
   }
 
   keep(k, src) {
-    if (src && src.length > 2_000_000) src = null; // generated/minified, skip
+    if (src && src.length > LONGEST) { this.long.add(k); src = null; }
     if (src && src.includes('\r\n')) src = src.replace(/\r\n/g, '\n'); // CRLF checkouts (Windows autocrlf)
     this.files.set(k, src);
     // a reader may be shown only a piece of it
@@ -62,10 +75,11 @@ export class Repo {
   /** Every file on one side of the change. */
   paths(side = 'head') { return ((this.trees ||= {})[side] ||= new Set(treeOf(this.root, side === 'head' ? this.head : this.base).map((f) => f.path))); }
 
-  /** Every line that contains this text, anywhere or below one folder, on one side of the change. */
+  /** The lines that contain this text, anywhere or below one folder, on one side of the change: { hits, broke }, every one of them unless `broke` says why the search ended early. */
   async find(text, folder = '', side = 'head') {
     const ref = side === 'head' ? (this.headOnDisk ? 'WORKTREE' : this.head) : this.base;
-    return (await grepMany(this.root, ref, [text], folder ? [`:(literal)${folder}`] : [], { word: false })).filter((h) => !isGenerated(h.file));
+    const { hits, broke } = await grepMany(this.root, ref, [text], folder ? [`:(literal)${folder}`] : [], { word: false });
+    return { hits: hits.filter((h) => !this.theirs(h.file, side)), broke };
   }
 
   slice(file, start, end, side = 'head') {

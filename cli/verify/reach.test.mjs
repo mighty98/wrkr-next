@@ -8,6 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifyLocal } from './index.js';
 
+// (All of the walk is kept, and stands with a test that fails.)
+process.env.WRKR_DEBUG = '1';
+const checked = async (root, o = {}) => { const said = [], r = await verifyLocal({ root, base: 'base0', start: 'node server.js', world: false, ...o, log: (x) => said.push(x) }); return { ...r, log: said.join('\n') }; };
+
 const SERVER = `const fs = require('fs'), path = require('path');
 require('http').createServer((q, s) => { q.resume(); if (q.method === 'POST') return s.end('ok'); const f = path.join('public', q.url === '/' ? 'index.html' : q.url); if (!fs.existsSync(f)) return s.writeHead(404).end(); s.writeHead(200, { 'content-type': f.endsWith('.js') ? 'text/javascript' : 'text/html' }).end(fs.readFileSync(f)); }).listen(process.env.PORT, () => console.log('http://localhost:' + process.env.PORT));
 `;
@@ -57,8 +61,8 @@ test('verify reaches sums, searches, hidden delete buttons, keys and workers', {
       git('init', '-qb', 'base0'); git('add', '-A'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'work');
       writeFileSync(join(dir, 'public/app.js'), source(name));
       git('commit', '-qam', 'two');
-      const r = await verifyLocal({ root: dir, base: 'base0', start: 'node server.js', world: false, log: () => {} });
-      assert.ok(r.findings.length > 0, `a broken "${name}" is seen; notes: ${r.notes.join(' | ')}`);
+      const r = await checked(dir);
+      assert.ok(r.findings.length > 0, `a broken "${name}" is seen; notes: ${r.notes.join(' | ')}\n${r.log}`);
     } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
   });
 });
@@ -89,8 +93,8 @@ test('verify goes on where the page looks the same and the code holds something 
       git('init', '-qb', 'base0'); git('add', '-A'); git('commit', '-qm', 'one'); git('checkout', '-qb', 'work');
       writeFileSync(join(dir, 'public/send.js'), SEND(line));
       git('commit', '-qam', 'two');
-      const r = await verifyLocal({ root: dir, base: 'base0', start: 'node server.js', calls: false, world: false, log: () => {} });
-      assert.equal(r.findings.length, found, r.findings.map((f) => f.title).join(' | '));
+      const r = await checked(dir, { calls: false });
+      assert.equal(r.findings.length, found, [...r.findings.map((f) => f.title), ...(r.open ?? []).map((x) => `open: ${JSON.stringify(x)}`), r.log].join('\n'));
       if (found) assert.match(r.findings[0].title, /click "Down", then click "Send", then click "Up", then click "Send"/, 'told by the fewest steps that show it');
       assert.equal(r.exercised.state, 'ran');
     } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
