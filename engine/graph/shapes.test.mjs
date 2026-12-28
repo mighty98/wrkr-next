@@ -23,6 +23,38 @@ test('interfaces and object types: what is sent, what is asked for, what is expe
   assert.deepEqual(fields(port(g, 'POST /orders', 'gives').shape.answers), ['count?:number', 'id!:string', 'item!:string', 'tags!:list']);
 });
 
+test('a name that is worked out can be any name: in an object as it is written, and put in later', async () => {
+  const server = { 'server.ts': `${EXPRESS}interface Order { month: number; day: number }\napp.post('/orders', (req, res) => { const o: Order = req.body; res.json(o.month + o.day); });` }, lacks = 'not sent day';
+  const js = async (body) => { const g = await graph({ ...server, 'web.js': `export function send(k, v) {\n${body}\n}\n` }); const s = port(g, 'POST /orders', 'takes').shape.sends; return [fields(s), s.unknown.length > 0, g.misfits().map((m) => `${m.kind} ${m.field}`).join()]; };
+  const web = (x) => js(`fetch('/orders', { method: 'POST', body: JSON.stringify(${x}) });`), late = (x) => js(`const b = { month: 1 };\n${x}\nfetch('/orders', { method: 'POST', body: JSON.stringify(b) });`), M = ['month!:number'];
+  assert.deepEqual(await web('{ month: 1 }'), [M, false, lacks]);
+  assert.deepEqual(await web('{ month: 1, [k]: v }'), [M, true, '']);
+  assert.deepEqual(await web("{ month: 1, ['day']: 2 }"), [['day!:number', ...M], false, '']);
+  assert.deepEqual(await late('b[k] = v;'), [M, true, '']);
+  assert.deepEqual(await late('Object.assign(b, v);'), [M, true, '']);
+  for (const x of ['Reflect.set(b, k, v);', 'Object.defineProperty(b, k, { value: v, enumerable: true });', 'b[k] += 1;', '({ x: b[k] } = v);']) assert.deepEqual(await late(x), [M, true, ''], x);
+  for (const x of ['delete b.month;', 'delete b[k];']) assert.deepEqual(await late(x), [[], true, ''], x);   // from then on it is not known what is there
+  assert.deepEqual(await late('Object.assign(b, { day: 2 });'), [['day?:number', ...M], false, '']);
+  const py = async (body) => { const g = await graph({ ...server, 'web.py': `import requests\ndef send(k, v, d):\n${body.split('\n').map((l) => `    ${l}`).join('\n')}\n    requests.post('/orders', json=b)\n` }); const s = port(g, 'POST /orders', 'takes').shape.sends; return [fields(s), s.unknown.length > 0, g.misfits().map((m) => `${m.kind} ${m.field}`).join()]; };
+  assert.deepEqual(await py("b = {'month': 1}"), [M, false, lacks]);
+  for (const x of ["b = {'month': 1, k: v}", "b = {'month': 1, **d}", "b = {'month': 1}\nb[k] = v", "b = {'month': 1}\nb.update(d)", "b = {'month': 1}\nb.setdefault(k, v)", "b = {'month': 1}\nb |= d"]) assert.deepEqual(await py(x), [M, true, ''], x);
+  for (const x of ["del b['month']", "b.pop('month')", 'b.clear()']) assert.deepEqual(await py(`b = {'month': 1}\n${x}`), [[], true, ''], x);
+  assert.deepEqual(await py("b = {'month': 1}\nb.update(day=2)"), [['day?:number', ...M], false, '']);
+});
+
+test('a value taken out of an object may be what was put there under a name that is not known, or later', async () => {
+  const js = async (how) => (await graph({ 'web.js': `export function send(k, v) {\n${how}\n  return fetch('/orders', how);\n}\n` })).ports().map((p) => p.title).sort();
+  assert.deepEqual(await js("const how = { method: 'GET' };"), ['GET /orders']);
+  assert.deepEqual(await js("const how = { [k]: v, method: 'GET' };"), ['GET /orders']);
+  for (const x of ["const how = { method: 'GET', [k]: v };", "const how = { method: 'GET' };\nhow[k] = v;", "const how = { method: 'GET' };\nObject.assign(how, v);"]) assert.deepEqual(await js(x), ['ANY /orders', 'GET /orders'], x);
+  assert.deepEqual(await js("const how = { method: 'GET' };\nhow.method = 'POST';"), ['GET /orders', 'POST /orders']);
+  assert.deepEqual((await graph({ 'web.js': "export function send() {\n  const at = { url: '/orders' };\n  at.url += '/new';\n  return fetch(at.url);\n}\n" })).ports().map((p) => p.title).sort(), ['GET /orders', 'GET /orders/new']);
+  const py = async (how) => (await graph({ 'web.py': `import requests\ndef send(k, v, d):\n${how.split('\n').map((l) => `    ${l}`).join('\n')}\n    requests.request(h['m'], '/orders')\n` })).ports().map((p) => p.title).sort();
+  for (const x of ["h = {'m': 'GET'}", "h = {k: v, 'm': 'GET'}"]) assert.deepEqual(await py(x), ['GET /orders'], x);
+  for (const x of ["h = {'m': 'GET', k: v}", "h = {'m': 'GET', **d}", "h = {'m': 'GET'}\nh[k] = v", "h = {'m': 'GET'}\nh.update(d)"]) assert.deepEqual(await py(x), ['ANY /orders', 'GET /orders'], x);
+  assert.deepEqual(await py("h = {'m': 'GET'}\nh['m'] = 'POST'"), ['GET /orders', 'POST /orders']);
+});
+
 test('both ends of a field: where it is set and where it is read', async () => {
   const g = await graph({
     'made.js': "export const entry = (r) => ({\n  status: r.status,\n  timeline: r.log,\n});\nexport function late(x) { x.timeline = []; }\nexport function keep(x) {\n  x.timeline = (a) => a;\n}\n",

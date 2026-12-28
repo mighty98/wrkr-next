@@ -4,9 +4,11 @@
 // An answer is kept under everything it was given: the prompt, the text, the shape asked for, the model and its effort,
 // but not under the numbers of the lines: code that only moved is the same code (places.js).
 // A reader who looked things up is only taken at their word again when every one of those lookups says the same today.
+// An answer that came with the project, because somebody committed it, is not one we were given: it is not read.
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { moved, placed } from './places.js';
 
 const KEPT_MS = 30 * 24 * 60 * 60_000; // what nobody needed for a month makes room
@@ -17,6 +19,12 @@ export class Memory {
   /** @param dir the folder it is kept in; null keeps nothing */
   constructor(dir) { this.dir = dir; this.kept = 0; }
 
+  /** Is a file of this name committed, anywhere? (Its name is a hash; its folder could be a link, or be written in other letters.) */
+  came(file) {
+    this.tracked ??= new Set((spawnSync('git', ['ls-files', '-z', '--recurse-submodules', '--', ':(top,icase)*.json'], { cwd: this.dir, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28 }).stdout ?? '').split('\0').map((p) => basename(p).toLowerCase()));
+    return this.tracked.has(basename(file));
+  }
+
   /**
    * The answer to `text`, from last time or from ask().
    * @param text what the reader is given; @param under everything else the answer depends on; @param ask (run) => { json, ... }, with the lookups made through run
@@ -24,7 +32,7 @@ export class Memory {
    */
   async answer(text, under, ask, run = null) {
     const { says, at } = placed(text), file = this.dir && join(this.dir, `${hash([says, under])}.json`), said = [];
-    const last = file && read(file);
+    const had = file && read(file), last = had && !this.came(file) ? had : null;
     const json = last && await holds(last.looked, run) ? moved(last.json, last.at, at) : null;
     if (json) {
       this.kept++;

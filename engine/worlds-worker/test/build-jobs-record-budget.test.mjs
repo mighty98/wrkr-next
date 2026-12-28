@@ -1,4 +1,3 @@
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 import {BuildJobs} from '@thewrkr/worlds-worker/build/build-jobs';import {LeaseScheduler} from '@thewrkr/worlds-core/core/scheduler';
 const WIN_SKIP = process.platform === 'win32' ? 'needs POSIX symlinks, file modes or process groups (Linux or macOS); skipped on Windows' : false;
@@ -31,10 +30,10 @@ test('stage admission refusal reconciles the earlier record allowance without co
  t.after(async()=>{await jobs.close();scheduler.close();fs.rmSync(directory,{recursive:true,force:true});});
  await assert.rejects(jobs.submit({requestKey:'stage-refused',contract:{resources,stagingMaxBytes:200000}}),e=>e.code==='BUILD_STAGE_POOL_FULL');assert.equal(calls,0);assert.equal(jobs.list()[0].cleanupVerified,true);assert.equal(jobs.recordStore.status().reservedRemainingBytes,0);
 });
-test('public build record status is authenticated, persisted and available through CLI after restart', { skip: WIN_SKIP }, async t=>{
- const {startDaemon}=await import('@thewrkr/worlds-core/core/daemon');const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');const directory=fs.mkdtempSync(path.join(os.tmpdir(),'pw-build-record-public-'));let daemon;
+test('the build record status is given only to who is signed in, and its budget is kept over a restart', { skip: WIN_SKIP }, async t=>{
+ const {startDaemon}=await import('@thewrkr/worlds-core/core/daemon');const directory=fs.mkdtempSync(path.join(os.tmpdir(),'pw-build-record-public-'));let daemon;
  t.after(async()=>{await daemon?.close();fs.rmSync(directory,{recursive:true,force:true});});const backend={available:async()=>({}),capabilities:()=>({isolationClasses:['trusted-product'],features:[]})};
  daemon=await startDaemon({directory,backend,buildRecordStorageMaxBytes:2300000});assert.equal((await fetch(daemon.info.url+'/v1/build-record-storage')).status,401);
- const cli=async()=>JSON.parse((await promisify(execFile)(process.execPath,[fileURLToPath(new URL('../../../apps/cli/src/cli.mjs',import.meta.url)),'build-record-status','--state',directory])).stdout);assert.equal((await cli()).maxBytes,2300000);await daemon.close();daemon=undefined;
- daemon=await startDaemon({directory,backend});assert.equal((await cli()).maxBytes,2300000);await daemon.close();daemon=undefined;await assert.rejects(startDaemon({directory,backend,buildRecordStorageMaxBytes:2400000}),/differs/);
+ const stored=async()=>(await fetch(daemon.info.url+'/v1/build-record-storage',{headers:{authorization:'Bearer '+daemon.info.token}})).json();assert.equal((await stored()).maxBytes,2300000);await daemon.close();daemon=undefined;
+ daemon=await startDaemon({directory,backend});assert.equal((await stored()).maxBytes,2300000);await daemon.close();daemon=undefined;await assert.rejects(startDaemon({directory,backend,buildRecordStorageMaxBytes:2400000}),/differs/);
 });

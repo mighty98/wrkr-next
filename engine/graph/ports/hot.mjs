@@ -9,7 +9,7 @@ const namesOf = (to) => (typeof to === 'string' ? [to] : Array.isArray(to) ? to.
 const root = (e) => { let x = e; while (x && x.k !== 'name' && x.k !== 'this') x = x.o || x.f || (x.e && !Array.isArray(x.e) ? x.e : null); return x; };
 
 /** Functions written into an argument: itself, or in the object it is. */
-const written = (a) => (!a ? [] : a.k === 'fn' ? [a.fn] : a.k === 'obj' ? a.p.flatMap(([, v]) => written(v)) : a.k === 'any' ? a.e.flatMap(written) : a.k === 'call' ? a.a.flatMap(written) : []);
+const written = (a) => (!a ? [] : a.k === 'fn' ? [a.fn] : a.k === 'obj' ? [...a.p.map(([, v]) => v), ...a.spread].flatMap(written) : a.k === 'map' ? a.e.flatMap(written) : a.k === 'any' ? a.e.flatMap(written) : a.k === 'call' ? a.a.flatMap(written) : []);
 
 export class Hot {
   /** @param given parameters of the function that have it; @param own is it in the object the function belongs to? */

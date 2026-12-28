@@ -6,7 +6,7 @@
 // known. So what is known of one field does not wait for the others.
 import { lineOf } from './checks.mjs';
 import { DECODES, ITEM, PUTS, SAME } from './libraries.mjs';
-import { handsOn } from './trace.mjs';
+import { handsOn, putInto } from './trace.mjs';
 import { each, either, empty, isClosed, listOf, unseen, with_ } from './types.mjs';
 
 const GROUPS = new Set(['obj', 'map', 'seq', 'tup']);
@@ -57,9 +57,9 @@ export class Shapes {
   /** What was put in by a name the value got on its way: `answer = make()`, `answer['note'] = ...`. */
   told(x, s) {
     if (!s || !x.more) return s;
-    const fields = new Map(s.fields);
-    for (const { key, e, line, frame } of x.more) if (!fields.has(key) && !filed(s, key)) fields.set(key, { line, path: frame.env.mod.path, must: false, ...(e ? { e, frame } : {}) });
-    return { ...s, fields };
+    const fields = new Map(s.fields), open = [...s.open];
+    for (const { key, e, line, frame, gone } of x.more) if (gone || key === null) { if (!s.list) lets(fields, open, key, gone, frame.env.mod.path, line); } else if (!fields.has(key) && !filed(s, key)) fields.set(key, { line, path: frame.env.mod.path, must: false, ...(e ? { e, frame } : {}) });
+    return { ...s, fields, open };
   }
 
   written({ e, frame }, on) {
@@ -93,16 +93,23 @@ export class Shapes {
   }
 
   /** What is put into a list after it was written: `all.append(order)`. */
-  added(e, frame) {
+  added(e, frame) { return this.putIn(e, frame).flatMap((x) => this.behind(x.e, x.frame)); }
+  /** The same as it stands there: [{ e, frame }]. */
+  putIn(e, frame) {
     const { mod } = frame.env, names = this.heldBy(e, mod), out = [];
     if (names.size) for (const site of this.r.sitesOf(mod.path)) for (const c of site.x.refs || []) {
       if (!c.call || !c.args?.length || !PUTS[mod.lang]?.[c.n] || c.o?.k !== 'name' || !names.has(c.o.n)) continue;
       const at = this.trace.frame(site.env());
-      if (this.trace.ends(c.o, at).some((y) => y.k === 'written' && y.e === e)) for (const a of c.args) out.push(...this.behind(a, at));
+      if (this.trace.ends(c.o, at).some((y) => y.k === 'written' && y.e === e)) for (const a of c.args) out.push({ e: a, frame: at });
     }
     return out;
   }
 
+  put({ key, e, line, gone }, frame, out) {
+    const { path } = frame.env.mod;
+    if (gone || key === null) { if (!out.list) lets(out.fields, out.open, key, gone, path, line); }
+    else if (!filed(out, key)) out.fields.set(key, { line, path, must: out.fields.get(key)?.must || false, ...(e ? { e, frame } : {}) });
+  }
   /** What is put into the object after it was written, and whether anybody else gets to put something in. */
   later(e, frame, out) {
     const { r, trace } = this, { mod } = frame.env, names = this.heldBy(e, mod);
@@ -112,9 +119,7 @@ export class Shapes {
     for (const site of r.sitesOf(mod.path)) {
       let at = null;
       const here = () => (at ||= trace.frame(site.env()));
-      for (const s of site.x.stores || []) if (may(s.to.o) && is(s.to.o, here()) && !filed(out, s.to.n)) out.fields.set(s.to.n, { line: s.to.line, path: mod.path, must: out.fields.get(s.to.n)?.must || false, e: s.e, frame: here() });
-      // Python and others put a field in with `body["x"] = 1`
-      for (const g of site.x.gets || []) if (g.set && may(g.o) && !out.fields.has(g.key) && is(g.o, here())) out.fields.set(g.key, { line: g.line, path: mod.path, must: false, ...(g.gives ? { e: g.gives, frame: here() } : {}) });
+      for (const p of putInto(site.x, mod.lang)) if (may(p.o) && is(p.o, here())) this.put(p, here(), out);
       for (const c of site.x.refs || []) if (c.call && c.args && !c.args.rest) c.args.forEach((a, i) => {
         if (!a || (a.k !== 'name' && a.k !== 'attr') || !may(a) || !is(a, here())) return;
         for (const { f, frame: inner } of trace.into(c, here())) this.filled(f, inner, a, out);
@@ -127,7 +132,7 @@ export class Shapes {
     const p = f.params.find((q) => frame.args.get(q)?.e === a), { mod } = this.r.owners.get(f);
     if (!p || typeof p.n !== 'string') { out.open.push({ why: `${f.name || 'a function'} gets it`, path: mod.path, line: f.start }); return; }
     const visit = (x) => {
-      for (const s of x.stores || []) if (s.to.o?.k === 'name' && s.to.o.n === p.n && !filed(out, s.to.n)) out.fields.set(s.to.n, { line: s.to.line, path: mod.path, must: out.fields.get(s.to.n)?.must || false, e: s.e, frame });
+      for (const y of putInto(x, mod.lang)) if (y.o?.k === 'name' && y.o.n === p.n) this.put(y, frame, out);
       for (const y of [...(x.lambdas || []), ...(x.fns || [])]) visit(y);
     };
     visit(f);
@@ -220,7 +225,7 @@ export class Shapes {
         if (Array.isArray(b.to)) trace.apart(b.to, this.behind(e, at), (p, ends) => part(p, ends, lineOf(e)));
       }
       for (const c of casts(x)) if (hit(c.e)) { const d = this.types.shape(c.t, at.env); if (d) say(d); }
-      (x.params || []).forEach((p, i) => { if (Array.isArray(p.n)) trace.apart(p.n, trace.ask(() => trace.param(p, i, at, new Set())), (t, ends) => part(t, ends, x.line)); });
+      (x.params || []).forEach((p, i) => { if (Array.isArray(p.n)) trace.apart(p.n, trace.ask((on) => trace.param(p, i, at, on)), (t, ends) => part(t, ends, x.line)); });
       for (const g of x.gets || []) { inside.add(g.o); if (!g.set && hit(g.o)) read(g.key, g.line, lang === 'python' && !g.maybe ? true : undefined); }
       for (const e of x.refs || []) {
         if (e.k === 'attr') {
@@ -280,13 +285,18 @@ export class Shapes {
 }
 
 /** In Go every field of a struct is there from the start, under the name its text has. */
+/** A field whose name is not known is put in or taken out, or a known one is taken out: from then on it is not known what is there. */
+function lets(fields, open, key, gone, path, line) {
+  if (gone && key === null) fields.clear(); else if (gone) fields.delete(key);
+  if (!open.some((o) => o.path === path && o.line === line)) open.push({ why: gone ? 'a field that is taken out again' : 'a name that is worked out', path, line });
+}
 const filed = (s, n) => [...s.fields.values()].some((f) => f.as === n);
 const parts = (e) => (e.k === 'obj' ? [...e.p.map(([, v]) => v), ...(e.spread || [])] : e.e || []).flatMap((v) => (GROUPS.has(v?.k) ? parts(v) : [v]));
 /** `body as Order`, wherever it is written in the values and results of some code. */
 function casts(x) {
-  const out = [], look = (e, deep) => { if (!e || deep > 4) return; if (e.k === 'cast' && e.t && e.e) out.push(e); if (e.e && !Array.isArray(e.e)) look(e.e, deep + 1); };
-  for (const b of x.binds || []) look(b.v?.e, 0);
-  for (const e of x.refs || []) if (e.call) for (const a of e.args || []) look(a, 0);
+  const out = [], look = (e) => { if (!e) return; if (e.k === 'cast' && e.t && e.e) out.push(e); if (e.e && !Array.isArray(e.e)) look(e.e); };
+  for (const b of x.binds || []) look(b.v?.e);
+  for (const e of x.refs || []) if (e.call) for (const a of e.args || []) look(a);
   return out;
 }
 /** A way to a field as it is told: `items.name` for the name of each of the items. */
