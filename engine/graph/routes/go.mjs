@@ -47,10 +47,10 @@ function walk(source, context, state, links, assigned) {
   let [first, ...rest] = links;
   if (!first) return null;
   let current = null;
-  if (first.open === null && rest[0] && factoryPackages.has(first.name) && factories.has(rest[0].name) && rest[0].open !== null && importsOf(source, state).has(first.name)) {
+  if (first.open === null && rest[0] && factoryPackages.has(ownName(importsOf(source, state).get(first.name))) && factories.has(rest[0].name) && rest[0].open !== null) {
     current = assigned ? variableRouter(source.path, scopeLine(source, first.at), assigned) : anonymousRouter(source.path, first.at);
     rest = rest.slice(1);
-  } else if (first.open === null && first.name === "http" && rest[0] && (rest[0].name === "HandleFunc" || rest[0].name === "Handle") && importsOf(source, state).get("http") === "net/http") {
+  } else if (first.open === null && rest[0] && (rest[0].name === "HandleFunc" || rest[0].name === "Handle") && importsOf(source, state).get(first.name) === "net/http") {
     current = "go:http.DefaultServeMux";
   } else if (first.open === null) {
     current = context.lookup(source, first.at, first.name);
@@ -80,16 +80,17 @@ function walk(source, context, state, links, assigned) {
     if ((link.name === "HandleFunc" || link.name === "Handle" || link.name === "HandlerFunc") && link.args.length >= 1) {
       const pattern = literal(source, link.args[0]);
       if (pattern === null) return null;
-      const typed = /^([A-Z]+)\s+(\/.*)$/u.exec(pattern);
+      // a ServeMux pattern is `[METHOD ][HOST]/[PATH]`
+      const [, verb, path] = /^(?:([A-Z]+)[ \t]+)?[^/]*(\/.*)$/u.exec(pattern) || [null, null, pattern];
       // gorilla/mux: `.HandleFunc("/x", h).Methods("GET", "POST")`.
       const chained = rest.slice(position + 1).find(item => item.name === "Methods");
-      const methods = typed ? [methodNamed(typed[1])].filter((value) => Boolean(value))
+      const methods = verb ? [methodNamed(verb)].filter((value) => Boolean(value))
         : chained ? chained.args.flatMap(range => literalsOf(tokens, range).concat(tokens.slice(range[0], range[1]).filter(token => /^Method[A-Z]/u.test(token.text)).map(token => token.text.slice(6))))
           .map(methodNamed).filter((value) => Boolean(value)) : ["ANY"];
       const handler = resolveHandler(source, context, state, link.args.at(-1));
-      context.declare(source, router, methods.length ? methods : ["ANY"], typed ? typed[2] : pattern, link.at, handler, framework(source), framework(source) !== "chi");
+      context.declare(source, router, methods.length ? methods : ["ANY"], path, link.at, handler, framework(source), framework(source) !== "chi");
       // A ServeMux pattern `/` (any method) matches every path no other pattern does.
-      if ((typed ? typed[2] : pattern) === "/" && !typed && framework(source) === "net/http") context.fallback(source, router, link.at, handler, "net/http");
+      if (pattern === "/" && framework(source) === "net/http") context.fallback(source, router, link.at, handler, "net/http");
       return router;
     }
     // chi `NotFound(h)`, gin `NoRoute(h)`, echo `RouteNotFound("/*", h)`: the handler of every unmatched path.
@@ -215,12 +216,15 @@ function packageDirectory(state, importPath) {
   return found;
 }
 
+/** The name a package has when the import gives it none: `chi` of `github.com/go-chi/chi/v5`. */
+function ownName(path) { return path?.split("/").filter(part => !/^v\d+$/u.test(part)).at(-1); }
+
 function importsOf(source, state) {
   const known = state.imports.get(source.path);
   if (known) return known;
   const tokens = source.tokens;
   const result = new Map();
-  const add = (alias, path) => { if (alias !== "_" && alias !== ".") result.set(alias ?? path.split("/").filter(part => !/^v\d+$/u.test(part)).at(-1), path); };
+  const add = (alias, path) => { if (alias !== "_" && alias !== ".") result.set(alias ?? ownName(path), path); };
   for (let index = 0; index < tokens.length; index += 1) {
     if (tokens[index].text !== "import") continue;
     if (tokens[index + 1]?.text === "(") {
