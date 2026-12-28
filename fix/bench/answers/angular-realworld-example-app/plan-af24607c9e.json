@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "The article description paragraph is var(--text-muted) #999 (2.85:1) from .article-preview .preview-link p. Add one new token --text-muted-strong #757575 (4.61:1, same neutral hue) in the theme block after --text-muted, and point that rule at it. The paragraph has no link, so no underline change is needed.",
+ "sites": [
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 44,
+   "endLine": 44,
+   "change": "keep --text-muted; add new token --text-muted-strong: #757575"
+  },
+  {
+   "file": "realworld/assets/theme/styles.css",
+   "startLine": 1214,
+   "endLine": 1214,
+   "change": "color var(--text-muted) to var(--text-muted-strong)"
+  }
+ ],
+ "risk": "low"
+}

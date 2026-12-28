@@ -108,7 +108,7 @@ export function carry(root, dirs, homes = ['.']) {
  * app that has been stopped: what was carried into it comes from the project once more, what came since goes.
  */
 export async function settled(dir, { carried, back }) {
-  const now = async () => new Map((await run('git', ['-c', 'core.quotepath=off', 'ls-files', '-o', '--directory', '-z'], dir)).split('\0').filter(theirs).map((p) => p.replace(/\/$/, '')).flatMap((top) => filesOf(dir, top).files).map((f) => [f.path, f])), was = await now(), given = new Set(carried);
+  const now = async () => new Map((await asked('git', ['-c', 'core.quotepath=off', 'ls-files', '-o', '--directory', '-z'], { cwd: dir })).split('\0').filter(theirs).map((p) => p.replace(/\/$/, '')).flatMap((top) => filesOf(dir, top).files).map((f) => [f.path, f])), was = await now(), given = new Set(carried);
   // (What its settings named outside the project was copied to a place git is never asked about.)
   const kept = join(dir, '.wrkr', 'kept'), begin = names(kept).map((n) => [n, readFileSync(join(kept, n))]);
   return async () => {
@@ -124,13 +124,22 @@ export async function settled(dir, { carried, back }) {
 }
 
 // ---- who talks to whom ----
-const run = (cmd, args, cwd) => new Promise((ok) => { let out = ''; const p = spawn(cmd, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); p.stdout.on('data', (b) => { out += b; }); p.on('error', () => ok('')); p.on('close', () => ok(out)); });
+const LOOKING = 60;   // seconds that a program of the system has to say who is connected to what; it takes less than one
+/** What a program answers. One that is not there, or has not answered when its `seconds` are over (then it is ended), is an error: nothing is known then. */
+export const asked = (cmd, args, { cwd, seconds } = {}) => new Promise((ok, no) => {
+  let out = '';
+  const p = spawn(cmd, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }), over = seconds && setTimeout(() => { p.kill('SIGKILL'); no(new Error(`${cmd} did not answer in ${seconds} s`)); }, seconds * 1000);
+  p.stdout.on('data', (b) => { out += b; });
+  p.on('error', (e) => { clearTimeout(over); no(e); });
+  p.on('close', () => { clearTimeout(over); ok(out); });
+});
+const look = (cmd, args) => asked(cmd, args, { seconds: LOOKING });
 
-/** Every process with its parent, every TCP connection, and on Linux the files held open for writing: { procs: [{ pid, up: its parent, since? }], open: [{ pid, port, to, at }], files: [{ pid, path }] }; `to` null: it listens. */
-async function network() {
+/** Every process with its parent, every TCP connection, and on Linux the files held open for writing: { procs: [{ pid, up: its parent, since? }], open: [{ pid, port, to, at }], files: [{ pid, path }] }; `to` null: it listens. An error when the system does not say. */
+export async function network() {
   const procs = [], open = [], files = [];
   if (process.platform === 'win32') {
-    const [list, tcp] = await Promise.all([run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | % { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }"]), run('netstat', ['-ano'])]);
+    const [list, tcp] = await Promise.all([look('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | % { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }"]), look('netstat', ['-ano'])]);
     for (const l of list.split(/\r?\n/)) { const [a, b, c] = l.split(' '); if (b) procs.push({ pid: +a, up: +b, since: c ? +c : undefined }); }
     // (Its words for the states are in the language of the computer: who listens has nobody at the other end.)
     for (const l of tcp.split(/\r?\n/)) { const m = /^\s*TCP\s+\S*:(\d+)\s+\[?(.*?)(?:%\d+)?\]?:(\d+)\s+\S+\s+(\d+)\s*$/.exec(l); if (m && +m[4]) open.push({ pid: +m[4], port: +m[1], to: +m[3] ? m[2] : null, at: +m[3] }); }
@@ -149,9 +158,9 @@ async function network() {
       }
     }
   } else {
-    for (const l of (await run('ps', ['-axo', 'pid=,ppid='])).split('\n')) { const [a, b] = l.trim().split(/\s+/); if (b) procs.push({ pid: +a, up: +b }); }
+    for (const l of (await look('ps', ['-axo', 'pid=,ppid='])).split('\n')) { const [a, b] = l.trim().split(/\s+/); if (b) procs.push({ pid: +a, up: +b }); }
     let pid = null;
-    for (const l of (await run('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN,ESTABLISHED', '-Fpn'])).split('\n')) {
+    for (const l of (await look('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN,ESTABLISHED', '-Fpn'])).split('\n')) {
       if (l[0] === 'p') pid = +l.slice(1); else if (l[0] === 'n') { const m = /:(\d+)(?:->\[?(.*?)\]?:(\d+))?$/.exec(l.slice(1)); if (m) open.push({ pid, port: +m[1], to: m[2] ?? null, at: m[3] ? +m[3] : 0 }); }
     }
   }
@@ -165,7 +174,7 @@ const home = (a) => here(a) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\
  * The places that two running apps both use, so that what one writes there the other reads: ['localhost:5432']. A server
  * both have a connection to and neither runs, one that the other runs, or (where the system tells, on Linux) a file both
  * hold open for writing. A web address elsewhere is not among them: a tool may ask for news there, and what a page itself
- * sends to it is held back anyway (outside.js). runs: the ports each of them listens on, a Set for each.
+ * sends to it is held back anyway (outside.js). An error when it is not known. runs: the ports each of them listens on, a Set for each.
  */
 export async function shared(...pids) {
   const { procs, open, files } = await network();
