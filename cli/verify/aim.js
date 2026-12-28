@@ -158,7 +158,8 @@ export class Aim {
     const t0 = Date.now(), change = new Change(root, rev, rev, { say: (s) => log(`  ${s}`) }), graph = await change.graph('base'), { users } = await change.links('base');
     if (change.unseen) log(`  only the changed files were read, not everything that leads to them: ${change.unseen}`);
     const text = new Texts(root, rev, treeOf(root, rev).map((f) => f.path).filter((p) => languageOf(p) || PAGES.test(p)));
-    const aim = new Aim(leads(graph, lines, { users }), text, graph);
+    const near = leads(graph, lines, { users }), aim = new Aim(near, text, graph);
+    if (near.left) log(`  so much leads to this change that not all of it was followed: ${near.left} lines were left, and what only they lead from is not aimed at`);
     text.warm([...aim.near.keys(), ...lines.keys()]);
     aim.said = wordsIn([...lines].map(([p, set]) => rowsOf(aim.text.get(p), set)).join('\n') + `\n${now}`);
     const changed = [...lines].map(([p, set]) => rowsOf(aim.text.get(p), set)).join('\n') + `\n${now}`;

@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The email input has only a placeholder ('Email') and no visible label. The recipe says to use the placeholder wording as aria-label when no visible text exists. Adding aria-label=\"Email\" gives the field a name with no visible change and no new visible text. The rule-based note to add a visible label would break rule 3.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 30,
+   "endLine": 36,
+   "change": "add aria-label=\"Email\" to the email input"
+  }
+ ],
+ "risk": "low"
+}

@@ -126,11 +126,13 @@ export const HANDS = {
  *   LOOKS    functions that say something of a value and do not keep it
  */
 export const LISTS = {
-  ecma: { filter: 'same', slice: 'same', sort: 'same', reverse: 'same', toSorted: 'same', toReversed: 'same', find: 'one', findLast: 'one', at: 'one', pop: 'one', shift: 'one', map: 'each', flatMap: 'each flat', flat: 'flat', reduce: 'all', reduceRight: 'all', concat: 'join', forEach: 'no', some: 'no', every: 'no', findIndex: 'no', findLastIndex: 'no' },
+  ecma: { __proto__: null, filter: 'same', slice: 'same', sort: 'same', reverse: 'same', toSorted: 'same', toReversed: 'same', find: 'one', findLast: 'one', at: 'one', pop: 'one', shift: 'one', map: 'each', flatMap: 'each flat', flat: 'flat', reduce: 'all', reduceRight: 'all', concat: 'join', forEach: 'no', some: 'no', every: 'no', findIndex: 'no', findLastIndex: 'no' },
 };
-export const WAITS = { ecma: { then: 'made', catch: 'same', finally: 'same', toPromise: 'same' } };
+export const WAITS = { ecma: { __proto__: null, then: 'made', catch: 'same', finally: 'same', toPromise: 'same' } };
+/** What of the language puts fields into an object that is there: functions, into their first argument, and methods, into what they are called on. 'all': the fields of the rest; 'one': the one that is named; 'any': nothing is said of what it is; 'out': the one that is named is taken out, or any. */
+export const FILLS = { ecma: { of: { __proto__: null, 'Object.assign': 'all', 'Reflect.set': 'one', 'Object.defineProperty': 'any', 'Object.defineProperties': 'any' }, on: { __proto__: null } }, python: { of: { __proto__: null }, on: { __proto__: null, update: 'all', setdefault: 'one', pop: 'out', popitem: 'out', clear: 'out' } } };
 /** Methods that put something into a list. */
-export const PUTS = { ecma: { push: true, unshift: true }, python: { append: true } };
+export const PUTS = { ecma: { __proto__: null, push: true, unshift: true }, python: { __proto__: null, append: true } };
 const streams = { map: 'made', mergeMap: 'made', switchMap: 'made', concatMap: 'made', exhaustMap: 'made', tap: 'same', filter: 'same', finalize: 'same', share: 'same', shareReplay: 'same', take: 'same', first: 'same', last: 'same', takeUntil: 'same', takeWhile: 'same', retry: 'same', retryWhen: 'same', delay: 'same', debounceTime: 'same', distinctUntilChanged: 'same', timeout: 'same', catchError: 'same', throwIfEmpty: 'same', observeOn: 'same', subscribeOn: 'same' };
 export const STREAMS = { ecma: { rxjs: streams, 'rxjs/operators': streams } };
 export const STATES = { ecma: { react: { useState: true } } };

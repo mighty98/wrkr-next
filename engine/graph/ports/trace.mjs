@@ -16,11 +16,15 @@
 // An end that a function gave has `said`: { t, frame }, the type that function declares for it.
 //   { k: 'nothing' }                        certainly not there: a field an object is written without, an argument left out
 //   { k: 'unknown' }
+//
+// `waited`: it was waited for when its way was so long.
+// `laid`: what the program puts into a thing it did not write itself, by the name the end came through: [{ way, e, frame, at }],
+// at which way of names in it (null: any one), counted from the `at`th step of the end's own path.
 
 import { REST, STARS, unit } from '../units.mjs';
-import { GIVES, KEEPS, SAME, isKnown } from './libraries.mjs';
+import { FILLS, GIVES, KEEPS, PUTS, SAME, isKnown } from './libraries.mjs';
 
-// what one question may cost; a value behind more than that is unknown
+// what one question may cost; a value behind more than that is unknown, and `short` has the files where that was asked
 const STEPS = 3000;   // expressions looked at
 const DEEP = 120;     // one inside the other
 
@@ -30,21 +34,57 @@ export function handsOn(table, x, lang) {
   return of?.[[x.name, ...x.path].filter((p) => p !== '*' && p !== OBJECT).map((p) => (p.call ? '()' : p)).join('.')] ?? null;
 }
 
+/** What the code of a function puts into objects: [{ o, key, e, line, gone }], `key` null where the name is worked out, or all of something is put in; `gone`: it is taken out. */
+export function putInto(x, lang) {
+  const out = [], put = (o, key, e, line, gone = false) => out.push({ o, key: key ?? null, e: e || null, line, ...(gone ? { gone } : {}) });
+  for (const g of x.gets || []) if (g.set) put(g.o, g.key, g.gives, g.line);
+  for (const s of x.stores || []) put(s.to.o, s.to.n, s.e, s.to.line);
+  for (const p of x.puts || []) put(p.o, p.key, p.e, p.line, p.gone);
+  const { of = {}, on = {} } = FILLS[lang] || {};
+  for (const c of x.refs || []) {
+    const by = c.call && c.args && c.k === 'attr' ? on[c.n] || of[`${c.o?.n}.${c.n}`] : null;
+    if (!by) continue;
+    const [to, ...given] = by === on[c.n] ? [c.o, ...c.args] : c.args;
+    if (by === 'one' || by === 'out') put(to, given[0]?.v, by === 'one' ? given[1] : null, c.line, by === 'out');
+    else if (by === 'any') put(to, null, null, c.line);
+    else for (const a of given) {
+      if (a?.k === 'obj' && !a.spread.length) for (const [n, e] of a.p) put(to, n, e, c.line); else if (a?.k === 'map' && a.keys) a.keys.forEach((n, i) => put(to, n, a.e[i], c.line)); else put(to, null, null, c.line);
+    }
+    for (const [n, e] of Object.entries(c.kw || {})) put(to, n, e, c.line);
+  }
+  return out;
+}
+
 export class Trace {
-  constructor(resolver) { this.r = resolver; this.asking = false; this.left = 0; this.seen = null; this.frames = new Map(); this.next = 1; this.flow = null; this.cut = 0; }
+  constructor(resolver) { this.short = new Set(); this.r = resolver; this.asking = false; this.left = 0; this.seen = null; this.frames = new Map(); this.next = 1; this.flow = null; this.cut = 0; this.on = null; this.floor = 0; this.made = new Map(); }
 
   /** The code of a function (or file) without a call that led there. */
   home(fn, self) { return this.frame(this.r.env(fn, self)); }
   frame(env, args = null, via = null, self = null) {
-    const key = args || via || self ? null : env.id, had = key && this.frames.get(key);
-    if (had) return had;
-    const f = { env, args, via, self, id: this.next++ };
-    if (key) this.frames.set(key, f);
-    return f;
+    const make = () => ({ env, args, via, self, id: this.next++ });
+    if (args || via || self) return this.once(`${env.id}|${args ? [...args].map(([p, g]) => `${this.r.id(p)}:${this.given(g)}`).join() : ''}|${via ? `${this.r.id(via.e)}@${via.frame.id}` : ''}|${self ? this.sign(self) : ''}`, make);
+    if (!this.frames.has(env.id)) this.frames.set(env.id, make());
+    return this.frames.get(env.id);
+  }
+  /**
+   * What is made on the way to an answer and is the same as something made before is that one: a function entered with the
+   * same values, a list of the same things. So a question that comes round again is known as the same. It holds for one
+   * question, or as long as an answer is followed.
+   */
+  once(key, make) { const { made } = this.flow || this; let x = made.get(key); if (!x) made.set(key, (x = make())); return x; }
+  given({ e, frame, end }) { return end ? this.sign(end) : e ? `${this.r.id(e)}@${frame?.id}` : String(e); }
+  /** An end in a few signs: two that say the same are the same. */
+  sign(x) {
+    const id = (y) => (y ? this.r.id(y) : ''), way = (p) => (p?.call ? `(${id(p.call)}@${p.frame?.id})` : String(p));
+    return [x.k, id(x.e), id(x.f), id(x.p), x.i, id(x.v), id(x.m), x.frame?.id, x.from, x.name, x.path?.map(way).join('.'), x.made && `${id(x.made.e)}@${x.made.frame?.id}`, id(x.self), x.on && this.sign(x.on), x.ways && JSON.stringify(x.ways), x.field && `${id(x.field.c)}.${x.field.n}`,
+      x.known?.map((y) => this.sign(y)).join('+'), x.more?.map((m) => `${m.gone ? '-' : ''}${m.key}:${id(m.e)}@${m.frame?.id}`).join('+'), x.waited, x.laid?.map((m) => `${m.at}.${m.way.join('.')}:${id(m.e)}@${m.frame?.id}`).join('+'), said(x.said, id)].join(' ');
   }
 
-  /** The ends of an expression: a list, never empty. */
-  ends(e, frame) { const l = this.ask(() => this.of(e, frame, new Set())); return l.length ? l : [UNKNOWN]; }
+  /** The ends of an expression: a list, never empty. Asked on the way to another answer it still knows what is open there; only how deep it goes is counted anew. */
+  ends(e, frame) {
+    const l = this.ask((on) => { const { floor } = this; this.floor = on.size; try { return this.of(e, frame, on); } finally { this.floor = floor; } });
+    return l.length ? l : [UNKNOWN];
+  }
 
   /** Notes the piece of code that is looked at (units.mjs): a name of a file, or what a function or class stands under. */
   note(mod, name) { if (this.seen && mod.path) this.seen.add(unit(mod.path, name)); }
@@ -66,18 +106,19 @@ export class Trace {
     try { return [work(), mine]; } finally { this.seen = outer; if (outer) for (const p of mine) outer.add(p); }
   }
 
-  /** One question, with a measure of its own; what is asked on the way counts to it. */
+  /** One question, with a measure of its own; what is asked on the way counts to it. `work` is handed what is open: everything it asks has to be told of that. */
   ask(work) {
-    if (this.asking) return work();
-    this.asking = true; this.left = STEPS;
-    try { return work(); } finally { this.asking = false; }
+    if (this.asking) return work(this.on);
+    if (!this.native?.on) this.made = new Map();
+    this.asking = true; this.left = STEPS; this.on = new Open((at) => this.native?.met(at)); this.floor = 0;
+    try { return work(this.on); } finally { this.asking = false; this.on = null; }
   }
 
   of(e, frame, on) {
     if (!e) return [UNKNOWN];
     const key = `${this.r.id(e)}@${frame.id}`;
     if (on.has(key)) { this.cut++; return []; }   // it leads back to itself: what it is, its other values say
-    if (on.size > DEEP || --this.left <= 0) { this.cut++; return [UNKNOWN]; }
+    if (on.size - this.floor > DEEP || --this.left <= 0) { this.cut++; this.short.add(frame.env.mod.path); return [UNKNOWN]; }
     const kept = this.flow?.kept(key);
     if (kept) return kept;
     const { cut } = this;
@@ -110,7 +151,7 @@ export class Trace {
         return l.flatMap((x) => (names ? names.flatMap((n) => this.member(x, n, on)) : this.each(x, on)));
       }
       case 'call': return this.called(e, frame, on);
-      case 'wait': return this.of(e.e, frame, on);
+      case 'wait': return this.of(e.e, frame, on).map((x) => (x.k === 'outside' || x.k === 'param' ? { ...x, waited: x.path.length } : x));
       case 'generic': return this.of(e.o, frame, on);
       case 'any': {
         // `options.data ? 'POST' : 'GET'`: which one it is, where it is known whether there is any
@@ -152,19 +193,26 @@ export class Trace {
   filled(env, n, frame, ends) {
     this.fills ||= new Map();
     if (!this.fills.has(env.fn)) {
-      const m = new Map(), put = (name, x) => { if (!m.has(name)) m.set(name, []); m.get(name).push(x); };
+      const m = new Map(), into = (name) => { if (!m.has(name)) m.set(name, { own: [], laid: [] }); return m.get(name); }, put = (name, x) => into(name).own.push(x);
+      // `cart.lines.first = x`: at `lines.first` of whatever `cart` is
+      const lay = (o, way, e, x) => { while (o?.k === 'attr' || o?.k === 'sub') { way = [o.k === 'attr' ? o.n : o.i ?? null, ...way]; o = o.o; } if (o?.k === 'name') into(o.n).laid.push({ way, e, x }); };
       const visit = (x) => {
-        for (const g of x.gets || []) if (g.set && g.o?.k === 'name') put(g.o.n, { key: g.key, e: g.gives, line: g.line, x });
-        for (const s of x.stores || []) if (s.to.o?.k === 'name') put(s.to.o.n, { key: s.to.n, e: s.e, line: s.to.line, x });
+        for (const { o, ...p } of putInto(x, env.mod.lang)) if (o?.k === 'name') put(o.n, { ...p, x });
+        for (const s of x.stores || []) lay(s.to.o, [s.to.n], s.e, x);
+        for (const p of x.puts || []) lay(p.o, [p.key ?? null], p.e, x);
+        for (const c of x.refs || []) if (c.call && c.args) {
+          if (PUTS[env.mod.lang]?.[c.n]) for (const a of c.args) lay(c.o, [null], a, x);
+          else if (c.n === 'assign' && c.o?.n === 'Object') lay(c.args[0], [null], null, x);   // of what, is not looked at
+        }
         for (const f of [...(x.lambdas || []), ...(x.params ? x.fns || [] : [])]) visit(f);
       };
       visit(env.fn);
       this.fills.set(env.fn, m);
     }
-    const l = this.fills.get(env.fn).get(n);
+    const l = this.fills.get(env.fn).get(n), within = (x) => this.outer(frame, this.r.env(x));
     if (!l) return ends;
-    const more = l.map(({ x, ...put }) => ({ ...put, frame: this.outer(frame, this.r.env(x)) }));
-    return ends.map((y) => (y.k === 'written' && y.e.k !== 'lit' ? { ...y, more: [...y.more || [], ...more] } : y));
+    const more = l.own.map(({ x, ...put }) => ({ ...put, frame: within(x) }));
+    return ends.map((y) => (y.k === 'written' ? (more.length && y.e.k !== 'lit' ? { ...y, more: [...y.more || [], ...more] } : y) : l.laid.length && (y.k === 'outside' || y.k === 'param') ? { ...y, laid: [...y.laid || [], ...l.laid.map(({ way, e, x }) => ({ way, e, frame: within(x), at: y.path.length }))] } : y));
   }
 
   /** What functions written inside a scope put in a name of it: `let base = ''`, filled in when the settings are read. */
@@ -287,7 +335,7 @@ export class Trace {
   /** Walks a pattern, `{ body: { id }, ...rest }`, over what is taken apart: `each(pattern part, ends it is taken from)`. */
   apart(to, ends, each) { return this.ask(() => this.walkApart(to, ends, each)); }
   walkApart(to, ends, each) {
-    for (const t of Array.isArray(to) ? to : []) if (t?.key || t?.rest) { each(t, ends); if (Array.isArray(t.to)) this.walkApart(t.to, ends.flatMap((x) => this.member(x, t.key)), each); } else if (Array.isArray(t)) this.walkApart(t, ends.flatMap((x) => this.at(x, to.indexOf(t), new Set())), each);
+    for (const t of Array.isArray(to) ? to : []) if (t?.key || t?.rest) { each(t, ends); if (Array.isArray(t.to)) this.walkApart(t.to, ends.flatMap((x) => this.member(x, t.key)), each); } else if (Array.isArray(t)) this.walkApart(t, ends.flatMap((x) => this.at(x, to.indexOf(t), this.on)), each);
   }
 
   /** What stands at a place of a list. */
@@ -302,19 +350,20 @@ export class Trace {
   /** Any one of what an object or a list holds. */
   each(x, on) {
     if (x.k !== 'written') return this.flow?.each(x) || [UNKNOWN];
-    const { e, frame } = x, l = e.k === 'obj' ? e.p.map(([, v]) => v) : (e.given || e).e;
+    // (a part whose name is worked out is one of them; what else is taken in is not known)
+    const { e, frame } = x, named = (e.spread || []).filter((s) => s.k === 'map' && s.keys?.every((k) => k === null)), l = e.k === 'obj' ? [...e.p.map(([, v]) => v), ...named.flatMap((s) => s.e)] : (e.given || e).e;
     const more = this.flow?.filled(x, on) || [];
     if (more.length) return [...(Array.isArray(l) ? l.flatMap((y) => (y ? this.of(y, frame, on) : [])) : []), ...more];
-    return Array.isArray(l) && l.length ? [...l.flatMap((y) => (y ? this.of(y, frame, on) : [UNKNOWN])), ...(e.spread?.length ? [UNKNOWN] : [])] : [UNKNOWN];
+    return Array.isArray(l) && l.length ? [...l.flatMap((y) => (y ? this.of(y, frame, on) : [UNKNOWN])), ...((e.spread?.length || 0) > named.length ? [UNKNOWN] : [])] : [UNKNOWN];
   }
 
   /** What is taken out of an end by name. */
-  member(x, n, on = new Set()) {
+  member(x, n, on = this.on || new Set()) {
     if (x.k === 'outside' || x.k === 'nothing' || x.k === 'unknown') return this.part(x, n, on);
     // `options = { ...options, page }`: what it is made of leads back to itself
     const key = `${n} of ${this.r.id(x.e || x.v || x.p || x.m || x.f)}`;
     if (on.has(key)) return [];
-    if (on.size > DEEP) return [UNKNOWN];
+    if (on.size - this.floor > DEEP) return [UNKNOWN];
     on.add(key);
     try { return this.part(x, n, on); } finally { on.delete(key); }
   }
@@ -329,25 +378,9 @@ export class Trace {
       case 'outside': return x.fixed?.[n] && !x.path.length ? [{ k: 'written', e: x.fixed[n], frame: null }] : [{ ...x, path: [...x.path, n] }];
       case 'module': return this.exported(x.m, n, false, on) || (() => { const v = this.values(r.member(r.mod(x.m), n), null); return v.length ? v : [UNKNOWN]; })();
       case 'written': {
-        const { e, frame } = x;
-        if (e.k === 'obj') {
-          const more = this.flow?.filled(x, on);
-          if (more?.length && !e.p.some(([k]) => k === n)) return more;
-          // `{ method: 'GET', ...options }`: what stands later counts, when it has the field
-          const i = e.p.findLastIndex(([k]) => k === n), p = i < 0 ? null : e.p[i][1];
-          const own = i < 0 ? [NOTHING] : p?.k === 'fn' ? [{ k: 'function', f: p.fn, frame }] : p ? this.of(p, frame, on) : [UNKNOWN];
-          return (e.spread || []).reduce((was, s, j) => {
-            if (e.over[j] <= i) return was;
-            const got = this.of(s, frame, on).flatMap((y) => this.member(y, n, on)), sure = got.filter((y) => y.k !== 'nothing');
-            return !sure.length ? was : sure.length === got.length && sure.every((y) => y.k === 'written') ? sure : [...was.filter((y) => y.k !== 'nothing'), ...sure];
-          }, own);
-        }
-        const m = e.given || e, i = m.keys?.indexOf(n) ?? -1;
-        if (i < 0 && m.fields?.[n] !== undefined && e.t && this.typed(e.t, frame).some((y) => y.k === 'object' && r.held(y.v, n).length)) return this.of(m.e[m.fields[n]], frame, on);
-        // Go: a field left out of `Order{}` is there, and filled in later
-        // (and a method called on it is called on this very one)
-        if (i < 0 && e.k === 'cast' && e.t) return this.typed(e.t, frame).flatMap((y) => this.member(y, n, on)).map((y) => (y.k === 'function' && y.on ? { ...y, on: x } : y));
-        return i >= 0 ? this.of(m.e[i], frame, on) : m.keys && !m.keys.includes(null) ? [NOTHING] : [UNKNOWN];
+        // what is put in later under this name, or under one that is not known, may be there as well
+        const own = this.written(x, n, on), late = x.e.k === 'seq' || x.e.k === 'tup' ? [] : (x.more || []).filter((m) => m.key === n || m.key === null);
+        return late.length ? [...own.filter((y) => y.k !== 'nothing' || late.every((m) => m.key === null)), ...late.flatMap((m) => (m.gone ? [NOTHING] : m.e ? this.of(m.e, m.frame, on) : [UNKNOWN]))] : own;
       }
       case 'object': {
         const out = [];
@@ -367,6 +400,30 @@ export class Trace {
       case 'nothing': return [NOTHING];
       default: return [UNKNOWN];
     }
+  }
+
+  /** A field of an object as it is written. */
+  written(x, n, on) {
+    const { r } = this, { e, frame } = x;
+    if (e.k === 'obj') {
+      const more = this.flow?.filled(x, on);
+      if (more?.length && !e.p.some(([k]) => k === n)) return more;
+      // `{ method: 'GET', ...options }`: what stands later counts, when it has the field
+      const i = e.p.findLastIndex(([k]) => k === n), p = i < 0 ? null : e.p[i][1];
+      const own = i < 0 ? [NOTHING] : p?.k === 'fn' ? [{ k: 'function', f: p.fn, frame }] : p ? this.of(p, frame, on) : [UNKNOWN];
+      return (e.spread || []).reduce((was, s, j) => {
+        if (e.over[j] <= i) return was;
+        const got = this.of(s, frame, on).flatMap((y) => this.member(y, n, on)), sure = got.filter((y) => y.k !== 'nothing');
+        return !sure.length ? was : sure.length === got.length && sure.every((y) => y.k === 'written') ? sure : [...was.filter((y) => y.k !== 'nothing'), ...sure];
+      }, own);
+    }
+    const m = e.given || e, i = m.keys?.lastIndexOf(n) ?? -1;
+    if (i < 0 && m.fields?.[n] !== undefined && e.t && this.typed(e.t, frame).some((y) => y.k === 'object' && r.held(y.v, n).length)) return this.of(m.e[m.fields[n]], frame, on);
+    // Go: a field left out of `Order{}` is there, and filled in later
+    // (and a method called on it is called on this very one)
+    if (i < 0 && e.k === 'cast' && e.t) return this.typed(e.t, frame).flatMap((y) => this.member(y, n, on)).map((y) => (y.k === 'function' && y.on ? { ...y, on: x } : y));
+    const open = !m.keys || m.keys.includes(null, i + 1);   // `{ 'note': text, **more, key: value }`: one behind it may have the name
+    return [...(i >= 0 ? this.of(m.e[i], frame, on) : []), ...(open ? [UNKNOWN] : i < 0 ? [NOTHING] : [])];
   }
 
   /** The function that sets a field, called as this object was made. */
@@ -433,7 +490,7 @@ export class Trace {
     for (const p of f.params || []) {
       if (p.self) continue;
       const i = at++, named = typeof p.n === 'string' && Object.hasOwn(kw, p.key || p.n) ? kw[p.key || p.n] : undefined;
-      if (p.rest) { args.set(p, list.rest || p.rest !== 'seq' ? { e: null } : { e: { k: 'seq', e: list.slice(i) }, frame }); continue; }
+      if (p.rest) { args.set(p, list.rest || p.rest !== 'seq' ? { e: null } : { e: this.once(`rest ${list.slice(i).map((x) => x && this.r.id(x)).join()}`, () => ({ k: 'seq', e: list.slice(i) })), frame }); continue; }
       if (named !== undefined) args.set(p, { e: named, frame });
       else if (i < (list.rest ? list.sure ?? 0 : list.length)) args.set(p, { e: list[i], frame }); else if (p.d) args.set(p, { e: p.d, frame: this.home(f) }); else args.set(p, list.rest ? { e: null } : {});
     }
@@ -441,8 +498,22 @@ export class Trace {
   }
 }
 
-/** Something of a type, of which no more is known. */
-const ofType = (t) => t && ({ k: 'cast', t, e: null, ...(t.k === 'seq' ? { given: { k: 'seq', e: [] } } : t.k === 'map' ? { given: { k: 'map', e: [null], keys: [null] } } : {}) });
+const said = (s, id) => (s ? `${id(s.t)}@${s.frame?.id} ${said(s.in, id)}` : '');
+/** What is open, in the order it was opened; `met` is told where something stands that is asked for again. */
+class Open {
+  constructor(met) { this.m = new Map(); this.met = met; }
+  get size() { return this.m.size; }
+  has(key) { const at = this.m.get(key); if (at === undefined) return false; this.met(at); return true; }
+  add(key) { this.m.set(key, this.m.size); }
+  delete(key) { this.m.delete(key); }
+}
+
+const casts = new WeakMap();
+/** Something of a type, of which no more is known: the same for the same type. */
+const ofType = (t) => {
+  if (t && !casts.has(t)) casts.set(t, { k: 'cast', t, e: null, ...(t.k === 'seq' ? { given: { k: 'seq', e: [] } } : t.k === 'map' ? { given: { k: 'map', e: [null], keys: [null] } } : {}) });
+  return t && casts.get(t);
+};
 /** What a function is called with: `<Row order={order} />` gives it one object. */
 const given = (e) => e.args || e.a || (e.props ? [e.props] : []);
 const inside = (f, frame) => { for (let x = frame; x; x = x.via?.frame) if (x.env.fn === f) return true; return false; };
