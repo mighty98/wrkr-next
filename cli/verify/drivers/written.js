@@ -7,13 +7,13 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { isConfig, languageOf, openGraph } from '../../../engine/graph/index.mjs';
 import { field, grammar, kids, lineOf } from '../../../engine/graph/parse.mjs';
-import { changedEntries, NO, SKIP_DIR } from './calls.js';
+import { changedEntries, NO } from './calls.js';
 import { SPOKEN } from './guests.js';
 
-/** Per language: what is a test, what others may use, and how a value is written (the grammar's own node names). */
+/** Per language: what others may use, and how a value is written (the grammar's own node names). */
+const FAR = 3, HEIRS = 2;   // how many calls away, and through how many classes, a function that others may not use is followed
 const LANGUAGES = {
   python: {
-    test: /(?:^|\/)(?:tests?|testing)\/|(?:^|\/)(?:test_[^/]*|[^/]*_test|conftest)\.py$/,
     open: (name) => !name.startsWith('_') || /^__\w+__$/.test(name),
     // (A module's path is the file; making an object is calling the class.)
     ctor: '__init__',
@@ -43,7 +43,6 @@ const LANGUAGES = {
     },
   },
   go: {
-    test: /_test\.go$|(?:^|\/)testdata\//,
     // (What a program's own package holds is used by the program: all of it counts.)
     open: (name, mod) => mod.pkg === 'main' ? name !== 'main' && name !== 'init' : /^\p{Lu}/u.test(name),
     call: 'call_expression', name: 'function', args: 'arguments',
@@ -75,7 +74,6 @@ const LANGUAGES = {
     },
   },
   java: {
-    test: /(?:^|\/)(?:test|tests|testFixtures|integrationTest)\//,
     open: (name, mod, header) => !/\bprivate\b/.test(header),
     ctor: '<init>', overloads: true,
     call: ['method_invocation', 'object_creation_expression'], name: ['name', 'type'], args: 'arguments',
@@ -93,15 +91,14 @@ const LANGUAGES = {
         case 'unary_expression': { const v = of(field(n, 'operand')); return typeof v === 'number' && n.text[0] === '-' ? -v : NO; }
         case 'array_creation_expression': { const v = field(n, 'value'); return v ? of(v) : NO; }
         case 'array_initializer': return listOf(kids(n), of);
-        // (Lists and sets written out, and a constant of an enum by its name.)
+        // (Lists and sets written out.)
         case 'method_invocation': return /^(?:List|Set|Arrays|Stream)\.(?:of|asList)$/.test(`${field(n, 'object')?.text}.${field(n, 'name').text}`) ? listOf(kids(field(n, 'arguments')), of) : NO;
-        case 'field_access': return /^[A-Z][A-Z0-9_]*$/.test(field(n, 'field').text) ? field(n, 'field').text : NO;
+        case 'field_access': return { $name: field(n, 'field').text };   // (the constant of an enum: the guest has it, or it is no input)
         default: return NO;
       }
     },
   },
   ruby: {
-    test: /(?:^|\/)(?:test|tests|spec|features)\/|_(?:test|spec)\.rb$/,
     open: (name, mod, header, above) => !/^\s*(?:private|protected)\b/.test(header) && !above(/^\s*(?:private|protected)\s*$/, /^\s*public\s*$/),
     ctor: 'initialize', make: 'new',
     call: 'call', name: 'method', args: 'arguments', named: 'pair',
@@ -130,7 +127,6 @@ const LANGUAGES = {
     },
   },
   php: {
-    test: /(?:^|\/)[Tt]ests?\/|Test\.php$/,
     open: (name, mod, header) => !/\b(?:private|protected)\b/.test(header),
     ctor: '__construct',
     call: ['function_call_expression', 'member_call_expression', 'nullsafe_member_call_expression', 'scoped_call_expression', 'object_creation_expression'], name: ['name', 'function'], args: 'arguments',
@@ -158,7 +154,6 @@ const LANGUAGES = {
   },
 };
 
-const WORD = /[\p{L}_$][\p{L}\p{N}_$]*/gu;
 const listOf = (nodes, of) => { const l = nodes.map(of); return l.includes(NO) ? NO : l; };
 const ESCAPE = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', a: '\x07', 0: '\0', '\\': '\\', "'": "'", '"': '"', '\n': '' };
 /** What a Python string literal says, or NO (one with values in it). */
@@ -169,9 +164,8 @@ function pythonText(text) {
   return /b/i.test(m[1]) ? { $b: said } : said;
 }
 
-const isTest = (p) => LANGUAGES[languageOf(p)]?.test.test(p);
 /** A source file in one of these languages whose functions can be called. */
-export const isWritten = (p) => { const lang = languageOf(p); return lang !== 'ecma' && SPOKEN.includes(lang) && !SKIP_DIR.test(p) && !isTest(p); };
+export const isWritten = (p) => { const lang = languageOf(p); return lang !== 'ecma' && SPOKEN.includes(lang); };
 
 const git = (root, args) => { const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 }); return r.status === 0 ? r.stdout : ''; };
 const text = (root, p) => { try { return readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n'); } catch { return undefined; } };
@@ -222,13 +216,17 @@ function scanFacts(mod, owners, src) {
 /** A type as it is written without its package and what is in its brackets. */
 const typeName = (t, rest) => `${t?.as ? t.as.n.split('.').pop() : t?.k === 'seq' ? `${typeName(t.t)}[]` : t?.n ? t.n.split('.').pop() : '?'}${rest ? '[]' : ''}`;
 
-/** The graph of a project's files in some languages, as they are in the working tree. */
-export async function openWritten(root, langs) {
-  const files = git(root, ['ls-files', '-co', '--exclude-standard']).split('\n').filter((p) => p && (isConfig(p) || (langs.has(languageOf(p)) && !SKIP_DIR.test(p))));
-  const graph = await openGraph(files.map((path) => ({ path })), { read: (paths) => new Map(paths.map((p) => [p, text(root, p)])), limit: 1_000_000 });
+/** The graph of a project's files in some languages, as they are in the working tree. ours, tests: which of them its people wrote, and which are tests (`oursOf`, `testsOf`). `cut(what, name)` is told of each limit that cuts. */
+export async function openWritten(root, langs, ours, tests, cut = () => {}) {
+  const files = git(root, ['ls-files', '-co', '--exclude-standard']).split('\n').filter((p) => p && (isConfig(p) || (langs.has(languageOf(p)) && !ours.not(p))));
+  const graph = await openGraph(files.map((path) => ({ path })), { read: (paths) => new Map(paths.map((p) => [p, text(root, p)])), limit: 1_000_000, tests });
+  const isTest = (p) => tests.is(p);
   const defs = new Map(graph.defs.map((d) => [`${d.path} ${d.name}`, d]));
   const scans = new Map(), calls = new Map();
   const scanOf = (path) => { if (!scans.has(path)) { const mod = graph.resolver.mods.get(path); scans.set(path, mod ? scanFacts(mod, graph.resolver.owners, text(root, path) ?? '') : null); } return scans.get(path); };
+
+  /** What uses a function, as far as `ms` go. */
+  const usersOf = (def, ms) => { const r = graph.users(def, { ms }); if (r.left) cut('not every place that may use it was looked at, the time for that was over', def.name); return r; };
 
   /** The calls written in a file, by line: [{ line, name, args }], args an array of nodes' values or NO, named ones apart. */
   const callsIn = async (path) => {
@@ -269,7 +267,7 @@ export async function openWritten(root, langs) {
     return out;
   };
 
-  /** What a class keeps for all its objects (a table, a pattern, a default), where some lines say it: [{ cls, name }]. */
+  /** What a class keeps for all its objects (a table, a pattern, a default), where some lines say it: [{ cls, name, range }]. */
   const fieldsAt = async (path, ranges) => {
     const lang = languageOf(path), L = LANGUAGES[lang], src = text(root, path), out = [];
     if (L.field && src !== undefined) (await grammar(lang))(src, (top) => {
@@ -278,7 +276,7 @@ export async function openWritten(root, langs) {
         const cls = [], name = (L.field[1] ? field(n, L.field[1]) : kids(n)[0]).text.replace(/^\$/, '');
         let up = n.parent;
         for (; up && !L.apart.includes(up.type); up = up.parent) if (L.within.includes(up.type)) cls.unshift(field(up, 'name').text);
-        if (!up && cls.length) out.push({ cls: cls.join('.'), name });
+        if (!up && cls.length) out.push({ cls: cls.join('.'), name: name.replace(/^@+/, ''), range: [lineOf(n), n.endPosition.row + 1] });
       }
     });
     return out;
@@ -307,29 +305,32 @@ export async function openWritten(root, langs) {
     for (const q of new Set([at, cls].filter(Boolean))) {
       const def = defs.get(`${path} ${q}`);
       if (!def) continue;
-      const { refs, unseen } = graph.users(def, { ms: 5000 });
+      const { refs, unseen } = usersOf(def, 5000);
       for (const r of [...refs, ...unseen]) sites.set(`${r.from.path}:${r.line}`, [r.from.path, r.line]);
     }
     const out = [];
-    for (const [p, line] of [...sites.values()].sort((a, b) => Number(isTest(b[0]) ?? 0) - Number(isTest(a[0]) ?? 0) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]))) {
+    for (const [p, line] of [...sites.values()].sort((a, b) => Number(isTest(b[0])) - Number(isTest(a[0])) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]))) {
       for (const c of await callsIn(p)) if ((c.name === name || (cls && c.name === L.make)) && c.line <= line && line <= c.end) { const args = inOrder(callable?.params ?? [], c); if (args) out.push(args); }
     }
     return out;
   };
 
   /**
-   * The project's tests, the ones first that talk about what a change is about: the words of its lines and the names it
-   * reaches, each counting the more the fewer tests have it. Which of them come to a function, running them says.
+   * The project's tests that lead to these entries of a file, the nearest first: { tests: [{ path, name }], more: how many beyond
+   * `max` }. When there are no more than that in all, each of them. Which come to a function, running them says.
    */
-  const testsAbout = (words, max) => {
-    const all = [];
-    for (const d of graph.defs) if (d.kind === 'function' && isTest(d.path) && /^test/i.test(last(d.name))) all.push(d);
-    const has = all.map((t) => new Set(linesOf(t.path).slice(t.start - 1, t.end).join('\n').match(WORD))), of = new Map();
-    for (const h of has) for (const w of words) if (h.has(w)) of.set(w, (of.get(w) ?? 0) + 1);
-    const weigh = (h) => [...of].reduce((sum, [w, n]) => sum + (h.has(w) ? Math.log(all.length / n) : 0), 0);
-    return all.map((t, i) => [weigh(has[i]), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, max).map(([, i]) => ({ path: all[i].path, name: all[i].name }));
+  const testsTo = (path, entries, max) => {
+    // (pytest runs the functions whose names begin so.)
+    const all = graph.defs.filter((d) => d.kind === 'function' && isTest(d.path) && /^test/.test(last(d.name))), given = (l) => ({ tests: l.slice(0, max).map((d) => ({ path: d.path, name: d.name })), more: Math.max(0, l.length - max) });
+    if (all.length <= max) return given(all);
+    const scan = scanOf(path), found = new Set(), of = new Set(all), seen = new Set(entries.flatMap((e) => [scan?.callables.get(e.id)?.q, e.owner]).filter(Boolean).map((q) => defs.get(`${path} ${q}`)).filter(Boolean));
+    for (const def of seen) {
+      if (of.has(def)) { found.add(def); continue; }
+      const { refs, unseen } = usersOf(def, 2000);
+      for (const r of [...refs, ...unseen]) { const from = r.from.name && defs.get(`${r.from.path} ${r.from.name}`); if (from) seen.add(from); }
+    }
+    return given([...found]);
   };
-  const read = new Map(), linesOf = (path) => { if (!read.has(path)) read.set(path, (text(root, path) ?? '').split('\n')); return read.get(path); };
 
   /** A method of a class that others are made from is used through them: the nearest ones that do not say it anew. */
   const through = (path, entry) => {
@@ -339,58 +340,67 @@ export async function openWritten(root, langs) {
       if (isTest(home) || s.fns.some((f) => f.name === entry.method.replace(/\(.*/, '')) || !LANGUAGES[languageOf(home)].open(s.name, {}, '', () => false)) continue;
       out.push({ file: home, entry: { ...entry, path: parts(s.q), cls: parts(s.q).join('.'), owner: s.q, of: { path, id: entry.id } } });
     }
-    return out.sort((a, b) => Number(b.file === path) - Number(a.file === path)).slice(0, 2);
+    if (out.length > HEIRS) cut(`used through ${HEIRS} of the classes made from its own, and there are more`, entry.id);
+    return out.sort((a, b) => Number(b.file === path) - Number(a.file === path)).slice(0, HEIRS);
   };
 
   /**
-   * What changed lines reach: [{ path (of the file), entries }]. A function others may not use is checked through
-   * the ones that use it, also in other files.
+   * What changed lines reach (`brought`: names of other files that they bring): [{ path (of the file), entries, hidden: [{ name, range }] }]. A function others may not use is checked through
+   * the ones that use it, also in other files; `hidden` names those nothing was found to lead to. The changed file is
+   * always among them, without `scan` when it could not be read.
    */
-  const reached = async (path, ranges) => {
+  const reached = async (path, ranges, brought = []) => {
     const scan = scanOf(path);
-    if (!scan) return [];
-    const entries = changedEntries(scan, ranges), out = new Map([[path, entries]]);
+    if (!scan) return [{ path, entries: [], hidden: [], scan }];
+    const entries = changedEntries(scan, ranges, { other: new Set(brought) }), out = new Map([[path, entries]]);
     // A class's own value is read by its methods, also by the ones it has from the classes above it.
     for (const f of await fieldsAt(path, ranges)) {
       const c = graph.facts.get(defs.get(`${path} ${scan.owners.get(f.cls)}`)), named = new Set();
       for (const { c: b } of c ? graph.resolver.line(graph.resolver.inst(c)) : []) for (const m of b.fns ?? []) {
         const home = graph.resolver.owners.get(m)?.mod.path, there = home && scanOf(home);
-        if (!there || named.has(m.name) || !m.refs.some((x) => x.n?.replace(/^\$/, '') === f.name)) continue;
+        if (!there || named.has(m.name) || !m.refs.some((x) => x.n?.replace(/^[$@]+/, '') === f.name)) continue;
         named.add(m.name);
         const e = there.exported.find((x) => there.callables.get(x.id)?.q === m.q), callable = e && there.callables.get(e.id);
         if (!e || entries.some((x) => x.cls === f.cls && x.method === e.method)) continue;
-        entries.push({ ...e, path: e.method ? f.cls.split('.') : e.path, cls: f.cls, owner: c.q, line: callable.line, range: home === path ? callable.range : null, arity: callable.arity, via: [f.name], ...(b === c ? {} : { of: { path: home, id: e.id } }) });
+        entries.push({ ...e, path: e.method ? f.cls.split('.') : e.path, cls: f.cls, owner: c.q, line: callable.line, range: home === path ? callable.range : null, arity: callable.arity, via: [f.name], covers: home === path ? [{ range: callable.range }] : [], ...(b === c ? {} : { of: { path: home, id: e.id } }) });
       }
     }
-    const covered = new Set(entries.flatMap((e) => e.via));
+    const covered = new Set(entries.flatMap((e) => e.reaches ?? e.via));
     const hidden = [...scan.callables.values()].filter((c) => !covered.has(c.id) && ranges.some(([a, b]) => c.range[0] <= b && a <= c.range[1]));
     let now = hidden.map((c) => [path, c.q]);
-    const seen = new Set(now.map((x) => x.join(' ')));
-    for (let far = 0; far < 3 && now.length; far++) {
+    // (`uses`: who was come from. When an export is found, all that led there has one.)
+    const seen = new Set(now.map((x) => x.join(' '))), uses = new Map(), led = new Set();
+    const leads = (key) => { if (led.has(key)) return; led.add(key); for (const k of uses.get(key) ?? []) leads(k); };
+    for (let far = 0; far < FAR && now.length; far++) {
       const next = [];
       for (const [p, q] of now) {
         const def = defs.get(`${p} ${q}`);
         if (!def) continue;
-        for (const r of graph.users(def, { ms: 5000 }).refs) {
+        for (const r of usersOf(def, 5000).refs) {
           const key = `${r.from.path} ${r.from.name}`;
-          if (!r.from.name || seen.has(key) || isTest(r.from.path)) continue;
+          if (!r.from.name || isTest(r.from.path)) continue;
+          uses.set(key, [...uses.get(key) ?? [], `${p} ${q}`]);
+          if (led.has(key)) leads(`${p} ${q}`);
+          if (seen.has(key)) continue;
           seen.add(key);
           const there = scanOf(r.from.path), callable = [...(there?.callables.values() ?? [])].find((c) => c.q === r.from.name);
           const e = callable && there.exported.find((x) => x.id === callable.id);
           if (!e) { next.push([r.from.path, r.from.name]); continue; }
+          leads(key);
           if (!out.has(r.from.path)) out.set(r.from.path, []);
           if (!out.get(r.from.path).some((x) => x.id === e.id)) out.get(r.from.path).push({ ...e, line: callable.line, range: callable.range, arity: callable.arity, via: [q] });
         }
       }
       now = next;
     }
+    if (now.length) for (const c of hidden) cut(`what uses it was followed over ${FAR} calls, and no further`, c.q);
     // One that others may not use, but that the project's tests call themselves: what they give it says enough.
     for (const e of scan.hidden) {
       const callable = scan.callables.get(e.id), def = defs.get(`${path} ${callable.q}`);
-      if (def && ranges.some(([a, b]) => callable.range[0] <= b && a <= callable.range[1]) && graph.users(def, { ms: 2000 }).refs.some((r) => isTest(r.from.path))) entries.push({ ...e, line: callable.line, range: callable.range, arity: callable.arity, via: [e.id], byTests: true });
+      if (def && ranges.some(([a, b]) => callable.range[0] <= b && a <= callable.range[1]) && usersOf(def, 2000).refs.some((r) => isTest(r.from.path))) { entries.push({ ...e, line: callable.line, range: callable.range, arity: callable.arity, via: [e.id], covers: [{ range: callable.range }], byTests: true }); leads(`${path} ${callable.q}`); }
     }
     for (const [p, es] of [...out]) for (const e of es.filter((x) => x.method && !x.byTests)) for (const t of through(p, e)) { if (!out.has(t.file)) out.set(t.file, []); out.get(t.file).push(t.entry); }
-    return [...out].map(([p, es]) => ({ path: p, entries: es, scan: scanOf(p) })).filter((x) => x.entries.length);
+    return [...out].map(([p, es]) => ({ path: p, entries: es, hidden: p === path ? hidden.filter((c) => !led.has(`${path} ${c.q}`)).map((c) => ({ name: c.q, range: c.range })) : [], scan: scanOf(p) })).filter((x) => x.entries.length || x.path === path);
   };
   /** The names a callable's code reads, with those of the functions of its folder that it calls. */
   const reads = (path, entry) => {
@@ -399,5 +409,5 @@ export async function openWritten(root, langs) {
     take(scanOf(entry.of?.path ?? path).callables.get(entry.of?.id ?? entry.id));
     return names;
   };
-  return { reached, mined, reads, testsAbout };
+  return { reached, mined, reads, testsTo };
 }
