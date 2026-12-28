@@ -10,7 +10,8 @@ import { makeRun, saveRun } from './runs.js';
 import { startJob, readJob, listJobs, stopJob, describeJob, alive } from './jobs.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 20000) { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(200); } return fn(); }
+// (How long a program takes to begin is the machine's affair: `wrkr status` took a minute beside other work. The end is only for what never comes, and says so.)
+async function until(fn, ms = 600_000) { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(200); } throw new Error(`waited ${ms / 1000} s for: ${fn}`); }
 
 test('a run from the page becomes the wrkr command line it means', () => {
   assert.deepEqual(argsFor({ checks: ['security', 'review'], scope: 'change' })[0].args, ['check', '--checks', 'security,review', '--scope', 'change']);
@@ -68,7 +69,12 @@ test('a background run: started, followed, stopped (kept), listed', async () => 
     assert.equal(done.state, 'done');
     await until(() => !alive(k.pid));
     assert.deepEqual(listJobs(root).map((x) => x.id).sort(), [j.id, k.id].sort());
-  } finally { rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+  } finally {
+    // (A run that still goes has the folder for its own, and Windows does not let it be removed then: that would hide what went wrong.)
+    for (const x of listJobs(root)) if (alive(x.pid)) stopJob(root, x.id);
+    await until(() => !listJobs(root).some((x) => alive(x.pid)));
+    rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  }
 });
 
 /** A project with one finding of the review in it, and the page's server on it. */
