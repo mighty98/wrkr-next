@@ -29,6 +29,13 @@ Worth knowing when you assess a report:
   answers the app's own API calls with mock data. It never signs in to a real account.
 - `--repo` builds untrusted repositories inside a gVisor sandbox (`builder/`, `infra/setup-gvisor.sh`).
   An escape from that sandbox is in scope.
+- `wrkr verify` runs the project as you would. The functions it calls are held (see the README), what it needs before that
+  is not: to compare a Java project it asks the project's build (`mvn` or `gradle`) for its libraries and compiles it, and a
+  build, or an annotation processor in a library, can do whatever the project tells it to. The same holds for the installation
+  of the packages a base version needs, for the project's own app, command line programs and tests, and for the Python of an
+  environment in the project's folder. One that came with the project's files is not used. One that git does not have is:
+  it can come from you, from a step of your CI, or from a cache that your CI restores. A language that cannot be held on
+  a computer is not called there: Go outside Linux, and PHP that has its database parts built in and cannot turn them off (Homebrew's 8.5 and later).
 - An installed copy reads only `WRKR_*` settings from a project's `.env`, never its API keys. An AI
   key is taken from the shell environment. A path by which the wrkr could leak
   a key (into a report, a log, a patch or a model prompt) is in scope.

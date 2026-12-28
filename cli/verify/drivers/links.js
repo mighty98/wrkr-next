@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { parse, isSearchable } from './calls.js';
+import { parse, isCallable } from './calls.js';
 
 const EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
 const posixJoin = (...p) => join(...p).split('\\').join('/');
@@ -68,7 +68,7 @@ function bindingNames(ts, name, out) {
  * CommonJS `module.exports = { ... }` / `exports.x = ...`. `esm` says whether it has ES exports.
  */
 export function exportsOf(ts, side, path, depth = 0, seen = new Set()) {
-  if (depth > 8 || seen.has(path)) return null;
+  if (depth > 8 || seen.has(path) || !isCallable(path)) return null;   // (what a file that is no code gives out, its loader knows)
   seen.add(path);
   const text = side.text(path);
   if (text == null) return null;
@@ -247,7 +247,7 @@ export function brokenLinks(ts, { root, mergeBase, files, maxImporters = 400 }) 
     const stemDir = file.split('/').slice(-2, -1)[0];
     const needles = stem === 'index' && stemDir ? [stemDir] : [stem];
     const hits = new Set();
-    for (const n of needles) for (const p of (git(root, ['grep', '-l', '-F', '-e', n]) ?? '').split('\n')) if (p && isSearchable(p) && p !== file) hits.add(p);
+    for (const n of needles) for (const p of (git(root, ['grep', '-l', '-F', '-e', n]) ?? '').split('\n')) if (p && isCallable(p) && p !== file) hits.add(p);
     for (const p of [...hits].slice(0, maxImporters)) {
       const text = head.text(p);
       if (text == null) continue;
