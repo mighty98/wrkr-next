@@ -59,6 +59,32 @@ or download a browser once. `wrkr doctor` shows what is set up.
   shows is reported as broken, what it clears is not mentioned. Together with a review
   (`wrkr check`), the change is read once for both.
 
+  A function that is called this way writes only in a folder of its own, connects
+  only to what it listens with itself, and starts no other program: a database or a proxy on this
+  computer is not reached either. A language is called only where one place in it can
+  refuse all of that. So Ruby is not called yet, nor is Java 24 or later, and Go is called on Linux
+  only: the wrkr says so and leaves the change open. PHP is not called where the parts that reach
+  databases and other computers are built into it and it has no setting to turn them off, as in the
+  PHP 8.5 and later of Homebrew. A Python library in C that can connect to other computers, such as
+  many database drivers, is not loaded: a function that uses it is left open, the others in the file
+  are compared. A Go package with code in C is not called. A Python library in C that cannot connect
+  is loaded: it could still write files elsewhere, or load another library as it runs. What cannot
+  be compared because of that is said. This is a guard against accidents and no wall: code that sets
+  out to lift it can, as it runs in the same program. To compare a Java project, the wrkr builds it
+  as you would, and a build can do whatever the project tells it to. The code runs on your computer
+  and reads what you can read. On Windows it also
+  reads what other computers share with yours (`\\host\share`), as the system takes that for a file.
+  Use it on code you would run yourself.
+
+  A function can also hand something to a library, such as a setting or a line for a log, and nothing
+  in its answer shows it. The wrkr compares what your code hands to code that is not yours, and where
+  that differs it says so with both values, and does not call the function the same. It does not see
+  all of it: which of two objects of one class was meant, what is added to a plain list or dictionary
+  that belongs to a library (Python, Java, PHP), what goes to the class above with `super` (JavaScript,
+  Java) or to the constructor of a library's class (Java, though what is made is seen when it is handed
+  on), what Go and PHP do with it in their own libraries, and what Go code does while its packages are
+  set up.
+
   The wrkr clicks and types in your app. When a setting (`.env`, or your shell) leads to a database
   on another computer, it does not start the app by itself and names the setting.
 - **Fix**: an AI for code. Accessibility fixes on a built site work without one.
