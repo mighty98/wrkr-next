@@ -73,8 +73,8 @@ test('a whole review: not in a request, not in a kept answer, not in the report,
     const kept = under(path.join(dir, '.wrkr', 'readings'));
     assert.ok(kept.length > 0);
     for (const f of kept) none(fs.readFileSync(f, 'utf8'), 'a kept answer');
-    // what the reader still sees
-    for (const word of ["const AWS = '[an AWS access key]'", 'mysql://shop:[a password]@db.shop.io', 'Rotate [a GitHub token]', "slack: '[a Slack token]'", 'PORT=3000', '[a private key']) assert.ok(sent.includes(word), word);
+    // what the reader still sees (which secret has which number follows from the order the files are read in)
+    for (const word of ["const AWS = '[an AWS access key]'", 'mysql://shop:[a password]@db.shop.io', 'Rotate [a GitHub token]', "slack: '[a Slack token]'", 'PORT=3000', '[a private key']) assert.ok(sent.replace(/, no\. \d+\]/g, ']').includes(word), word);
     assert.ok(seen.every((q) => q.includes('Real secrets were taken out')), 'and is told what the words are');
     // a line it quotes with the word in it is still that line
     assert.deepEqual([...new Set(report.details.reading.held.map((h) => h.says))], ['cleared']);

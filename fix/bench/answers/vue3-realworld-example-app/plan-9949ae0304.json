@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "The 'Read more...' span is coloured var(--text-light) #bbb by the rule .article-preview .preview-link span (1.9:1). Add one new token --text-light-strong #757575 (4.61:1) in the theme block and point that rule at it. The span contains no link, so no underline change is needed. The same token serves the footer and date findings; if an earlier fix already added it, reuse it rather than add a duplicate.",
+ "sites": [
+  {
+   "file": "public/main.css",
+   "startLine": 45,
+   "endLine": 45,
+   "change": "keep --text-light; add new token --text-light-strong: #757575"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1223,
+   "endLine": 1223,
+   "change": "color var(--text-light) to var(--text-light-strong)"
+  }
+ ],
+ "risk": "low"
+}
