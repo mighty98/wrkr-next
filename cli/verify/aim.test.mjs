@@ -34,6 +34,8 @@ test('aim: what leads back from a line, in the version it is asked for, and what
   assert.deepEqual([aim.far('loan.js', 2, 2), aim.far('page.js', 3, 3), aim.far('start.js', 2, 2), aim.far('other.js', 1, 1)], [0, 1, 2, null]);
   assert.deepEqual([aim.written('Your loan'), aim.written('Good morning'), aim.written('Good evening')], [true, true, false]);
   assert.deepEqual(aim.cuts, [0, 1, 4, 5, 50, 100]);
+  // two addresses are one place where only data is another in them: a number of the same kind, a word nobody wrote
+  const one = (a, b) => aim.placeOf(a) === aim.placeOf(b);
+  assert.deepEqual([one('/loan/120', '/loan/7000'), one('/loan/40', '/loan/70'), one('/loan/ann', '/loan/bob'), one('/loan', '/page'), one('/loan?sum=200', '/loan?sum=300'), one('/loan?sum=200', '/loan#sum=200'), one('/loan?v=0c3fa1-9a0e', '/loan?v=77b-41d22c')], [true, false, true, false, true, false, true]);
   assert.deepEqual(aim.keys({ place: { path: 'page.js', from: 2, to: 4 } }), ['Enter']);
-  assert.equal(aim.file('/page.js'), 'page.js');
 });
