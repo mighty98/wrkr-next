@@ -8,12 +8,14 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { appToStart, detectSurfaces } from './surfaces.js';
-import { carry, moved, settingsIn, settled } from './data.js';
+import { carry, moved, network, settingsIn, settled } from './data.js';
+import { Gate } from './gate.js';
 import { checkoutBase, checkoutNow } from './git.js';
-import { stopNow, stopTree } from '../../engine/processes.js';
+import { GRACE_MS, end, familyOf, killTree, listening, tellAll, treeOf } from '../../engine/processes.js';
+import { busy } from './watch.js';
 
 /** A port nothing on this machine listens on, on any of its addresses. */
-export function freePort() {
+function freePort() {
   return new Promise((res, rej) => {
     const s = createServer();
     s.once('error', rej);
@@ -67,92 +69,159 @@ export function ownApp(root, files, surfaces = detectSurfaces(root)) {
   return { ...app, said, barred: real.length ? `${said} would run with ${real.join(', ')}, which leads to data on another computer, and the wrkr clicks and types` : null };
 }
 
-/** Is there a page at this address, as a browser asks for one? */
-export async function showsPage(url) {
+/**
+ * What is at this address, as a browser asks for it: 'page'; 'none', the app says that no page is there, by the kind of its
+ * answer or by 404; 'away', it sends whoever asks to another server, which is not asked; null, it did not say. given: a signal
+ * that nobody waits for it any more.
+ */
+export async function answersWith(url, given = null) {
   try {
-    const r = await fetch(url, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(60_000) });
-    await r.arrayBuffer().catch(() => {});
-    return r.status < 400 && /html/.test(r.headers.get('content-type') ?? '');
-  } catch { return false; }
+    // (Each on a connection of its own: a server closes one that was idle, and the next question would be lost with it.)
+    const { origin } = new URL(url), signal = AbortSignal.any([AbortSignal.timeout(60_000), given].filter(Boolean)), had = new Set();
+    let r;
+    for (let at = new URL(url).href; ; at = new URL(r.headers.get('location'), at).href) {
+      if (new URL(at).origin !== origin) return 'away';
+      if (had.has(at)) return null;   // it sends round in a circle
+      had.add(at); r = await fetch(at, { headers: { accept: 'text/html', connection: 'close' }, signal, redirect: 'manual' });
+      await r.body?.cancel().catch(() => {});   // (what kind it is it has said; one that sends for ever is not read to its end)
+      if (r.status < 300 || r.status >= 400 || !r.headers.get('location')) break;
+    }
+    return r.status === 404 ? 'none' : r.status >= 400 ? null : /html/.test(r.headers.get('content-type') ?? '') ? 'page' : 'none';
+  } catch { return null; }
 }
+export const showsPage = async (url) => ['page', 'away'].includes(await answersWith(url));
 
-export function killTree(child) {
-  if (!child?.pid || child.exitCode !== null) return;
-  if (process.platform === 'win32') stopNow(child.pid);
-  else { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* gone */ } } }
-}
-
-/** The same, and wait until it is gone; nothing else has to wait meanwhile. */
-const stopped = (child) => new Promise((ok) => {
-  if (!child.pid || child.exitCode !== null) return ok();
-  if (process.platform === 'win32') stopTree(child.pid).then(ok);
-  else { child.once('exit', ok); killTree(child); setTimeout(ok, 5000).unref(); }
-});
+// What was started here and is not gone: the command, or what came of it. When we end ourselves and nobody could wait, it goes at once.
+let choosing = Promise.resolve();   // those that choose their port themselves are started anew one after another
+const running = new Set(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+if (process.platform !== 'win32') process.on('exit', () => { for (const child of running) tellAll(child, 'SIGKILL'); });
+export { killTree };
 
 /**
- * Start `cmd` in `cwd` and wait for it to serve. Returns { url, port, stop, again, output }; `again` starts it anew at the
- * same address, as it was before anybody used it; what it keeps in its folder is put back by `reset`, when it has one
+ * Start `cmd` in `cwd` and wait for it to serve. Returns { url, port, stop, halt, again, output }; `again` starts it anew at
+ * the same address, as it was before anybody used it; what it keeps in its folder is put back by `reset`, when it has one
  * (startVersions).
- * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment.
+ *
+ * Whatever is started here is stopped here: `stop` ends every process there ever was for this app, also one that is only
+ * coming up, and from then on none is started any more, whoever is in the middle of `again`. keep(stop) is called before the
+ * first of them, so there is no moment in which one runs that nobody would stop. Two who ask for `again` get it one after the
+ * other. stop gives the numbers of those that could not be ended. halt: only for now; true when nobody of it is left. Anew is it only when the one before is gone and its port with it:
+ * else the old one would go on answering, with all that was done to it, and pass for a new one. One that takes a port of its
+ * own choice chooses by what is free. So of those, only one at a time is gone: the others hold their places, and it finds its
+ * own. Two gone at once could come back in each other's place, and one version pass for the other.
+ * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment. begun(child): told of each process it is.
  */
-export async function startApp(o) {
+export async function startApp({ keep = () => {}, ...o }) {
+  const own = new Set(), life = { over: false, begun: (child) => { own.add(child); running.add(child); child.once('exit', () => end(child).then((left) => { if (!left.length) { own.delete(child); running.delete(child); } })); o.begun?.(child); } };   // (what it leaves behind goes with it)
+  let doing = Promise.resolve();
+  // (stop does its part at once as well: it is also called when there is no later.)
+  const all = async (f) => (await Promise.all([...own].map(f))).flat(), halt = async () => !(await all(end)).length, stop = () => { life.over = true; return all(killTree); };
+  keep(stop);
+  const begin = (more) => startOnce({ ...o, ...more }, life), app = { stop, halt };
+  const cleared = async () => {
+    const all = await halt(), ports = [...new Set([app.port, portOf(app.url)])]; let held = [], now;
+    for (const t = Date.now(); (now = listening(), held = ports.filter((p) => now.has(p))).length && Date.now() - t < GRACE_MS;) await pause(50);   // (the system may still be clearing up)
+    if (!all || held.length) throw new Error(`${o.name ?? 'app'}: it cannot be started anew, for ${all ? `somebody else answers on port ${held.join(' and ')}` : 'the one before did not end'}`);
+    return now;
+  };
+  const anew = async () => {
+    const before = await cleared(), at = portOf(app.url); await app.reset?.();
+    const { url, ...x } = await begin({ port: app.port, before, log: () => {} }), now = portOf(url); Object.assign(app, x);
+    if (now !== at) { await halt(); throw new Error(`${o.name ?? 'app'}: it cannot be started anew, for it now answers on port ${now} and not on ${at}`); }
+  };
+  app.again = () => (doing = doing.catch(() => {}).then(() => (portOf(app.url) === app.port ? anew() : (choosing = choosing.catch(() => {}).then(anew)))));
   // between finding a free port and the app taking it, something else may; and a build falls over now and then. Then once
   // more, on another port
-  try { return await startOnce(o); } catch (e) { if (!e.ended) throw e; o.log?.(`  ${o.name ?? 'app'}: stopped before it served a page; once more`); return startOnce(o); }
+  try { Object.assign(app, await begin()); } catch (e) { if (!e.ended || life.over) throw e; o.log?.(`  ${o.name ?? 'app'}: stopped before it served a page; once more`); Object.assign(app, await begin()); }
+  return app;
 }
-async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null }) {
+/** Does what came of this process listen on the port? net: what the system says (data.js). */
+const listens = ({ procs, open }, port, child) => { const all = process.platform === 'win32' ? treeOf(procs, child.pid) : new Set(familyOf(child).map((p) => p.pid)); return open.some((x) => x.to === null && x.port === port && all.has(x.pid)); };
+/**
+ * Does each of these apps answer at its own address? The names of those where another of them does, by what the system says.
+ * Nothing is said of a port that belongs to none of them here, as when it all runs in a container.
+ */
+export async function misplaced(apps) {
+  const all = Object.entries(apps).filter(([, x]) => x?.child); if (all.length < 2) return [];
+  const net = await network(); return all.filter(([, x]) => !listens(net, portOf(x.url), x.child) && all.some(([, y]) => y !== x && listens(net, portOf(x.url), y.child))).map(([name]) => name);
+}
+const portOf = (url) => { const u = new URL(url); return +u.port || (u.protocol === 'https:' ? 443 : 80); };
+async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null, before = listening() }, life) {
   port ??= await freePort();
-  const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', NO_UPDATE_NOTIFIER: '1', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (life.over) throw new Error(`${name}: it was stopped`);
+  // Who answers has to be the one started here. Its port was nobody's just before (`before`: those somebody listened on). An
+  // address it prints may be somebody else's: who listened there before was there already, and who belongs to another app started
+  // here is that one.
+  const foreign = new Set();
+  if (before.has(port)) throw new Error(`${name}: somebody else answers on port ${port}`);
+  const ours = async (url) => {
+    const at = portOf(url), others = [...running].filter((x) => x !== child); if (at === port) return true;
+    if (!before.has(at)) {
+      if (!others.length) return true;
+      const net = await network(); if (listens(net, at, child) || !others.some((x) => listens(net, at, x))) return true;
+    }
+    if (!foreign.has(at)) { foreign.add(at); log(`  ${name}: somebody else answers at ${url}, and is not taken for it`); }
+    return false;
+  };
+  // (npm keeps a log of every start under the moment it began: two copies started in one would share the file. It keeps none of these.)
+  const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', NO_UPDATE_NOTIFIER: '1', npm_config_logs_max: '0', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  life.begun(child);
   let output = '';
   const keep = (b) => { output += b.toString(); if (output.length > 200_000) output = output.slice(-100_000); };
   child.stdout.on('data', keep);
   child.stderr.on('data', keep);
   let exited = null;
   child.on('exit', (code) => { exited = code ?? 'signal'; });
-  const stop = () => killTree(child);
   const started = Date.now();
   log(`  ${name}: ${cmd} (PORT=${port})`);
   while (Date.now() - started < timeoutMs) {
-    if (exited !== null) { stop(); throw Object.assign(new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.${TAKEN.test(output) ? ` Its port is taken: verify runs two copies at once and gives each a free one as PORT, so let the command use it (for example "npx serve -l $PORT").` : ''}\n${plain(output).trim().split('\n').slice(-8).join('\n')}`), { ended: true }); }
+    if (life.over) throw new Error(`${name}: it was stopped`);
+    if (exited !== null) { throw Object.assign(new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.${TAKEN.test(output) ? ` Its port is taken: verify runs two copies at once and gives each a free one as PORT, so let the command use it (for example "npx serve -l $PORT").` : ''}\n${plain(output).trim().split('\n').slice(-8).join('\n')}`), { ended: true }); }
     for (const u of [...urlsIn(output), `http://localhost:${port}/`]) {
-      if (await answers(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, stop, output: () => output, child, async again() { await stopped(child); await this.reset?.(); Object.assign(this, await startOnce({ cmd, cwd, name, env, timeoutMs, port, log: () => {} })); } }; }
+      if (await answers(u) && await ours(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, output: () => output, child }; }
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  stop();
-  throw new Error(`${name}: \`${cmd}\` did not serve a page within ${timeoutMs / 1000} s (tried the address it printed and localhost:${port}).`);
+  await killTree(child);
+  throw new Error(`${name}: \`${cmd}\` did not serve a page within ${timeoutMs / 1000} s (tried the address it printed and localhost:${port}${foreign.size ? `; on port ${[...foreign].join(' and ')} somebody else answers` : ''}).`);
 }
 
 /**
  * Both versions of an app, side by side, each in a copy of the project: the change as it is here (its folder: `now`), and
  * the version before it (`old`). Both begin with the same data (data.js), and neither writes into the user's folder. An
- * address given is used as it is. keep(stop): what has to be undone, called as it happens.
- * Returns { head, base: their addresses, apps: { head?, base? }, old, now, copy, data (carry in data.js), giveMade(): both
+ * address given is used as it is. Neither gets to a server that keeps something of the project's (gate.js); allow: ports of
+ * this machine that may be written to all the same. keep(stop): what has to be undone, called as it happens.
+ * Returns { head, base: their addresses, apps: { head?, base? }, old, now, copy, gate, data (carry in data.js), giveMade(): both
  * apps anew with the code tools had made, or null }.
  */
-export async function startVersions({ root, mergeBase, start, dir: home = root, headUrl = null, baseUrl = null, install = null, checkout = checkoutBase, log = () => {}, keep }) {
+export async function startVersions({ root, mergeBase, start, dir: home = root, headUrl = null, baseUrl = null, install = null, checkout = checkoutBase, allow = new Set(), log = () => {}, keep }) {
+  const gate = await Gate.open({ allow }); keep(() => gate.close());
   // (Each in a folder of its own: what an app puts beside its project is beside its copy then.)
   const place = (name) => { const top = join(tmpdir(), `wrkr-verify-${name}-${randomBytes(5).toString('hex')}`); const at = join(top, basename(root)); keep(() => { if (!existsSync(at)) try { rmSync(top, { recursive: true, force: true }); } catch { /* something is still open in it */ } }); return at; };
   let old = null, now = null, copy = null;
   if (!baseUrl) {
     old = place(`base-${mergeBase.slice(0, 8)}`);
-    install ??= (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status;
+    install ??= (cmd, cwd) => busy(() => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status);
     copy = checkout(root, mergeBase, old, { install, log }); old = copy.dir;
     keep(copy.remove);
   }
   if (!headUrl) { const x = checkoutNow(root, place('head'), { log }); now = x.dir; keep(x.remove); }
-  const data = carry(root, [old, now].filter(Boolean), [...new Set(['.', relative(root, home) || '.'])]), { carried, made } = data;
+  const homes = [...new Set(['.', relative(root, home) || '.'])], data = carry(root, [old, now].filter(Boolean), homes), { carried, made } = data, close = () => { for (const d of [old, now]) if (d) gate.settle(d, homes); };
+  close();
   if (carried.length) log(`  both copies begin with the same ${carried.length} file${carried.length === 1 ? '' : 's'} git ignores (${carried.slice(0, 3).join(', ')}${carried.length > 3 ? ', ...' : ''})`);
-  const apps = {}, env = (dir) => Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, moved(v, root, dir)]));
-  const up = async (name, dir) => { const x = await startApp({ cmd: start, cwd: join(dir, relative(root, home)), name, log, env: env(dir) }); keep(() => x.stop()); apps[name] = x; x.reset = await settled(dir, data); return x.url; };
+  const apps = {}, env = (name, dir) => gate.env(name, Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, moved(v, root, dir)])));
+  // (What it begins with once more is taken from the project, and closed once more.)
+  const kept = async (dir) => { const back = await settled(dir, data); return async () => { await back(); close(); }; };
+  const up = async (name, dir) => { const x = await startApp({ cmd: start, cwd: join(dir, relative(root, home)), name, log, env: env(name, dir), begun: (child) => gate.copy(name).pids.add(child.pid), keep: (stop) => { keep(stop); gate.copy(name).stop = stop; } }); apps[name] = x; x.gate = gate; x.reset = await kept(dir); return x.url; };
   // both at once: a dev server can take a minute to be ready
   const both = () => Promise.allSettled([headUrl ?? up('head', now), old ? up('base', old) : baseUrl]);
-  const give = () => { log(`  what tools had made goes into both copies (${made.slice(0, 3).join(', ')}): the app does not come up without`); data.give(); data.given = true; };
+  const give = () => { log(`  what tools had made goes into both copies (${made.slice(0, 3).join(', ')}): the app does not come up without`); data.give(); data.given = true; close(); };
   let [h, b] = await both();
-  if (made.length && [h, b].some((x) => x.status === 'rejected')) { for (const x of Object.values(apps)) x.stop(); give(); [h, b] = await both(); }
+  if (made.length && [h, b].some((x) => x.status === 'rejected')) { await Promise.all(Object.values(apps).map((x) => x.stop())); give(); [h, b] = await both(); }
   for (const x of [h, b]) if (x.status === 'rejected') throw x.reason;
-  const giveMade = async () => { for (const x of Object.values(apps)) x.stop(); give(); await Promise.all(Object.entries(apps).map(async ([name, x]) => { x.reset = null; await x.again(); x.reset = await settled(name === 'head' ? now : old, data); })); };
-  return { head: h.value, base: b.value, apps, old, now, copy, data, giveMade: made.length && !data.given ? giveMade : null };
+  await gate.ask({ sure: true, next: 'when its start page was asked for' });   // each has answered once: now it may have turned to its database
+  const giveMade = async () => { await Promise.all(Object.values(apps).map((x) => x.halt())); give(); await Promise.all(Object.entries(apps).sort(([, a], [, b]) => portOf(a.url) - portOf(b.url)).map(async ([name, x]) => { x.reset = null; await x.again(); x.reset = await kept(name === 'head' ? now : old); })); };
+  return { head: h.value, base: b.value, apps, old, now, copy, gate, data, giveMade: made.length && !data.given ? giveMade : null };
 }
 
 /** Wait for a URL the user gave to answer. */

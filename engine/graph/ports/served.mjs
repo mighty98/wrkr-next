@@ -87,12 +87,19 @@ export class Served {
     return out;
   }
 
-  /** The files a name of a file goes through to where it is written. */
-  follow(mod, name, out, on = new Set()) {
-    if (on.has(mod)) return;
-    on.add(mod);
+  /** The files a name of a file goes through to where it is written; `rest` is what is taken out of it: `go` of `views.go`. */
+  follow(mod, name, out, rest = [], on = new Set()) {
+    const key = `${mod.path} ${name}`;
+    if (on.has(key)) return;
+    on.add(key);
     const named = mod.imports.filter((i) => i.as === name), l = named.length ? named : this.r.table(mod).has(name) ? [] : (mod.stars || []).map((s) => ({ ...s, name }));
-    for (const i of l) for (const m of this.r.langs[mod.lang].module?.(this.r, i, mod) || []) if (this.r.mods.get(m.path) === m) { out.add(m.path); this.follow(m, i.name === '*' ? name : i.name, out, on); }
+    const here = (m) => this.r.mods.get(m.path) === m;
+    for (const i of l) {
+      const to = (this.r.langs[mod.lang].module?.(this.r, i, mod) || []).filter(here);
+      for (const m of to) { out.add(m.path); this.follow(m, i.name === '*' ? name : i.name, out, rest, on); }
+      // `from . import views`: the name is a file, and what is taken out of it is what is meant
+      if (named.length) for (const v of this.r.imported(i, this.r.env(mod))) if (v.k === 'mod' && here(v.m)) { out.add(v.m.path); if (rest.length) this.follow(v.m, rest[0], out, rest.slice(1), on); }
+    }
   }
 
   /** The files that can declare a route: those with something a server library could have reached. */
@@ -108,9 +115,9 @@ export class Served {
     const names = this.reach.from(start);
     for (const m of this.r.modules()) if (SERVER_MODULES[m.lang] && (m.imports.some((i) => names.has(inFile(m, i.as))) || m.binds.some((b) => loaded(b.v?.e) && bound(b.to).some((n) => names.has(inFile(m, n)))))) out.add(m.path);
     // `path('orders/', OrderView.as_view())`: the file the view is written in, and those that only hand it on
-    for (const [e, mod] of calls) if (out.has(mod.path) && mentions(e, names, mod)) for (const a of e.args) { const n = first(a); if (n) handed.push([mod, n]); }
+    for (const [e, mod] of calls) if (out.has(mod.path) && mentions(e, names, mod)) for (const a of e.args) { const l = written(a); if (l.length) handed.push([mod, l]); }
     // (of a part of a project only those that are in it: one file can name a thousand views)
-    const follow = () => { for (const [mod, n] of handed) this.follow(mod, n, out); };
+    const follow = () => { for (const [mod, l] of handed) this.follow(mod, l[0], out, l.slice(1)); };
     if (this.before) this.r.quiet(follow); else follow();
     // `routes(app)`: the file the function is from gets the router
     for (let more = true; more;) {
@@ -223,5 +230,5 @@ const asked = (how) => (how.answers?.at === how.request.at ? ANSWER : REQUEST);
 
 /** Does a path of names and calls go this way? */
 export const way = (path, names) => path.length === names.length && names.every((n, i) => (n === '()' ? !!path[i].call : path[i] === n));
-/** The name an argument starts from: `OrderView` of `OrderView.as_view()`. */
-const first = (e) => { for (let x = e; x; x = x.k === 'attr' ? x.o : x.k === 'call' ? x.f : null) if (x.k === 'name') return x.n; return null; };
+/** The names an argument is written with: `views`, `OrderView`, `as_view` of `views.OrderView.as_view()`. */
+const written = (e) => { const l = []; for (let x = e; x; x = x.k === 'attr' ? x.o : x.k === 'call' ? x.f : null) if (x.k === 'name') return [x.n, ...l]; else if (x.k === 'attr') l.unshift(x.n); return []; };

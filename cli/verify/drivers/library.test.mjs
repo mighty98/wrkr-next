@@ -47,3 +47,9 @@ test('libraryDifferences: base red, head SAME reds → not flagged (0 false alar
   const run = runner({ baseExit: 1, headExit: 1, baseOut: 'not ok 1 - preexisting\n', headOut: 'not ok 1 - preexisting\n' });
   assert.deepEqual(libraryDifferences(driveLibrary('/x-BASE', '/x', 'npm test', { run }), { workspace: 'lib' }), []);
 });
+
+test('driveLibrary: a suite that prints a lot is heard to its end', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const dirs = ['0', '1'].map((code) => { const d = mkdtempSync(join(tmpdir(), 'wrkr-lib-long-')); writeFileSync(join(d, 't.js'), `process.stdout.write('word '.repeat(400000) + '\\n${code === '1' ? 'not ok 1 - the last one' : 'ok 1 - the last one'}\\n', () => process.exit(${code}));`); return d; });
+  try { assert.match(libraryDifferences(driveLibrary(...dirs, 'node t.js'))[0].message, /its tests fail \(exit 1\) where the base passed, e\.g\. "the last one"/); } finally { for (const d of dirs) rmSync(d, { recursive: true, force: true }); }
+});
