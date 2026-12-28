@@ -50,7 +50,8 @@ function decide(base, head) {
 }
 
 /** Send one request of a test, with the cookies the ones before it were given. */
-async function send(at, { method = 'GET', path, headers = {}, body }, cookies) {
+async function send(at, { method = 'GET', path, headers = {}, body }, cookies, may) {
+  await may?.({ who: at, next: `by this request of a test: ${method} ${path}` });
   const h = new Headers(headers);
   if (cookies.size && !h.has('cookie')) h.set('cookie', [...cookies].map(([k, v]) => `${k}=${v}`).join('; '));
   const text = body === undefined || typeof body === 'string' ? body : JSON.stringify(body);
@@ -80,26 +81,27 @@ function filled(x, answers) {
   return x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, filled(v, answers)])) : x;
 }
 
-async function ask(at, test) {
+async function ask(at, test, may) {
   // Each person of a test (`as`) has their own cookies. What the requests before were answered is kept: a sign-in that failed is seen there.
   const people = new Map(), answers = [], told = [], of = ({ as = '' }) => people.get(as) ?? people.set(as, new Map()).get(as);
   try {
-    for (const r of test.before ?? []) { const x = await send(at, filled(r, answers), of(r)), { status, body } = x; answers.push(x); told.push({ status, ...(status >= 400 && body ? { said: (typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 400) } : {}) }); }
-    const { holds, must, ...request } = test, result = await send(at, filled(request, answers), of(test));
+    for (const r of test.before ?? []) { const x = await send(at, filled(r, answers), of(r), may), { status, body } = x; answers.push(x); told.push({ status, ...(status >= 400 && body ? { said: (typeof body === 'string' ? body : JSON.stringify(body)).slice(0, 400) } : {}) }); }
+    const { holds, must, ...request } = test, result = await send(at, filled(request, answers), of(test), may);
     return { ...judge(holds, result, { status: result.status, body: result.body }, answers), ...(told.length ? { before: told } : {}) };
   } catch (e) { return { holds: null, why: `the request failed: ${e.cause?.code ?? e.message}`, ...(told.length ? { before: told } : {}) }; }
 }
 
 /**
  * The suspicions a request can show, asked of both versions: { base, head } are the addresses of two
- * copies that the wrkr started itself, never of anything else, since a request may save or delete.
+ * copies that the wrkr started itself, never of anything else, since a request may save or delete. may: asked before each
+ * request, throws when the copies may not be asked for anything more (gate.js).
  */
-export async function proveRequests({ base, head, suspicions, log = () => {} }) {
+export async function proveRequests({ base, head, suspicions, may, log = () => {} }) {
   const out = [];
   for (const s of suspicions) {
     if (s.test?.kind !== 'request' || !s.test.holds || s.proof) { out.push(s); continue; }
     // One after the other: each copy has one state, and the next request meets what this one left.
-    const [b, h] = await Promise.all([base ? ask(base, s.test) : { holds: null, why: 'there is no version before the change' }, ask(head, s.test)]);
+    const [b, h] = await Promise.all([base ? ask(base, s.test, may) : { holds: null, why: 'there is no version before the change' }, ask(head, s.test, may)]);
     out.push({ ...s, proof: { verdict: decide(b, h), base: b, head: h } });
   }
   const n = out.filter((s, i) => s !== suspicions[i]).length;

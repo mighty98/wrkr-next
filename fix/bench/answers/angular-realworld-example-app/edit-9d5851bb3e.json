@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 42,
+   "endLine": 42,
+   "replacement": "                placeholder=\"Password\"\n                aria-label=\"Password\""
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The password input has only a placeholder and no visible label, so aria-label takes the placeholder's wording (Password) to name the field with no visible change."
+}
