@@ -2,19 +2,24 @@
 // finding to source, run its fixer, merge edits that several findings share
 // (one component, one edit), and settle edits that collide.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { SourceIndex, lineOf } from './source.js';
+import { SourceIndex, lineOf, named, parseRendered } from './source.js';
 import { styleSheets } from './css.js';
 import { colorsIn, nearestPassing, ratio, formatLike } from './color.js';
 import { fixFinding } from './fixers.js';
 
-export function makeContext(root, { probes = {} } = {}) {
+// places: Map fingerprint -> where its element is written and what gives it its colour (places.js).
+export function makeContext(root, { probes = {}, places = new Map() } = {}) {
   const index = new SourceIndex(root);
   const sheets = styleSheets(root, index.styles, [...index.files, ...index.scriptStyles]);
   const located = new Map();
   const locate = (f) => {
     if (!located.has(f.fingerprint)) {
-      const m = index.locate(f);
-      located.set(f.fingerprint, m.status === 'mapped' ? { ...m, rel: m.rel } : m);
+      const o = places.get(f.fingerprint), l = o?.places ?? [];
+      located.set(f.fingerprint, !l.length ? { status: 'unmapped', reason: o?.why ?? 'it is in explored states only, and in none that was opened with marks' }
+        : l.length > 1 ? { status: 'ambiguous', reason: `${l.length} places write an element that reads like this one`, candidates: l.map(({ path, line, col }) => ({ rel: path, line, col })) }
+          : { status: 'mapped', ...index.at(l[0]), rendered: parseRendered(f), around: o.outer.map((p) => index.at(p)).filter((x) => x.tag), ...(o.drawn && { drawn: true }) });
+      const m = located.get(f.fingerprint);
+      if (m.status === 'mapped' && !m.tag) located.set(f.fingerprint, { status: 'unmapped', reason: `the tag at ${m.rel}:${m.line} could not be read` });
     }
     return located.get(f.fingerprint);
   };
@@ -26,6 +31,8 @@ export function makeContext(root, { probes = {} } = {}) {
   return {
     root, index, sheets,
     locate,
+    // What gives the element its colour: { sheet, rule, decl, tokens } or { inline }, null when nobody of the project does.
+    colour: (f) => places.get(f.fingerprint)?.colour ?? null,
     probe: (f) => probes[f.fingerprint] ?? null,
     countRenders(findings) {
       for (const f of findings) {
@@ -56,6 +63,17 @@ export function makeContext(root, { probes = {} } = {}) {
       const r = m?.rendered ?? { tag: f.tag, attrs: {} };
       return { tag: (r.tag || f.tag || '').toLowerCase(), id: r.attrs?.id ?? null, classes: (r.attrs?.class ?? '').split(/\s+/).filter(Boolean) };
     },
+    // The named colours that hold at this element, with their value there: [{ name, color, original }].
+    colours(f) {
+      return Object.entries(places.get(f.fingerprint)?.colour?.here ?? {}).flatMap(([name, v]) => { const c = colorsIn(v); return c.length === 1 && c[0].text === v ? [{ name, color: c[0].color, original: v }] : []; });
+    },
+    notRead: () => (index.left.length ? ` Not read: ${named(index.left.map((x) => `${x.at} (${x.why})`))}.` : ''),
+    // What the project's styles use a named colour for: the properties it is given to.
+    uses(name) {
+      const out = new Set(), is = new RegExp(`var\\(\\s*${name}\\s*[,)]`);
+      for (const sh of sheets) for (const r of sh.rules) for (const d of r.decls) if (!d.prop.startsWith('--') && is.test(d.value)) out.add(d.prop);
+      return [...out].sort();
+    },
     // Custom properties with a single colour value: --name -> [{origin}]
     tokens() {
       if (tokenMap) return tokenMap;
@@ -69,26 +87,6 @@ export function makeContext(root, { probes = {} } = {}) {
         tokenMap.set(d.prop, list);
       }
       return tokenMap;
-    },
-    htmlTags() {
-      const out = [];
-      for (const fl of index.files) for (const t of fl.tags) if (t.name.toLowerCase() === 'html') out.push({ status: 'mapped', file: fl.file, rel: fl.rel, kind: fl.kind, tag: t, text: fl.text, ...lineOf(fl.text, t.start) });
-      return out;
-    },
-    // Containers called main or content (their name only: a suggestion), not already a landmark.
-    mainCandidates() {
-      const out = [];
-      for (const fl of index.files) for (const t of fl.tags) {
-        if (!/^(div|section|article)$/i.test(t.name)) continue;
-        const id = t.attrs.find((a) => a.name === 'id' && !a.bound)?.value;
-        const cls = (t.attrs.find((a) => a.name === 'class' && !a.bound)?.value ?? '').split(/\s+/);
-        const role = t.attrs.find((a) => a.name === 'role');
-        if (role) continue;
-        const hit = /^(main|content|main-content|maincontent|page-content|main_content)$/i;
-        const why = id && hit.test(id) ? `id="${id}"` : cls.find((c) => hit.test(c)) ? `class "${cls.find((c) => hit.test(c))}"` : null;
-        if (why) out.push({ status: 'mapped', file: fl.file, rel: fl.rel, kind: fl.kind, tag: t, text: fl.text, why, ...lineOf(fl.text, t.start) });
-      }
-      return out;
     },
   };
 }
@@ -171,7 +169,7 @@ function mergeContrast(list) {
     if (!p) return null;
     if (!best || p.delta > best.delta) best = p;
   }
-  return list.every((c) => ratio(best.color, c.bg) >= c.target + 0.05) ? best.color : null;
+  return list.every((c) => ratio(best.color, c.bg) >= c.target) ? best.color : null;
 }
 
 // Apply edits (each { file, start, end, text }) to files under `root` (a copy

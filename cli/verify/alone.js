@@ -27,7 +27,7 @@ export function alone(root, { start = null, base = null, log = () => {} } = {}) 
   const begin = async () => {
     log(`  the project starts with ${app.said}, on a copy`);
     const { dir } = copyRepo(top); undo.push(() => removeCopy(dir));
-    const now = await startApp({ cmd: app.start, cwd: join(dir, where), name: 'copy', log }); undo.push(() => now.stop());
+    const now = await startApp({ cmd: app.start, cwd: join(dir, where), name: 'copy', log, keep: (stop) => undo.push(stop) });
     const v = change ? await startVersions({ root: top, mergeBase: change.mergeBase, start: app.start, dir: app.dir, headUrl: now.url, log, keep: (f) => undo.push(f) }) : { base: null, apps: {} };
     return { head: now.url, base: v.base, running: [now, ...Object.values(v.apps)] };
   };
