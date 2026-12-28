@@ -129,7 +129,7 @@ test('verify: a server both versions use is only read, and that is said', { skip
     assert.deepEqual([...new Set(asked)], ['GET']);
     assert.match(r.notes.join(' '), /Both versions of the app use localhost:\d+, which is one place for both/);
     assert.equal(r.findings.length, 1, r.findings.map((f) => f.title).join(' | '));
-    assert.match(r.findings[0].message, /tries to send POST app\/notes SAMPLE ITEM 1 \(base: POST app\/notes Sample item 1\)/);
+    assert.match(r.findings[0].message, /tries to send POST app\/notes SAMPLE ITEM 1 \(before: POST app\/notes Sample item 1\)/);
   } finally { delete process.env.NOTES_AT; far.closeAllConnections(); far.close(); }
 }));
 

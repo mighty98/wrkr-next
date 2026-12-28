@@ -12,8 +12,8 @@ import { originalPositionFor } from '@jridgewell/trace-mapping';
 import { languageOf } from '../../engine/graph/index.mjs';
 import { feeds, leads } from '../../engine/graph/feeds.mjs';
 import { Change } from '../../engine/graph/change.mjs';
-import { readMany, treeOf } from '../../engine/graph/project.mjs';
-import { isServed } from './ran.js';
+import { numbered } from './held.js';
+import { WORKTREE, readMany, readNow, treeOf } from '../../engine/graph/project.mjs';
 
 // Written by the project and read by no language of the graph: what it says is still the project's own words.
 const PAGES = /\.(html?|astro|hbs|ejs|njk|liquid|erb|twig)$/i;
@@ -72,7 +72,7 @@ const HUNG = (had, EVENTS) => {
   const known = new Set(had), fns = [], keys = [], hung = window.__wrkrHung = [], M = window.__wrkrMemory ??= { of: new WeakMap(), hash: new WeakMap() };
   const hash = (t) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
   const textOf = (f) => { if (!M.hash.has(f)) M.hash.set(f, hash(Function.prototype.toString.call(f))); return M.hash.get(f); };
-  const shapes = new Map(), shape = (el) => { if (!el?.localName) return ''; if (!shapes.has(el)) shapes.set(el, hash(`${shape(el.parentElement)}>${el.localName}${el.id ? `#${el.id}` : ''}`)); return shapes.get(el); };
+  const shapes = new Map(), shape = (el) => { if (!el?.localName) return ''; if (!shapes.has(el)) shapes.set(el, hash(`${shape(window.__wrkrParts.over(el))}>${el.localName}${el.id ? `#${el.id}` : ''}`)); return shapes.get(el); };
   const event = (key, el) => {
     const n = String(typeof key === 'symbol' ? key.description ?? '' : key).toLowerCase().replace(/^[^a-z]+/, '').replace(/^on/, '').replace(/capture$/, '');
     return n && `on${n}` in el ? n : null;
@@ -100,18 +100,18 @@ const HUNG = (had, EVENTS) => {
     return out;
   };
   const kept = (el, mine) => { const seen = new Set(); return mine.flatMap(([k, v]) => within(v, event(k, el), 0, el)).filter(([, f]) => !seen.has(f) && seen.add(f)); };
-  const written = new Set(document.querySelectorAll(EVENTS.map((t) => `[on${t}]`).join()));
-  const added = (on) => { const l = window.__wrkrEars?.get(on), out = []; if (l) for (const [type, set] of l) for (const f of set) { const g = typeof f === 'function' ? f : f.handleEvent; if (typeof g === 'function') out.push([type, g]); } if (window.__wrkrGiven?.has(on) || written.has(on)) for (const t of EVENTS) { const g = on[`on${t}`]; if (typeof g === 'function') out.push([t, g]); } return out; };
+  const written = new Set(window.__wrkrParts.all(EVENTS.map((t) => `[on${t}]`).join()));
+  const added = (on) => { const l = window.__wrkrEars?.get(on), out = []; if (l) for (const [type, set] of l) for (const f of set) { const g = typeof f === 'function' ? f : f.handleEvent; if (typeof g === 'function') out.push([type, g]); if (g !== f) for (const [, w] of own(f)) if (typeof w === 'function') out.push([type, w]); } if (window.__wrkrGiven?.has(on) || written.has(on)) for (const t of EVENTS) { const g = on[`on${t}`]; if (typeof g === 'function') out.push([t, g]); } return out; };
   const by = new Map(), all = [];
-  for (const el of document.querySelectorAll('*')) {
+  for (const el of window.__wrkrParts.all('*')) {
     const mine = own(el), was = M.of.get(el);
     let list = was && was.mine.length === mine.length && mine.every(([, v], i) => v === was.mine[i]) ? was.list : null;
     if (!list) M.of.set(el, { mine: mine.map(([, v]) => v), list: list = kept(el, mine) });
     // a library may keep what is inside an element on the element too: a function belongs to the innermost one that has it
     for (const [name, f] of list) { if (!by.has(f)) by.set(f, new Set()); by.get(f).add(el); all.push([el, name, f, true]); }
-    for (const [name, f] of added(el)) all.push([el, name, f, false]);
+    for (const on of el.shadowRoot ? [el, el.shadowRoot] : [el]) for (const [name, f] of added(on)) all.push([el, name, f, false]);   // (what listens on its own tree hears what goes on in the element)
   }
-  for (const els of by.values()) if (els.size > 1) for (const e of [...els]) for (let up = e.parentElement; up; up = up.parentElement) els.delete(up);
+  for (const els of by.values()) if (els.size > 1) for (const e of [...els]) for (let up = window.__wrkrParts.up(e); up; up = window.__wrkrParts.up(up)) els.delete(up);
   for (const on of [document, window]) for (const [name, f] of added(on)) all.push([null, name, f, false]);
   for (const [el, name, f, shared] of all) {
     if (shared && !by.get(f).has(el)) continue;
@@ -152,13 +152,23 @@ class Texts {
   has(text) { return this.bytes.some((b) => b.includes(text)); }
 }
 
+const plainly = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
 export class Aim {
-  /** lines: Map path -> Set, the changed lines as they are in `rev`. now: the same lines as the change has them, as text. */
-  static async at(root, rev, lines, { now = '', log = () => {} } = {}) {
-    const t0 = Date.now(), change = new Change(root, rev, rev, { say: (s) => log(`  ${s}`) }), graph = await change.graph('base'), { users } = await change.links('base');
-    if (change.unseen) log(`  only the changed files were read, not everything that leads to them: ${change.unseen}`);
+  /** lines: Map path -> Set, the changed lines as they are in `rev`. now: the same lines as the change has them, as text; fresh: as places. `next` is the same for the changed version. */
+  static async at(root, rev, lines, { now = '', fresh = new Map(), log = () => {} } = {}) {
+    const t0 = Date.now(), change = new Change(root, rev, WORKTREE, { say: (s) => log(`  ${s}`) }), graph = await change.graph('base'), { users } = await change.links('base');
     const text = new Texts(root, rev, treeOf(root, rev).map((f) => f.path).filter((p) => languageOf(p) || PAGES.test(p)));
-    const aim = new Aim(leads(graph, lines, { users }), text, graph);
+    const near = leads(graph, lines, { users }), aim = new Aim(near, text, graph);
+    if (near.left) log(`  so much leads to this change that not all of it was followed: ${near.left} lines were left, and what only they lead from is not aimed at`);
+    // (what could not be read is known only when it was asked for)
+    if (change.unseen) log(`  ${change.alone ? 'only the changed files were read, not everything that leads to them' : 'not everything that leads to the changed lines was read'}: ${change.unseen}`);
+    const shut = [...lines.keys()].filter((p) => change.out.has(p));
+    if (shut.length) log(`  no memory was left to open ${shut.slice(0, 5).join(', ')}${shut.length > 5 ? ` and ${shut.length - 5} more` : ''}: what leads to the lines changed there is not known`);
+    aim.change = change;
+    // Of the changed version only where its functions stand is asked, and what it writes there.
+    const texts = new Map(), read = readNow(root);
+    aim.next = new Aim(new Map([...fresh].map(([p, l]) => [p, new Map([...l].map((n) => [n, 0]))])), { get: (p) => { if (!texts.has(p)) texts.set(p, read([p]).get(p)); return texts.get(p); } }, await change.graph('head'));
     text.warm([...aim.near.keys(), ...lines.keys()]);
     aim.said = wordsIn([...lines].map(([p, set]) => rowsOf(aim.text.get(p), set)).join('\n') + `\n${now}`);
     const changed = [...lines].map(([p, set]) => rowsOf(aim.text.get(p), set)).join('\n') + `\n${now}`;
@@ -177,20 +187,22 @@ export class Aim {
     return aim;
   }
 
-  constructor(near, text, graph) { this.near = near; this.graph = graph; this.paths = text.paths; this.text = text; this.said = { numbers: [], texts: [] }; this.names = new Map(); this.places = new Map(); this.hung = new Map(); this.own = new Map(); this.cuts = [0, 1]; this.words = []; this.values = new Set(); this.tables = new Set(); }
+  constructor(near, text, graph) { this.near = near; this.graph = graph; this.text = text; this.said = { numbers: [], texts: [] }; this.places = new Map(); this.hung = new Map(); this.next = null; this.own = new Map(); this.cuts = [0, 1]; this.words = []; this.values = new Set(); this.tables = new Set(); }
 
-  /** The project's file a script or a mapped source is, or null: a library's, or unknown. */
-  file(name) {
-    if (!name || /node_modules/.test(name)) return null;
-    if (!this.names.has(name)) this.names.set(name, this.paths.filter((p) => isServed(name, p)).sort((a, b) => b.length - a.length)[0] ?? null);
-    return this.names.get(name);
-  }
+  /** What has to be true for a line of one version ('base' or 'head') to run, from what makes it run on (engine/graph/reaches). */
+  reaches(which) { return this.change.reaches(which); }
 
   /** Is this text written in the project's own code? What is not is data: the name of an item, say. */
   written(text) {
     if (!text) return false;
     if (!this.own.has(text)) this.own.set(text, this.text.has(text));
     return this.own.get(text);
+  }
+
+  /** An address by the kinds of its parts, as values are told apart (held.js): a number by those the change names, a word the project says as itself, any other as data. */
+  placeOf(path) {
+    this.number ??= numbered(this.cuts);
+    return path.split(/([/?#&=])/).map((x, i) => { if (i % 2 || !x) return x; const t = plainly(x); return t.trim() && !Number.isNaN(Number(t)) ? this.number(Number(t)) : this.written(t) || this.text.paths.some((p) => p.split('/').some((s) => s === t || s.startsWith(`${t}.`))) ? x : '*'; }).join('');
   }
 
   /** How far these source lines are from the change: 0 is the change itself, null is no way known. */
@@ -214,25 +226,25 @@ export class Aim {
   /**
    * What the project's own code listens for on this page: left in the page for CANDIDATES (discover.js), element by element;
    * given back is what the page as a whole listens for, [{ event, far, at, place }]. How far it is from the change: null
-   * when no way is known. scripts, mapOf: what ran.js knows of the scripts of this page.
+   * when no way is known. scripts, owner: what ran.js knows of the scripts of this page.
    */
-  async listeners(page, { cdp, scripts, mapOf }) {
+  async listeners(page, { cdp, scripts, owner }) {
     const group = 'wrkr-aim';
     const call = (m, p) => cdp.send(m, p).catch(() => null);
     const where = async (scriptId, line, column, text) => {
       const meta = scripts.get(scriptId);
       if (!meta?.url) return null;
       if (/node_modules/.test(meta.url)) return { library: true };
-      const key = `${scriptId}:${line}:${column}`;
+      const key = `${meta.url} ${meta.hash}:${line}:${column}`;
       if (this.places.has(key)) return this.places.get(key);
       const rows = text.split('\n'), last = [line + rows.length - 1, rows.length > 1 ? rows.at(-1).length - 1 : column + text.length - Math.max(0, text.indexOf('(')) - 1];
-      const map = await mapOf(meta);
+      const { map, of, path: own } = await owner(meta);
       let place;
       if (map) {
         const a = originalPositionFor(map, { line: line + 1, column }), b = originalPositionFor(map, { line: last[0] + 1, column: last[1] });
-        const path = this.file(a.source);
+        const path = of.get(a.source);
         place = path ? { path, from: a.line, col: a.column, to: b.source === a.source && b.line >= a.line ? b.line : a.line } : { library: true };
-      } else { const path = this.file(meta.url); place = path ? { path, from: line + 1, col: column, to: last[0] + 1 } : { library: true }; }
+      } else place = own ? { path: own, from: line + 1, col: column, to: last[0] + 1 } : { library: true };
       this.places.set(key, place);
       return place;
     };
@@ -279,7 +291,7 @@ export class Aim {
       const list = hung?.result?.objectId ? ((await call('Runtime.getProperties', { objectId: hung.result.objectId, ownProperties: true }))?.result ?? []).filter((x) => /^\d+$/.test(x.name) && x.value?.objectId) : [];
       const keys = list.length ? await page.evaluate(() => window.__wrkrKeys) : [];
       await Promise.all(list.map(async (x) => { this.hung.set(keys[Number(x.name)], nearest(await placesOf(x.value.objectId))); }));
-      const whole = await page.evaluate(HEARD, Object.fromEntries([...this.hung].filter(([, n]) => n).map(([k, { far, at }]) => [k, { far, at }])));
+      const whole = await page.evaluate(HEARD, Object.fromEntries([...this.hung].filter(([, n]) => n).map(([k, { far, at, place }]) => [k, { far, at, to: place.to }])));
       return whole.map((k) => ({ event: k.split(' ')[0], ...this.hung.get(k) })).sort((a, b) => (a.far ?? Infinity) - (b.far ?? Infinity));
     } finally { await call('Runtime.releaseObjectGroup', { objectGroup: group }); }
   }
