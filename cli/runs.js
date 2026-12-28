@@ -10,6 +10,15 @@ import { addLearning, applyLearnings, deleteLearning, readLearnings } from './le
 import { walkthroughOf, assessmentOf } from './walkthrough.js';
 import { ensureWrkrIgnore } from './trust.js';
 import { inStandard } from './findings.js';
+import { asideOf, asideTexts, besideText, openOf, openTexts, quietText, summaryOf } from './verify/open.js';
+export { asideTexts, besideText, openTexts, quietText };
+/** Of a summary: is there something of the change nobody can answer for? */
+export const unsure = (s) => !!(s?.unproven || s?.open);
+/** What several runs together leave open, for behind what they found. Where one found something, what another never compared at all is open like the rest. */
+export function leftOf(runs) {
+  const of = (k) => [...new Set(runs.map((r) => r.summary[k]).filter(Boolean))].join('; '), found = runs.some((r) => r.summary.findings), none = of('unproven');
+  return { ...(none && !found ? { unproven: none } : {}), open: [found && none, of('open')].filter(Boolean).join('; '), meant: of('meant') };
+}
 
 export const SCHEMA = 'wrkr.report/v1';
 export const CHECKS = ['review', 'security', 'accessibility', 'agent-readiness', 'verify'];
@@ -17,6 +26,8 @@ export const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 export const runsDir = (root) => join(root, '.wrkr', 'runs');
+/** Where a run is kept, as it is said to a person. */
+export const keptAt = (run) => `.wrkr/runs/${run.id}.json`;
 
 const snip = (s) => (typeof s === 'string' && s ? s.split(/\r?\n/).slice(0, 5).join('\n').slice(0, 600) : undefined);
 const IMPACT = { critical: 'critical', serious: 'high', moderate: 'medium', minor: 'low' };
@@ -83,7 +94,7 @@ function agentFindings(r) {
 const rank = (s) => SEVERITIES.indexOf(s);
 
 /**
- * What the security check could not look at (details.unchecked of its report: { file, ecosystem,
+ * What the security check or the review did not look at (details.unchecked of its report: { file, ecosystem,
  * reason, packages }), one line per reason. Nothing found and nothing looked at are not the same.
  */
 export function uncheckedLines(list) {
@@ -96,6 +107,10 @@ export function uncheckedLines(list) {
   }
   return [...by].map(([why, e]) => `${some([...e.files], 3)}: ${why}${e.packages.size ? ` (${e.packages.size} package${e.packages.size === 1 ? '' : 's'}: ${some([...e.packages].sort(), 8)})` : ''}`);
 }
+
+/** The same of several runs, each check under a title of its own: [title, lines]. */
+export const gapsOf = (runs) => [['Dependencies not checked for known vulnerabilities', 'security'], ['What the review did not look at, or not to the end', 'review']]
+  .map(([title, check]) => [title, runs.filter((r) => r.check === check).flatMap((r) => uncheckedLines(r.details?.unchecked))]).filter(([, l]) => l.length);
 
 /** Some of the review's AI calls failed (when all did, there is no review: cli/mcp-tools.js). */
 export const notListedLine = (n) => `${n} less important thing${n === 1 ? '' : 's'} in the review ${n === 1 ? 'is' : 'are'} not listed: nothing breaks. See ${n === 1 ? 'it' : 'them'} with --show all, or "show: all" under review in .wrkr.yml.`;
@@ -167,12 +182,14 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     dropped: (raw?.details?.dismissed ?? []).map((f) => ({ ...place(f), why: f.ai?.run ?? f.ai?.reason ?? null, ...(f.ai?.stopped_by ? { stopped_by: f.ai.stopped_by } : {}) })), notes: raw?.details?.notes ?? [],
   } : {};
   const kept = Object.fromEntries(Object.entries(security).filter(([, v]) => v.length));
-  const unchecked = name === 'security' ? raw?.details?.unchecked ?? [] : [];
+  const unchecked = name === 'security' || name === 'review' ? raw?.details?.unchecked ?? [] : [];
   const aiFailed = name === 'review' ? raw?.details?.ai_failed ?? null : null;
   const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = (name === 'review' ? raw?.details?.first_look : name === 'verify' ? raw?.first_look : null) ?? null;
   const unused = name === 'security' ? (raw?.details?.unreachable ?? []).map((f) => ({ id: f.id, title: f.title, file: f.file ?? null, severity: f.severity })) : [];
-  // verify that never ran the change has not verified it: say so wherever "nothing found" would stand
-  const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': 'your change was never run by this check', unseen: 'your change was not seen running in the browser' }[raw?.exercised?.state] ?? (raw?.read_only ? `checked read only: ${raw.read_only}` : undefined) : undefined;
+  // All that verify did not look at or did not decide is one list (verify/open.js), said beside what was found as much as
+  // where nothing was. Whoever has nothing found and something open has not passed. What makes all of it worth nothing, as
+  // a change that never ran, stands wherever "nothing found" would (unproven).
+  const list = name === 'verify' ? openOf(raw) : [], off = name === 'verify' ? asideOf(raw) : [], rest = name === 'verify' ? summaryOf(raw, open.length) : {};
   const st = status ?? (blocking ? 'fail' : noAi ? 'skipped' : 'pass');
   const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${name}-${randomBytes(3).toString('hex')}`;
   const repo = repoInfo(root);
@@ -184,22 +201,23 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     tool: { name: 'thewrkr', version: VERSION },
     target: { path: root, repo: repo.remote, base: base ?? raw?.target?.base ?? null, head: repo.sha, pr: pr ?? null, url: url ?? raw?.target?.url ?? null },
     created_at: new Date().toISOString(),
-    result: unproven ? 'neutral' : st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
+    result: st === 'fail' ? 'fail' : st !== 'pass' || list.length ? 'neutral' : 'pass',
     summary: {
-      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${name === 'verify' && raw?.read_only ? ', checked read only' : ''}` : unproven ? `nothing found, but ${unproven}` : 'nothing found'),
+      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${besideText(rest)}` : quietText(rest) ?? 'nothing found'),
       findings: open.length, bySeverity: by, blocking, fail_on: failOn, status: st,
-      ...(note ? { note } : {}), ...(unproven ? { unproven } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(notListed ? { less_important: notListed } : {}),
+      ...(note ? { note } : {}), ...rest, ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(notListed ? { less_important: notListed } : {}),
     },
     findings,
     ...(less.length ? { less } : {}),
     ...(walkthrough ? { walkthrough } : {}),
     ...(assessment ? { assessment } : {}),
-    ...(unchecked.length || unused.length || aiFailed || apart || alone || first || raw?.screens_not_checked || Object.keys(kept).length ? { details: { ...kept, ...(aiFailed ? { ai_failed: aiFailed } : {}), ...(apart ? { sides_not_compared: apart } : {}), ...(alone ? { others_not_checked: alone } : {}), ...(first ? { first_look: first } : {}), ...(unchecked.length ? { unchecked } : {}), ...(unused.length ? { unreachable: unused } : {}), ...(raw?.screens_not_checked ? { screens_not_checked: raw.screens_not_checked } : {}) } } : {}),
+    ...(unchecked.length || unused.length || aiFailed || apart || alone || first || raw?.screens_not_checked || list.length || off.length || Object.keys(kept).length ? { details: { ...kept, ...(list.length ? { open: list.map(entryOf) } : {}), ...(off.length ? { aside: off.map(entryOf) } : {}), ...(aiFailed ? { ai_failed: aiFailed } : {}), ...(apart ? { sides_not_compared: apart } : {}), ...(alone ? { others_not_checked: alone } : {}), ...(first ? { first_look: first } : {}), ...(unchecked.length ? { unchecked } : {}), ...(unused.length ? { unreachable: unused } : {}), ...(raw?.screens_not_checked ? { screens_not_checked: raw.screens_not_checked } : {}) } } : {}),
     ai: { source: src, agent: ai.agent ?? null, model: ai.model ?? null, label: ai.label ?? (src === 'none' ? 'no AI' : src) },
     cost: { usd: cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0, paid_by: src === 'agent' ? 'your plan' : src === 'key' || src === 'endpoint' ? 'your key' : 'nobody' },
     provenance: { where, branch: repo.branch },
   });
 }
+const entryOf = ({ what, why, after, route, lines, whole, settled, seen, rests }) => ({ what, why, ...(rests ? { rests } : {}), ...(settled ? { settled } : {}), ...(seen ? { seen } : {}), ...(after ? { after } : {}), ...(route ? { route } : {}), ...(lines?.length ? { lines } : {}), ...(whole ? { whole } : {}) });
 const SOURCES = ['agent', 'key', 'endpoint', 'none'];
 
 export function saveRun(root, run, raw) {
@@ -276,6 +294,6 @@ export function runLine(r) {
   const joined = all && mine.length < all.length, n = joined ? mine.length : r.summary.findings, count = joined ? Object.groupBy(mine, (f) => f.severity) : r.summary.bySeverity;
   const by = SEVERITIES.slice().reverse().filter((s) => count[s]).map((s) => `${count[s].length ?? count[s]} ${s}`).join(', ');
   const found = [n ? `${n} problem${n === 1 ? '' : 's'} (${by})` : '', away ? `${away} ${n ? 'more' : `problem${away === 1 ? '' : 's'}`} joined to what another check found` : ''].filter(Boolean).join(', ');
-  const gaps = r.details?.unchecked?.length ? ', some dependencies not checked' : '';
-  return `${name}: ${found ? found : r.summary.unproven ? `nothing found, but ${r.summary.unproven}` : 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
+  const gaps = r.check === 'security' && r.details?.unchecked?.length ? ', some dependencies not checked' : '';
+  return `${name}: ${found ? `${found}${besideText(r.summary)}` : quietText(r.summary) ?? 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
 }

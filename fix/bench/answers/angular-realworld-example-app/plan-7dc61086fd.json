@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The Username field has only a placeholder (line 23) and no visible label text, so the recipe's aria-label path applies: add aria-label='Username' on the input, using the placeholder's own wording. The rule-based suggestion of a visible label would add visible text, which rule 3 forbids. The screenshot shows the field with the placeholder 'Username'. The live probe did not find the element on a fresh load, so the replay must reach the register state for the check to run.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 23,
+   "endLine": 23,
+   "change": "add aria-label='Username' beside the placeholder"
+  }
+ ],
+ "risk": "medium"
+}

@@ -189,7 +189,7 @@ const PROTOCOL_DEPTHS = 3; // worlds combining the values fields are compared wi
 // One marker per field, derived from the field itself, so it is the same
 // whatever order fields are discovered in (renders run in parallel).
 const markerOf = (key) => `zq${parseInt(createHash('sha1').update(key).digest('hex').slice(0, 10), 16)}x`;
-const debug = (...a) => process.env.WRKR_DEBUG && console.log(...a);
+const debug = (...a) => process.env.WRKR_DEBUG && console.error(...a);
 
 // Entries are "<endpoint>|<path>[|<prop>]"; is the entry's path inside field (endpoint, path)?
 const split = (entry) => { const i = entry.indexOf('|'); const rest = entry.slice(i + 1); const j = rest.indexOf('|'); return [entry.slice(0, i), j < 0 ? rest : rest.slice(0, j), j < 0 ? null : rest.slice(j + 1)]; };
@@ -332,7 +332,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   // says which step it waits in and what its pages still have pending.)
   if (process.env.WRKR_DEBUG) setInterval(async () => {
     const sessions = await Promise.all((renderer.live?.pool ?? []).map(async (s) => `${s.route}${s.busy ? ' busy' : ''} after ${s.lastLap ?? 'nothing'} at ${s.page?.url?.() ?? '-'} pending ${JSON.stringify(await s.page?.evaluate(() => window.__wrkrState?.pending ?? null).catch((e) => e.message.slice(0, 60)) ?? null)}`));
-    console.log(`    heartbeat: ${renderer.stats.renders} renders, cold after ${renderer.lastLap ?? 'nothing'}; sessions: ${sessions.join(' | ') || 'none'}`);
+    console.error(`    heartbeat: ${renderer.stats.renders} renders, cold after ${renderer.lastLap ?? 'nothing'}; sessions: ${sessions.join(' | ') || 'none'}`);
   }, 30000).unref();
   // A hydrating server-rendered app's server data (serverdata.js): signed in,
   // routes are reached by client navigation with that data synthesized.

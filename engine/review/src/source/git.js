@@ -65,25 +65,26 @@ export function listFiles(repo, ref) {
   return out.split('\n').filter(Boolean);
 }
 
-/** One async git grep for many words; returns raw hit lines [{file, line, text}]. */
+/** One async git grep for many words: { hits: [{ file, line, text }], broke }. `broke` says why a search ended before its end: there may be more. */
 export function grepMany(repo, ref, words, pathspecs = [], { word = true } = {}) {
   const args = ['grep', '-n', '-F', '-I', '--full-name', ...(word ? ['-w'] : [])];
   for (const w of words) args.push('-e', w);
   if (ref && ref !== 'WORKTREE') args.push(ref);
   args.push('--', ...(pathspecs.length ? pathspecs : ['.']));
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: MAX }, (err, stdout) => {
       // (1 is that nothing was found)
-      if (err && err.code !== 1 && !fixed) { resolve(grepMany(repo, ref, words, pathspecs, { word, fixed: true })); return; }
+      const broke = err && err.code !== 1 ? String(err.message).trim().split('\n').pop().slice(0, 200) : null;
+      if (broke && !stdout) { reject(new Error(`the project could not be searched: ${broke}`)); return; }
       const hits = [];
       for (const raw of (stdout || '').split(/\r?\n/)) {
         if (!raw) continue;
         let line = raw.replace(/\r$/, '');
         if (ref && ref !== 'WORKTREE' && line.startsWith(ref + ':')) line = line.slice(ref.length + 1);
         const m = /^(.*?):(\d+):(.*)$/.exec(line);
-        if (m && m[3].length < 2000) hits.push({ file: m[1], line: +m[2], text: m[3] });
+        if (m) hits.push({ file: m[1], line: +m[2], text: m[3].slice(0, 2000) });
       }
-      resolve(hits);
+      resolve({ hits, broke });
     });
   });
 }
