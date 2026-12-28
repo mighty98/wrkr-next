@@ -1,7 +1,7 @@
 // Python files to facts, and what Python needs from the resolver.
 import { posix } from 'node:path';
 import { onlySometimes, returnsNothing } from './narrow.mjs';
-import { endOf, field, grammar, joined, keyed, kids, lineOf, named, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, named, text } from './parse.mjs';
 
 export const extensions = ['.py'];
 
@@ -58,7 +58,7 @@ function quoted(n) {
 
 function moduleOf(root, path) {
   const mod = { path, lang: 'python', fns: [], classes: [], imports: [], binds: [], refs: [], lambdas: [], stars: [], names: [] };
-  walk(root, { fn: mod, scope: mod, cls: null, q: '' });
+  walk(root, { mod, fn: mod, scope: mod, cls: null, q: '' });
   return mod;
 }
 
@@ -233,7 +233,8 @@ function expr(n, at) {
     }
     case 'string': case 'concatenated_string': return text('str', written(n, at));
     case 'integer': case 'float': case 'true': case 'false': case 'none': return { k: 'lit', t: n.type };
-    case 'comparison_operator': case 'not_operator': case 'unary_operator': many(kids(n)); return { k: 'lit', t: 'bool' };
+    case 'comparison_operator': { const l = kids(n).map((x) => expr(x, at)), ops = n.children.filter((x) => !kids(n).some((y) => y.id === x.id)).map((x) => x.text); for (let i = 0; i + 1 < l.length; i++) compared(at, l.length === 2 ? ops.join(' ') : ops[i], l[i], l[i + 1], n); return { k: 'lit', t: 'bool' }; }
+    case 'not_operator': case 'unary_operator': many(kids(n)); return { k: 'lit', t: 'bool' };
     case 'keyword_argument': return expr(field(n, 'value'), at);
     case 'type': return null;
     case 'assignment': visit(n, at); return null;
