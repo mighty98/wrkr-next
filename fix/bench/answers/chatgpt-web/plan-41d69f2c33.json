@@ -1,0 +1,6 @@
+{
+ "difficulty": "needs-human",
+ "reason": "aria-controls=\"dropdown-menu3\" points at an id that is not unique: the same id is also used by the chat options menu in ChatOptionMenu.svelte, and both render on the same page. A unique id per instance needs a value built in the script block, outside the shown windows, and the id scheme is an authors' decision.",
+ "sites": [],
+ "risk": "medium"
+}
