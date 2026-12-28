@@ -1,6 +1,6 @@
 // Go files to facts, and what Go needs from the resolver.
 import path from 'node:path';
-import { endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
+import { compared, endOf, field, grammar, joined, keyed, kids, lineOf, text } from './parse.mjs';
 
 export const extensions = ['.go'];
 
@@ -268,7 +268,7 @@ function expr(n, at) {
       return { k: 'cast', t, e: null, given: literal(field(n, 'body'), at) };
     }
     case 'unary_expression': { const op = n.text[0], e = expr(field(n, 'operand'), at); return /^<-/.test(n.text) ? { k: 'wait', e } : op === '&' || op === '*' ? e : { k: 'lit', t: op === '!' ? 'bool' : 'int' }; }
-    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); return field(n, 'operator')?.text !== '+' ? { k: 'lit', t: 'bool' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }; }
+    case 'binary_expression': { const l = expr(field(n, 'left'), at), r = expr(field(n, 'right'), at); compared(at, field(n, 'operator')?.text, l, r, n); return field(n, 'operator')?.text !== '+' ? { k: 'lit', t: 'bool' } : joined(l, r) || { k: 'lit', t: 'number', p: [l, r] }; }
     case 'parenthesized_expression': { const x = kids(n)[0]; return expr(x?.type === 'pointer_type' ? kids(x)[0] : x, at); }
     case 'pointer_type': return expr(kids(n)[0], at);
     case 'index_expression': { const e = { k: 'sub', o: expr(field(n, 'operand'), at), i: null }; keyed(e, expr(field(n, 'index'), at), lineOf(n), at); return { k: 'any', e: [e, { k: 'generic', o: e.o }] }; }
