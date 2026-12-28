@@ -1,0 +1,209 @@
+// Python: which function a call means, and whether it takes what it is given.
+import { languageOf } from '../../load.mjs';
+import { Undecided, stop } from '../files.mjs';
+import { meaning, put, scopeOf } from './names.mjs';
+import { LEAVES } from './library.mjs';
+import { folder } from './modules.mjs';
+import { source } from './touches.mjs';
+
+/** What a call goes by and what a program can write into a function that stands there (reference, "Special writable attributes"; the others are its names and its texts). */
+const CALLED = ['__defaults__', '__kwdefaults__', '__code__'];
+/** Asked for every call: the places are looked for once. */
+const OFTEN = new Set([...CALLED, '__class__', '__bases__', '__init__', '__new__']);
+const onlyRead = (file, n) => { try { return !put(file, n); } catch (e) { if (e instanceof Undecided) return false; throw e; } };
+const only = (file, n) => (n.parts.length === 1 ? n.parts[0] : stop(file, n));
+
+export class Calls {
+  constructor(modules) { this.kept = new Map(); this.modules = modules; modules.calls = this; this.busy = new Set(); }
+
+  /** The one thing a name holds at a place, followed through imports: { file, node, how }. */
+  behind(file, node, name) {
+    const l = meaning(file, node, name);
+    if (l.length !== 1) stop(file, l[0]?.at || node, l.length ? `${name} is given more than one value` : `${name} is not the file's own`);
+    if (l[0].how !== 'import') { if (l[0].scope.type === 'module') { this.modules.still(file); this.modules.reached(file, name, file.path); } return { ...l[0], file }; }
+    return this.taken(file, l[0], name);
+  }
+  taken(file, d) {
+    const statement = [...d.node.around()].find((u) => u.type === 'import_statement' || u.type === 'import_from_statement'), own = d.node.type === 'aliased_import' ? d.node.at('name') : d.node;
+    // (`import a.b` gives the name a)
+    if (statement.type === 'import_statement') return { module: this.modules.target(file, { from: d.node.type === 'aliased_import' ? own.text : own.parts[0].text, name: '*' }, d.at), file };
+    const from = statement.at('module_name').text.replace(/\s+/g, '');
+    return this.from(this.modules.target(file, { from, name: own.text }, d.at), own.text, file, d.at);
+  }
+  /** What a file gives under a name. */
+  from(to, name, file, node) {
+    const l = this.modules.given(to, name);
+    if (l.length !== 1) stop(file, node, l.length ? `${name} is given more than one value in ${to.path}` : `${name} is not in ${to.path}`);
+    this.modules.still(to); this.modules.reached(to, name, file.path);
+    if (l[0].how === 'module') return { module: this.modules.file(l[0].path.endsWith('.py') && !l[0].path.slice(0, -3).endsWith(`/${name}`) ? `${folder(to.path)}${name}/__init__.py` : l[0].path, file, node), file };
+    return l[0].how === 'import' ? this.taken(l[0].file, l[0], name) : l[0];
+  }
+
+  /** What a value is: { of } an object of a class, { cls } a class, { module }, { fn } a function. */
+  value(file, n) {
+    if (this.busy.has(n)) stop(file, n, `what ${n.text} is depends on itself`);
+    this.busy.add(n);
+    try { return this.worked(file, n); } finally { this.busy.delete(n); }
+  }
+  worked(file, n) {
+    if (n.type === 'parenthesized_expression') return this.value(file, only(file, n));
+    if (n.type === 'call') { const c = this.value(file, n.at('function')); return c.cls ? { of: c.cls } : stop(file, n); }
+    if (n.type === 'attribute') { const o = this.value(file, n.at('object')); return o.module ? this.thing(this.from(o.module, n.at('attribute').text, file, n)) : stop(file, n); }
+    if (n.type !== 'identifier') return stop(file, n);
+    const d = this.behind(file, n, n.text);
+    if (d.how === 'parameter') return this.own(file, n, d);
+    if (d.node?.type === 'assignment' && d.node.at('left') === d.at) return this.value(d.file, d.node.at('right') || stop(d.file, d.node));
+    return this.thing(d);
+  }
+  thing(d) { return d.module ? { module: d.module } : d.how === 'function' ? { fn: d } : d.how === 'class' ? { cls: d } : stop(d.file, d.node); }
+  /** The first parameter of a method: an object of the class, or the class. */
+  own(file, n, d) {
+    const f = d.scope, kind = f.type === 'function_definition' ? this.mark(file, f) : null, c = f.type === 'function_definition' ? scopeOf(f) : null;
+    if (c?.type !== 'class_definition' || f.at('parameters').parts[0] !== d.at || kind === 'staticmethod') stop(file, d.at, `what ${n.text} is is not written down`);
+    const cls = { file, node: c, how: 'class' };
+    return { ...(kind === 'classmethod' ? { cls } : { of: cls }), below: true };
+  }
+  /** `staticmethod`, `classmethod` or '' for what stands above a function; any other mark can make something else of it. */
+  mark(file, f) {
+    if (f.up.type !== 'decorated_definition') return '';
+    const l = f.up.parts.filter((x) => x.type === 'decorator').map((x) => only(file, x));
+    if (l.length !== 1 || l[0].type !== 'identifier' || !/^(static|class)method$/.test(l[0].text) || meaning(file, l[0], l[0].text).length) stop(file, l[0], `what @${l[0].text} makes of it is not known`);
+    return l[0].text;
+  }
+  /** A method by its name, of a class or else of what it is made of: [{ file, node, cls }], one of each parent that has it. */
+  methods(cls, name) {
+    const { file, node } = cls, out = [];
+    if (node.up.type === 'decorated_definition') stop(file, node, `what stands above ${node.at('name').text} can change it`);
+    const own = meaningIn(file, node, name);
+    if (own.length > 1 || (own.length && own[0].how !== 'function')) stop(file, own[0].at, `${name} is given more than one value, or no function`);
+    if (own.length) return [{ file, node: own[0].node, cls }];
+    for (const b of this.parents(cls)) out.push(...this.methods(b(), name));
+    return out;
+  }
+  /** What stands in the head of a class, each as a function that gives the class it is. */
+  parents({ file, node }) {
+    return (node.at('superclasses')?.parts || []).filter((b) => b.type !== 'identifier' || b.text !== 'object' || meaning(file, b, 'object').length)
+      .map((b) => () => (b.type === 'identifier' || b.type === 'attribute' ? this.value(file, b).cls : null) || stop(file, b));
+  }
+  /** Is this class made from `cls`? What is outside of the project is not. */
+  leads(c, cls) { return this.parents(c).some((b) => { let p; try { p = b(); } catch (e) { if (e instanceof Undecided && e.outside) return false; throw e; } return p.node === cls.node || this.leads(p, cls); }); }
+  /** The methods of that name in classes made from this one: `self` can be an object of any of them. */
+  below(cls, name) {
+    const out = [], { files } = this.modules;
+    for (const p of files.having(name)) if (languageOf(p) === 'python') {
+      const file = this.modules.file(p, cls.file, cls.node);
+      for (const node of file.root.all()) if (node.type === 'class_definition' && node !== cls.node && node.at('superclasses') && meaningIn(file, node, name).length && this.leads({ file, node }, cls)) out.push(...this.methods({ file, node, how: 'class' }, name));
+    }
+    return out;
+  }
+
+  /** The functions that a call can mean, as they are written: [{ file, node, drop }], `drop`: the object is handed over by itself. A stop where a line of the project changes one. */
+  ways(file, call) {
+    const l = this.meant(file, call);
+    for (const word of CALLED) for (const { from, node, v } of this.puts(word, file, file.path)) if (l.some((m) => m.node === v.fn?.node)) stop(from, node, `it changes what ${l[0].node.at('name').text} takes`);
+    for (const { from, node, v } of this.puzzles(file, file.path)) if (l.some((m) => m.node === v.fn?.node)) stop(from, node, `it can change what ${l[0].node.at('name').text} takes`);
+    return l;
+  }
+  meant(file, call) {
+    const f = call.at('function');
+    if (f.type === 'attribute') {
+      const o = f.at('object'), name = f.at('attribute').text, v = this.value(file, o);
+      if (v.module) return this.made(this.thing(this.from(v.module, name, file, f)), file);
+      const cls = v.of || v.cls || stop(file, f), l = [...this.methods(cls, name), ...(v.below ? this.below(cls, name) : [])];
+      if (!l.length) stop(file, f, `${name} is not there`);
+      if (v.of && this.methods(cls, '__getattribute__').length) stop(cls.file, cls.node, 'it answers to every name itself');
+      this.replaced(cls, name, file);
+      return l.map((m) => { const kind = this.mark(m.file, m.node); return { ...m, drop: kind === 'classmethod' || (!!v.of && kind !== 'staticmethod') }; });
+    }
+    return this.made(f.type === 'identifier' ? this.value(file, f) : stop(file, f), file);
+  }
+  made(v, asker) {
+    if (v.fn) { if (this.mark(v.fn.file, v.fn.node)) stop(v.fn.file, v.fn.node); return [{ ...v.fn, drop: false }]; }
+    const l = v.cls ? this.methods(v.cls, '__init__') : stop(v.of?.file, v.of?.node, 'it is called like a function');
+    if (this.methods(v.cls, '__new__').length) stop(v.cls.file, v.cls.node, 'it makes its objects itself');
+    for (const name of ['__init__', '__new__']) this.replaced(v.cls, name, asker);
+    return l.length ? l.map((m) => ({ ...m, drop: true })) : stop(v.cls.file, v.cls.node, 'nothing says what it takes');
+  }
+  /** Every place of the project that puts something under this name: `shop.pay = ...`, `setattr(Shop, "pay", ...)`, as { from, node, v }, `v` what it is put on. A stop where that is not known. (What a test puts there is there in that test.) */
+  * puts(name, file, asker) {
+    const { files } = this.modules;
+    const all = OFTEN.has(name) ? this.often(name, [name], file) : files.having(name).filter((p) => languageOf(p) === 'python' && (p === asker || !files.run(p))).values().flatMap((p) => this.written(this.modules.file(p, file, file.root), name));
+    for (const { from, node, on } of all) if ((from.path === asker || !files.run(from.path)) && (node.type === 'call' || put(from, node))) yield { from, node, v: this.held(from, on) };
+  }
+  /** The same for one of OFTEN, or (with `null`) for a name that is only known when the program runs: all places at once, kept. */
+  often(name, words, file) {
+    const { files } = this.modules, l = [...new Set(words.flatMap((w) => files.having(w)))].filter((p) => languageOf(p) === 'python'), put = new RegExp(`${name}(?!\\s*[(.])`);
+    // (a file is only read as a tree when the word stands there as something else than what is called or asked: `super().__init__(`)
+    if (!this.kept.has(name)) this.kept.set(name, (name ? [...files.texts(l)].filter(([, t]) => put.test(t)).map(([p]) => p) : l).flatMap((p) => this.written(this.modules.file(p, file, file.root), name)));
+    return this.kept.get(name);
+  }
+  /** Where a name that is worked out while the program runs is put on something that is known: { from, node, v }. (On what is not known it can be anything; that is a limit, docs/HEURISTICS.md.) */
+  * puzzles(file, asker) {
+    for (const { from, node, on } of this.often(null, ['setattr', '__setattr__'], file)) if (from.path === asker || !this.modules.files.run(from.path)) {
+      let v = null;
+      try { v = this.value(from, on); } catch (e) { if (!(e instanceof Undecided)) throw e; }
+      if (v) yield { from, node, v };
+    }
+  }
+  /** The places of one file in which something is put under this name, or where that is not known: { from, node, on }. */
+  written(from, name) {
+    const out = [];
+    for (const node of from.root.all()) {
+      const f = node.type === 'call' && /(^|\.)(setattr|__setattr__)$/.test(node.at('function').text) ? node.at('function') : null;
+      if (f) {
+        // (`x.__setattr__(name, value)` is `setattr(x, name, value)`)
+        const l = node.at('arguments').parts, [on, called] = f.type === 'attribute' && l.length === 2 ? [f.at('object'), l[0]] : l;
+        if (on && (called?.type === 'string' && called.parts.every((x) => /^string_(start|content|end)$/.test(x.type)) ? called.parts.filter((x) => x.type === 'string_content').map((x) => x.text).join('') : null) === name) out.push({ from, node, on });
+      }
+      else if (node.type === 'attribute' && node.at('attribute').text === name && !onlyRead(from, node)) out.push({ from, node, on: node.at('object') });
+    }
+    return out;
+  }
+  /** The same as `value`, or nothing for what is certainly not of the project. (What a call to something outside gives back can be a file of the project: `import_module("shop")`.) */
+  held(file, n) { try { return this.value(file, n); } catch (e) { if (e instanceof Undecided && e.outside && !this.given(file, n)) return {}; throw e; } }
+  /** Is this what a call gives back, here or where the name is given its value, and not one to a part of the library that loads nothing? */
+  given(file, n) {
+    if (n.type === 'attribute') return this.given(file, n.at('object'));
+    if (n.type === 'identifier') { const l = meaning(file, n, n.text); return l.length === 1 && l[0].node?.type === 'assignment' && !!l[0].node.at('right') && this.given(file, l[0].node.at('right')); }
+    return n.type === 'call' && !LEAVES.has(source(file, n.at('function'))?.split('.')[0]);
+  }
+  /** Stops where something else is put under this name into the class, or into an object of it; or where another class, or another parent, is given to it. */
+  replaced(cls, name, asker) {
+    const same = (v) => { const c = v.of || v.cls; return c && (c.node === cls.node || this.leads(c, cls) || this.leads(cls, c)); };
+    for (const what of [name, '__class__', '__bases__']) for (const { from, node, v } of this.puts(what, cls.file, asker.path)) if (same(v)) stop(from, node, `${what} is given another value here`);
+    for (const { from, node, v } of this.puzzles(cls.file, asker.path)) if (same(v)) stop(from, node, `${name} can be given another value here`);
+  }
+
+  /** Can this function be called with what stands there? (Reference, 6.3.4 "Calls".) */
+  takes({ file, node, drop }, args) {
+    const place = [], only = [], need = new Set(), by = new Set();
+    let many = false, any = false, apart = false, rest = null;
+    for (const p of node.at('parameters').parts) {
+      const name = p.type === 'identifier' ? p : p.at('name') || p.parts[0];
+      if (p.type === 'list_splat_pattern' || (p.type === 'typed_parameter' && name.type === 'list_splat_pattern')) { many = apart = true; continue; }
+      if (p.type === 'dictionary_splat_pattern' || (p.type === 'typed_parameter' && name.type === 'dictionary_splat_pattern')) { any = true; continue; }
+      if (p.type === 'keyword_separator') { apart = true; continue; }
+      if (p.type === 'positional_separator') { rest = place.length; continue; }
+      if (!/^(identifier|default_parameter|typed_default_parameter|typed_parameter)$/.test(p.type) || name.type !== 'identifier') stop(file, p);
+      (apart ? only : place).push(name.text);
+      if (p.type === 'identifier' || p.type === 'typed_parameter') need.add(name.text);
+    }
+    if (drop) { const first = place.shift(); need.delete(first); if (!first && !many) stop(file, node); if (rest) rest--; }
+    if (args.place > place.length && !many) return false;
+    for (const n of place.slice(0, args.place)) by.add(n);
+    for (const n of args.names) { if (by.has(n) && !(rest && place.indexOf(n) < rest)) return false; if ([...place.slice(rest || 0), ...only].includes(n)) by.add(n); else if (!any) return false; }
+    return [...need].every((n) => by.has(n));
+  }
+  /** What a call gives: { place, names }. */
+  args(file, call) {
+    const a = call.at('arguments'), out = { place: 0, names: [] };
+    if (a.type === 'generator_expression') return { place: 1, names: [] };
+    for (const x of a.parts) {
+      if (x.type === 'list_splat' || x.type === 'dictionary_splat') stop(file, x, 'it is not known how many arguments this is');
+      if (x.type === 'keyword_argument') out.names.push(x.at('name').text); else out.place++;
+    }
+    return out;
+  }
+}
+/** What gives a name a value right inside a class. */
+function meaningIn(file, cls, name) { const body = cls.at('body'); return meaning(file, body.parts[0] || body, name).filter((d) => d.scope === cls); }

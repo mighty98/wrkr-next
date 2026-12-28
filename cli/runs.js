@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { addLearning, applyLearnings, deleteLearning, readLearnings } from './learnings.js';
+import { SEEN, addLearning, codeOf, deleteLearning, readLearnings } from './learnings.js';
+import { undecidedCount } from '../engine/review/src/report/undecided.js';
 import { walkthroughOf, assessmentOf } from './walkthrough.js';
 import { ensureWrkrIgnore } from './trust.js';
 import { inStandard } from './findings.js';
@@ -31,6 +32,8 @@ function repoInfo(root) {
 const clean = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'x';
 export const prefixed = (check, id) => (new RegExp(`^${check}:`).test(String(id)) ? String(id) : `${check}:${clean(String(id).replace(/^[a-z-]+:/, ''))}`);
 
+/** What we do with a package: only for development, imported at all, and the places that call what is broken in it, without their line numbers. */
+const usedAs = ({ dev_only: dev = false, imported_by: by = [], call_sites: calls = [] }) => [dev, by.length > 0, calls.map((c) => c.replace(/:\d+(?= \(|$)/, '')).sort()];
 function codeFindings(check, data) {
   return (data?.findings ?? []).map((f) => ({
     id: prefixed(check, f.id ?? f.fingerprint ?? createHash('sha1').update(JSON.stringify([f.file, f.line, f.title])).digest('hex').slice(0, 12)),
@@ -44,8 +47,12 @@ function codeFindings(check, data) {
     ...(check === 'review' && f.kind ? { kind: f.kind } : {}),
     how_checked: f.how_checked ?? f.status ?? (typeof f.confidence === 'string' ? f.confidence : f.verified ? 'verified' : 'suspected'),
     ...(f.rule ? { rule: f.rule } : {}),
+    // (every id that one can be named by, for `security.ignore`)
+    ...(f.dependency?.advisory ? { advisories: [f.dependency.advisory, ...f.dependency.aliases ?? []] } : {}),
     ...(f.fix ? { fix: Object.fromEntries(Object.entries({ description: f.fix.description, patch: f.fix.patch }).filter(([, v]) => typeof v === 'string')) } : {}),
     ...(snip(f.snippet ?? f.evidence) ? { snippet: snip(f.snippet ?? f.evidence) } : {}),
+    // (A package is what it is, in whatever lock file it stands; what we do with it and how bad that is belongs to it.)
+    [SEEN]: f.dependency ? { of: [f.dependency.ecosystem, f.dependency.package, f.dependency.version, f.dependency.advisory, f.severity, usedAs(f.dependency)], alone: true } : { of: f.evidence ?? f.snippet ?? null },
     // (Test & verify: the screen, the test that reproduces it, and what base and head did.)
     ...(check === 'verify' && f.url ? { url: f.url } : {}),
     ...(check === 'verify' && f.repro ? { repro: f.repro } : {}),
@@ -70,6 +77,8 @@ function a11yFindings(report, standard) {
     ...(f.level ? { level: f.level } : {}),
     ...(inStandard(f.level, standard) ? {} : { above_standard: true }),
     ...(snip(f.evidence?.excerpt) ? { snippet: snip(f.evidence.excerpt) } : {}),
+    // (what was measured, wherever it was: 4.4:1 and 1.1:1 are two things)
+    [SEEN]: { of: [f.kind, [...new Set((f.occurrences ?? []).flatMap((o) => o.details ?? []))].sort(), f.evidence?.excerpt ?? null, f.evidence?.styles ?? null] },
   }));
 }
 
@@ -77,13 +86,15 @@ function agentFindings(r) {
   return [...(r?.site ?? []), ...(r?.operability ?? [])].filter((c) => c.status === 'fail' || c.status === 'partial').map((c) => ({
     id: prefixed('agent-readiness', c.id), tool_id: `agent:${c.id}`, check: 'agent-readiness',
     severity: c.status === 'fail' ? 'medium' : 'low', title: c.title ?? c.id, message: c.fix ?? '', how_checked: 'checked on the live site',
+    // (which site, and what was found there)
+    ...(r.app ? { url: r.app } : {}), ...(c.evidence?.length ? { snippet: snip(c.evidence.join('\n')) } : {}), [SEEN]: { of: [c.status, c.evidence ?? []] },
   }));
 }
 
 const rank = (s) => SEVERITIES.indexOf(s);
 
 /**
- * What the security check could not look at (details.unchecked of its report: { file, ecosystem,
+ * What the security check or the review did not look at (details.unchecked of its report: { file, ecosystem,
  * reason, packages }), one line per reason. Nothing found and nothing looked at are not the same.
  */
 export function uncheckedLines(list) {
@@ -96,6 +107,10 @@ export function uncheckedLines(list) {
   }
   return [...by].map(([why, e]) => `${some([...e.files], 3)}: ${why}${e.packages.size ? ` (${e.packages.size} package${e.packages.size === 1 ? '' : 's'}: ${some([...e.packages].sort(), 8)})` : ''}`);
 }
+
+/** The same of several runs, each check under a title of its own: [title, lines]. */
+export const gapsOf = (runs) => [['Dependencies not checked for known vulnerabilities', 'security'], ['What the review did not look at, or not to the end', 'review'], ['What the review did not check there', 'review', 'noted']]
+  .map(([title, check, of = 'unchecked']) => [title, runs.filter((r) => r.check === check).flatMap((r) => uncheckedLines(r.details?.[of]))]).filter(([, l]) => l.length);
 
 /** Some of the review's AI calls failed (when all did, there is no review: cli/mcp-tools.js). */
 export const notListedLine = (n) => `${n} less important thing${n === 1 ? '' : 's'} in the review ${n === 1 ? 'is' : 'are'} not listed: nothing breaks. See ${n === 1 ? 'it' : 'them'} with --show all, or "show: all" under review in .wrkr.yml.`;
@@ -138,21 +153,51 @@ export function blocks(f, failOn) {
   return rank(f.severity) >= rank(failOn);
 }
 
+/** The findings of a check's own report, as every run keeps them. */
+export function findingsOf(check, raw, standard = 'wcag22-aa') {
+  const name = check === 'agent_readiness' ? 'agent-readiness' : check;
+  if (name === 'review' || name === 'security' || name === 'verify') return codeFindings(name, raw);
+  if (name === 'accessibility') return a11yFindings(raw?.report ?? raw, standard);
+  return name === 'agent-readiness' ? agentFindings(raw?.result ?? raw) : [];
+}
+
+/**
+ * What the team's reasons for earlier findings did to these: { held_back, shown_again } with the reason of each and why
+ * it holds or no longer does (a held back one without `because` is the same finding in unchanged code), and
+ * not_settled: why nobody could say whether they hold.
+ */
+export function settledOf(runs) {
+  const all = runs.flatMap((r) => r.findings), list = (key) => all.filter((f) => f[key]).map((f) => ({ id: f.id, check: f.check, title: f.title, file: f.file ?? null, line: f.line ?? null, ...(f.url ? { url: f.url } : {}), learning: f[key].id, reason: f[key].reason, because: f[key].because ?? null, shown_by: f[key].line ?? null, ...(f[key].page ? { shown_on: f[key].page } : {}), ...(f[key].added ? { shown_by_this_change: f[key].added } : {}) }));
+  const held = list('learned'), again = list('again'), failed = [...new Set(runs.map((r) => r.summary.learned_unasked).filter(Boolean))].join('; ');
+  return { ...(held.length ? { held_back: held } : {}), ...(again.length ? { shown_again: again } : {}), ...(failed ? { not_settled: failed } : {}) };
+}
+/** The same in words, each by name with its place and the reason: [title, lines]. Every place that lists findings says this. */
+export function settledParts({ held_back: held = [], shown_again: again = [], not_settled: failed = '' }) {
+  const one = (h, says = '') => `${h.title}${h.file ? at(h) : h.url ? ` (${h.url})` : ''}: "${h.reason}"${says}${h.because ? ` ${h.because}${h.shown_by ? ` Shown by ${h.shown_by}${h.shown_on ? ` on ${h.shown_on}` : ''}${h.shown_by_this_change === true ? ', a line that this change itself brings' : h.shown_by_this_change ? '; whether this change brought it is not known' : ''}.` : ''}` : ''}`;
+  return [
+    ['Dismissed before, and shown again: the reason no longer holds', again.map((h) => one(h))],
+    ['Held back: what your team said about an earlier finding holds for these too (wrkr learnings)', held.filter((h) => h.because).map((h) => one(h, ' holds here too.'))],
+    ['Dismissed before, found again in unchanged code (wrkr learnings)', held.filter((h) => !h.because).map((h) => one(h))],
+    ...(failed ? [['Whether the reasons your team gave for earlier findings hold', [`not settled (${failed}): what was dismissed before and is unchanged stays dismissed, everything else is shown`]]] : []),
+  ].filter(([, lines]) => lines.length);
+}
+
 /**
  * Build one wrkr.report/v1 envelope (schema: engine/config/schema/wrkr-report-v1.json, the same
  * as the review engine's). raw is what the tool gave (kept in .wrkr/raw).
  * check: review | security | accessibility | agent_readiness (or agent-readiness) | verify.
  * status (internal): pass | fail | skipped | error; result: pass | fail | neutral.
+ * findings: those of raw, when somebody has them already (with what each is to the letter: learnings.js `exactly`);
+ * held: which of them are dismissed, and why (cli/held.js).
  */
-export function makeRun({ root, check, raw, ai = { source: 'none' }, where = process.env.CI ? 'ci' : 'laptop', failOn = 'never', standard = 'wcag22-aa', pr = null, base = null, url = null, cost = null, status, note: note0, noAi = false }) {
+export function makeRun({ root, check, raw, ai = { source: 'none' }, where = process.env.CI ? 'ci' : 'laptop', failOn = 'never', standard = 'wcag22-aa', pr = null, base = null, url = null, cost = null, status, note: note0, noAi = false, findings = findingsOf(check, raw, standard), held = null }) {
   const note = note0 ?? (noAi ? 'AI review not run (no AI); only what needs no AI was checked: secrets, eval, and calls and requests that this change breaks' : undefined);
   const name = check === 'agent_readiness' ? 'agent-readiness' : check;
-  let findings = [];
-  if (name === 'review' || name === 'security' || name === 'verify') findings = codeFindings(name, raw);
-  else if (name === 'accessibility') findings = a11yFindings(raw?.report ?? raw, standard);
-  else if (name === 'agent-readiness') findings = agentFindings(raw?.result ?? raw);
-  // What this repository learned from dismissals (.wrkr/learnings.json): matching findings arrive dismissed.
-  const learned = root ? applyLearnings(findings, readLearnings(root)) : 0;
+  for (const f of findings) {
+    if (held?.by.has(f)) { f.dismissed = true; f.learned = held.by.get(f); }
+    if (held?.again.has(f)) f.again = held.again.get(f);
+  }
+  const learned = findings.filter((f) => f.learned).length;
   const open = findings.filter((f) => !f.dismissed);
   const by = Object.fromEntries(SEVERITIES.map((s) => [s, open.filter((f) => f.severity === s).length]).filter(([, n]) => n));
   const blocking = open.filter((f) => blocks(f, failOn)).length;
@@ -167,13 +212,15 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     dropped: (raw?.details?.dismissed ?? []).map((f) => ({ ...place(f), why: f.ai?.run ?? f.ai?.reason ?? null, ...(f.ai?.stopped_by ? { stopped_by: f.ai.stopped_by } : {}) })), notes: raw?.details?.notes ?? [],
   } : {};
   const kept = Object.fromEntries(Object.entries(security).filter(([, v]) => v.length));
-  const unchecked = name === 'security' ? raw?.details?.unchecked ?? [] : [];
+  const unchecked = name === 'security' || name === 'review' ? raw?.details?.unchecked ?? [] : [];
+  const undecided = name === 'review' ? raw?.details?.undecided ?? [] : [], noted = name === 'review' ? raw?.details?.noted ?? [] : [];
   const aiFailed = name === 'review' ? raw?.details?.ai_failed ?? null : null;
   const apart = name === 'review' ? raw?.details?.sides_not_compared ?? null : null, alone = name === 'review' ? raw?.details?.others_not_checked ?? null : null, first = (name === 'review' ? raw?.details?.first_look : name === 'verify' ? raw?.first_look : null) ?? null;
   const unused = name === 'security' ? (raw?.details?.unreachable ?? []).map((f) => ({ id: f.id, title: f.title, file: f.file ?? null, severity: f.severity })) : [];
   // verify that never ran the change has not verified it: say so wherever "nothing found" would stand
   const unproven = name === 'verify' && !open.length ? raw?.not_compared ?? { 'not run': 'your change was never run by this check', unseen: 'your change was not seen running in the browser' }[raw?.exercised?.state] ?? (raw?.read_only ? `checked read only: ${raw.read_only}` : undefined) : undefined;
   const st = status ?? (blocking ? 'fail' : noAi ? 'skipped' : 'pass');
+  const also = undecided.length ? `, and ${undecidedCount(undecided.length)}` : '';
   const id = `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${name}-${randomBytes(3).toString('hex')}`;
   const repo = repoInfo(root);
   const src = SOURCES.includes(ai.source) ? ai.source : 'none';
@@ -184,23 +231,25 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
     tool: { name: 'thewrkr', version: VERSION },
     target: { path: root, repo: repo.remote, base: base ?? raw?.target?.base ?? null, head: repo.sha, pr: pr ?? null, url: url ?? raw?.target?.url ?? null },
     created_at: new Date().toISOString(),
-    result: unproven ? 'neutral' : st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
+    result: unproven || (undecided.length && !blocking) ? 'neutral' : st === 'pass' ? 'pass' : st === 'fail' ? 'fail' : 'neutral',
     summary: {
-      headline: note ?? (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${name === 'verify' && raw?.read_only ? ', checked read only' : ''}` : unproven ? `nothing found, but ${unproven}` : 'nothing found'),
+      headline: note ? `${note}${also}` : (open.length ? `${open.length} finding${open.length === 1 ? '' : 's'}${blocking ? `, ${blocking} blocking` : ''}${name === 'verify' && raw?.read_only ? ', checked read only' : ''}${also}` : noneFound({ learned, unproven, undecided: undecided.length })),
       findings: open.length, bySeverity: by, blocking, fail_on: failOn, status: st,
-      ...(note ? { note } : {}), ...(unproven ? { unproven } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(notListed ? { less_important: notListed } : {}),
+      ...(note ? { note } : {}), ...(unproven ? { unproven } : {}), ...(undecided.length ? { undecided: undecided.length } : {}), ...(score != null ? { score } : {}), ...(learned ? { learned } : {}), ...(held?.failed ? { learned_unasked: held.failed } : {}), ...(notListed ? { less_important: notListed } : {}),
     },
     findings,
     ...(less.length ? { less } : {}),
     ...(walkthrough ? { walkthrough } : {}),
     ...(assessment ? { assessment } : {}),
-    ...(unchecked.length || unused.length || aiFailed || apart || alone || first || raw?.screens_not_checked || Object.keys(kept).length ? { details: { ...kept, ...(aiFailed ? { ai_failed: aiFailed } : {}), ...(apart ? { sides_not_compared: apart } : {}), ...(alone ? { others_not_checked: alone } : {}), ...(first ? { first_look: first } : {}), ...(unchecked.length ? { unchecked } : {}), ...(unused.length ? { unreachable: unused } : {}), ...(raw?.screens_not_checked ? { screens_not_checked: raw.screens_not_checked } : {}) } } : {}),
+    ...(undecided.length || noted.length || unchecked.length || unused.length || aiFailed || apart || alone || first || raw?.screens_not_checked || Object.keys(kept).length ? { details: { ...kept, ...(undecided.length ? { undecided } : {}), ...(noted.length ? { noted } : {}), ...(aiFailed ? { ai_failed: aiFailed } : {}), ...(apart ? { sides_not_compared: apart } : {}), ...(alone ? { others_not_checked: alone } : {}), ...(first ? { first_look: first } : {}), ...(unchecked.length ? { unchecked } : {}), ...(unused.length ? { unreachable: unused } : {}), ...(raw?.screens_not_checked ? { screens_not_checked: raw.screens_not_checked } : {}) } } : {}),
     ai: { source: src, agent: ai.agent ?? null, model: ai.model ?? null, label: ai.label ?? (src === 'none' ? 'no AI' : src) },
-    cost: { usd: cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0, paid_by: src === 'agent' ? 'your plan' : src === 'key' || src === 'endpoint' ? 'your key' : 'nobody' },
+    cost: { usd: (cost?.usd ?? raw?.cost?.usd ?? raw?.cost?.total_usd ?? 0) + (held?.usd ?? 0), paid_by: src === 'agent' ? 'your plan' : src === 'key' || src === 'endpoint' ? 'your key' : 'nobody' },
     provenance: { where, branch: repo.branch },
   });
 }
 const SOURCES = ['agent', 'key', 'endpoint', 'none'];
+/** What to say of checks that list no finding: the one place that does. `learned`: how many of them the team had answered; `undecided`: how many it could not decide; `unproven`: what stands against taking it as proof. */
+export const noneFound = ({ learned = 0, undecided = 0, unproven = '' } = {}) => `${learned ? `nothing new found; ${learned} finding${learned === 1 ? '' : 's'} your team already answered` : undecided ? 'nothing certain found' : 'nothing found'}${undecided ? `, and ${undecidedCount(undecided)}` : ''}${unproven ? `, but ${unproven}` : ''}`;
 
 export function saveRun(root, run, raw) {
   ensureWrkrIgnore(root);
@@ -216,14 +265,21 @@ export function listRuns(root) {
   return readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => { try { return JSON.parse(readFileSync(join(d, f), 'utf8')); } catch { return null; } }).filter((r) => r?.schema === SCHEMA);
 }
 
-/** Findings of the latest run of each check, dismissed ones marked. */
-export function latestFindings(root) {
+/** The latest run of each check that ran. */
+export function latestRuns(root) {
   const latest = {};
   for (const r of listRuns(root)) if (r.summary.status !== 'skipped') latest[r.check] = r;
-  const dismissed = readDismissed(root), known = new Set(readLearnings(root).map((l) => l.id));
+  return Object.values(latest);
+}
+
+/** Findings of the latest run of each check, dismissed ones marked. */
+export function latestFindings(root) {
+  const known = new Map(readLearnings(root).map((l) => [l.id, l]));
   // (Dismissed because of a learning that somebody took back since: open again.)
-  const off = (f) => dismissed[f.id] || (f.dismissed && !(f.learned && !known.has(f.learned.id)));
-  return Object.values(latest).flatMap((r) => r.findings.map((f) => ({ check: r.check, ...f, run: r.id, state: off(f) ? 'dismissed' : 'open', ...(dismissed[f.id] ? { dismissed: dismissed[f.id] } : {}) })));
+  return latestRuns(root).flatMap((r) => r.findings.map(({ dismissed, ...f }) => {
+    const l = dismissed && known.get(f.learned?.id);
+    return { check: r.check, ...f, run: r.id, state: l ? 'dismissed' : 'open', ...(l ? { dismissed: { reason: l.reason, at: l.at ?? null } } : {}) };
+  }));
 }
 
 // The findings a person was just shown, in order, so `wrkr fix 2` means the second one on screen.
@@ -243,28 +299,27 @@ export function matchId(findings, id) {
   return hits.length === 1 ? { id: hits[0] } : hits.length > 1 ? { ambiguous: hits.length } : {};
 }
 
-const dismissedFile = (root) => join(root, '.wrkr', 'dismissed.json');
-export function readDismissed(root) { try { return JSON.parse(readFileSync(dismissedFile(root), 'utf8')); } catch { return {}; } }
 /**
- * Not a problem here: remembered by id (.wrkr/dismissed.json) and learned as a pattern
- * (.wrkr/learnings.json, committed) so findings like it in that folder are skipped too.
+ * Not a problem here: the finding of the latest run is kept with its reason and its code (.wrkr/learnings.json,
+ * committed), so that it stays dismissed and one the reason holds for too is held back. `learning` is null when no
+ * latest run has it.
  */
 export function dismiss(root, id, reason, { by = null } = {}) {
-  const all = readDismissed(root);
-  all[id] = { reason, at: new Date().toISOString() };
-  mkdirSync(join(root, '.wrkr'), { recursive: true });
-  writeFileSync(dismissedFile(root), JSON.stringify(all, null, 1));
   const finding = latestFindings(root).find((f) => f.id === id || f.tool_id === id);
-  const learning = finding ? addLearning(root, finding, reason, { by }) : null;
-  return { ...all[id], learning };
+  if (!finding) return { learning: null };
+  const run = listRuns(root).find((r) => r.id === finding.run), kept = run.findings.find((f) => f.id === finding.id);
+  // (The code of a pull request that was only fetched is not in the files here.)
+  const learning = addLearning(root, kept, reason, { by, code: run.target?.pr ? null : codeOf(root, kept) });
+  Object.assign(kept, { dismissed: true, learned: { id: learning.id, reason } });
+  delete kept.again;
+  saveRun(root, run);
+  return { learning };
 }
 
 /** Taken back: it is a problem again, and what was learned from it is forgotten. */
 export function reopen(root, id) {
-  const all = readDismissed(root), finding = latestFindings(root).find((f) => f.id === id);
-  delete all[id];
-  writeFileSync(dismissedFile(root), JSON.stringify(all, null, 1));
-  for (const l of readLearnings(root)) if (l.fingerprint === id || l.id === finding?.learned?.id) deleteLearning(root, l.id);
+  const learned = latestFindings(root).find((f) => f.id === id)?.learned;
+  if (learned) deleteLearning(root, learned.id);
 }
 
 /** One-line summary of a run, for people. */
@@ -276,6 +331,6 @@ export function runLine(r) {
   const joined = all && mine.length < all.length, n = joined ? mine.length : r.summary.findings, count = joined ? Object.groupBy(mine, (f) => f.severity) : r.summary.bySeverity;
   const by = SEVERITIES.slice().reverse().filter((s) => count[s]).map((s) => `${count[s].length ?? count[s]} ${s}`).join(', ');
   const found = [n ? `${n} problem${n === 1 ? '' : 's'} (${by})` : '', away ? `${away} ${n ? 'more' : `problem${away === 1 ? '' : 's'}`} joined to what another check found` : ''].filter(Boolean).join(', ');
-  const gaps = r.details?.unchecked?.length ? ', some dependencies not checked' : '';
-  return `${name}: ${found ? found : r.summary.unproven ? `nothing found, but ${r.summary.unproven}` : 'nothing found'}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
+  const gaps = r.check === 'security' && r.details?.unchecked?.length ? ', some dependencies not checked' : found && r.summary.undecided ? `, and ${undecidedCount(r.summary.undecided)}` : '';
+  return `${name}: ${found || noneFound(r.summary)}${r.summary.blocking ? `, ${r.summary.blocking} blocking` : ''}${r.summary.score != null ? `, score ${r.summary.score}/100` : ''}${gaps}`;
 }

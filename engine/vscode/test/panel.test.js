@@ -26,7 +26,9 @@ test('filters hide rows; the empty states say what is true', () => {
   const h = render({ findings: rows, ranAt: 1, filter: { check: 'security', severity: 'any' } });
   assert.ok(h.includes('data-select="security:b"') && !h.includes('data-select="review:a"'));
   assert.match(render({ findings: [] }), /No check has run yet/);
-  assert.match(render({ findings: [], ranAt: 1 }), /Nothing found\./);
+  const none = render({ findings: [], ranAt: 1, runs: [{ check: 'review', found: 0, headline: 'nothing new found; 2 findings your team already answered' }, { check: 'security', found: 1, headline: '1 finding' }] });
+  assert.match(none, /Code review: nothing new found; 2 findings your team already answered\./);
+  assert.match(none, /Security: nothing open any more\./);
   assert.match(render({ findings: rows, ranAt: 1, filter: { check: 'verify' } }), /Nothing matches this filter/);
 });
 

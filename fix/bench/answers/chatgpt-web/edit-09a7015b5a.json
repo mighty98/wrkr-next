@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app.scss",
+   "startLine": 125,
+   "endLine": 129,
+   "replacement": ".is-disabled {\n  pointer-events: none;\n  cursor: default;\n  opacity: .50;\n}\n\n.button:focus-visible {\n  outline: 2px solid currentColor;\n  outline-offset: 2px;\n}"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds a :focus-visible outline (2px, currentColor, 2px offset) for buttons, so keyboard focus shows on this control without changing colours for mouse users."
+}
