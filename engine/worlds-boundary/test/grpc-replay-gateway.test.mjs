@@ -205,7 +205,7 @@ test('replay model admission refuses stateful requirements, foreign checkpoints 
   assert.throws(admit({ key: OTHER_KEY }), checkpointRefused);
 });
 
-const CELL = fileURLToPath(new URL('../../../packages/worlds-cells/bin/grpc-replay-cell.mjs', import.meta.url));
+const CELL = fileURLToPath(new URL('../../worlds-cells/bin/grpc-replay-cell.mjs', import.meta.url));
 const freePort = () => new Promise((resolve, reject) => { const server = createServer(); server.once('error', reject); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 // Run the owned replay cell as its runtime does: checkpoint, TLS and host key
 // arrive as secret environment values. Resolves on readiness or exit.
