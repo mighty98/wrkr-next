@@ -115,7 +115,7 @@ test('world: a side whose two runs disagree is said plainly; an intended differe
     const provider = { call: async () => ({ data: { verdicts: [{ request: 1, verdict: 'intended', why: 'The euro sign is what the change is for.' }] } }) };
     const r = await verifyInWorld({ root: dir, change, provider, availability: { ok: true, docker: { cmd: 'docker', args: [], version: '29' }, entry: 'server.js' }, authored, run, runner: async () => 't' });
     assert.equal(r.findings.length, 0);
-    assert.ok(r.notes.some((n) => /head's two runs in the same world disagreed \(output\.steps\[0\]\.body\.id\)/.test(n)));
+    assert.deepEqual(r.open.map((x) => x.what), ['output.steps[0].body.id', 'network-escape (tcp 10.0.0.9:5432)']); assert.match(r.open[0].why, /head's two runs in the same world disagreed/);
     assert.ok(worldLines(r.world).some((l) => /Gaps: network-escape \(tcp 10\.0\.0\.9:5432\)/.test(l)));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
