@@ -24,17 +24,14 @@ export function typescriptPath() {
 }
 
 export const CODE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/;
-export const SKIP_DIR = /(?:^|\/)(?:node_modules|dist|build|coverage|vendor|out|\.next|\.nuxt|\.output)\//;
-const TESTISH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|tests?|spec|specs|e2e|fixtures?|playwright)\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$/;
 
-/** A source file whose functions can be called (not a test, declaration, bundle or build output). */
-export const isCallable = (p) => CODE.test(p) && !/\.d\.[cm]?ts$/.test(p) && !/\.min\.js$/.test(p) && !SKIP_DIR.test(p) && !TESTISH.test(p);
-export const isSearchable = (p) => CODE.test(p) && !/\.d\.[cm]?ts$/.test(p) && !/\.min\.js$/.test(p) && !SKIP_DIR.test(p);
+/** A source file whose functions can be called. Whether it is a test, and whether the project's people wrote it, is asked of the graph (`testsOf`, `oursOf`). */
+export const isCallable = (p) => CODE.test(p) && !/\.d\.[cm]?ts$/.test(p);
 
 // ---------------------------------------------------------------------------------------------
 // The diff
 
-const STRING = /(['"])((?:\\.|(?!\1)[^\\\n]){1,60})\1/g;
+const STRING = /(['"])((?:\\.|(?!\1)[^\\\n])+)\1/g;
 const NUMBER = /(?<![\w.$])-?\d+(?:\.\d+)?(?![\w.])/g;
 
 /** String and number literals written in a line of code. */
@@ -45,28 +42,18 @@ export function literalsIn(text) {
   return out;
 }
 
-/** Changed line ranges of one file from a zero-context diff, both sides, and the literals the changed lines use. */
-export function changedRanges(diff) {
-  const head = [], base = [], literals = new Set(), words = new Set();
+/** The literals that the changed lines of a diff use. */
+export function changedLiterals(diff) {
+  const literals = new Set();
   for (const line of String(diff ?? '').split('\n')) {
-    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (m) {
-      const bs = Number(m[1]), bc = m[2] === undefined ? 1 : Number(m[2]);
-      const hs = Number(m[3]), hc = m[4] === undefined ? 1 : Number(m[4]);
-      // A side with no lines (a pure deletion or insertion) is the gap between two lines.
-      head.push(hc ? [hs, hs + hc - 1] : [hs, hs + 1]);
-      base.push(bc ? [bs, bs + bc - 1] : [bs, bs + 1]);
-      continue;
-    }
     if (/^(?:\+\+\+|---) /.test(line)) continue;
     if (line[0] === '+' || line[0] === '-') {
       const code = line.slice(1).trim();
       if (/^(?:\/\/|\*|\/\*|# )/.test(code)) continue;
       for (const l of literalsIn(code)) literals.add(l);
-      for (const w of code.match(/[\p{L}_$][\p{L}\p{N}_$]*/gu) ?? []) words.add(w);
     }
   }
-  return { head, base, literals: [...literals].slice(0, 12), words };
+  return [...literals];
 }
 
 const overlaps = ([a, b], ranges) => ranges.some(([c, d]) => a <= d && c <= b);
@@ -113,8 +100,12 @@ const isExportsObject = (ts, n) => (ts.isIdentifier(n) && n.text === 'exports') 
 /**
  * The callables of one module and the paths its exports reach them by. A path is the property chain
  * from the loaded module object: ['parse'] is mod.parse, [] is the module itself (module.exports = fn),
- * ['default'] an ES default export, ['utils', 'parse'] a member of an exported object.
- * Returns { sf, callables: Map(id -> { id, range, refs, line }), exported: [{ path, id }], topNames: Map(name -> range) }.
+ * ['default'] an ES default export, ['utils', 'parse'] a member of an exported object. What is exported and not written as
+ * a function here (`memo(...)`, a table, a getter) is a `value`: what it is, the loaded module says. A class is there for what
+ * making an object of it does (`construct`), beside its methods.
+ * Returns { sf, callables: Map(id -> { id, range, refs, line, value?, construct? }), exported: [{ path, id }],
+ * topNames: Map(name -> range), classes, imports: Map(name -> what it is there),
+ * links: the lines that only say which name stands for what }.
  */
 export function scanModule(ts, text, fileName) {
   const sf = parse(ts, text, fileName);
@@ -124,35 +115,46 @@ export function scanModule(ts, text, fileName) {
   const objects = new Map(); // local object name -> Map(key -> callable id)
   const classes = new Map(); // local class name -> Map(instance method -> callable id)
   const topNames = new Map(); // top-level non-function declarations (constants a function may read)
-  const exported = [];
+  const exported = [], imports = new Map(), links = new Set();
+  const link = (n) => { for (let [l, to] = rangeOf(n); l <= to; l++) links.add(l); };
   const arityOf = (node) => { const fn = ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node) ? node.initializer : node; return fn?.parameters?.length ?? 0; };
   const add = (id, node) => { callables.set(id, { id, range: rangeOf(node), refs: refsIn(ts, node), line: lineOf(node.getStart(sf)), arity: arityOf(node) }); return id; };
+  /** Something that is worked out where it stands; `parts`: what of it is its own, and not one of the things in it. */
+  const hold = (id, node, parts = [node], more = {}) => { const refs = new Set(parts.flatMap((p) => [...refsIn(ts, p)])); callables.set(id, { id, range: rangeOf(node), own: parts.map(rangeOf), refs, line: lineOf(node.getStart(sf)), arity: 0, value: true, ...more }); return id; };
 
   const objectMembers = (prefix, lit) => {
     const keys = new Map();
     for (const p of lit.properties) {
       const k = propName(ts, p);
       if (k == null) continue;
-      if (ts.isMethodDeclaration(p) || (ts.isPropertyAssignment(p) && isFnNode(ts, p.initializer))) keys.set(k, add(`${prefix}.${k}`, p));
+      const id = `${prefix}.${k}`, init = ts.isPropertyAssignment(p) ? p.initializer : null;
+      if (ts.isMethodDeclaration(p) || isFnNode(ts, init)) keys.set(k, add(id, p));
       else if (ts.isShorthandPropertyAssignment(p)) keys.set(k, p.name.text);
-      else if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer)) keys.set(k, p.initializer.text);
+      else if (init && ts.isIdentifier(init)) keys.set(k, init.text);
+      else if (init && ts.isObjectLiteralExpression(init)) keys.set(k, table(id, p, init));
+      else if (init || ts.isGetAccessorDeclaration(p)) keys.set(k, hold(id, p));
     }
     return keys;
   };
+  /** An object that is written out: itself, and each thing in it. */
+  const table = (id, node, lit) => { const keys = objectMembers(id, lit); objects.set(id, keys); return hold(id, node, lit.properties.filter((p) => !keys.has(propName(ts, p)))); };
   const classMembers = (name, node) => {
-    const keys = new Map();
-    const inst = new Map();
+    const keys = new Map(), inst = new Map(), own = [...node.heritageClauses ?? []];
     for (const m of node.members) {
-      const k = propName(ts, m);
-      if (k == null || !(ts.isMethodDeclaration(m) || ts.isPropertyDeclaration(m) && isFnNode(ts, m.initializer))) continue;
+      const k = propName(ts, m), fixed = hasMod(ts, m, ts.SyntaxKind.StaticKeyword);
+      if (k != null && fixed && (ts.isGetAccessorDeclaration(m) || ts.isPropertyDeclaration(m) && m.initializer && !isFnNode(ts, m.initializer))) { keys.set(k, hold(`${name}.${k}`, m)); continue; }
+      if (k == null || !m.body && !ts.isPropertyDeclaration(m) || !(ts.isMethodDeclaration(m) || ts.isPropertyDeclaration(m) && isFnNode(ts, m.initializer))) { own.push(m); continue; }
       // Static members can be called from the class; instance members only count as changed code
       // that a static member or an exported function may reach.
-      if (hasMod(ts, m, ts.SyntaxKind.StaticKeyword)) keys.set(k, add(`${name}.${k}`, m));
+      if (fixed) keys.set(k, add(`${name}.${k}`, m));
       else if (!k.startsWith('#') && !(ts.isPrivateIdentifier?.(m.name))) inst.set(k, add(`${name}#${k}`, m));
       else add(`${name}#${k}`, m);
     }
     objects.set(name, keys);
     classes.set(name, inst);
+    // (What it makes an object of is used by every method of it.)
+    for (const id of inst.values()) callables.get(id).refs.add(name);
+    hold(name, node, own, { own: [[lineOf(node.getStart(sf)), lineOf(node.getStart(sf))], ...own.map(rangeOf)], value: false, construct: true, arity: node.members.find((m) => ts.isConstructorDeclaration(m) && m.body)?.parameters.length ?? 0 });
   };
   // An exported name: a callable, or an object whose callable members are each reachable.
   const exportLocal = (path, local) => {
@@ -163,6 +165,17 @@ export function scanModule(ts, text, fileName) {
     const inst = classes.get(local);
     if (inst) for (const [k, id] of inst) exported.push({ path, id, method: k, cls: local });
   };
+  /** What stands behind `export default`, `module.exports =` and the like. */
+  const exportIt = (path, id, node, whole) => {
+    if (ts.isIdentifier(node)) { link(whole); exportLocal(path, node.text); return; }
+    if (ts.isObjectLiteralExpression(node)) { links.add(rangeOf(whole)[0]); for (const p of node.properties) if (ts.isShorthandPropertyAssignment(p) || ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer)) link(p); }
+    if (isFnNode(ts, node)) add(id, node);
+    else if (ts.isObjectLiteralExpression(node)) table(id, whole, node);
+    else if (ts.isClassExpression(node) || ts.isClassDeclaration(node)) classMembers(id, node);
+    else hold(id, whole, [node]);
+    exportLocal(path, id);
+  };
+  const namesIn = (n) => (ts.isIdentifier(n) ? [n.text] : n.elements.flatMap((e) => (e.name ? namesIn(e.name) : [])));
 
   // First pass: declarations.
   for (const st of sf.statements) {
@@ -170,76 +183,96 @@ export function scanModule(ts, text, fileName) {
     else if (ts.isClassDeclaration(st) && st.name) classMembers(st.name.text, st);
     else if (ts.isVariableStatement(st)) {
       for (const d of st.declarationList.declarations) {
-        if (!ts.isIdentifier(d.name)) continue;
         const init = d.initializer;
         if (isFnNode(ts, init)) add(d.name.text, d);
-        else if (init && ts.isObjectLiteralExpression(init)) { objects.set(d.name.text, objectMembers(d.name.text, init)); topNames.set(d.name.text, rangeOf(d)); }
         else if (init && ts.isClassExpression(init)) classMembers(d.name.text, init);
-        else topNames.set(d.name.text, rangeOf(d));
+        else for (const name of namesIn(d.name)) {
+          topNames.set(name, rangeOf(d));
+          if (init && ts.isObjectLiteralExpression(init)) table(name, d, init); else hold(name, d);
+        }
       }
+    } else if (ts.isEnumDeclaration(st)) { topNames.set(st.name.text, rangeOf(st)); hold(st.name.text, st); }
+    if (ts.isImportDeclaration(st) && st.importClause && !st.importClause.isTypeOnly) {
+      const { name, namedBindings: b } = st.importClause, from = st.moduleSpecifier.text;
+      for (const [n, what, node] of [...(name ? [[name, 'default', st]] : []), ...(b && ts.isNamespaceImport(b) ? [[b.name, '*', st]] : []), ...(b && ts.isNamedImports(b) ? b.elements.filter((e) => !e.isTypeOnly).map((e) => [e.name, (e.propertyName ?? e.name).text, e]) : [])]) { imports.set(n.text, `${what} of ${from}`); hold(n.text, node, [], { imported: true }); }
+    } else if (ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken && isFnNode(ts, st.expression.right)) {
+      // `Till.prototype.pay = function () {...}`: a method.
+      const { left } = st.expression, of = ts.isPropertyAccessExpression(left) && ts.isPropertyAccessExpression(left.expression) && left.expression.name.text === 'prototype' && ts.isIdentifier(left.expression.expression) ? left.expression.expression.text : null;
+      if (of) { if (!classes.has(of)) classes.set(of, new Map()); classes.get(of).set(left.name.text, add(`${of}#${left.name.text}`, st)); callables.get(`${of}#${left.name.text}`).refs.add(of); }
     }
   }
   // Second pass: exports.
   for (const st of sf.statements) {
-    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name && hasMod(ts, st, ts.SyntaxKind.ExportKeyword)) {
-      exportLocal(hasMod(ts, st, ts.SyntaxKind.DefaultKeyword) ? ['default'] : [st.name.text], st.name.text);
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isEnumDeclaration(st)) && hasMod(ts, st, ts.SyntaxKind.ExportKeyword)) {
+      const path = hasMod(ts, st, ts.SyntaxKind.DefaultKeyword) ? ['default'] : [st.name.text];
+      if (st.name) exportLocal(path, st.name.text); else if (ts.isClassDeclaration(st)) exportIt(path, 'default', st, st); else if (st.body) exportLocal(path, add('default', st));
     } else if (ts.isVariableStatement(st) && hasMod(ts, st, ts.SyntaxKind.ExportKeyword)) {
-      for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) exportLocal([d.name.text], d.name.text);
-    } else if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause && ts.isNamedExports(st.exportClause)) {
-      for (const e of st.exportClause.elements) exportLocal([e.name.text], (e.propertyName ?? e.name).text);
-    } else if (ts.isExportAssignment(st) && ts.isIdentifier(st.expression)) {
-      exportLocal(['default'], st.expression.text);
-    } else if (ts.isExportAssignment(st) && isFnNode(ts, st.expression)) {
-      exported.push({ path: ['default'], id: add('default', st.expression) });
+      for (const n of st.declarationList.declarations.flatMap((d) => namesIn(d.name))) exportLocal([n], n);
+    } else if (ts.isExportDeclaration(st) && !st.isTypeOnly && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      link(st);
+      for (const e of st.exportClause.elements.filter((x) => !x.isTypeOnly)) {
+        const of = (e.propertyName ?? e.name).text, through = `export ${e.name.text}`;
+        if (st.moduleSpecifier) { imports.set(through, `${of} of ${st.moduleSpecifier.text}`); hold(through, e, [], { imported: true }); }
+        exportLocal([e.name.text], st.moduleSpecifier ? through : of);
+      }
+    } else if (ts.isExportAssignment(st)) {
+      exportIt(st.isExportEquals ? [] : ['default'], 'default', st.expression, st);
     } else if (ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const { left, right } = st.expression;
-      if (isModuleExports(ts, left)) {
-        if (ts.isIdentifier(right)) exportLocal([], right.text);
-        else if (isFnNode(ts, right)) exported.push({ path: [], id: add('module.exports', right) });
-        else if (ts.isObjectLiteralExpression(right)) for (const [k, local] of objectMembers('module.exports', right)) exportLocal([k], local);
-      } else if (ts.isPropertyAccessExpression(left) && isExportsObject(ts, left.expression)) {
-        const k = left.name.text;
-        if (ts.isIdentifier(right)) exportLocal([k], right.text);
-        else if (isFnNode(ts, right)) exported.push({ path: [k], id: add(`exports.${k}`, right) });
-      }
+      if (isModuleExports(ts, left)) exportIt([], 'module.exports', right, st);
+      else if (ts.isPropertyAccessExpression(left) && isExportsObject(ts, left.expression)) exportIt([left.name.text], `exports.${left.name.text}`, right, st);
     }
   }
-  return { sf, callables, exported, topNames, classes };
+  return { sf, callables, exported, topNames, classes, imports, links };
+}
+
+// An instance method is reached by its bare name (this.m(), x.m()); anything else by its id.
+const refersTo = (c, id) => (id.includes('#') ? c.refs.has(id.split('#')[1]) : c.refs.has(id));
+
+/** The changed callables that none of these entries leads to: [{ name, range }]. */
+export function unreached(scan, ranges, entries) {
+  const { callables } = scan;
+  const met = new Set(entries.map((e) => e.id));
+  for (let now = [...met]; now.length;) {
+    const next = [...callables.keys()].filter((id) => !met.has(id) && now.some((from) => callables.has(from) && refersTo(callables.get(from), id)));
+    next.forEach((id) => met.add(id));
+    now = next;
+  }
+  return [...callables.values()].filter((c) => !c.value && !c.construct && overlaps(c.range, ranges) && !met.has(c.id)).map((c) => ({ name: c.id, range: c.range }));
 }
 
 /**
- * The exports a change reaches: an exported callable whose own lines changed, or one that calls
- * (within the module, up to `depth` calls deep) a callable or reads a top-level constant whose
- * lines changed. Returns [{ path, id, line, via: [changed ids] }].
+ * The exports a change reaches: an exported callable whose own lines changed, or one that leads
+ * (within the module) to a callable or reads a top-level constant whose
+ * lines changed, or a name of another module that is not the same any more (`other`), and those that are something else now
+ * (`turned`, their paths as JSON). What stands in a method or a function
+ * of a thing is that one's, not the thing's. Returns [{ path, id, line, via: [changed ids], reaches: [all changed ids it leads to],
+ * covers: [{ range, made }]: where they are, and does what stands there say what this one is, or what it is made of }].
  */
-export function changedEntries(scan, ranges, { depth = 3 } = {}) {
+export function changedEntries(scan, ranges, { other = new Set(), turned = new Set() } = {}) {
   const { callables, exported, topNames } = scan;
-  const changed = new Set([...callables.values()].filter((c) => overlaps(c.range, ranges)).map((c) => c.id));
-  const changedNames = new Set([...topNames].filter(([, r]) => overlaps(r, ranges)).map(([n]) => n));
+  const changed = new Set([...callables.values()].filter((c) => (c.imported ? other.has(c.id) : (c.own ?? [c.range]).some((r) => overlaps(r, ranges)))).map((c) => c.id));
+  const changedNames = new Set([...[...topNames].filter(([, r]) => overlaps(r, ranges)).map(([n]) => n), ...other]);
   // A callable that reads a changed constant changed too.
   for (const c of callables.values()) if ([...changedNames].some((n) => c.refs.has(n))) changed.add(c.id);
-  if (!changed.size) return [];
-  // An instance method is reached by its bare name (this.m(), x.m()); anything else by its id.
-  const refersTo = (c, id) => (id.includes('#') ? c.refs.has(id.split('#')[1]) : c.refs.has(id));
-  const reach = (id, seen = new Set(), d = 0) => {
-    if (changed.has(id)) return [id];
-    if (d >= depth || seen.has(id)) return [];
-    seen.add(id);
-    const c = callables.get(id);
-    if (!c) return [];
-    const via = [];
-    for (const other of callables.values()) if (other.id !== id && refersTo(c, other.id)) via.push(...reach(other.id, seen, d + 1));
-    return via;
+  if (!changed.size && !turned.size) return [];
+  const uses = new Map(), usedBy = (c) => { if (!uses.has(c.id)) uses.set(c.id, [...callables.keys()].filter((id) => id !== c.id && refersTo(c, id))); return uses.get(c.id); };
+  const reach = (id) => {
+    const seen = new Set([id]);
+    for (const x of seen) if (callables.has(x)) for (const next of usedBy(callables.get(x))) seen.add(next);
+    return [...seen].filter((x) => changed.has(x));
   };
   const out = [];
   const seenPath = new Set();
   for (const e of exported) {
     const key = JSON.stringify([e.path, e.method ?? null]);
     if (seenPath.has(key)) continue;
-    const via = [...new Set(reach(e.id))];
-    if (!via.length) continue;
+    const all = reach(e.id), is = callables.get(e.id), elsewhere = turned.has(JSON.stringify(e.path));
+    if (!all.length && !elsewhere) continue;
     seenPath.add(key);
-    out.push({ path: e.path, id: e.id, line: callables.get(e.id)?.line ?? null, range: callables.get(e.id)?.range ?? null, arity: callables.get(e.id)?.arity ?? 0, via, ...(e.method ? { method: e.method, cls: e.cls } : {}), ...(e.owner ? { owner: e.owner } : {}) });
+    // (Its own change says most about it.)
+    const via = !all.length || changed.has(e.id) ? [e.id] : all;
+    out.push({ path: e.path, id: e.id, line: is?.line ?? null, range: is?.range ?? null, arity: is?.arity ?? 0, via, reaches: all, covers: all.flatMap((id) => { const c = callables.get(id); return (c.own ?? [c.range]).map((range) => ({ range, made: !!c.construct || (c.value && id === e.id) })); }), ...(is?.construct && !e.method ? { construct: true } : {}), ...(is?.value ? { value: true } : {}), ...(elsewhere ? { turned: true } : {}), ...(e.method ? { method: e.method, cls: e.cls } : {}), ...(e.owner ? { owner: e.owner } : {}) });
   }
   return out;
 }
@@ -360,7 +393,7 @@ export function inputsFor(mined, literals = [], { max = 80, maxMined = 24 } = {}
   const originals = mined.slice(0, maxMined);
   for (const args of originals) push(args, true);
   const swaps = (v) => {
-    const alt = [undefined, null];
+    const alt = [];
     if (typeof v === 'string') {
       alt.push('', ...literals.filter((l) => typeof l === 'string' && l !== v));
       // Names, keys and headers are often matched by case: the same word in other cases.
@@ -370,14 +403,14 @@ export function inputsFor(mined, literals = [], { max = 80, maxMined = 24 } = {}
     else if (typeof v === 'boolean') alt.push(!v);
     else if (Array.isArray(v)) alt.push([]);
     else if (v && typeof v === 'object') alt.push({});
-    return alt;
+    return [...alt, undefined, null];
   };
   for (const args of originals) {
     for (let i = 0; i < Math.min(args.length, 4); i++) {
       const v = args[i];
       for (const alt of swaps(v)) push(args.map((a, j) => (j === i ? alt : a)), false);
       if (v && typeof v === 'object' && !Array.isArray(v)) {
-        for (const k of Object.keys(v).filter((x) => x[0] !== '$').slice(0, 10)) {
+        for (const k of Object.keys(v).filter((x) => x[0] !== '$')) {
           const { [k]: _, ...rest } = v;
           push(args.map((a, j) => (j === i ? rest : a)), false);
           for (const alt of swaps(v[k])) push(args.map((a, j) => (j === i ? { ...v, [k]: alt } : a)), false);
@@ -455,10 +488,10 @@ function meeting(conditions, first, kind) {
  * picks the arguments ('' for a call's, 'c' for a constructor's); `none`: a value that says "nothing"
  * and is not the same as a missing one (Python's None).
  */
-export function valuesFromShape(shape, literals = [], { prefix = '', max = 32, falsy = false, none = false } = {}) {
+export const PLACES = 32;   // in what a function is given: so many are varied
+export function valuesFromShape(shape, literals = [], { prefix = '', max = 32, falsy = false, none = false, cut = null } = {}) {
   if (!shape?.k) return [];
-  const strings = [...new Set(literals.filter((l) => typeof l === 'string' && l.length <= 40))].slice(0, 6);
-  const numbers = [...new Set(literals.filter((l) => typeof l === 'number'))].slice(0, 4);
+  const strings = [...new Set(literals.filter((l) => typeof l === 'string'))], numbers = [...new Set(literals.filter((l) => typeof l === 'number'))];
   const leaves = [];
   let possible = true;
   const make = (n, path, depth = 0) => {
@@ -536,7 +569,8 @@ export function valuesFromShape(shape, literals = [], { prefix = '', max = 32, f
   };
   // (An object always has its fields: one that has nothing in it says so, it is not missing.)
   const altsOf = (leaf) => (leaf.kind === 'function' ? [[leaf.no], [leaf.no, leaf.yes], [leaf.fails], [leaf.fails, leaf.yes]] : [...(leaf.nothing ?? []), ...plainAlts(leaf)].filter((x) => x !== MISSING || !none || leaf.path.at(-2) !== '$o'));
-  const lists = leaves.slice(0, 32).map((leaf) => ({ leaf, alts: altsOf(leaf) }));
+  const varied = leaves.slice(0, PLACES), lists = varied.map((leaf) => ({ leaf, alts: altsOf(leaf) }));
+  if (leaves.length > PLACES) cut?.(leaves.length);
   const seen = new Set([JSON.stringify(base)]);
   // Every text a value of its own (its key's name): with one string in every field, code that
   // reads the wrong field (the url where the path was meant) answers the same as code that does not.
@@ -544,7 +578,7 @@ export function valuesFromShape(shape, literals = [], { prefix = '', max = 32, f
   if (out.length < max && !hasSymbol(base)) {
     let distinct = base;
     const used = new Set();
-    for (const leaf of leaves.slice(0, 32)) {
+    for (const leaf of varied) {
       if (leaf.kind !== 'string' && leaf.kind !== 'any') continue;
       const key = String(leaf.path.findLast((k) => typeof k === 'string' && k[0] !== '$') ?? `arg${leaf.path[0]}`);
       let name = key;
@@ -578,6 +612,9 @@ export function valuesFromShape(shape, literals = [], { prefix = '', max = 32, f
 // Comparing the runs
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const ASIDE = { private: 'their private fields', order: 'the order of their fields', kept: 'what its files keep to themselves', handed: 'what was handed to a library that is not there', waited: 'how long it waits' };
+/** Of what stands aside in two answers (guests.js tidy), what is not the same: [in words]. */
+export const besides = (a, b) => Object.keys(ASIDE).filter((k) => !same(a?.aside?.[k], b?.aside?.[k])).map((k) => ASIDE[k]);
 
 /** The string keys of an object value, two levels deep. */
 function keysOf(v, depth = 0) {
@@ -606,7 +643,7 @@ export function lacks(v, whole, none = false) {
 /** First-argument seeds for a function the repo never calls with literals: the change's own literals. */
 export function seedsFor(literals, arity) {
   if (!arity) return [[]];
-  return literals.slice(0, 10).map((l) => [l]);
+  return literals.map((l) => [l]);
 }
 
 /**
@@ -617,7 +654,7 @@ export function seedsFor(literals, arity) {
 export function methodInputs(ctorMined, callMined, literals = [], { max = 80, arity = 0 } = {}) {
   const ctors = inputsFor(ctorMined.length ? ctorMined : [[]], literals, { max: 16 });
   // A method of an object usually looks up what the object holds: its keys are likely arguments.
-  const keys = [...new Set(ctorMined.flatMap((args) => args.flatMap((a) => keysOf(a))))].slice(0, 12);
+  const keys = [...new Set(ctorMined.flatMap((args) => args.flatMap((a) => keysOf(a))))];
   const lits = [...literals, ...keys];
   const seeds = callMined.length ? callMined : arity ? seedsFor(lits, arity) : [[]];
   const calls = inputsFor(seeds, lits, { max: Math.max(8, max - 16) });
@@ -639,7 +676,7 @@ export function testedInputs(made, literals = [], { max = 80 } = {}) {
   // it, then what the code itself names.
   const others = (v) => {
     const own = literals.filter((x) => typeof x === typeof v), all = typeof v === 'string' ? ['', v.toLowerCase(), v.toUpperCase(), v + v, ...own] : typeof v === 'number' ? [v + 1, v - 1, 0, v * 2, ...own] : [!v];
-    return [...new Set(all)].filter((x) => x !== v).slice(0, 8);
+    return [...new Set(all)].filter((x) => x !== v);
   };
   const out = made.map((args) => ({ args, mined: true })), seen = new Set(), turns = [];
   for (const args of made) {
@@ -658,49 +695,144 @@ const outcomeOf = (r) => (!r ? 'none' : r.timeout ? 'timeout' : r.ok ? 'value' :
 /** How two calls with the same input differ (the kinds are compareRuns'), or null. */
 function kindOf(b, h) {
   const ob = outcomeOf(b), oh = outcomeOf(h);
-  if (ob === 'value' && oh === 'value') return !same(b.value, h.value) ? 'value' : (b.printed ?? '') !== (h.printed ?? '') ? 'printed' : !same(b.effects ?? null, h.effects ?? null) ? 'effects' : null;
-  if (ob === 'value' && oh === 'error') return 'throws';
-  if (ob === 'value' && oh === 'timeout') return 'hangs';
-  if (ob === 'error' && oh === 'value') return 'stopped-throwing';
+  if ((ob === 'timeout') !== (oh === 'timeout')) return 'longer';
+  if (ob === 'value' && oh === 'value') return !same(b.value, h.value) ? 'value' : !same(b.printed, h.printed) ? 'printed' : !same(b.effects, h.effects) ? 'effects' : null;
+  if (ob === 'value') return 'throws';
+  if (oh === 'value') return 'stopped-throwing';
   // Both failed: what they had asked for by then still counts.
-  return ob === 'error' && oh === 'error' && !same(b.effects?.calls ?? null, h.effects?.calls ?? null) ? 'effects' : null;
+  if (ob === 'error' && oh === 'error') return !same(b.effects?.calls, h.effects?.calls) ? 'effects' : !same(b.error, h.error) || !same(b.printed, h.printed) || !same(b.effects, h.effects) ? 'otherwise' : null;
+  return null;
+}
+
+const CHANCE = { $: 'chance' };
+const listed = (all, is) => all.every((x) => x !== null && typeof x === 'object' && Array.isArray(x) === is);
+const steady = (list) => list.every((x) => same(x, list[0]));
+/**
+ * What of the records of two versions is no chance: [of base, of head, was there any?]. Each version did the same several
+ * times, each time with other random numbers: where its records part, that place is chance, and is taken out of both.
+ */
+export function withoutChance(base, head) {
+  let any = false;
+  const go = (bs, hs) => {
+    const [b] = bs, [h] = hs, all = [...bs, ...hs], list = listed(all, true), keys = (x) => (list ? x.length : Object.keys(x));
+    if (steady(bs) && steady(hs)) return [b, h];
+    if ((list || listed(all, false)) && steady(bs.map(keys)) && steady(hs.map(keys))) {
+      const to = list ? [[], []] : [{}, {}];
+      for (const k of new Set([...Object.keys(b), ...Object.keys(h)])) {
+        const [x, y] = k in b && k in h ? go(bs.map((r) => r[k]), hs.map((r) => r[k])) : [b[k], h[k]];
+        if (k in b) to[0][k] = x;
+        if (k in h) to[1][k] = y;
+      }
+      return to;
+    }
+    any = true;
+    return [CHANCE, CHANCE];
+  };
+  return [...go(base, head), any];
 }
 
 /**
- * Compare one entry's results: base twice, head twice (each [result per input]). An input counts
- * only when both runs of each side agree (a value that differs between two runs of the same code,
- * a clock or a random id, says nothing about the change). Returns [{ input, kind, base, head, hard }]:
+ * Compare one entry's results: of base and of head as many times as they were taken (each [result per input]). Every input ends in one of these, and
+ * none without: [{ at, input, end, ... }]
+ *   'same'        both versions did the same, and all of it could be compared
+ *   'unseen'      no call of this function gave anything back, and nothing this one did was seen: there was nothing to compare
+ *   'unread'      the same as far as it can be read, or not to be compared (`notWhole`); `what` names what cannot be read (a function, a
+ *                 socket, too large a value, what the guest was kept from)
+ *   'beside'      the same but for what is not for others to see, or only a library that is not there could tell; `what` names it (private fields, the order of
+ *                 fields, what a file keeps to itself)
+ *   'goesOn'      the same as far as it was waited for: something that the call began still went on. (Where the time ended the
+ *                 wait, only the answers are compared: how far the rest had come is chance.)
+ *   'failed'      both fail in the same way before the code asked for anything: that shows nothing
+ *   'endless'     neither version came to an end in the time a call has
+ *   'longer'      { base, head } one version came to an end in it, and the other did not: how long a call is waited for is our limit, and no
+ *                 fault of the change. With both times (`took`, in seconds)
+ *   'differs'     { kind, base, head, hard, second? }, see below
+ *   'otherwise'   { base, head } both fail, and not in the same way
+ *   'chance'      the same but for what one version does not do the same twice (chance, an order that is not fixed)
+ *   'unsteady'    one version answers it now and fails on it then: that says nothing about the change
+ *   'later'       the same, and something the call left for later failed on both
+ *   'apart'       a test that gives the two versions different things: that says nothing about this function
+ *   'away'        a test that does not come to this call, or with another value in it gives it the same: `once` when only in one version
+ *   'unanswered'  a version had stopped before it came to this one
+ * How they differ:
  *   kind 'value'  both returned, different values
  *        'throws' base returned, head throws
- *        'hangs'  base returned, head did not finish
  *        'printed' both returned the same, but printed something different
  *        'effects' both answered and printed the same, but asked the functions they were given for
- *                  different things, or left different files or arguments behind
+ *                  different things, sent something else out, or left different files, arguments or things that others can see behind
  *        'stopped-throwing' base threw, head returns (a fix or a loosened check: never hard)
- * `hard` is set only for a crash or hang on an input the repo itself uses (a mined input).
+ * `hard` is set only for a crash on an input the repo itself uses (a mined input).
  * Each input was called twice on the same objects; `second` says that the first time agreed.
  */
-export function compareRuns({ inputs, base: [b1, b2], head: [h1, h2] }) {
-  const out = [];
-  for (let i = 0; i < inputs.length; i++) {
-    const b = b1?.[i], h = h1?.[i];
-    if (!b || !h) continue;
-    if (!same(b, b2?.[i]) || !same(h, h2?.[i])) continue;
-    // (A test that gives the two versions different things says nothing about this function.)
-    if (!same(b.given, h.given) || !same(b.named, h.named)) continue;
-    const kind = kindOf(b, h), input = b.given ? { ...inputs[i], args: { ...inputs[i].args, given: b.given, named: b.named } } : inputs[i];
-    const second = !kind && b.again && h.again ? kindOf(b.again, h.again) : null;
-    if (kind) out.push({ at: i, input, kind, base: b, head: h, hard: inputs[i].mined && (kind === 'throws' || kind === 'hangs') });
-    else if (second) out.push({ at: i, input, kind: second, base: b.again, head: h.again, second: true, hard: false });
+export function compareRuns({ inputs, base, head }) {
+  const gave = [...base, ...head].some((run) => run.some((r) => r?.ok && r.value !== null && r.value?.$ !== 'undefined'));
+  return inputs.map((given, at) => {
+    const late = [...base, ...head].some((run) => [run?.[at], run?.[at]?.again].some((r) => r?.effects?.goesOn === 'time'));
+    const all = (runs) => runs.map((run) => { const { ran, took, still, ...r } = run?.[at] ?? {}; return run?.[at] ? { ...r, ...(late ? { effects: undefined, printed: undefined, again: undefined } : {}) } : null; });
+    const bs = all(base), hs = all(head), [b] = bs, input = b?.given ? { ...given, args: { ...given.args, given: b.given, named: b.named } } : given, row = { at, input };
+    if ([...bs, ...hs].includes(null)) return { ...row, end: 'unanswered' };
+    if (!steady(bs.map(outcomeOf)) || !steady(hs.map(outcomeOf))) return { ...row, end: 'unsteady' };
+    const took = ([run]) => run[at].took, still = !gave && [...base, ...head].every((run) => run[at].still);
+    return { ...row, ...endOf(...withoutChance(bs, hs), { given, late, still, took: [took(base), took(head)] }) };
+  });
+}
+
+/** Was it kept from something? Then only what it had asked for `until` then is its own: its answer, and all it did after that, may come from the refusal. */
+const isKept = (r) => r.until !== undefined;
+/**
+ * Do two answers say nothing about the change? One that something else wrote before, one that was kept from something, and two that
+ * do not lack the same things (guests.js `lacks`): what is not the same in them may come from that.
+ */
+export const notWhole = (b, h) => !!(b.disturbed || h.disturbed) || isKept(b) || isKept(h) || !same(b.lacks ?? [], h.lacks ?? []);
+/** Why one answer proves nothing by itself, in words; null when it is whole. */
+export const partOf = (r) => (notWhole(r, {}) ? (r.lacks ?? []).map((x) => x.why).join(', ') : null);
+const unreadIn = (b, h) => [...new Set([...b.unread ?? [], ...h.unread ?? []])];
+
+/** Where one input ends (compareRuns), when `chance` was taken out of it. */
+function endOf(b, h, chance, { given, late, still, took }) {
+  if (b.away || h.away) return { end: 'away', once: !b.away || !h.away };
+  if (!same(b.given, h.given) || !same(b.named, h.named)) return { end: 'apart' };
+  if (isKept(b) && isKept(h) && !b.disturbed && !h.disturbed) {
+    const [base, head] = [b, h].map((r) => ({ ...r, effects: { calls: (r.effects?.calls ?? []).slice(0, r.until) } }));
+    if (!same(base.effects, head.effects)) return { end: 'differs', kind: 'effects', base, head, hard: false };
   }
-  return out;
+  if (notWhole(b, h)) return { end: 'unread', what: unreadIn(b, h) };
+  const first = kindOf(b, h), second = !first && b.again && h.again && !isKept(b.again) && !isKept(h.again) ? kindOf(b.again, h.again) : null, [kind, base, head] = first ? [first, b, h] : [second, b.again, h.again];
+  if (kind === 'longer') return { end: 'longer', base: { ...base, took: took[0] }, head: { ...head, took: took[1] }, ...(second ? { second: true } : {}) };
+  if (kind === 'otherwise') return { end: 'otherwise', base, head };
+  if (kind) return { end: 'differs', kind, base, head, ...(second ? { second: true } : {}), hard: !second && !!given.mined && kind === 'throws' };
+  if (b.timeout || b.again?.timeout) return { end: 'endless' };
+  if (chance) return { end: 'chance' };
+  if (late) return { end: 'goesOn' };
+  if (!b.ok && !b.effects?.calls?.length) return { end: 'failed', base: b };
+  if (b.effects?.goesOn || b.again?.effects?.goesOn) return { end: 'goesOn' };
+  if (b.effects?.fails) return { end: 'later' };
+  // (What was seen to be otherwise says more than what nobody can read.)
+  const beside = besides(b, h), what = unreadIn(b, h);
+  return beside.length ? { end: 'beside', what: beside } : what.length ? { end: 'unread', what } : { end: still ? 'unseen' : 'same' };
+}
+
+/**
+ * What two versions handed to code of others in one call (guests.js `outward`), each as many times as it was taken: null when it is alike, else
+ * the first that is not, in words. `free`: only what nobody takes the answer of. What is not the same twice on one version is chance.
+ */
+export function handedText(base, head, { free = false } = {}) {
+  const says = (x) => (x ? `${x.what}(${clip((typeof x.with === 'string' ? x.with : `${x.with.v}…`).slice(1, -1))})` : 'nothing more');
+  for (const of of [(r) => r, (r) => r?.again]) {   // (the first call, and the one after it with the same objects)
+    const all = (tries) => tries.map((r) => (of(r)?.outward ?? []).filter((x) => !free || x.free)), [b, h] = withoutChance(all(base), all(head));
+    // (Of records of another length on one version, nothing is known but that.)
+    const at = Array.isArray(b) ? Array.from({ length: Math.max(b.length, h.length) }).findIndex((_, i) => !same(b[i], h[i])) : -1;
+    if (at >= 0) return `${says(b[at])} before and ${says(h[at])} now`;
+  }
+  return null;
 }
 
 const clip = (s, n = 160) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const NUMBERS = { NaN: 1, Infinity: 1, '-Infinity': 1, '-0': 1, '-0.0': 1, nan: 1, inf: 1, '-inf': 1 };   // those JSON has no word for
 /** A short, readable rendering of a serialized value or argument list. */
 export function show(v, n = 160) {
   const U = '\u0000undefined\u0000';
-  const s = JSON.stringify(v, (k, x) => (x && typeof x === 'object' && typeof x.$ === 'string' && 'v' in x ? x.v : x && typeof x === 'object' && '$o' in x ? x.$o : x && typeof x === 'object' && '$t' in x ? x.$t : x && typeof x === 'object' && typeof x.$is === 'string' ? `\u0001${x.$is.split(':')[1]}\u0001` : x && typeof x === 'object' && typeof x.$f === 'string' ? `\u0001${x.$f}() that ${x.a.map(answerText).join(', then ')}\u0001` : x === undefined || (x && typeof x === 'object' && (x.$u === 1 || (x.$ === 'undefined' && Object.keys(x).length === 1))) ? U : x));
+  const s = JSON.stringify(v, (k, x) => (x && typeof x === 'object' && x.$ in NUMBERS ? `\u0001${x.$}\u0001` : x && typeof x === 'object' && x.$ === 'more' ? `${x.v ?? ''}…` : x && typeof x === 'object' && x.$ === 'float' ? `\u0001${x.v}.0\u0001` : x && typeof x === 'object' && typeof x.$ === 'string' && 'v' in x ? x.gives ?? x.v : x && typeof x === 'object' && typeof x.$name === 'string' ? `\u0001${x.$name}\u0001` : x && typeof x === 'object' && x.$ === 'chance' ? '\u0001something by chance\u0001' : x && typeof x === 'object' && x.$ === 'nothing' ? '\u0001nothing at all\u0001' : x && typeof x === 'object' && x.$ === 'function' ? `\u0001a function${x.name ? ` ${x.name}()` : ''}\u0001` : x && typeof x === 'object' && '$o' in x ? x.$o : x && typeof x === 'object' && '$t' in x ? x.$t : x && typeof x === 'object' && typeof x.$is === 'string' ? `\u0001${x.$is.split(':')[1]}\u0001` : x && typeof x === 'object' && typeof x.$f === 'string' ? `\u0001${x.$f}() that ${x.a.map(answerText).join(', then ')}\u0001` : x === undefined || (x && typeof x === 'object' && (x.$u === 1 || (x.$ === 'undefined' && Object.keys(x).length === 1))) ? U : x));
   return clip((s ?? 'undefined').split(JSON.stringify(U)).join('undefined').replace(/"\\u0001(.*?)\\u0001"/g, (m, t) => t.replace(/\\(["\\])/g, '$1')), n);
 }
 /** What a given function does when it is called, in words. */
@@ -708,24 +840,40 @@ function answerText(x) {
   const v = x && typeof x === 'object' && '$later' in x ? x.$later : x;
   return v && typeof v === 'object' && v.$throw === 1 ? 'fails' : v === false || v === null ? 'says no' : v === true ? 'says yes' : `answers ${show(v, 60)}`;
 }
+const errorText = (e) => `${e?.of ? `${e.of}, ` : ''}${e?.name ?? 'an error'}: ${clip(e?.message || (e?.with === undefined ? '' : show(e.with)), 120)}`;
 export function outcomeText(r) {
   if (!r) return 'did not run';
-  if (r.timeout) return 'did not finish';
-  if (!r.ok) return `threw ${r.error?.name ?? 'an error'}: ${clip(String(r.error?.message ?? ''), 120)}`;
+  if (isKept(r)) return 'was kept from going on here';
+  if (r.timeout) return `did not finish in ${r.timeout} s`;
+  if (r.value?.$ === 'exit') return `ended the program with ${r.value.code}`;
+  if (!r.ok) return `threw ${errorText(r.error)}`;
   return `returned ${show(r.value)}`;
 }
-/** Where two serialized values first differ: { path, a, b } (path like .response.headers[0]), or null. */
+/** How long a call took on two versions of which one did not come to its end, in words. */
+export const timesText = (...both) => both.map((r, i) => `${['before', 'now'][i]} ${r.timeout ? `longer than ${r.timeout} s, not waited for any longer` : `${r.took} s`}`).join(', ');
+const isCut = (x) => x !== null && typeof x === 'object' && x.$ === 'more';
+/**
+ * Where two serialized values first differ: { path, a, b } (path like .response.headers[0]), or null. `beyond`: they part
+ * where the value was cut (value.js); then it says in words what is not the same.
+ */
 export function firstDiff(a, b, path = '') {
-  if (JSON.stringify(a) === JSON.stringify(b)) return null;
+  if (same(a, b)) return null;
   const obj = (x) => x && typeof x === 'object';
+  if (isCut(a) && isCut(b)) return typeof a.v === 'string' && a.v !== b.v ? { path, a: a.v, b: b.v } : { path, a, b, beyond: a.v === undefined ? 'what lies further in than is kept' : `the text after its first ${a.v.length} letters` };
   if (Array.isArray(a) && Array.isArray(b)) {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = firstDiff(a[i], b[i], `${path}[${i}]`); if (d) return d; }
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if ((isCut(a[i]) || isCut(b[i])) && !same(a[i], b[i]) && (i === a.length - 1 || i === b.length - 1)) return { path, a: a[i], b: b[i], beyond: `the entries after the first ${i}` };
+      const d = firstDiff(a[i], b[i], `${path}[${i}]`);
+      if (d) return d;
+    }
     return { path, a, b };
   }
-  if (obj(a) && obj(b) && !Array.isArray(a) && !Array.isArray(b)) {
-    for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+  if (obj(a) && obj(b) && !Array.isArray(a) && !Array.isArray(b) && a.$ === b.$) {
+    // (In a value with a mark, what it holds comes before what is told about it.)
+    for (const k of [...new Set([...'$' in a && 'v' in a ? ['v'] : [], ...[...Object.keys(a), ...Object.keys(b)].sort()])]) {
+      if (k === '…') { if (!same(a[k], b[k])) return { path, a: a[k], b: b[k], beyond: `the fields after the first ${Object.keys(a).length - 1}` }; continue; }
       if (!(k in a) || !(k in b)) return { path: `${path}.${k}`, a: k in a ? a[k] : { $: 'undefined' }, b: k in b ? b[k] : { $: 'undefined' } };
-      const d = firstDiff(a[k], b[k], k === 'v' && '$' in a ? path : `${path}.${k}`);
+      const d = firstDiff(a[k], b[k], '$' in a && ['v', 'with', 'gives'].includes(k) ? path : `${path}.${k}`);
       if (d) return d;
     }
   }
@@ -736,6 +884,7 @@ export function firstDiff(a, b, path = '') {
 export function differenceText(base, head) {
   const d = firstDiff(base, head);
   if (!d) return null;
+  if (d.beyond) return `${d.path ? `at ${d.path} ` : ''}${d.beyond} ${/^the (?:entries|fields)/.test(d.beyond) ? 'are' : 'is'} not the same now`;
   // Two long texts (a written file, a rendered document): the part around where they first part.
   if (typeof d.a === 'string' && typeof d.b === 'string' && Math.max(d.a.length, d.b.length) > 100) {
     let i = 0;
@@ -744,7 +893,10 @@ export function differenceText(base, head) {
     const cut = (s) => `${from ? '…' : ''}${s.slice(from, i + 60)}${s.length > i + 60 ? '…' : ''}`;
     return `${d.path ? `at ${d.path} ` : ''}it had ${show(cut(d.a), 140)} before and has ${show(cut(d.b), 140)} now`;
   }
-  return `${d.path ? `at ${d.path} ` : ''}it had ${show(d.a, 120)} before and has ${show(d.b, 120)} now`;
+  // (The same in it, and made by another class.)
+  const [a, b] = [d.a, d.b].map((x) => show(x, 120)), kind = (x) => (x === null || typeof x !== 'object' ? typeof x : Array.isArray(x) ? 'a list' : String(x.$ ?? 'an object'));
+  if (a === b) return `${d.path ? `at ${d.path} ` : ''}it was ${kind(d.a)} before and is ${kind(d.b)} now, with ${a} in it`;
+  return `${d.path ? `at ${d.path} ` : ''}it had ${a} before and has ${b} now`;
 }
 
 const times = (n) => (n === 0 ? 'not at all' : n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
@@ -758,18 +910,36 @@ function callsText(base = [], head = []) {
   }
   const i = base.findIndex((c, j) => !same(c, head[j]));
   if (i < 0) return null;
-  return base[i].call === head[i].call ? `call ${i + 1} of ${base[i].call}() was given ${show(base[i].with, 120)} before and is given ${show(head[i].with, 120)} now`
+  const [was, now] = [base, head].map((l) => show(l[i].with, 120)), n = base.slice(0, i + 1).filter((c) => c.call === base[i].call).length;
+  if (base[i].call === head[i].call && was === now) return `call ${n} of ${base[i].call}() was given something else: ${differenceText(base[i].with, head[i].with)}`;
+  return base[i].call === head[i].call ? `call ${n} of ${base[i].call}() was given ${was} before and is given ${now} now`
     : `it called ${base[i].call}() before ${head[i].call}(), and now the other way round`;
 }
 
-/** What two calls did beyond their answers (functions called, files written, arguments changed), in words. */
+/** What two calls did beyond their answers (functions called, files written, arguments and things others can see changed), in words. */
 export function effectsText(base, head) {
   if (!same(base?.calls ?? [], head?.calls ?? [])) return callsText(base?.calls, head?.calls);
   const files = differenceText(base?.files ?? {}, head?.files ?? {});
   if (files) return `in the files it wrote, ${files}`;
-  // An object it was given, changed: which field, and what it holds after the call.
+  if (!same(base?.exit, head?.exit)) return `it left the program to end with ${show(base?.exit ?? 0)} before and leaves it to end with ${show(head?.exit ?? 0)} now`;
+  // What came later: an error nobody catches, its answer turned into another one, something that goes on.
+  if (!same(base?.fails, head?.fails)) return ((b, h) => (!h ? `something it left for later failed before (${errorText(b)}) and does not now` : !b ? `something it leaves for later fails now, with nobody to catch it: ${errorText(h)}` : `something it leaves for later failed with ${errorText(b)} before and with ${errorText(h)} now`))(base?.fails?.[0], head?.fails?.[0]);
+  if (!same(base?.after, head?.after)) return base?.after === undefined || head?.after === undefined ? `its answer ${head?.after === undefined ? 'was filled in later before, and is not now' : 'is another one a little later now, and was not before'}` : `later, in its answer, ${differenceText(base.after, head.after)}`;
+  if (!same(base?.goesOn, head?.goesOn)) return head?.goesOn ? 'something it begins still goes on after it now, and did not before' : 'something it began still went on after it before, and does not now';
+  // What it left in the world: a field of another file's object, a name of the whole program.
+  const world = [base?.world ?? {}, head?.world ?? {}], name = Object.keys({ ...world[0], ...world[1] }).sort().find((k) => !same(world[0][k], world[1][k]));
+  if (name !== undefined) {
+    const [, file, what] = /^(.+): (.+)$/.exec(name) ?? [, null, name], at = (path = '') => `${what}${path}${file ? ` in ${file}` : ''}`;
+    if (!world.every((w) => name in w)) return name in world[1] ? `it changes ${at()} now, to ${show(world[1][name], 120)}, and did not before` : `it changed ${at()} before, to ${show(world[0][name], 120)}, and does not now`;
+    const d = firstDiff(world[0][name], world[1][name]);
+    return `it left ${at(d.path)} at ${show(d.a, 120)} before and leaves it at ${show(d.b, 120)} now`;
+  }
+  // The object whose method it is (guests.js `self`), or one it was given, changed: which field, and what it holds after the call.
+  const own = firstDiff(base?.self ?? null, head?.self ?? null);
+  if (own) return own.beyond ? `it left its object otherwise than before: ${own.beyond}` : `it left ${own.path.replace(/^\./, '') || 'something'} of its object at ${show(own.a, 120)} before and leaves it at ${show(own.b, 120)} now`;
   const left = firstDiff(base?.args ?? [], head?.args ?? []);
   const [, i, field] = /^\[(\d+)\]\.?(.*)$/.exec(left?.path ?? '') ?? [];
+  if (left?.beyond) return `it left argument ${Number(i ?? 0) + 1} otherwise than before: ${left.beyond}${field ? ` of .${field}` : ''}`;
   return i === undefined ? null : `it left ${field ? `.${field} of argument ${Number(i) + 1}` : `argument ${Number(i) + 1}`} at ${show(left.a, 120)} before and leaves it at ${show(left.b, 120)} now`;
 }
 
@@ -787,7 +957,7 @@ export function sequenceText(base, head) {
   // 'use#2' is the second thing it gave to use(): say so.
   const named = (call) => { const [, to, n] = /^(.+)#(\d+)/.exec(call) ?? []; return to ? `the function it gives to ${to}() as argument ${n}, called with ` : call === '()' ? 'the function it answers, called with ' : call; };
   const steps = base.slice(0, at + 1).map((s) => `${named(s.call)}(${s.given.map((x) => show(x, 60)).join(', ')})`).join(', then ');
-  const answer = (r) => (r.error !== undefined ? `failed: ${clip(String(r.error?.message ?? r.error), 100)}` : r.timeout ? 'did not finish' : `answered ${show(r.value, 100)}`);
+  const answer = (r) => (r.error !== undefined ? `failed: ${clip(r.error?.message || errorText(r.error), 100)}` : r.timeout ? 'did not finish' : `answered ${show(r.value, 100)}`);
   const state = firstDiff(b.state, h.state);
   const where = !same(b.asked, h.asked) ? callsText(b.asked, h.asked)
     : answer(b) !== answer(h) ? `the last one ${answer(b)} before and ${answer(h)} now`
@@ -797,11 +967,11 @@ export function sequenceText(base, head) {
 
 /** What two runs printed, in words: the first line that differs. */
 export function printedText(base = '', head = '') {
-  const a = base.split('\n'), b = head.split('\n');
+  const [a, b] = [base, head].map((x) => (typeof x === 'string' ? x : x.v).split('\n'));
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     if (a[i] !== b[i]) return `line ${i + 1} of what it prints was ${show(a[i] ?? '(nothing)', 120)} and is ${show(b[i] ?? '(nothing)', 120)} now`;
   }
-  return null;
+  return `what it prints is not the same after its first ${a.join('\n').length} letters`;
 }
 
 /** Arguments as they are written; the last ones that are not given are not. */
