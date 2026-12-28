@@ -40,7 +40,7 @@ try {
   const of = (rule) => r.fixes.find((f) => f.rule === rule);
   assert.equal(of('axe/button-name').status, 'finding-gone', JSON.stringify(of('axe/button-name')));
   assert.match(of('axe/button-name').advice, /nobody checked/);
-  assert.equal(of('axe/color-contrast').status, 'proven', JSON.stringify(of('axe/color-contrast')));
+  assert.equal(of('axe/color-contrast').status, 'proven', `${JSON.stringify(of('axe/color-contrast'))}\n${JSON.stringify(r.summary.visual)}`);
   const patch = readFileSync(join(out, 'fixes.patch'), 'utf8');
   assert.doesNotMatch(patch, /aria-label/);
   assert.match(patch, /^-\.note \{ color: #aaa; \}/m);

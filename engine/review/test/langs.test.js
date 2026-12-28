@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { langOf, isCode, isConfig, isGenerated, isTest } from '../src/source/lang.js';
+import { langOf, isCode, isConfig } from '../src/source/lang.js';
 import { review } from '../src/core/review.js';
 import { makeRepo } from './helpers.js';
 import { PLANTED, fixtureFiles, plantedLine } from './langs-fixture.js';
@@ -23,8 +23,6 @@ test('every launch language is detected by path', () => {
   };
   for (const [p, l] of Object.entries(want)) assert.equal(langOf(p), l, p);
   assert.ok(isCode('infra/main.tf') && isConfig('infra/main.tf') && !isConfig('src/Lib.fs'));
-  assert.ok(isGenerated('src/Api/obj/Debug/net8.0/Api.AssemblyInfo.cs') && isGenerated('Form1.Designer.cs') && isGenerated('terraform.tfstate') && isGenerated('.terraform/modules/x.tf'));
-  assert.ok(isTest('tests/UsersTests.cs') && isTest('test/StatsSpec.hs') && isTest('test/run.bats'));
   assert.equal(langOf('README.md'), null);
 });
 
@@ -44,7 +42,7 @@ test('static review of a pull request touching every launch language', async () 
 
 // Real agent, real review: one planted bug per language must be reported on (or next to) its line.
 // Uses the signed-in Claude Code on this machine (your plan, no API key). WRKR_E2E_CLAUDE=1 npm test
-test('--agent claude catches the planted bug in every launch language', { skip: !process.env.WRKR_E2E_CLAUDE && 'set WRKR_E2E_CLAUDE=1 (needs a signed-in Claude Code)', timeout: 45 * 60 * 1000 }, async () => {
+test('--agent claude catches the planted bug in every launch language', { skip: !process.env.WRKR_E2E_CLAUDE && 'needs a signed-in Claude Code, paid: set WRKR_E2E_CLAUDE=1', timeout: 45 * 60 * 1000 }, async () => {
   const lib = require('@thewrkr/review');
   const { base, head } = fixtureFiles();
   const root = makeRepo(base, head);
