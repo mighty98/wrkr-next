@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "No rule with outline: none removes the focus ring on this button, so the fix is to add a visible indicator for keyboard focus. Add a :focus-visible rule with a 2px outline in currentColor and an outline-offset of 2px, placed after the .is-disabled rule in the same window. It does not touch colours, so the on-screen look is unchanged for mouse users.",
+ "sites": [
+  {
+   "file": "src/app.scss",
+   "startLine": 125,
+   "endLine": 129,
+   "change": "keep .is-disabled as is, then add a .button:focus-visible rule with outline 2px solid currentColor and outline-offset 2px"
+  }
+ ],
+ "risk": "low"
+}
