@@ -1,0 +1,13 @@
+{
+ "difficulty": "easy",
+ "reason": "The Password field has only a placeholder (line 42) and no visible label text, so the recipe's aria-label path applies: add aria-label='Password' on the same input, using the placeholder's own wording. This names the field as it appears on screen and adds no visible text, as rule 3 requires. The screenshot shows the placeholder 'Password'.",
+ "sites": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 42,
+   "endLine": 42,
+   "change": "add aria-label='Password' beside the placeholder"
+  }
+ ],
+ "risk": "low"
+}
