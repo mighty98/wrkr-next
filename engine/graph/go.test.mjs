@@ -24,6 +24,13 @@ test('a package is a folder: functions, variables and methods from any of its fi
   assert.deepEqual(g.from('store/b.go', 'use'), ['store/a.go#New', 'store/b.go#Store.Save', 'store/c.go#helper']);
 });
 
+test('a field and an entry are given the first of two values', async () => {
+  const g = await graph({
+    'a/a.go': 'package a\ntype Id struct{ Login string }\nfunc use(id *Id, all map[string]any) {\n\tid.Login, _ = all["sub"].(string)\n\tall["x"], _ = all["sub"]\n\thelper()\n}\nfunc helper() {}\n',
+  });
+  assert.deepEqual(g.from('a/a.go', 'use'), ['a/a.go#helper']);
+});
+
 test('imports by module path, by another name, and a package named unlike its folder', async () => {
   const g = await graph({
     'pkg/models/user.go': 'package models\ntype User struct{ Team Team }\ntype Team struct{}\nfunc (t Team) Name() string { return "" }\nfunc Find() (*User, error) { return nil, nil }\n',

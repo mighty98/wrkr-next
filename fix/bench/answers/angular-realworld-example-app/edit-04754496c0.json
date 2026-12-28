@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "startLine": 12,
+   "endLine": 12,
+   "replacement": "        <img [src]=\"article.author.image | defaultImage\" [alt]=\"article.author.username\" />"
+  }
+ ],
+ "altConfidence": "low",
+ "explanation": "The avatar image is the only content of the profile link, so its alt is bound to the link target (the author's username from data) to give the link a name; the picture shows only a generic smiley, so the alt is not read from it."
+}

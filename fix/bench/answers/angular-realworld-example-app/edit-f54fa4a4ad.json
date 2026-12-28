@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/index.html",
+   "startLine": 2,
+   "endLine": 2,
+   "replacement": "<html lang=\"en\">"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The page text is English, so lang=\"en\" on the html element gives the document its language with no visible change."
+}
