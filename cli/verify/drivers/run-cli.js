@@ -26,7 +26,7 @@ export function touchedCliSurfaces(surfaces, changedFiles, root) {
 }
 
 function helpText(dir, launch, run) {
-  const exec = run || ((d, l, a) => { const r = spawnSync(l.cmd, [...(l.baseArgs || []), ...a], { cwd: d, encoding: 'utf8', timeout: 30_000, shell: true, windowsHide: true }); return { stdout: r.stdout, stderr: r.stderr }; });
+  const exec = run || ((d, l, a) => { const r = spawnSync(l.cmd, [...(l.baseArgs || []), ...a], { cwd: d, encoding: 'utf8', timeout: 30_000, shell: true, windowsHide: true, maxBuffer: Infinity }); return { stdout: r.stdout, stderr: r.stderr }; });
   const o = exec(dir, launch, ['--help']) || {};
   return `${o.stdout || ''}\n${o.stderr || ''}`;
 }
