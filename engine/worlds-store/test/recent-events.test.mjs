@@ -1,4 +1,3 @@
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -32,15 +31,15 @@ test('runtime recent event budget persists, expires old cursors and marks omitte
  assert.equal(runtime.eventLog().lastSequence,before.lastSequence+1);assert.deepEqual(new WorldRuntime({directory,backend:{}}).eventLog(),runtime.eventLog());
 });
 
-test('authenticated daemon and public record status CLI expose persisted event byte budget', { skip: WIN_SKIP }, async t=>{
- const {startDaemon}=await import('@thewrkr/worlds-core/core/daemon');const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');
+test('the daemon gives its record status only to who is signed in, and keeps its event byte budget over a restart', { skip: WIN_SKIP }, async t=>{
+ const {startDaemon}=await import('@thewrkr/worlds-core/core/daemon');
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'pw-event-daemon-'));let daemon;
  t.after(async()=>{try{await daemon?.close();}finally{fs.rmSync(directory,{recursive:true,force:true});}});
  const backend={available:async()=>({}),capabilities:()=>({isolationClasses:['trusted-product'],features:[]})};
  daemon=await startDaemon({directory,backend,maxRetainedEventBytes:4096});
  assert.equal((await fetch(daemon.info.url+'/v1/record-storage')).status,401);
  for(let i=0;i<30;i++)daemon.runtime.emit('diagnostic','owned',{text:'x'.repeat(400)});
- const cli=async()=>JSON.parse((await promisify(execFile)(process.execPath,[fileURLToPath(new URL('../../../apps/cli/src/cli.mjs',import.meta.url)),'record-storage-status','--state',directory])).stdout);
- const status=await cli();assert.equal(status.maxRetainedEventBytes,4096);assert.ok(status.eventBytes<=4096);assert.ok(status.events<30);
- await daemon.close();daemon=undefined;daemon=await startDaemon({directory,backend});assert.equal((await cli()).maxRetainedEventBytes,4096);
+ const stored=async()=>(await fetch(daemon.info.url+'/v1/record-storage',{headers:{authorization:'Bearer '+daemon.info.token}})).json();
+ const status=await stored();assert.equal(status.maxRetainedEventBytes,4096);assert.ok(status.eventBytes<=4096);assert.ok(status.events<30);
+ await daemon.close();daemon=undefined;daemon=await startDaemon({directory,backend});assert.equal((await stored()).maxRetainedEventBytes,4096);
 });

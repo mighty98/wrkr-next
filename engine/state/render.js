@@ -489,7 +489,7 @@ const settleWait = async (page, world, inflight) => {
   // (What kept it busy: the probe's pending work and the page's last requests.)
   if (process.env.WRKR_DEBUG) {
     const busy = await page.evaluate(() => { const S = window.__wrkrState; return S && { pending: S.pending, requests: S.requested.length, last: S.requested.slice(-4) }; }).catch(() => null);
-    console.log(`    not idle at ${page.url()}: ${JSON.stringify({ ...busy, scripts: inflight.scripts })}`);
+    console.error(`    not idle at ${page.url()}: ${JSON.stringify({ ...busy, scripts: inflight.scripts })}`);
   }
   return false;
 };
@@ -893,7 +893,7 @@ export class Renderer {
     const { origin } = this;
     const waitForSettled = (...a) => this.#timed('settle', () => settleWait(...a), own);
     const cold = (to) => this.#timed('load', () => page.goto(origin + to, { waitUntil: 'load', timeout: LOAD_TIMEOUT_MS })
-      .then(() => true, (e) => { if (process.env.WRKR_DEBUG) console.log(`    load failed: ${String(e.message).split('\n')[0]}`); return false; }), own);
+      .then(() => true, (e) => { if (process.env.WRKR_DEBUG) console.error(`    load failed: ${String(e.message).split('\n')[0]}`); return false; }), own);
     // (Server data mocked: boot, then the app's own router fetches it.)
     if (world.serverData) {
       const ok = await cold(world.serverData.boot);

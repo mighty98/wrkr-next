@@ -82,8 +82,9 @@ test('the words of the first part are the same for every check', () => {
 test('checked read only: only where something was held back that the app wanted to save', () => {
   const run = (raw) => makeRun({ root: dirname(CLI), check: 'verify', raw: { ...RESULT, findings: [], ...raw } });
   assert.deepEqual([run({}).result, run({}).summary.headline], ['pass', 'nothing found']);
-  const held = run({ read_only: 'nothing that changes data was sent to localhost:3999' });
-  assert.equal(held.result, 'neutral'); assert.match(held.summary.headline, /^nothing found, but checked read only: nothing that changes data was sent to localhost:3999/);
+  const only = new Outside(); only.held.set('app', ['POST app/notes']);
+  const held = run({ open: only.open(['localhost:3999']) });
+  assert.equal(held.result, 'neutral'); assert.match(held.summary.headline, /^no finding; open: nothing that changes data was sent to localhost:3999, so what only shows after saving was not checked: POST app\/notes$/);
   const o = new Outside(), places = ['localhost:5432'];
   assert.deepEqual([o.readOnly(), o.readOnly(places)], [[], []], 'nobody tried to save anything: checked in full, also where both share a database');
   o.held.set('stats.example.com', ['POST stats.example.com/collect']);
