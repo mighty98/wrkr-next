@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/pages/Register.vue",
+   "startLine": 28,
+   "endLine": 35,
+   "replacement": "              <input\n                type=\"text\"\n                class=\"form-control form-control-lg\"\n                aria-label=\"Username\"\n                v-model=\"form.username\"\n                required\n                placeholder=\"Your Name\"\n                autocomplete=\"username\"\n              >"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The username field asks for the user's own username, so the HTML autocomplete token \"username\" is added to it; nothing visible changes."
+}

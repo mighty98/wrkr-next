@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app.scss",
+   "startLine": 444,
+   "endLine": 446,
+   "replacement": ".default-text {\n  color: hsl(0, 0%, 21%) !important;\n}\n\n.button:focus-visible {\n  outline: 2px solid currentColor;\n  outline-offset: 2px;\n}"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "Adds a :focus-visible outline (2px currentColor, 2px offset) for buttons after the shown .default-text rule, so keyboard focus is visible on this control; colours are unchanged."
+}
