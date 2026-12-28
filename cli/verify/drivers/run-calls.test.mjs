@@ -18,13 +18,13 @@ async function changed(before, after, file = 'src/a.js', others = {}) {
   try {
     git('init', '-q', '-b', 'main');
     writeFileSync(join(root, 'package.json'), '{"name":"a","version":"1.0.0"}');
-    for (const [name, text] of Object.entries(others)) writeFileSync(join(root, name), text);
+    for (const [name, text] of Object.entries(others)) { mkdirSync(dirname(join(root, name)), { recursive: true }); writeFileSync(join(root, name), text); }
     put(before); git('add', '-A'); git('commit', '-qm', 'before');
     git('switch', '-qc', 'change');
     put(after); git('commit', '-qam', 'after');
     const r = await verifyCalls({ root, change: changes(root, 'main'), log: process.env.WRKR_DEBUG ? console.error : undefined });
     if (process.env.WRKR_DEBUG) console.error(r.notes, r.findings.map((f) => f.message));
-    return Object.assign(r.findings.map((f) => f.message), { called: /called with \d+ inputs, same answers/.test(r.notes.join('\n')) });
+    return Object.assign(r.findings.map((f) => f.message), { said: r.notes.join('\n'), called: /called with \d+ inputs: (?:what they returned|alike)/.test(r.notes.join('\n')) });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -33,6 +33,132 @@ test('a function it is given is asked once more than before', async () => {
     'export async function save(row, store) {\n  await store.write(row.id, row);\n  return row.id;\n}\n',
     'export async function save(row, store) {\n  await store.write(row.id, row);\n  await store.write(row.id, row);\n  return row.id;\n}\n');
   assert.match(m, /it called write\(\) once before and calls it twice now/);
+});
+
+// What a call leaves for later: [what it is, the code, what is said of 10 turned into 99].
+const LATER = [
+  ['a timer calls back', (x) => `export function save(n, done) {\n  setTimeout(() => done(null, n + ${x}), 5000);\n}\nsave(1);\n`, /it called done\(\)|was given .*10.* before and is given .*99/],
+  ['the answer is filled in', (x) => `export function list(n) {\n  const out = [n];\n  Promise.resolve().then(() => out.push(${x}));\n  return out;\n}\nlist(1);\n`, /later, in its answer, .*it had 10 before and has 99 now/],
+  ['the clock moves on', (x) => `export async function slow(n) {\n  const from = Date.now();\n  await new Promise((done) => setTimeout(done, ${x}));\n  return n + Date.now() - from;\n}\nslow(1);\n`, /it had 11 before and has 100 now/],
+  ['nobody catches it', (x) => `export function go(n) {\n  Promise.reject(new Error('no ${x}'));\n  return n;\n}\ngo(1);\n`, /something it leaves for later failed with Error: no 10 before and with Error: no 99 now/],
+];
+for (const [name, text, says] of LATER) test(`later: ${name}`, async () => { const found = await changed(text(10), text(99)); assert.equal(found.length, 1); assert.match(found[0], says); });
+
+for (const [lang, file, text] of [
+  ['python', 'shop/pay.py', (x) => `import threading\n\ndef late(tell):\n    threading.Timer(0.05, lambda: tell(${x})).start()\n`],
+  ['ruby', 'pay.rb', (x) => `def late(tell)\n  Thread.new { sleep 0.01; tell.call(${x}) }\n  nil\nend\n`],
+]) test(`later, ${lang}: what is asked of an argument only later is learned too`, { skip: unable(lang, process.cwd()) ?? false }, async () => {
+  const found = await changed(text(10), text(99), file);
+  assert.equal(found.length, 1, found.said);
+  assert.match(found[0], /was given \[10\] before and is given \[99\] now/);
+});
+
+test('later: an interval that is not stopped any more, and one that never was', async () => {
+  const text = (stop) => `export function watch(n, tell) {\n  let i = 0;\n  const t = setInterval(() => { tell(i); if (++i === 3) { ${stop} } }, 10);\n  return n;\n}\nwatch(1);\n`;
+  const [found] = await changed(text('clearInterval(t);'), text(''));
+  assert.match(found, /it called .* 3 times before and calls it 20 times now/);
+  const same = await changed(text(''), text(';'));
+  assert.equal(same.length, 0);
+  assert.doesNotMatch(same.said, /was alike on base and head/);
+  assert.match(same.said, /\d+ of \d+ calls began something that still went on/);
+});
+
+test('chance is not compared and said, and what stands beside it is compared', async () => {
+  const quiet = [
+    ['export function id(n) {\n  return n + Math.random();\n}\nid(1);\n', 'export function id(n) {\n  Math.random();\n  return n + Math.random();\n}\nid(1);\n'],
+    ['export function pick(list) {\n  return list[Math.floor(Math.random() * list.length)];\n}\npick(["a", "b", "c", "d", "e", "f", "g", "h"]);\n', 'export function pick(list) {\n  return [...list].sort(() => Math.random() - 0.5)[0];\n}\npick(["a", "b", "c", "d", "e", "f", "g", "h"]);\n'],
+  ];
+  for (const [before, after] of quiet) {
+    const m = await changed(before, after);
+    assert.equal(m.length, 0, m.join('\n'));
+    assert.match(m.said, /answers? holds? what is not the same twice on one version/);
+  }
+  const order = (x, more = '') => `import { randomUUID } from 'node:crypto';\nexport function order(n) {\n${more}  return { id: randomUUID(), price: n * ${x} };\n}\norder(2);\n`;
+  const [m] = await changed(order(10), order(99, '  randomUUID();\n'));
+  assert.match(m, /at \.price it had 20 before and has 198 now/);
+});
+
+// What waits for a time by asking for it gets there, in a call and while the file is loaded.
+const BUSY = {
+  js: ['a.js', (wait) => `const from = Date.now();\n${wait ? 'while (Date.now() - from < 5);\n' : ''}export function rest(n) {\n${wait ? '  const t = performance.now();\n  while (performance.now() - t < 5);\n' : ''}  return n;\n}\nrest(1);\n`],
+  python: ['a.py', (wait) => `import time\nfrom datetime import datetime, timedelta\n\ndef rest(n):\n${wait ? '    t = time.monotonic()\n    while time.monotonic() - t < 0.005: pass\n    end = datetime.now() + timedelta(milliseconds=5)\n    while datetime.now() < end: pass\n' : ''}    return n\n\nrest(1)\n`],
+  java: ['A.java', (wait) => `import java.time.*;\npublic class A {\n  public static int rest(int n) {\n${wait ? '    long t = System.nanoTime();\n    while (System.nanoTime() - t < 5_000_000L) ;\n    Clock c = Clock.systemUTC();\n    long m = c.millis();\n    while (c.millis() - m < 5) ;\n    Instant end = Instant.now().plusMillis(5);\n    while (Instant.now().isBefore(end)) ;\n' : ''}    return n;\n  }\n}\n`],
+  ruby: ['a.rb', (wait) => `def rest(n)\n${wait ? '  t = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n  nil while Process.clock_gettime(Process::CLOCK_MONOTONIC) - t < 0.005\n  from = Time.now\n  nil while Time.now - from < 0.005\n' : ''}  n\nend\n`],
+  php: ['a.php', (wait) => `<?php\nfunction rest(int $n): int {\n${wait ? '  $t = microtime(true);\n  while (microtime(true) - $t < 0.005);\n  $t = hrtime(true);\n  while (hrtime(true) - $t < 5000000);\n' : ''}  return $n;\n}\n`],
+  go: ['a.go', (wait) => `package shop\n\n${wait ? 'import "time"\n\n' : ''}func Rest(n int) int {\n${wait ? '\tt := time.Now()\n\tfor time.Since(t) < 5*time.Millisecond {\n\t}\n' : ''}\treturn n\n}\n`],
+};
+for (const [lang, [file, text]] of Object.entries(BUSY)) test(`${lang}: what waits by asking for the time comes to its end`, { skip: (lang !== 'js' && unable(lang, process.cwd())) ?? false }, async () => {
+  const r = await changed(text(false), text(true), file, lang === 'go' ? { 'go.mod': 'module example.com/shop\n\ngo 1.21\n' } : {});
+  assert.deepEqual([...r], [], r.said);
+  assert.ok(r.called, r.said);
+});
+
+test('what hangs on the time, or on how often it is asked for, is no difference', async () => {
+  const took = (more) => `export function took(n) {\n  const t = Date.now();\n${more}  return { n, ms: performance.now(), at: t, day: new Date().getDay() };\n}\n`;
+  const r = await changed(took(''), took('  for (let i = 0; i < 40; i++) performance.now();\n'));
+  assert.deepEqual([...r], [], r.said);
+  const [m] = await changed(took(''), took('  n++;\n'));
+  assert.match(m, /at \.n it had/);
+});
+
+test('Java: an order that nothing fixes is no difference', { skip: unable('java', process.cwd()) ?? false }, async () => {
+  const text = (all, set) => `import java.util.*;\nimport java.util.stream.*;\npublic class A {\n  static class Item { final int n; Item(int n) { this.n = n; } }\n  public static List<Integer> many(int n) {\n    List<Integer> out = Collections.synchronizedList(new ArrayList<>());\n    IntStream.${all}.parallel().forEach(out::add);\n    return out;\n  }\n  public static List<Integer> kept(int n) {\n    Set<Item> all = new ${set}<>();\n    for (int i = 0; i < 9; i++) all.add(new Item(${set === 'HashSet' ? '8 - i' : 'i'} + n));\n    List<Integer> out = new ArrayList<>();\n    for (Item x : all) out.add(x.n);\n    return out;\n  }\n}\n`;
+  const r = await changed(text('range(0, 90)', 'LinkedHashSet'), text('rangeClosed(0, 89)', 'HashSet'), 'A.java');
+  assert.deepEqual([...r], [], r.said);
+});
+
+test('Python: the order of a set is chance', { skip: unable('python', process.cwd()) ?? false }, async () => {
+  const m = await changed('def words(n):\n    return list({"a", "b", "c", "d", str(n)})\n\n\nwords(1)\n', 'def words(n):\n    return list(set([str(n), "d", "c", "b", "a"]))\n\n\nwords(1)\n', 'a.py');
+  assert.equal(m.length, 0, m.join('\n'));
+});
+
+test('the name of a function that is given out is not compared', async () => {
+  const m = await changed('export function make(n) {\n  return (x) => x + n;\n}\nmake(2);\n', 'export function make(n) {\n  const adder = (x) => x + n;\n  return adder;\n}\nmake(2);\n');
+  assert.equal(m.length, 0, m.join('\n'));
+  const [other] = await changed('export function make(n) {\n  return function adder(x) { return x + n; };\n}\nmake(2);\n', 'export function make(n) {\n  return n;\n}\nmake(2);\n');
+  assert.match(other, /it had a function adder\(\) before/);
+});
+
+test('the temp folder and the project are two places', async () => {
+  const text = (x) => `import os from 'node:os';\nimport { fileURLToPath } from 'node:url';\nconst here = fileURLToPath(new URL('..', import.meta.url)).slice(0, -1);\nexport function dir(n) {\n  return [n, ${x}];\n}\ndir(1);\n`;
+  const [m] = await changed(text('os.tmpdir()'), text('here'));
+  assert.match(m, /it had "<the temp folder>" before and has "<root>" now/);
+});
+
+test('a file with nothing to call in it is loaded', async () => {
+  const [m] = await changed('globalThis.seen = 1;\n', "globalThis.seen = 1;\nimport './gone.js';\n");
+  assert.match(m, /failed to load: Cannot find module '\.\/gone\.js'/);
+});
+
+test('what called code is kept from is no difference: it is said', async () => {
+  // While the file is loaded: the error that ends it, or one that another comes of.
+  const f = 'export const f = (n) => n + 1;\n';
+  for (const [first, why] of [
+    ["import fs from 'node:fs';\nfs.writeFileSync('log.txt', 'x');\n", /could not be loaded outside the app \(.*writing .*log\.txt, which is outside its temp folder/],
+    ["import { execSync } from 'node:child_process';\nlet v;\ntry { v = execSync('git --version'); } catch {}\nv.toString();\n", /could not be loaded outside the app/],
+  ]) {
+    const r = await changed(f, first + f);
+    assert.deepEqual([...r], [], r.said);
+    assert.match(r.said, why);
+  }
+  // In a call.
+  const text = (more) => `import fs from 'node:fs';\nexport function f(n) {\n  ${more}\n  return n + 1;\n}\n`;
+  for (const more of ["fs.writeFileSync('new.txt', 'x'); fs.fsyncSync(fs.openSync('new.txt', 'r+'));", "fs.writeFileSync(new URL('./new.txt', import.meta.url), 'x');"]) {
+    const r = await changed(text(''), text(more));
+    assert.deepEqual([...r], [], r.said);
+    assert.match(r.said, /answers hold what cannot be read \((what Node refuses here|what was to be written outside the temp folder)/);
+  }
+  // What breaks without that is told as ever.
+  const quiet = "import { execSync } from 'node:child_process';\ntry { execSync('git --version'); } catch {}\n";
+  assert.match((await changed(quiet + f, `${quiet}null.x;\n${f}`)).join(), /failed to load/);
+});
+
+test('Python: a file that is kept from something while it is loaded is no broken one', { skip: unable('python', process.cwd()) ?? false }, async () => {
+  const f = 'def f(n):\n    return n + 1\n', g = f.replace('n + 1', '1 + n');
+  const r = await changed(f, `import subprocess\nsubprocess.run(['git', '--version'])\n${g}`, 'a.py');
+  assert.deepEqual([...r], [], r.said);
+  assert.match(r.said, /could not be loaded outside the app/);
+  assert.match((await changed(f, `None.x\n${g}`, 'a.py')).join(), /failed to load/);
 });
 
 test('it is given something else than before', async () => {
@@ -91,10 +217,10 @@ test('a store shows it after other functions have run', async () => {
   assert.match(m, /Called all\(\), then open\(\), then close\("a"\)/);
 });
 
-const python = !unable('python', process.cwd());
+const noPython = unable('python', process.cwd()) ?? false;
 const py = (before, after) => changed(before, after, 'shop/pay.py');
 
-test('Python: asked once more, and the way that only a value the code compares with takes', { skip: !python }, async () => {
+test('Python: asked once more, and the way that only a value the code compares with takes', { skip: noPython }, async () => {
   const [m] = await py(
     'def save(row, store):\n    store.write(row["id"], row)\n    return row["id"]\n',
     'def save(row, store):\n    store.write(row["id"], row)\n    store.write(row["id"], row)\n    return row["id"]\n');
@@ -105,7 +231,7 @@ test('Python: asked once more, and the way that only a value the code compares w
   assert.match(n, /Called fee\(\{"country":"NZ","total":250\}\): the answer changed, it had 0 before and has 5 now/);
 });
 
-test('Python: a method, awaited code, a wrong default, and what is left behind', { skip: !python }, async () => {
+test('Python: a method, awaited code, a wrong default, and what is left behind', { skip: noPython }, async () => {
   const basket = (more) => `class Basket:\n    def __init__(self):\n        self.items = []\n\n    def add(self, item):\n        if len(self.items) ${more} 2:\n            raise ValueError('full')\n        self.items.append(item)\n        return len(self.items)\n\n    def clear(self):\n        self.items = []\n`;
   const [m] = await py(basket('>='), basket('>'));
   assert.match(m, /Called add\(.*then add\(.*the last one failed: full before and answered 3 now/);
@@ -119,7 +245,7 @@ test('Python: a method, awaited code, a wrong default, and what is left behind',
   assert.match(k, /tags\(/);
 });
 
-test('Python: the same behaviour written differently gives no difference; clock, chance and the network are held', { skip: !python }, async () => {
+test('Python: the same behaviour written differently gives no difference; clock, chance and the network are held', { skip: noPython }, async () => {
   const quiet = (m) => { assert.equal(m.length, 0, m.join('\n')); assert.ok(m.called, 'it was called'); };
   const text = (body) => `import datetime\nimport random\nimport socket\nimport uuid\nimport not_installed_anywhere\n\ndef _helper(xs):\n    return [x for x in xs if x]\n\n${body}`;
   quiet(await py(
@@ -127,10 +253,10 @@ test('Python: the same behaviour written differently gives no difference; clock,
     text('def report(items):\n    made = [str(item) for item in _helper(items)]\n    try:\n        socket.create_connection(("example.com", 80))\n    except OSError:\n        pass\n    return made, datetime.datetime.now(), random.random(), uuid.uuid4(), {3, 2, 1}\n')));
 });
 
-test('Python: a private helper behind a public function, some tests that come to only one of two functions', { skip: !python }, async () => {
+test('Python: a private helper behind a public function, some tests that come to only one of two functions', { skip: noPython }, async () => {
   const text = (is) => `import re\n\ndef parse(text):\n    tokens = [{'value': t, 'group': None} for t in re.findall(r'\\w+', text)]\n    group(tokens)\n    return tokens\n\ndef group(tokens):\n    create = False\n    for t in tokens:\n        create = create or t['value'].upper() == 'CREATE'\n        if create and t['value']${is} == 'AS':\n            t['group'] = 'select'\n\ndef _key(data_key, name):\n    return ${is ? 'data_key if data_key is not None else name' : 'data_key or name'}\n`;
   const tests = "from shop.pay import parse, _key\n\ndef test_create():\n    assert parse('CREATE TABLE foo AS SELECT 1')[3]['group'] == 'select'\n\ndef test_key():\n    assert _key('bar', 'name') == 'bar'\n";
-  const all = (await changed(text('.upper()'), text(''), 'shop/pay.py', { 'test_pay.py': tests })).join('\n');
+  const all = (await changed(text('.upper()'), text(''), 'shop/pay.py', { 'pytest.ini': '[pytest]\n', 'test_pay.py': tests })).join('\n');
   assert.match(all, /nearly as test_create calls it \(with "create table foo as select 1" for "CREATE TABLE foo AS SELECT 1"\)/);
   assert.match(all, /Called _key\("", "name"\), nearly as test_key calls it \(with "" for "bar"\): the answer changed, it had "" before and has "name" now/);
 });
@@ -172,14 +298,14 @@ var _ = os.Getenv
 var _ = time.Now
 `;
 
-test('Python: what the project\'s own tests make for a function, and nearly that', { skip: !python }, async () => {
+test('Python: what the project\'s own tests make for a function, and nearly that', { skip: noPython }, async () => {
   const shop = (is) => `from abc import ABC, abstractmethod\n\nclass Priced(ABC):\n    def __init__(self, lines):\n        self.lines = lines\n\n    @abstractmethod\n    def rate(self): ...\n\n    def total(self, currency):\n        full = sum(line.price for line in self.lines)\n        return full * self.rate() if currency${is} == 'EUR' else full\n\nclass Line:\n    def __init__(self, price):\n        self.price = price\n\nclass Card(Priced):\n    def rate(self):\n        return 2\n`;
   const tests = "import pytest\nfrom shop.pay import Card, Line\n\n@pytest.fixture\ndef card():\n    yield Card([Line(3), Line(4)])\n\n@pytest.mark.parametrize('currency, more', [('USD', 6), ('EUR', 13)])\ndef test_total(card, currency, more):\n    assert card.total(currency) > more\n";
   const all = await changed(shop('.upper()'), shop(''), 'shop/pay.py', { 'test_pay.py': tests });
   assert.match(all.join('\n'), /Called Priced\.total\(\{"lines":\[\{"price":3\},\{"price":4\}\]\}, "eur"\), nearly as test_total calls it \(with "eur" for "EUR"\): the answer changed, it had 14 before and has 7 now/);
 });
 
-test('Go: inputs from the types, an interface that is given, a boundary, a method and its state', { skip: !!unable('go', process.cwd()) }, async () => {
+test('Go: inputs from the types, an interface that is given, a boundary, a method and its state', { skip: unable('go', process.cwd()) ?? false }, async () => {
   const pay = (retry) => PAY(`func (t *Till) Pay(o *Order) (string, error) {\n\tref, err := t.gate.Charge(o.ID, o.Total)\n\tif err != nil {\n\t\t${retry}\n\t}\n\to.Paid = true\n\treturn ref, nil\n}`);
   const [m] = await go(pay('return "", err'), pay('ref, err = t.gate.Charge(o.ID, o.Total)'));
   assert.match(m, /Pay\(/);
@@ -189,7 +315,7 @@ test('Go: inputs from the types, an interface that is given, a boundary, a metho
   assert.match(n, /Called Fee\(\{.*"Total":5000.*\}\): the answer changed, it had 0 before and has 5 now/);
 });
 
-test('Go: the same behaviour written differently gives no difference; clock, files and network are held', { skip: !!unable('go', process.cwd()) }, async () => {
+test('Go: the same behaviour written differently gives no difference; clock, files and network are held', { skip: unable('go', process.cwd()) ?? false }, async () => {
   const m = await go(
     PAY('func Report(names []string) (string, error) {\n\tout := ""\n\tfor _, n := range names {\n\t\tout += n + ","\n\t}\n\tif err := os.WriteFile("/etc/wrkr-test", []byte(out), 0o644); err != nil {\n\t\treturn out + time.Now().String(), nil\n\t}\n\treturn "", errors.New("written")\n}'),
     PAY('func Report(names []string) (string, error) {\n\tout := ""\n\tfor i := 0; i < len(names); i++ {\n\t\tout = fmt.Sprintf("%s%s,", out, names[i])\n\t}\n\tif err := os.WriteFile("/etc/wrkr-test", []byte(out), 0o644); err != nil {\n\t\treturn out + time.Now().String(), nil\n\t}\n\treturn "", errors.New("written")\n}'));
@@ -221,7 +347,7 @@ public class Till {
 }
 `;
 
-test('Java: inputs from the types, an interface that is given, a boundary, one of two methods of a name', { skip: !!unable('java', process.cwd()) }, async () => {
+test('Java: inputs from the types, an interface that is given, a boundary, one of two methods of a name', { skip: unable('java', process.cwd()) ?? false }, async () => {
   const pay = (retry) => TILL(`public String pay(Order o) {\n    String ref;\n    try { ref = gate.charge(o.getId(), o.getTotal()); } catch (RuntimeException e) { ${retry} }\n    o.setPaid(true);\n    return ref;\n  }`);
   const [m] = await java(pay('return null;'), pay('ref = gate.charge(o.getId(), o.getTotal());'));
   assert.match(m, /Called new Till\(\{"charge":charge\(\) that fails\}\)\.pay\(.*before the change it returned null; with the change it threw RuntimeException: charge failed/);
@@ -230,17 +356,44 @@ test('Java: inputs from the types, an interface that is given, a boundary, one o
   assert.match(n, /Called fee\(\{"total":5000\}\): the answer changed, it had 0 before and has 5 now/);
 });
 
-test('Java: the same behaviour written differently gives no difference; clock, chance and files are held', { skip: !!unable('java', process.cwd()) }, async () => {
+test('Java: the same behaviour written differently gives no difference; clock, chance and files are held', { skip: unable('java', process.cwd()) ?? false }, async () => {
   const text = (join) => TILL(`public static String report(List<String> names) {\n    try { new FileOutputStream("/etc/wrkr-test").close(); } catch (IOException e) { return ${join} + new Date() + System.nanoTime() + UUID.randomUUID() + new Random().nextInt() + Math.random(); }\n    return "written";\n  }`);
   const m = await java(text('String.join(",", names)'), text('names.stream().collect(java.util.stream.Collectors.joining(","))'));
   assert.equal(m.length, 0, m.join('\n'));
   assert.ok(m.called, 'it was called');
 });
 
+test('Java: which of two classes of one name is meant, only the build knows', { skip: unable('java', process.cwd()) ?? false }, async () => {
+  const text = (x) => `package shop;\n\npublic class Till {\n  public static int fee(int n) {\n    return Rates.of(n) * ${x};\n  }\n}\n`, rates = (n) => `package shop;\n\npublic class Rates {\n  static int of(int n) { return n * ${n}; }\n}\n`, file = 'shop/src/shop/Till.java', use = { 'shop/src/shop/Use.java': 'package shop;\n\nclass Use {\n  static int two = Till.fee(2);\n}\n' };
+  const beside = await changed(text(2), text(3), file, { ...use, 'shop/src/shop/Rates.java': rates(1), 'rates/test/shop/Rates.java': rates(5) });
+  assert.match(beside[0], /Called fee\(2\): the answer changed, it had 4 before and has 6 now/);
+  const apart = await changed(text(2), text(3), file, { ...use, 'rates/src/shop/Rates.java': rates(1), 'rates/test/shop/Rates.java': rates(5) });
+  assert.deepEqual([...apart], []);
+  assert.match(apart.said, /shop\.Rates is in this project more than once, and which one is meant is not known/);
+  // (A folder that is named as tests are, and is none.)
+  const named = await changed(text(2), text(3), file, { ...use, 'test/src/shop/Rates.java': rates(1) });
+  assert.match(named[0], /it had 4 before and has 6 now/);
+});
+
+test('Java: a class that is kept from something while it is set up is not told as broken', { skip: unable('java', process.cwd()) ?? false }, async () => {
+  const text = (up) => TILL(`static String up = up();\n  static String up() { ${up} }\n  public static int twice(int n) { return n * 2; }`);
+  const m = await java(text('return "";'), text('try { new java.net.Socket("192.0.2.1", 9).close(); return ""; } catch (IOException e) { throw new IllegalStateException(e); }'));
+  assert.deepEqual([...m], []);
+  assert.match(m.said, /connection to 192\.0\.2\.1, which is refused here/);
+});
+
+test('Python: an environment that came with the files of the project is not used, and said', { skip: unable('python', process.cwd()) ?? false }, async () => {
+  const at = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python', text = (n) => `def twice(n):\n    return n * ${n}\n\ntwice(4)\n`;
+  const m = await changed(text(2), text(3), 'a.py', { '.venv/pyvenv.cfg': 'home = .\n', [at]: 'this is no Python' });
+  assert.equal(m.length, 1, m.said);
+  assert.match(m.said, /\.venv came with the project's files, so the Python in it is not started: .* was taken instead/);
+  assert.doesNotMatch(m.said, /stand-ins/);
+});
+
 const rb = (before, after) => changed(before, after, 'lib/till.rb');
 const RUBY = (body) => `require 'not_installed_anywhere'\nrequire 'time'\n\nmodule Shop\n  class Till\n    attr_reader :sold\n\n    def initialize(gate)\n      @gate = gate\n      @sold = []\n    end\n\n${body}\n  end\nend\n`;
 
-test('Ruby: a boundary, an object that is given, a block, and a symbol the code compares with', { skip: !!unable('ruby', process.cwd()) }, async () => {
+test('Ruby: a boundary, an object that is given, a block, and a symbol the code compares with', { skip: unable('ruby', process.cwd()) ?? false }, async () => {
   const pay = (retry) => RUBY(`    def pay(order)\n      ref = @gate.charge(order[:id], order[:total])\n      @sold << ref\n      ref\n    rescue StandardError\n      ${retry}\n    end`);
   const [m] = await rb(pay('nil'), pay('@gate.charge(order[:id], order[:total])'));
   assert.match(m, /charge\(\) that fails.*pay\(.*before the change it returned null; with the change it threw RuntimeError: charge failed/);
@@ -249,7 +402,7 @@ test('Ruby: a boundary, an object that is given, a block, and a symbol the code 
   assert.match(n, /Called fee\(\{":kind":":gift",":total":250\}\): before the change it returned 0; with the change/);
 });
 
-test('Ruby: the same behaviour written differently gives no difference; clock, chance, files and network are held', { skip: !!unable('ruby', process.cwd()) }, async () => {
+test('Ruby: the same behaviour written differently gives no difference; clock, chance, files and network are held', { skip: unable('ruby', process.cwd()) ?? false }, async () => {
   const text = (join) => RUBY(`    def self.report(names)\n      File.write('/etc/wrkr-test', 'x')\n      'written'\n    rescue Errno::EACCES\n      begin\n        TCPSocket.new('example.com', 80)\n      rescue SystemCallError\n        [${join}, Time.now, rand, SecureRandom.uuid]\n      end\n    end`);
   const m = await rb(text('names.map(&:to_s)'), text('names.each_with_object([]) { |n, all| all << n.to_s }'));
   assert.equal(m.length, 0, m.join('\n'));
@@ -259,7 +412,7 @@ test('Ruby: the same behaviour written differently gives no difference; clock, c
 const php = (before, after) => changed(before, after, 'src/Till.php', { 'composer.json': '{"autoload":{"psr-4":{"Shop\\\\":"src/"}}}' });
 const PHP = (body) => `<?php\nnamespace Shop;\n\ninterface Gateway { public function charge(string $id, int $cents): string; }\n\nclass Till extends \\Not\\Installed\\Base\n{\n    private array $sold = [];\n\n    public function __construct(private Gateway $gate) {}\n\n${body}\n}\n`;
 
-test('PHP: keys read of an array, a boundary, an interface that is given', { skip: !!unable('php', process.cwd()) }, async () => {
+test('PHP: keys read of an array, a boundary, an interface that is given', { skip: unable('php', process.cwd()) ?? false }, async () => {
   const pay = (retry) => PHP(`    public function pay(array $order): ?string\n    {\n        try {\n            $ref = $this->gate->charge($order['id'], $order['total']);\n        } catch (\\RuntimeException $e) {\n            ${retry}\n        }\n        return $this->sold[] = $ref;\n    }`);
   const [m] = await php(pay('return null;'), pay("$ref = $this->gate->charge($order['id'], $order['total']);"));
   assert.match(m, /charge\(\) that fails.*pay\(.*before the change it returned null; with the change it threw RuntimeException: charge failed/);
@@ -268,7 +421,7 @@ test('PHP: keys read of an array, a boundary, an interface that is given', { ski
   assert.match(n, /Called fee\(\{.*"total":250.*\}\): the answer changed, it had 0 before and has 5 now/);
 });
 
-test('PHP: the same behaviour written differently gives no difference; clock, chance, files and network are held', { skip: !!unable('php', process.cwd()) }, async () => {
+test('PHP: the same behaviour written differently gives no difference; clock, chance, files and network are held', { skip: unable('php', process.cwd()) ?? false }, async () => {
   const text = (join) => PHP(`    public static function report(array $names): array\n    {\n        $wrote = file_put_contents('/etc/wrkr-test', 'x');\n        $called = fsockopen('example.com', 80);\n        return [${join}, $wrote, $called, time(), random_int(1, 1000), new \\DateTimeImmutable(), date('Y-m-d H:i')];\n    }`);
   const m = await php(text("implode(',', $names)"), text("array_reduce($names, fn ($a, $n) => $a === null ? (string) $n : $a . ',' . $n) ?? ''"));
   assert.equal(m.length, 0, m.join('\n'));
@@ -307,4 +460,10 @@ test('a difference only for arguments the declared types forbid is none; one the
   const box = (is) => `export class Box {\n  constructor(private most: number) {}\n  fits(size: { wide: number }) {\n    return size.wide ${is} this.most;\n  }\n}\n`;
   const [k] = await ts(box('<='), box('<'));
   assert.match(k, /fits\(/);
+});
+
+test('a folder called build is code like any other, unless a tool of the project writes there', async () => {
+  const was = 'export function steps(n) {\n  return n + 1;\n}\n', now = 'export function steps(n) {\n  return n + 2;\n}\n';
+  assert.equal((await changed(was, now, 'build/steps.js')).length, 1);
+  assert.equal((await changed(was, now, 'dist/steps.js', { 'package.json': '{"name":"a","version":"1.0.0","devDependencies":{"vite":"8.0.0"}}' })).length, 0);
 });

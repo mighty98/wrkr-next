@@ -1,11 +1,11 @@
 {
   "kind": "WorldsModuleGuestAudit",
   "version": 1,
-  "planDigest": "sha256:61fd2b8526e42daf4ff434a044b0fe9179404c50c04fc0dd337764563c2e5df9",
+  "planDigest": "sha256:117fdf3f7b834c6a053e74edf52fb47bfebf69ec9297d3a4f3869d04a374fd3f",
   "guest": {
     "language": "dotnet",
     "mechanism": "startup-hook",
-    "runtime": "dotnet-8.0.31"
+    "runtime": "dotnet-8.0.34"
   },
   "installed": [
     {

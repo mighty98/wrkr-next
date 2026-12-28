@@ -59,6 +59,20 @@ or download a browser once. `wrkr doctor` shows what is set up.
   shows is reported as broken, what it clears is not mentioned. Together with a review
   (`wrkr check`), the change is read once for both.
 
+  A function that is called this way writes only in a folder of its own, reaches no network beyond
+  this computer and starts no other program. A language is called only where one place in it can
+  refuse all of that. So Ruby is not called yet, nor is Java 24 or later, and Go is called on Linux
+  only: the wrkr says so and leaves the change open. A Python library in C that can connect to other
+  computers, such as many database drivers, is not loaded: a function that uses it is left open, the
+  others in the file are compared. A Go package with code in C is not called. A Python library in C
+  that cannot connect is loaded: it could still write files elsewhere, or load another library as it
+  runs. What cannot be compared because of that is said. This is a guard against accidents and no
+  wall: code that sets out to lift it can, as it runs in the same program. To compare a Java
+  project, the wrkr builds it as you would, and a build can do whatever the project tells it to. The
+  code runs on your computer, reads what you can read, and reaches what runs there, such as a local
+  database. On Windows it also reads what other computers share with yours (`\\host\share`), as the
+  system takes that for a file. Use it on code you would run yourself.
+
   The wrkr clicks and types in your app. When a setting (`.env`, or your shell) leads to a database
   on another computer, it does not start the app by itself and names the setting.
 - **Fix**: an AI for code. Accessibility fixes on a built site work without one.

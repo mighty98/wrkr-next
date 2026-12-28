@@ -9,8 +9,10 @@ import { basename, join, relative, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { appToStart, detectSurfaces } from './surfaces.js';
 import { carry, moved, settingsIn, settled } from './data.js';
+import { Gate } from './gate.js';
 import { checkoutBase, checkoutNow } from './git.js';
 import { stopNow, stopTree } from '../../engine/processes.js';
+import { busy } from './watch.js';
 
 /** A port nothing on this machine listens on, on any of its addresses. */
 export function freePort() {
@@ -93,16 +95,17 @@ const stopped = (child) => new Promise((ok) => {
  * Start `cmd` in `cwd` and wait for it to serve. Returns { url, port, stop, again, output }; `again` starts it anew at the
  * same address, as it was before anybody used it; what it keeps in its folder is put back by `reset`, when it has one
  * (startVersions).
- * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment.
+ * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment. begun(child): told of each process it is.
  */
 export async function startApp(o) {
   // between finding a free port and the app taking it, something else may; and a build falls over now and then. Then once
   // more, on another port
   try { return await startOnce(o); } catch (e) { if (!e.ended) throw e; o.log?.(`  ${o.name ?? 'app'}: stopped before it served a page; once more`); return startOnce(o); }
 }
-async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null }) {
+async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {}, port = null, begun = () => {} }) {
   port ??= await freePort();
   const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', NO_UPDATE_NOTIFIER: '1', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  begun(child);
   let output = '';
   const keep = (b) => { output += b.toString(); if (output.length > 200_000) output = output.slice(-100_000); };
   child.stdout.on('data', keep);
@@ -115,7 +118,7 @@ async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs 
   while (Date.now() - started < timeoutMs) {
     if (exited !== null) { stop(); throw Object.assign(new Error(`${name}: \`${cmd}\` stopped (exit ${exited}) before serving.${TAKEN.test(output) ? ` Its port is taken: verify runs two copies at once and gives each a free one as PORT, so let the command use it (for example "npx serve -l $PORT").` : ''}\n${plain(output).trim().split('\n').slice(-8).join('\n')}`), { ended: true }); }
     for (const u of [...urlsIn(output), `http://localhost:${port}/`]) {
-      if (await answers(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, stop, output: () => output, child, async again() { await stopped(child); await this.reset?.(); Object.assign(this, await startOnce({ cmd, cwd, name, env, timeoutMs, port, log: () => {} })); } }; }
+      if (await answers(u)) { log(`  ${name}: serving at ${u} (${((Date.now() - started) / 1000).toFixed(0)} s)`); return { url: u, port, stop, output: () => output, child, async again() { await stopped(child); await this.reset?.(); Object.assign(this, await startOnce({ cmd, cwd, name, env, timeoutMs, port, begun, log: () => {} })); } }; }
     }
     await new Promise((r) => setTimeout(r, 100));
   }
@@ -126,33 +129,39 @@ async function startOnce({ cmd, cwd, name = 'app', env = process.env, timeoutMs 
 /**
  * Both versions of an app, side by side, each in a copy of the project: the change as it is here (its folder: `now`), and
  * the version before it (`old`). Both begin with the same data (data.js), and neither writes into the user's folder. An
- * address given is used as it is. keep(stop): what has to be undone, called as it happens.
- * Returns { head, base: their addresses, apps: { head?, base? }, old, now, copy, data (carry in data.js), giveMade(): both
+ * address given is used as it is. Neither gets to a server that keeps something of the project's (gate.js); allow: ports of
+ * this machine that may be written to all the same. keep(stop): what has to be undone, called as it happens.
+ * Returns { head, base: their addresses, apps: { head?, base? }, old, now, copy, gate, data (carry in data.js), giveMade(): both
  * apps anew with the code tools had made, or null }.
  */
-export async function startVersions({ root, mergeBase, start, dir: home = root, headUrl = null, baseUrl = null, install = null, checkout = checkoutBase, log = () => {}, keep }) {
+export async function startVersions({ root, mergeBase, start, dir: home = root, headUrl = null, baseUrl = null, install = null, checkout = checkoutBase, allow = new Set(), log = () => {}, keep }) {
+  const gate = await Gate.open({ allow }); keep(() => gate.close());
   // (Each in a folder of its own: what an app puts beside its project is beside its copy then.)
   const place = (name) => { const top = join(tmpdir(), `wrkr-verify-${name}-${randomBytes(5).toString('hex')}`); const at = join(top, basename(root)); keep(() => { if (!existsSync(at)) try { rmSync(top, { recursive: true, force: true }); } catch { /* something is still open in it */ } }); return at; };
   let old = null, now = null, copy = null;
   if (!baseUrl) {
     old = place(`base-${mergeBase.slice(0, 8)}`);
-    install ??= (cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status;
+    install ??= (cmd, cwd) => busy(() => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status);
     copy = checkout(root, mergeBase, old, { install, log }); old = copy.dir;
     keep(copy.remove);
   }
   if (!headUrl) { const x = checkoutNow(root, place('head'), { log }); now = x.dir; keep(x.remove); }
-  const data = carry(root, [old, now].filter(Boolean), [...new Set(['.', relative(root, home) || '.'])]), { carried, made } = data;
+  const homes = [...new Set(['.', relative(root, home) || '.'])], data = carry(root, [old, now].filter(Boolean), homes), { carried, made } = data, close = () => { for (const d of [old, now]) if (d) gate.settle(d, homes); };
+  close();
   if (carried.length) log(`  both copies begin with the same ${carried.length} file${carried.length === 1 ? '' : 's'} git ignores (${carried.slice(0, 3).join(', ')}${carried.length > 3 ? ', ...' : ''})`);
-  const apps = {}, env = (dir) => Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, moved(v, root, dir)]));
-  const up = async (name, dir) => { const x = await startApp({ cmd: start, cwd: join(dir, relative(root, home)), name, log, env: env(dir) }); keep(() => x.stop()); apps[name] = x; x.reset = await settled(dir, data); return x.url; };
+  const apps = {}, env = (name, dir) => gate.env(name, Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k, moved(v, root, dir)])));
+  // (What it begins with once more is taken from the project, and closed once more.)
+  const kept = async (dir) => { const back = await settled(dir, data); return async () => { await back(); close(); }; };
+  const up = async (name, dir) => { const x = await startApp({ cmd: start, cwd: join(dir, relative(root, home)), name, log, env: env(name, dir), begun: (child) => gate.copy(name).pids.add(child.pid) }); keep(() => x.stop()); apps[name] = x; x.gate = gate; gate.copy(name).stop = () => x.stop(); x.reset = await kept(dir); return x.url; };
   // both at once: a dev server can take a minute to be ready
   const both = () => Promise.allSettled([headUrl ?? up('head', now), old ? up('base', old) : baseUrl]);
-  const give = () => { log(`  what tools had made goes into both copies (${made.slice(0, 3).join(', ')}): the app does not come up without`); data.give(); data.given = true; };
+  const give = () => { log(`  what tools had made goes into both copies (${made.slice(0, 3).join(', ')}): the app does not come up without`); data.give(); data.given = true; close(); };
   let [h, b] = await both();
   if (made.length && [h, b].some((x) => x.status === 'rejected')) { for (const x of Object.values(apps)) x.stop(); give(); [h, b] = await both(); }
   for (const x of [h, b]) if (x.status === 'rejected') throw x.reason;
-  const giveMade = async () => { for (const x of Object.values(apps)) x.stop(); give(); await Promise.all(Object.entries(apps).map(async ([name, x]) => { x.reset = null; await x.again(); x.reset = await settled(name === 'head' ? now : old, data); })); };
-  return { head: h.value, base: b.value, apps, old, now, copy, data, giveMade: made.length && !data.given ? giveMade : null };
+  await gate.ask({ sure: true, next: 'when its start page was asked for' });   // each has answered once: now it may have turned to its database
+  const giveMade = async () => { for (const x of Object.values(apps)) x.stop(); give(); await Promise.all(Object.entries(apps).map(async ([name, x]) => { x.reset = null; await x.again(); x.reset = await kept(name === 'head' ? now : old); })); };
+  return { head: h.value, base: b.value, apps, old, now, copy, gate, data, giveMade: made.length && !data.given ? giveMade : null };
 }
 
 /** Wait for a URL the user gave to answer. */

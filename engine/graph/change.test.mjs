@@ -5,8 +5,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { brokenBetween } from './change.mjs';
+import { deserialize } from 'node:v8';
+import { Change, brokenBetween, caughtUp } from './change.mjs';
 import { WORKTREE } from './project.mjs';
+import { side } from './version.mjs';
+import { looksOf } from './whole.mjs';
 
 const tops = [];
 after(() => { for (const t of tops) rmSync(t, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
@@ -45,6 +48,28 @@ test('only the files of the touched connection are opened, and a file two steps 
   assert.deepEqual(await brokenBetween(root, first, commit({ 'web/settings.js': SHOP['web/settings.js'], 'other/part1.js': 'export {};\n' })), { broken: [], first: false, files: 0 });
 });
 
+test('where a file had to be left out nothing is said of the two sides, and why', async () => {
+  const at = (n, more = '') => `import express from 'express';\nconst app = express();\napp.get('/api/${n}', (req, res) => { res.json({ total: 1${more} }); });\napp.listen(3000);\n`;
+  const page = "export async function show() {\n  const { total } = await (await fetch('/api/a')).json();\n  return total;\n}\n";
+  // one server is longer than the other files: they fit where it does not
+  const long = Array.from({ length: 60 }, (_, i) => `export const rate${i} = (n) => n * ${i};\n`).join('');
+  const { root, first, commit } = repository({ 'a.js': at('a') + long, 'b.js': at('b'), 'page.js': page, 'page2.js': page.replace('/a', '/b') });
+  // a field more, which breaks nothing
+  const head = commit({ 'a.js': at('a', ', tax: 2') + long, 'b.js': at('b', ', tax: 2') });
+  const asked = async (left) => {
+    const c = new Change(root, first, head, { room: () => ({ left, full: false }) });
+    try { return { broken: await c.broken(), took: left - c.room.left }; } catch (e) { return { why: e.message, unseen: c.unseen }; }
+  };
+  const { broken, took } = await asked(1e9), wrong = [];
+  assert.deepEqual(broken, []);
+  // the older version is opened first: from here on it fits, and the newer one not whole
+  for (const part of [5, 7, 9]) {
+    const got = await asked(took * part / 10);
+    if (got.why) { assert.match(got.why, /more files than there is memory for/); assert.equal(got.unseen, got.why); } else wrong.push(`${part} of 10: ${say(got)}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test('what is not committed yet, and a file that is new or gone', async () => {
   const { root, first, write } = repository(SHOP);
   write({ 'server/orders.js': SHOP['server/orders.js'].replace('{ item } = req.body', '{ mug } = req.body') });
@@ -62,6 +87,23 @@ test('a look at an older commit is brought up to the one asked about', async () 
   const now = commit({ 'server/orders.js': `${SHOP['server/orders.js']}orders.get('/:id/lines', (req, res) => { res.json({ lines: [], size: 0 }); });\n`, 'server/order.js': SHOP['server/order.js'].replace('total:', 'sum:') });
   const got = await brokenBetween(root, next, now);
   assert.deepEqual([say(got), got.first], [['not given count web/lines.js:2', 'not given total web/order.js:4'], false]);
+});
+
+test('brought up with little memory: the same, or it is looked at as a whole', async () => {
+  const { root, first, commit } = repository(SHOP), store = looksOf(root);
+  const next = commit({ 'server/orders.js': `${SHOP['server/orders.js']}orders.get('/:id/lines', (req, res) => { res.json({ lines: [], count: 0 }); });\n`, 'web/lines.js': "import { get } from './http.js';\nexport const lines = async (id) => (await get(`/orders/${id}/lines`)).count;\n" });
+  await brokenBetween(root, first, next);
+  store.again();
+  const key = store.keys().find((k) => !k.endsWith(' who')), old = store.get([key, `${key} who`]), now = side(root, next), none = { put() {} };
+  const bring = (near) => caughtUp(deserialize(old.get(key)), now, none, 'x', deserialize(old.get(`${key} who`)), () => ({ left: Infinity, full: false, near }));
+  const flat = (x) => x && x.joins.map((j) => JSON.stringify({ ...j, by: j.by.map((n) => x.units[n]).sort() })).sort().join('\n'), all = flat(await bring(() => false));
+  let left = 0;
+  for (let k = 1, more = true; more; k++) {
+    let n = 0; more = false;
+    const got = await bring(() => { const no = ++n === k; more ||= no; return no; });
+    if (more) { left++; assert.equal(got, null, `file ${k}`); } else assert.equal(flat(got), all);
+  }
+  assert.ok(all.length && left > 1, String(left));
 });
 
 test('a route that an unchanged file declares now, taken in by the change, is not taken for gone', async () => {
