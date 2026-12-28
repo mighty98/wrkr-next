@@ -18,6 +18,8 @@ import { brokenLinks } from './links.js';
 import { EARLY, SPOKEN, TESTED, TEST_IS, TYPED, forget, keep, runSide, spent, unable, workspacesOf } from './guests.js';
 import { isWritten, openWritten } from './written.js';
 import { languageOf } from '../../../engine/graph/index.mjs';
+import { leftOut } from '../../../engine/graph/ours.mjs';
+import { WORKTREE, oursOf } from '../../../engine/graph/project.mjs';
 import { firstDifference, record } from './play.js';
 import { watch } from './ways.js';
 import {
@@ -100,10 +102,13 @@ const minedFor = async (written, path, e, lits) => ({ ...inputsFrom(e, lits, awa
 // Tests run to see what they come to; of those, the ones asked how they call a function, and how many of the calls each makes.
 const MAX_RUN = 60, MAX_TESTS = 12, CALLS_OF_ONE = 3;
 
+// Which files the project's people wrote: asked once for a check.
+let ours = null;
+
 /** The repo's literal calls to an export, from the package's own files (tests included) on head. */
 function minedInputs(ts, root, pkgDir, names, { maxFiles = 4000, maxBytes = 400_000, construct = false } = {}) {
   const rel = posix(relative(root, pkgDir)) || '.';
-  const listed = (git(root, ['ls-files', '-co', '--exclude-standard', '--', rel]) ?? '').split('\n').filter((p) => p && isSearchable(p)).slice(0, maxFiles);
+  const listed = (git(root, ['ls-files', '-co', '--exclude-standard', '--', rel]) ?? '').split('\n').filter((p) => p && isSearchable(p) && !ours.not(p)).slice(0, maxFiles);
   const out = [];
   for (const p of listed) {
     const full = join(root, p);
@@ -150,7 +155,7 @@ function usageOf(ts, root, pkgDir, name, { max = 2, around = 4 } = {}) {
   const rel = posix(relative(root, pkgDir)) || '.';
   const hits = (git(root, ['grep', '-n', '-F', '-e', `${name}(`, '--', rel]) ?? '').split('\n').filter(Boolean)
     .map((l) => { const m = /^(.+?):(\d+):/.exec(l); return m ? { path: m[1], line: Number(m[2]) } : null; })
-    .filter((h) => h && (isSearchable(h.path) || SPOKEN.includes(languageOf(h.path))));
+    .filter((h) => h && !ours.not(h.path) && (isSearchable(h.path) || SPOKEN.includes(languageOf(h.path))));
   hits.sort((a, b) => Number(!/test|spec/.test(a.path)) - Number(!/test|spec/.test(b.path)));
   const out = [];
   const shown = new Set();
@@ -343,14 +348,16 @@ const shapeOf = (r) => (r?.ways ? r.ways.reduce((a, b) => mergeShapes(a, b), und
  * opts: { root, change, log, provider?, judge?, goal?, checkout?, maxFiles?, maxEntries? }
  */
 export async function verifyCalls({ root, change, log = () => {}, provider = null, judge = null, writeProbe = null, goal = null, checkout = checkoutBase, maxFiles = 12, maxEntries = 24 }) {
-  const here = change.files.filter((f) => f.status !== 'D' && (isCallable(f.path) || isWritten(f.path)));
-  if (!here.length) return { findings: [], notes: [], differences: [] };
+  ours = oursOf(root, WORKTREE);
+  const textOf = (p) => readSafe(join(root, p)), all = change.files.filter((f) => f.status !== 'D' && (isCallable(f.path) || isWritten(f.path)));
+  const here = all.filter((f) => !ours.not(f.path, textOf(f.path))), out = leftOut(all.map((f) => f.path), ours, textOf).map((x) => `calls: ${x.at}${x.files > 1 ? ` (${x.files} files)` : ''} not called: ${x.why}`);
+  if (!here.length) return { findings: [], notes: out, differences: [] };
   forget();
   const ts = loadTypescript();
   // A language whose own tools are not here is left out, and said.
   const without = new Map();
   for (const lang of new Set(here.map((f) => languageOf(f.path)))) { const why = lang === 'ecma' ? (ts ? null : 'TypeScript is not installed (it parses and loads the changed code)') : unable(lang, root); if (why) without.set(lang, why); }
-  const left = [...without.values()].map((why) => `call check skipped: ${why}`);
+  const left = [...out, ...[...without.values()].map((why) => `call check skipped: ${why}`)];
   const able = here.filter((f) => !without.has(languageOf(f.path)));
   if (!able.length) return { findings: [], notes: left, differences: [] };
   const files = able.filter((f) => f.status !== 'A').map((f) => f.path).slice(0, maxFiles);
@@ -369,7 +376,7 @@ export async function verifyCalls({ root, change, log = () => {}, provider = nul
   const plan = [];
   const targets = [];
   let entryCount = 0;
-  const written = files.some(isWritten) ? await openWritten(root, new Set(files.filter(isWritten).map(languageOf))) : null;
+  const written = files.some(isWritten) ? await openWritten(root, new Set(files.filter(isWritten).map(languageOf)), ours) : null;
   const reached = (await Promise.all(files.map(async (path) => {
     if (!isWritten(path)) { const pkgDir = packageDirOf(root, path); return [{ path, pkgDir, inputsOf: (e, lits) => literalInputs(ts, root, pkgDir, e, lits), ...entriesOf(ts, root, change, path) }]; }
     const { head, literals, words } = rangesOf(root, change, path);
