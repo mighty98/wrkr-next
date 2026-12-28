@@ -34,12 +34,12 @@ export class Replies {
   }
 
   /** An object that is given back: a text it holds, and what its methods write. */
-  held(x, out, seen, deep = 0) {
+  held(x, out, seen, on = []) {
     const { trace, r } = this, body = this.encoded(x);
     if (body) { out.push(...body); return; }
-    if (x.k !== 'written' || x.e.k !== 'cast' || deep > 2) { if (x.k === 'unknown' || x.k === 'param') out.push({ k: 'unknown' }); return; }
+    if (x.k !== 'written' || x.e.k !== 'cast' || on.includes(x.e)) { if (x.k === 'unknown' || x.k === 'param') out.push({ k: 'unknown' }); return; }
     const m = x.e.given;
-    for (const v of m?.e || []) if (v) for (const y of trace.ends(v, x.frame)) if (y.k === 'outside' || (y.k === 'written' && y.e.k === 'cast')) this.held(y, out, seen, deep + 1);
+    for (const v of m?.e || []) if (v) for (const y of trace.ends(v, x.frame)) if (y.k === 'outside' || (y.k === 'written' && y.e.k === 'cast')) this.held(y, out, seen, [...on, x.e]);
     for (const y of trace.ask(() => trace.typed(x.e.t, x.frame))) if (y.k === 'object' && y.v.k === 'inst') for (const { c } of r.line(y.v)) for (const f of c.fns || []) if ((f.params || []).some((p) => !p.self && this.writes(trace.ask(() => trace.param(p, 1, trace.home(f), new Set()))))) this.written(trace.frame(r.env(f, y.v), null, null, x), out, seen);
   }
   /** What a text was made of, or null when this is none. */
@@ -97,13 +97,13 @@ export class Replies {
   }
   extends(v) { const { trace, r } = this; return r.line(v).some((b) => (b.c.bases || []).some((t) => { const x = trace.ask(() => trace.typed(t, trace.frame(r.classEnv(b.c))))[0]; return x?.k === 'outside' && this.how.writer[x.from] === x.name; })); }
   /** Does an object have one in a field, or in one of a field? */
-  holds(x, deep = 0) {
+  holds(x) {
     const { trace, r } = this;
-    if (x.k === 'written' && x.e.k === 'cast') return trace.ask(() => trace.typed(x.e.t, x.frame)).some((y) => this.holds(y, deep));
-    if (x.k !== 'object' || x.v.k !== 'inst' || deep > 2) return false;
+    if (x.k === 'written' && x.e.k === 'cast') return trace.ask(() => trace.typed(x.e.t, x.frame)).some((y) => this.holds(y));
+    if (x.k !== 'object' || x.v.k !== 'inst') return false;
     if (!this.holders.has(x.v.c)) {
       this.holders.set(x.v.c, false);
-      this.holders.set(x.v.c, r.line(x.v).some(({ c }) => (c.fields || []).some((f) => f.t && trace.ask(() => trace.typed(f.t, trace.frame(r.classEnv(c)))).some((y) => this.writer(y) || this.holds(y, deep + 1)))));
+      this.holders.set(x.v.c, r.line(x.v).some(({ c }) => (c.fields || []).some((f) => f.t && trace.ask(() => trace.typed(f.t, trace.frame(r.classEnv(c)))).some((y) => this.writer(y) || this.holds(y)))));
     }
     return this.holders.get(x.v.c);
   }

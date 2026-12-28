@@ -25,7 +25,7 @@ const tomlHas = (txt, section) => !!txt && new RegExp(`(^|\\n)\\s*\\[+\\s*${sect
 
 // Each ecosystem: id, the manifest(s) that mark it, and cli()/library() → surface(s) or [],
 // where a cli surface carries run={cmd, baseArgs} and a library surface carries testCmd.
-export const ECOSYSTEMS = [
+const ECOSYSTEMS = [
   {
     id: 'node',
     manifests: ['package.json'],

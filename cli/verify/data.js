@@ -127,7 +127,7 @@ export async function settled(dir, { carried, back }) {
 const run = (cmd, args, cwd) => new Promise((ok) => { let out = ''; const p = spawn(cmd, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); p.stdout.on('data', (b) => { out += b; }); p.on('error', () => ok('')); p.on('close', () => ok(out)); });
 
 /** Every process with its parent, every TCP connection, and on Linux the files held open for writing: { procs: [{ pid, up: its parent, since? }], open: [{ pid, port, to, at }], files: [{ pid, path }] }; `to` null: it listens. */
-async function network() {
+export async function network() {
   const procs = [], open = [], files = [];
   if (process.platform === 'win32') {
     const [list, tcp] = await Promise.all([run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | % { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }"]), run('netstat', ['-ano'])]);

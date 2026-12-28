@@ -1,0 +1,13 @@
+{
+ "outcome": "fixed",
+ "edits": [
+  {
+   "file": "src/app/core/auth/auth.component.html",
+   "startLine": 30,
+   "endLine": 36,
+   "replacement": "              <input\n                formControlName=\"email\"\n                name=\"email\"\n                placeholder=\"Email\"\n                aria-label=\"Email\"\n                class=\"form-control form-control-lg\"\n                type=\"text\"\n              />"
+  }
+ ],
+ "altConfidence": "n/a",
+ "explanation": "The email input has only a placeholder and no visible label, so aria-label takes the placeholder's wording (Email) to give it an accessible name with no visible change."
+}
