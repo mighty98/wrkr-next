@@ -1,6 +1,8 @@
 // The AI part of test & verify, from the same sources as every check (cli/ai): your coding agent
-// over ACP, a key, or an OpenAI-compatible endpoint. Two calls at most per run:
+// over ACP, a key, or an OpenAI-compatible endpoint. Three calls at most per run:
 //   plan   which screens the change touches and the flows that show it works (steps, drive.js)
+//   apart  for changed code whose two versions gave the same for all that was tried: an input with which they do not. It is
+//          run, and only what the run shows counts
 //   judge  for each flow that behaves differently on head than on base: broken, or what the change meant
 import { STEP_KINDS } from './drive.js';
 import { learnEnv, sending } from '../../engine/secrets/index.js';
@@ -22,7 +24,7 @@ export async function ask(provider, req) {
 export const spentBy = (provider) => provider?.spentUsd ?? 0;
 
 /** An OpenAI-compatible chat endpoint (WRKR_AI_URL), JSON answers. */
-export class EndpointProvider {
+class EndpointProvider {
   constructor(url, { key = process.env.WRKR_AI_KEY ?? null, model = process.env.WRKR_AI_MODEL ?? 'default' } = {}) { this.url = url.replace(/\/+$/, ''); this.key = key; this.model = model; this.name = 'endpoint'; this.calls = 0; }
   async call(req) {
     const base = /\/chat\/completions$/.test(this.url) ? this.url : `${this.url}${/\/v\d+$/.test(this.url) ? '' : '/v1'}/chat/completions`;
@@ -105,6 +107,26 @@ export async function plan(provider, { change, goal, screens, signedIn, before =
     routes: (d.routes ?? []).filter((x) => typeof x?.path === 'string' && x.path.startsWith('/')).slice(0, 8),
     flows: (d.flows ?? []).filter((f) => Array.isArray(f?.steps) && f.steps.length && f.steps.every((s) => STEP_KINDS.includes(s?.do))).slice(0, maxFlows),
   };
+}
+
+const APART_SCHEMA = {
+  type: 'object', required: ['inputs'],
+  properties: { inputs: { type: 'array', items: { type: 'object', required: ['place', 'values'], properties: { place: { type: 'integer' }, values: { type: 'array', items: { type: 'object', required: ['name', 'json'], properties: { name: { type: 'string' }, json: { type: 'string' } } } } } } } },
+};
+/** A value as an answer gives it, as code that makes it, or null: data only, nothing of an answer is ever run as code. */
+const dataOf = (s) => { if (s === 'undefined' || s === 'NaN') return s; try { return JSON.stringify(JSON.parse(s)); } catch { return null; } };
+/**
+ * places: [{ was, now, reads: [{ code, seen: [text] }] }], two versions of an expression with what they read and values it was
+ * seen to have. Gives for each a list of inputs, [{ [code]: value as code }], with which somebody thinks they differ.
+ */
+export async function apart(provider, { change, places }) {
+  const user = [
+    'The diff (base → head):', change.diff, '', 'Changed expressions of it. For every value that was tried, both versions of each gave the same:',
+    ...places.map((p, i) => `- place ${i + 1}\n  base: ${p.was}\n  head: ${p.now}\n${p.reads.map((r) => `  reads ${r.code}, seen as ${r.seen.join(' or ')}`).join('\n')}`), '',
+    'For each place: is there an input for which base and head give something different? Give each such input with a value for every name that has to be another one: the name exactly as it stands after "reads", the value as JSON (or undefined, or NaN). Take only values this code could really be given in the running app: of the shape that was seen, with the lengths, signs, fractions, empty or missing parts, letters or order that tell the two apart. thewrkr runs both versions with each. For a place where there is none, give none.',
+  ].join('\n');
+  const { data } = await ask(provider, { model: MODEL, system: INTRO, user, schema: APART_SCHEMA, maxTokens: 3000 });
+  return places.map((p, i) => (data?.inputs ?? []).filter((x) => x?.place === i + 1 && Array.isArray(x.values)).map((x) => Object.fromEntries(x.values.filter((v) => p.reads.some((r) => r.code === v?.name)).map((v) => [v.name, dataOf(v.json)]).filter(([, c]) => c !== null))).filter((x) => Object.keys(x).length));
 }
 
 /** Judge differences: { [id]: { verdict, why, file?, line? } }. */
