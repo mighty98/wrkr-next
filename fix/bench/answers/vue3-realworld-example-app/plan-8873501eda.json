@@ -1,0 +1,19 @@
+{
+ "difficulty": "hard",
+ "reason": "Footer attribution text is var(--text-light) #bbb (about 1.9:1 on white). Add one new token --text-light-strong #757575 (4.61:1, same neutral hue) in the theme block and point the footer .attribution rule at it. The Thinkster link (#222) is about 3.45:1 from the new grey, outside the 3:1 band, so no underline is needed. Caveat: the Vue footer has a second .attribution span that this same rule also colours, so the on-screen change is wider than this one span; that is the intended fix but needs checking in the replay.",
+ "sites": [
+  {
+   "file": "public/main.css",
+   "startLine": 45,
+   "endLine": 45,
+   "change": "keep --text-light; add new token --text-light-strong: #757575"
+  },
+  {
+   "file": "public/main.css",
+   "startLine": 1103,
+   "endLine": 1103,
+   "change": "color var(--text-light) to var(--text-light-strong)"
+  }
+ ],
+ "risk": "medium"
+}

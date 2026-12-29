@@ -135,7 +135,7 @@ test('compare: only inputs both runs of each side agree on; a crash is hard only
   const fx = (f) => ({ ok: true, value: { $: 'undefined' }, ...(f ? { effects: { files: { 'r.xml': f } } } : {}) });
   const e = compareRuns({ inputs: [{ args: [1], mined: true }, { args: [2], mined: true }], base: [[fx('a'), fx('a')], [fx('a'), fx('a')]], head: [[fx('b'), fx('a')], [fx('b'), fx('a')]] });
   assert.deepEqual(e.map((x) => [x.input.args[0], x.kind, x.hard]), [[1, 'effects', false]]);
-  assert.ok(isCallable('packages/x/src/a.ts') && !isCallable('packages/x/src/a.test.ts') && !isCallable('dist/a.js') && !isCallable('src/__tests__/a.js'));
+  assert.ok(isCallable('packages/x/src/a.ts') && !isCallable('packages/x/src/a.test.ts') && isCallable('build/a.js') && !isCallable('src/__tests__/a.js'));
 });
 
 test('the test case around a call: the whole it()/test() block, or nothing outside one', { skip: !ts }, async () => {
